@@ -1,0 +1,310 @@
+from __future__ import annotations
+
+import asyncio
+import time
+from dataclasses import dataclass
+from typing import Any
+
+
+class ProtocolError(ValueError):
+    pass
+
+
+HEADER_55AA = bytes.fromhex("55AA")
+OUTER_BLE_CMD = 0x0F
+OUTER_P3_TRANSPARENT = bytes.fromhex("000030")
+OUTER_P3_SN = bytes.fromhex("000040")
+SMARTLOCK_SERVICE_UUID = "00010000-e985-b7e8-b186-e5a49ae5bca6"
+SMARTLOCK_CHAR_UUIDS = {
+    "00010001-e985-b7e8-b186-e5a49ae5bca6",
+    "00010002-e985-b7e8-b186-e5a49ae5bca6",
+}
+
+
+@dataclass(frozen=True)
+class BleFrame:
+    command: int
+    data: bytes = b""
+    header: bytes = HEADER_55AA
+
+    @property
+    def raw(self) -> bytes:
+        return build_request(self.command, self.data, self.header)
+
+    @property
+    def hex(self) -> str:
+        return bytes_to_hex(self.raw)
+
+
+@dataclass(frozen=True)
+class BleResponse:
+    command: int
+    status: int
+    data: bytes
+    header: bytes
+    raw: bytes
+
+    @property
+    def ok(self) -> bool:
+        return self.status == 0
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "command": byte_hex(self.command),
+            "status": byte_hex(self.status),
+            "dataHex": bytes_to_hex(self.data),
+            "headerHex": bytes_to_hex(self.header),
+            "rawHex": bytes_to_hex(self.raw),
+            "tlv": decode_tlv(self.data),
+        }
+
+
+def bcc(data: bytes) -> int:
+    value = 0
+    for item in data:
+        value ^= item
+    return value
+
+
+def build_request(command: int, data: bytes = b"", header: bytes = HEADER_55AA) -> bytes:
+    require_byte(command, "command")
+    payload = bytes([command]) + len(data).to_bytes(2, "little") + data
+    return header + payload + bytes([bcc(header + payload)])
+
+
+def build_response(command: int, status: int = 0, data: bytes = b"", header: bytes = HEADER_55AA) -> bytes:
+    require_byte(command, "command")
+    require_byte(status, "status")
+    payload = bytes([command, status]) + len(data).to_bytes(2, "little") + data
+    return header + payload + bytes([bcc(header + payload)])
+
+
+def parse_response(raw: bytes | str, header: bytes = HEADER_55AA) -> BleResponse:
+    frame = bytes_from_hex(raw) if isinstance(raw, str) else bytes(raw)
+    min_len = len(header) + 1 + 1 + 2 + 1
+    if len(frame) < min_len:
+        raise ProtocolError("BLE 应答长度不足")
+    if header and not frame.startswith(header):
+        raise ProtocolError(f"BLE 应答包头不匹配，期望 {bytes_to_hex(header)}")
+    if bcc(frame[:-1]) != frame[-1]:
+        raise ProtocolError(f"BLE 应答 BCC 校验失败，期望 {byte_hex(bcc(frame[:-1]))}，实际 {byte_hex(frame[-1])}")
+    offset = len(header)
+    command = frame[offset]
+    status = frame[offset + 1]
+    data_len = int.from_bytes(frame[offset + 2 : offset + 4], "little")
+    data_start = offset + 4
+    data_end = data_start + data_len
+    if data_end != len(frame) - 1:
+        raise ProtocolError(f"BLE 应答长度字不匹配，长度字={data_len}，实际数据长度={len(frame) - data_start - 1}")
+    return BleResponse(command=command, status=status, data=frame[data_start:data_end], header=header, raw=frame)
+
+
+def build_outer_transparent(inner: bytes, p3: bytes = OUTER_P3_TRANSPARENT) -> bytes:
+    data = p3 + inner
+    return build_request(OUTER_BLE_CMD, data, HEADER_55AA)
+
+
+def parse_outer_transparent(raw: bytes | str, p3: bytes = OUTER_P3_TRANSPARENT) -> bytes:
+    response = parse_response(raw, HEADER_55AA)
+    if response.command != OUTER_BLE_CMD:
+        raise ProtocolError("外层 BLE 透传应答命令字不是 0x0F")
+    if not response.data.startswith(p3):
+        raise ProtocolError(f"外层 BLE 透传 p3 不匹配，期望 {bytes_to_hex(p3)}")
+    return response.data[len(p3) :]
+
+
+def parse_outer_response(raw: bytes | str, p3: bytes = OUTER_P3_TRANSPARENT) -> BleResponse:
+    return parse_response(parse_outer_transparent(raw, p3), b"")
+
+
+def tlv(tag: int, value: int | bytes | str) -> bytes:
+    require_byte(tag, "tag")
+    if isinstance(value, int):
+        require_byte(value, "value")
+        raw_value = bytes([value])
+    elif isinstance(value, str):
+        raw_value = value.encode("utf-8")
+    else:
+        raw_value = bytes(value)
+    if len(raw_value) > 255:
+        raise ProtocolError("TLV value 不能超过 255 字节")
+    return bytes([tag, len(raw_value)]) + raw_value
+
+
+def decode_tlv(data: bytes) -> list[dict[str, Any]]:
+    items = []
+    offset = 0
+    while offset < len(data):
+        if offset + 2 > len(data):
+            raise ProtocolError("TLV 数据不完整，缺少 T/L")
+        tag = data[offset]
+        length = data[offset + 1]
+        start = offset + 2
+        end = start + length
+        if end > len(data):
+            raise ProtocolError("TLV 数据不完整，V 长度超过剩余数据")
+        value = data[start:end]
+        items.append({"tag": byte_hex(tag), "length": length, "valueHex": bytes_to_hex(value), "valueText": safe_text(value)})
+        offset = end
+    return items
+
+
+def header_from_mode(mode: str, mac: str = "", sn: str = "") -> bytes:
+    if mode == "none":
+        return b""
+    if mode == "55aa":
+        return HEADER_55AA
+    if mode == "55aa_mac":
+        mac_bytes = bytes_from_hex(mac)
+        if len(mac_bytes) != 6:
+            raise ProtocolError("从机 MAC 必须是 6 字节十六进制")
+        return HEADER_55AA + mac_bytes
+    if mode == "sn":
+        sn_bytes = bytes_from_hex(sn)
+        if len(sn_bytes) != 6:
+            raise ProtocolError("SN 必须是 6 字节十六进制")
+        return sn_bytes
+    raise ProtocolError("headerMode 仅支持 none、55aa、55aa_mac、sn")
+
+
+def bytes_from_hex(value: str) -> bytes:
+    cleaned = "".join(ch for ch in value if ch not in " \n\r\t_-:")
+    if not cleaned:
+        return b""
+    if len(cleaned) % 2:
+        raise ProtocolError("十六进制字符串长度必须为偶数")
+    try:
+        return bytes.fromhex(cleaned)
+    except ValueError as exc:
+        raise ProtocolError("十六进制字符串包含非法字符") from exc
+
+
+def bytes_to_hex(value: bytes) -> str:
+    return value.hex(" ").upper()
+
+
+def byte_hex(value: int) -> str:
+    return f"0x{value:02X}"
+
+
+def safe_text(value: bytes) -> str:
+    try:
+        return value.decode("utf-8")
+    except UnicodeDecodeError:
+        return ""
+
+
+def require_byte(value: int, name: str) -> None:
+    if not isinstance(value, int) or value < 0 or value > 255:
+        raise ProtocolError(f"{name} 必须是 0~255 的整数")
+
+
+def build_case_request(preset: dict[str, Any], config: dict[str, Any]) -> BleFrame:
+    header = header_from_mode(config.get("headerMode", "none"), config.get("mac", ""), config.get("sn", ""))
+    command = int(preset.get("command"))
+    data = build_case_data(preset)
+    return BleFrame(command=command, data=data, header=header)
+
+
+def build_case_outer_frame(preset: dict[str, Any], config: dict[str, Any]) -> bytes:
+    return build_outer_transparent(build_case_request(preset, config).raw, OUTER_P3_TRANSPARENT)
+
+
+def smartlock_auth_get_random_frame() -> bytes:
+    return build_request(0x07, b"", HEADER_55AA)
+
+
+def smartlock_auth_frame(random: bytes, auth_key: bytes) -> bytes:
+    if len(random) != 16:
+        raise ProtocolError("认证随机数必须是 16 字节")
+    if len(auth_key) != 16:
+        raise ProtocolError("认证秘钥必须是 16 字节")
+    encrypted = aes_128_ecb_encrypt(random, auth_key)
+    return build_request(0x08, b"\x00" + encrypted, HEADER_55AA)
+
+
+def aes_128_ecb_encrypt(data: bytes, key: bytes) -> bytes:
+    try:
+        from Crypto.Cipher import AES
+    except ImportError as exc:
+        raise ProtocolError("缺少 pycryptodome 依赖，请先运行：pip install -r requirements.txt") from exc
+    if len(data) % 16:
+        raise ProtocolError("AES ECB 输入长度必须是 16 字节的倍数")
+    return AES.new(key, AES.MODE_ECB).encrypt(data)
+
+
+def build_case_data(preset: dict[str, Any]) -> bytes:
+    if "dataHex" in preset:
+        return bytes_from_hex(str(preset.get("dataHex") or ""))
+    tlv_items = preset.get("tlv") or []
+    if not isinstance(tlv_items, list):
+        raise ProtocolError("tlv 必须是数组")
+    data = b""
+    for item in tlv_items:
+        value = bytes_from_hex(item["valueHex"]) if "valueHex" in item else item.get("value", b"")
+        data += tlv(int(item["tag"]), value)
+    return data
+
+
+async def run_ble_case_async(frame: BleFrame, ble_config: dict[str, Any], timeout: float) -> dict[str, Any]:
+    bleak = import_bleak()
+    address = ble_config.get("address") or ""
+    write_uuid = ble_config.get("writeUuid") or ""
+    notify_uuid = ble_config.get("notifyUuid") or write_uuid
+    if not address:
+        raise ProtocolError("请填写 BLE 设备地址")
+    if not write_uuid:
+        raise ProtocolError("请填写写入特征 UUID")
+    received: list[bytes] = []
+    event = asyncio.Event()
+
+    def on_notify(sender: int, data: bytearray) -> None:
+        received.append(bytes(data))
+        event.set()
+
+    started = time.time()
+    async with bleak.BleakClient(address, timeout=timeout) as client:
+        await client.start_notify(notify_uuid, on_notify)
+        await client.write_gatt_char(write_uuid, frame.raw, response=bool(ble_config.get("writeWithResponse", True)))
+        try:
+            await asyncio.wait_for(event.wait(), timeout=timeout)
+        except TimeoutError:
+            pass
+        await client.stop_notify(notify_uuid)
+    parsed = []
+    for item in received:
+        try:
+            parsed.append(parse_response(item, frame.header).as_dict())
+        except ProtocolError as exc:
+            parsed.append({"rawHex": bytes_to_hex(item), "error": str(exc)})
+    return {
+        "ok": True,
+        "elapsedMs": int((time.time() - started) * 1000),
+        "published": {"topic": "BLE GATT Write", "payload": frame_summary(frame)},
+        "replyTopic": f"BLE Notify {notify_uuid}",
+        "received": [{"topic": notify_uuid, "payload": item} for item in parsed],
+    }
+
+
+def run_ble_case(frame: BleFrame, ble_config: dict[str, Any], timeout: float = 5) -> dict[str, Any]:
+    return asyncio.run(run_ble_case_async(frame, ble_config, timeout))
+
+
+def import_bleak():
+    try:
+        import bleak
+    except ImportError as exc:
+        raise ProtocolError("缺少 bleak 依赖，请先运行：pip install -r requirements.txt") from exc
+    return bleak
+
+
+def frame_summary(frame: BleFrame) -> dict[str, Any]:
+    outer = build_outer_transparent(frame.raw, OUTER_P3_TRANSPARENT)
+    return {
+        "command": byte_hex(frame.command),
+        "headerHex": bytes_to_hex(frame.header),
+        "dataHex": bytes_to_hex(frame.data),
+        "innerRawHex": frame.hex,
+        "rawHex": bytes_to_hex(outer),
+        "bcc": byte_hex(outer[-1]),
+    }

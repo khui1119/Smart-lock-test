@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>协议自动化测试面板</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <div>
+          <h1 id="pageTitle">MQTT 协议测试面板</h1>
+          <p id="subtitle">选择测试项，一次执行，简洁看结果</p>
+        </div>
+        <nav class="protocol-switch" aria-label="协议切换">
+          <button type="button" id="mqttTab" class="active">MQTT 自动化</button>
+          <button type="button" id="bleTab">BLE 自动化</button>
+        </nav>
+        <div class="status" id="status">就绪</div>
+      </header>
+
+      <section class="config panel" id="mqttConfig">
+        <label>MQTT 地址<input id="host" value="127.0.0.1" autocomplete="off" /></label>
+        <label>端口<input id="port" type="number" value="1883" /></label>
+        <label>用户名<input id="username" autocomplete="off" /></label>
+        <label>密码<input id="password" type="password" autocomplete="off" /></label>
+        <label>客户端 ID<input id="clientId" placeholder="自动生成" autocomplete="off" /></label>
+        <label>设备 UUID<input id="uuid" value="1" autocomplete="off" /></label>
+        <label>等待回复秒数<input id="timeout" type="number" min="1" max="60" value="5" /></label>
+        <label>升级 URL<input id="firmwareUrl" placeholder="仅执行升级时填写" autocomplete="off" /></label>
+        <label>升级 MD5<input id="firmwareMd5" placeholder="32 位 MD5，仅执行升级时填写" autocomplete="off" /></label>
+      </section>
+
+      <section class="config panel hidden" id="bleConfig">
+        <label>搜索 SN/名称<input id="bleSearchSn" placeholder="输入 SN 后可搜索连接" autocomplete="off" /></label>
+        <label>扫描到的设备<select id="bleDeviceSelect"><option value="">未扫描</option></select></label>
+        <label>认证秘钥<input id="bleAuthKey" value="01234567890123456789012345678901" placeholder="16字节HEX或16位文本" autocomplete="off" /></label>
+        <label>等待回复秒数<input id="bleTimeout" type="number" min="1" max="60" value="5" /></label>
+        <label class="ble-resource">资源文件<input id="bleResourceFile" type="file" /></label>
+        <div class="ble-actions">
+          <button type="button" id="bleScan">扫描设备</button>
+          <button type="button" id="bleSearchConnect">搜索并连接</button>
+          <button type="button" id="bleConnect" class="primary">连接选中</button>
+          <button type="button" id="bleDisconnect" class="danger" disabled>断开连接</button>
+        </div>
+      </section>
+
+      <section class="layout">
+        <aside class="sidebar split-sidebar">
+          <section class="panel case-panel" id="commandPanel">
+            <div class="side-head">
+              <h2>自动化测试</h2>
+              <div class="side-actions">
+                <button type="button" id="selectAll">全选</button>
+                <button type="button" id="selectAllSafe">安全项</button>
+                <button type="button" id="selectNone">全不选</button>
+              </div>
+            </div>
+            <div id="caseList" class="case-list"></div>
+          </section>
+          <section class="panel case-panel" id="reportPanel">
+            <div class="side-head">
+              <h2>设备主动上报</h2>
+              <div class="side-actions report-actions">
+                <button type="button" id="selectAllReports">全选</button>
+                <button type="button" id="selectNoReports">全不选</button>
+              </div>
+            </div>
+            <div id="reportCaseList" class="case-list"></div>
+          </section>
+        </aside>
+
+        <section class="panel results">
+          <div class="runbar">
+            <button type="button" id="runSelected" class="primary">执行选中测试</button>
+            <button type="button" id="startLiveListen">开始监听上报</button>
+            <button type="button" id="stopLiveListen" class="danger" disabled>停止监听上报</button>
+            <button type="button" id="stopRun" class="danger" disabled>终止测试</button>
+            <button type="button" id="exportReport">导出报告</button>
+            <button type="button" id="clearReport">清空结果</button>
+          </div>
+
+          <div id="summaryText" class="summary-grid"></div>
+
+          <div class="result-layout">
+            <div id="resultRows" class="result-list"></div>
+            <article class="detail">
+              <h2 id="detailTitle">暂无结果</h2>
+              <div class="topic-grid">
+                <div>
+                  <span id="sentTargetLabel">发送/监听 Topic</span>
+                  <code id="sentTopic">-</code>
+                </div>
+                <div>
+                  <span id="replyTargetLabel">期望回复/判断方式</span>
+                  <code id="replyTopic">-</code>
+                </div>
+              </div>
+              <h3 id="sentPayloadLabel">发送/期望数据</h3>
+              <pre id="sentPayload">{}</pre>
+              <h3 id="receivedPayloadLabel">接收数据</h3>
+              <pre id="receivedPayload">[]</pre>
+            </article>
+          </div>
+        </section>
+      </section>
+    </main>
+    <script src="/app.js"></script>
+  </body>
+</html>
