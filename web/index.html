@@ -28,8 +28,12 @@
         <label>客户端 ID<input id="clientId" placeholder="自动生成" autocomplete="off" /></label>
         <label>设备 UUID<input id="uuid" value="1" autocomplete="off" /></label>
         <label>等待回复秒数<input id="timeout" type="number" min="1" max="60" value="5" /></label>
-        <label>升级 URL<input id="firmwareUrl" placeholder="仅执行升级时填写" autocomplete="off" /></label>
-        <label>升级 MD5<input id="firmwareMd5" placeholder="32 位 MD5，仅执行升级时填写" autocomplete="off" /></label>
+        <label>本机升级 URL（type=0）<input id="firmwareType0Url" placeholder="本机固件地址" autocomplete="off" /></label>
+        <label>本机升级 MD5（type=0）<input id="firmwareType0Md5" placeholder="本机固件 32 位 MD5" autocomplete="off" /></label>
+        <label>子设备升级 URL（type=1）<input id="firmwareType1Url" placeholder="子设备固件地址" autocomplete="off" /></label>
+        <label>子设备升级 MD5（type=1）<input id="firmwareType1Md5" placeholder="子设备固件 32 位 MD5" autocomplete="off" /></label>
+        <label>WiFi 升级 URL（type=2）<input id="firmwareType2Url" placeholder="WiFi 固件地址" autocomplete="off" /></label>
+        <label>WiFi 升级 MD5（type=2）<input id="firmwareType2Md5" placeholder="WiFi 固件 32 位 MD5" autocomplete="off" /></label>
       </section>
 
       <section class="config panel hidden" id="bleConfig">
@@ -53,6 +57,8 @@
               <h2>自动化测试</h2>
               <div class="side-actions">
                 <button type="button" id="selectAll">全选</button>
+                <button type="button" id="selectNormal">仅正常</button>
+                <button type="button" id="selectAbnormal">仅异常</button>
                 <button type="button" id="selectAllSafe">安全项</button>
                 <button type="button" id="selectNone">全不选</button>
               </div>

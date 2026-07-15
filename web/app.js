@@ -18,6 +18,31 @@ const state = {
 };
 
 const el = (id) => document.getElementById(id);
+const RESULT_CODE_MESSAGES = Object.freeze({
+  "000000": "成功执行指令",
+  "100000": "未知错误",
+  "100001": "设备已被禁用",
+  "100002": "设备正忙，请稍后再试",
+  "100003": "签名检验失败",
+  "100004": "超时错误",
+  "100005": "设备离线",
+  "200000": "data 参数错误",
+  "300001": "设备 JSON 打包失败",
+  "300002": "网络配置保存失败",
+  "300003": "MQTT 配置保存失败",
+  "300004": "蓝牙配置保存失败",
+  "300005": "系统时间配置保存失败",
+  "300006": "door 配置保存失败",
+  "300007": "数据已存在",
+  "300008": "数据已存满",
+  "300009": "数据存储失败",
+});
+const CONFIG_REQUIRED_FIELDS = Object.freeze({
+  sysInfo: ["sysTime", "version", "releaseTime", "deviceName", "battery", "mac", "subVersion1", "subVersion2", "subVersion3"],
+  netInfo: ["type", "ssid", "pwd", "dhcp", "ip", "gateway", "subnetMask", "dns0", "dns1", "mac", "ntp", "ntpAddr"],
+  mqttInfo: ["mqttAddr", "mqttPort", "clientId", "mqttName", "password", "qos"],
+  doorInfo: ["openMode", "openTimeout", "sound", "lock", "unlock", "keyboard", "lockStatus", "doorStatus"],
+});
 const fields = {
   mqttTab: el("mqttTab"),
   bleTab: el("bleTab"),
@@ -33,8 +58,12 @@ const fields = {
   password: el("password"),
   clientId: el("clientId"),
   timeout: el("timeout"),
-  firmwareUrl: el("firmwareUrl"),
-  firmwareMd5: el("firmwareMd5"),
+  firmwareType0Url: el("firmwareType0Url"),
+  firmwareType0Md5: el("firmwareType0Md5"),
+  firmwareType1Url: el("firmwareType1Url"),
+  firmwareType1Md5: el("firmwareType1Md5"),
+  firmwareType2Url: el("firmwareType2Url"),
+  firmwareType2Md5: el("firmwareType2Md5"),
   uuid: el("uuid"),
   bleSearchSn: el("bleSearchSn"),
   bleDeviceSelect: el("bleDeviceSelect"),
@@ -48,6 +77,8 @@ const fields = {
   caseList: el("caseList"),
   reportCaseList: el("reportCaseList"),
   selectAll: el("selectAll"),
+  selectNormal: el("selectNormal"),
+  selectAbnormal: el("selectAbnormal"),
   selectAllSafe: el("selectAllSafe"),
   selectNone: el("selectNone"),
   selectAllReports: el("selectAllReports"),
@@ -87,6 +118,8 @@ function bindActions() {
   fields.mqttTab.addEventListener("click", () => switchProtocol("mqtt"));
   fields.bleTab.addEventListener("click", () => switchProtocol("ble"));
   fields.selectAll.addEventListener("click", () => setCaseSelection(() => true));
+  fields.selectNormal.addEventListener("click", () => setCaseSelection((item) => !item.allowInvalid && !item.dangerous));
+  fields.selectAbnormal.addEventListener("click", () => setCaseSelection((item) => item.allowInvalid && !item.dangerous));
   fields.selectAllSafe.addEventListener("click", () => setCaseSelection((item) => item.defaultSelected));
   fields.selectNone.addEventListener("click", () => setCaseSelection(() => false));
   fields.selectAllReports.addEventListener("click", () => setReportCaseSelection(() => true));
@@ -316,11 +349,7 @@ async function loadBleResourceFile() {
 }
 
 function renderCases() {
-  renderCaseGroups(
-    fields.caseList,
-    state.cases.filter((item) => !isMonitorCase(item)),
-    "case",
-  );
+  renderCommandCaseGroups(fields.caseList, state.cases.filter((item) => !isMonitorCase(item)));
   if (state.protocol === "ble") {
     renderCaseGroups(
       fields.reportCaseList,
@@ -336,14 +365,40 @@ function renderCases() {
   );
 }
 
+function renderCommandCaseGroups(container, cases) {
+  container.innerHTML = "";
+  appendCasePartition(container, "正常测试", cases.filter((item) => !item.allowInvalid), "normal");
+  appendCasePartition(container, "异常测试", cases.filter((item) => item.allowInvalid), "abnormal");
+  bindCaseGroupActions(container);
+}
+
+function appendCasePartition(container, title, cases, variant) {
+  if (!cases.length) return;
+  const partition = document.createElement("section");
+  partition.className = `case-partition ${variant}`;
+  partition.innerHTML = `
+    <div class="case-partition-head">
+      <h3>${escapeHtml(title)}</h3>
+      <span>${cases.length} 项</span>
+    </div>
+  `;
+  appendCaseGroups(partition, cases, "case", variant);
+  container.appendChild(partition);
+}
+
 function renderCaseGroups(container, cases, kind) {
+  container.innerHTML = "";
+  appendCaseGroups(container, cases, kind, "all");
+  bindCaseGroupActions(container);
+}
+
+function appendCaseGroups(container, cases, kind, variant) {
   const groups = new Map();
   cases.forEach((item) => {
     if (!groups.has(item.category)) groups.set(item.category, []);
     groups.get(item.category).push(item);
   });
 
-  container.innerHTML = "";
   for (const [category, items] of groups.entries()) {
     const section = document.createElement("section");
     section.className = "case-group";
@@ -351,8 +406,8 @@ function renderCaseGroups(container, cases, kind) {
       <div class="case-group-head">
         <h3>${escapeHtml(category)}</h3>
         <div>
-          <button type="button" data-select-category="${escapeHtml(category)}" data-case-kind="${kind}">选择本类</button>
-          <button type="button" data-clear-category="${escapeHtml(category)}" data-case-kind="${kind}">清空本类</button>
+          <button type="button" data-select-category="${escapeHtml(category)}" data-case-kind="${kind}" data-case-variant="${variant}">选择本类</button>
+          <button type="button" data-clear-category="${escapeHtml(category)}" data-case-kind="${kind}" data-case-variant="${variant}">清空本类</button>
         </div>
       </div>
     `;
@@ -372,11 +427,14 @@ function renderCaseGroups(container, cases, kind) {
     });
     container.appendChild(section);
   }
+}
+
+function bindCaseGroupActions(container) {
   container.querySelectorAll("[data-select-category]").forEach((button) => {
-    button.addEventListener("click", () => setCategorySelection(button.dataset.selectCategory, button.dataset.caseKind, true));
+    button.addEventListener("click", () => setCategorySelection(button.dataset.selectCategory, button.dataset.caseKind, true, button.dataset.caseVariant));
   });
   container.querySelectorAll("[data-clear-category]").forEach((button) => {
-    button.addEventListener("click", () => setCategorySelection(button.dataset.clearCategory, button.dataset.caseKind, false));
+    button.addEventListener("click", () => setCategorySelection(button.dataset.clearCategory, button.dataset.caseKind, false, button.dataset.caseVariant));
   });
 }
 
@@ -404,12 +462,13 @@ function setReportCaseSelection(predicate) {
   });
 }
 
-function setCategorySelection(category, kind, checked) {
+function setCategorySelection(category, kind, checked, variant = "all") {
   const selector = kind === "report" ? "[data-report-case-id]" : "[data-case-id]";
   document.querySelectorAll(selector).forEach((checkbox) => {
     const id = kind === "report" ? checkbox.dataset.reportCaseId : checkbox.dataset.caseId;
     const item = state.cases.find((caseItem) => caseItem.id === id);
-    if (item?.category === category) {
+    const matchesVariant = variant === "all" || (variant === "abnormal" ? item?.allowInvalid : !item?.allowInvalid);
+    if (item?.category === category && matchesVariant) {
       checkbox.checked = checked;
     }
   });
@@ -436,7 +495,7 @@ async function startLiveListen() {
   }
 
   state.records = [];
-  state.plannedTotal = 0;
+  state.plannedTotal = items.length;
   state.selectedRecordId = "";
   state.liveListenItems = items;
   state.seenLiveMessages = new Set();
@@ -470,7 +529,7 @@ async function startBleLiveListen() {
     return;
   }
   state.records = [];
-  state.plannedTotal = 0;
+  state.plannedTotal = items.length;
   state.selectedRecordId = "";
   state.liveListenItems = items;
   state.seenLiveMessages = new Set();
@@ -493,7 +552,7 @@ async function pollLiveListen() {
       await stopLiveListen({ silent: true });
       return;
     }
-    addLiveMonitorRecords(state.liveListenItems, result);
+    await addLiveMonitorRecords(state.liveListenItems, result);
     return;
   }
   const result = await postJson("/api/listen/poll", { sessionId: state.liveListenSessionId });
@@ -502,7 +561,7 @@ async function pollLiveListen() {
     await stopLiveListen({ silent: true });
     return;
   }
-  addLiveMonitorRecords(state.liveListenItems, result);
+  await addLiveMonitorRecords(state.liveListenItems, result);
 }
 
 async function stopLiveListen(options = {}) {
@@ -564,12 +623,6 @@ async function runSelectedCases() {
         setStatus(`执行中：${completed}/${commandIds.length}`, "warn");
         continue;
       }
-      if (!dependenciesSatisfied(item, ids, state.records)) {
-        addSkippedRecord(item, "依赖用例未执行成功");
-        completed += 1;
-        setStatus(`执行中：${completed}/${commandIds.length}`, "warn");
-        continue;
-      }
       if (state.stopRequested) {
         break;
       }
@@ -619,31 +672,12 @@ function monitorGroupKey(item) {
 }
 
 function normalizeSelectedCaseIds(ids) {
-  const selected = new Set(ids);
-  for (const id of ids) {
-    const item = state.cases.find((caseItem) => caseItem.id === id);
-    for (const dep of item?.dependencies || []) {
-      if (!selected.has(dep)) {
-        selected.add(dep);
-      }
-    }
-  }
-  return [...selected].sort((a, b) => caseRunOrder(a) - caseRunOrder(b));
+  return [...new Set(ids)].sort((a, b) => caseRunOrder(a) - caseRunOrder(b));
 }
 
 function caseRunOrder(id) {
   const item = state.cases.find((caseItem) => caseItem.id === id);
   return Number.isFinite(item?.runOrder) ? item.runOrder : 99999;
-}
-
-function dependenciesSatisfied(item, selectedIds, records) {
-  for (const dep of item?.dependencies || []) {
-    if (!selectedIds.includes(dep)) return false;
-    const depItem = state.cases.find((caseItem) => caseItem.id === dep);
-    const depRecord = records.find((record) => record.caseId === dep || record.name === depItem?.title);
-    if (depRecord?.status !== "成功") return false;
-  }
-  return true;
 }
 
 function stopRun() {
@@ -658,23 +692,34 @@ function stopRun() {
 function buildRequest(caseId) {
   const preset = state.presets[caseId];
   if (state.protocol === "ble") {
+    const command = Number(preset.command);
     return {
       caseId,
       direction: "ble",
-      cmd: `0x${Number(preset.command).toString(16).padStart(2, "0").toUpperCase()}`,
+      cmd: command < 0 ? "*" : `0x${command.toString(16).padStart(2, "0").toUpperCase()}`,
       timeout: Number(fields.bleTimeout.value || 5),
       sessionId: state.bleSessionId,
       ble: buildBleConfig(),
       resource: caseId.startsWith("resource.") ? state.bleResource : null,
+      allowInvalid: Boolean(preset.allowInvalid),
+      expectedCode: String(preset.expectedCode || preset.expectedStatus || "0x00"),
     };
   }
   const cmd = preset.cmd || caseId;
+  if (!preset.expectedCode) {
+    throw new Error(`测试用例 ${caseId} 未定义预期结果码`);
+  }
   return {
     uuid: fields.uuid.value.trim(),
     direction: preset.direction || "command",
     cmd,
     data: cloneWithUuid(preset.data),
     allowInvalid: Boolean(preset.allowInvalid),
+    expectedCode: String(preset.expectedCode),
+    waitForEvent: preset.waitForEvent ? cloneWithUuid(preset.waitForEvent) : null,
+    eventTimeout: Number(preset.eventTimeout || 0),
+    expectedConfigKey: preset.expectedConfigKey || "",
+    expectPermissionData: ["getPermission", "getPermission.byType"].includes(caseId),
     timeout: Number(fields.timeout.value || 5),
     broker: {
       host: fields.host.value.trim(),
@@ -692,11 +737,32 @@ async function runCaseWithClosure(caseId, item) {
   const runUrl = state.protocol === "ble" ? "/api/ble/run" : "/api/run";
   const built = await postJson(buildUrl, request);
   if (!built.ok) throw new Error(built.error || "构造消息失败");
-  const result = await postJson(runUrl, request, { abortable: true });
+  const preparations = [];
+  for (const preparation of buildPreparationRequests(item, request)) {
+    const prepareBuilt = await postJson(buildUrl, preparation.request);
+    if (!prepareBuilt.ok) throw new Error(`${preparation.label}构造失败：${prepareBuilt.error || "未知错误"}`);
+    const prepareResult = await postJson(runUrl, preparation.request, { abortable: true });
+    let confirmation = null;
+    if (preparation.confirmation && !state.stopRequested) {
+      const confirmBuilt = await postJson(buildUrl, preparation.confirmation.request);
+      if (!confirmBuilt.ok) throw new Error(`${preparation.confirmation.label}构造失败：${confirmBuilt.error || "未知错误"}`);
+      const confirmResult = await postJson(runUrl, preparation.confirmation.request, { abortable: true });
+      confirmation = { ...preparation.confirmation, built: confirmBuilt, result: confirmResult };
+    }
+    preparations.push({ ...preparation, built: prepareBuilt, result: prepareResult, confirmation });
+    if (state.stopRequested) break;
+  }
+  let result = await postJson(runUrl, request, { abortable: true });
+  if (request.cmd === "getPermission" && !(result.received || []).length && !state.stopRequested) {
+    const firstAttempt = result;
+    result = await postJson(runUrl, request, { abortable: true });
+    result.retryAttempts = [firstAttempt];
+  }
+  result.preparations = preparations;
   result.verifications = [];
 
-  const primaryVerdict = judgeResult(result, result.published?.payload || built.payload);
-  if (primaryVerdict.passed && !state.stopRequested) {
+  const primaryVerdict = judgeResult(result, result.published?.payload || built.payload, request.expectedCode);
+  if (primaryVerdict.passed && isSuccessExpectedCode(request.expectedCode) && !request.allowInvalid && !state.stopRequested) {
     const verificationRequests = state.protocol === "ble" ? buildBleVerificationRequests(item) : buildVerificationRequests(item, request);
     for (const verification of verificationRequests) {
       const verifyBuilt = await postJson(state.protocol === "ble" ? "/api/ble/build" : "/api/build", verification.request);
@@ -714,6 +780,64 @@ async function runCaseWithClosure(caseId, item) {
   }
 
   return { request, built, result };
+}
+
+function buildPreparationRequests(item, request) {
+  if (state.protocol === "ble") return buildBlePreparationRequests(item);
+  const id = item?.id || "";
+  let permission = null;
+
+  if (id === "insertPermission.password.duplicate") {
+    permission = cloneWithUuid(state.presets["insertPermission.password"]?.data);
+  } else if (["getPermission", "getPermission.byType", "getPermission.byCode", "getPermission.codeAndType"].includes(id)) {
+    permission = cloneWithUuid(state.presets["insertPermission.password"]?.data);
+  } else if (request.cmd === "delPermission" && !request.allowInvalid && id !== "delPermission.notFound") {
+    if (id === "delPermission.byType" || id === "delPermission.missingCode") {
+      permission = { type: 0, code: id === "delPermission.missingCode" ? "755004" : "755001", repeat: 0 };
+    } else if (id === "delPermission.byCode") {
+      permission = { type: 0, code: "755002", repeat: 0 };
+    } else if (id === "delPermission.clearAll") {
+      permission = { type: 0, code: "755003", repeat: 0 };
+    } else if (request.data && typeof request.data === "object" && request.data.code) {
+      permission = { type: Number(request.data.type ?? 0), code: String(request.data.code), repeat: 0 };
+    }
+  }
+
+  if (!permission) return [];
+  return [{
+    label: `准备权限 code=${permission.code}`,
+    acceptableCodes: ["000000", "300007"],
+    request: buildAdHocRequest("insertPermission", permission),
+    confirmation: {
+      label: `查询确认准备权限 code=${permission.code}`,
+      kind: "permissionContains",
+      expected: { codes: [permission.code] },
+      request: buildAdHocRequest("getPermission", { page: 0, size: 5, type: permission.type, code: permission.code }),
+    },
+  }];
+}
+
+function buildBlePreparationRequests(item) {
+  const id = item?.id || "";
+  const needsPassword = ["whitelist.deletePassword", "whitelist.updatePassword", "whitelist.replacePassword"].includes(id);
+  const needsAnyWhitelist = id === "whitelist.deleteAll";
+  if (!needsPassword && !needsAnyWhitelist) return [];
+  return [{
+    label: "准备密码白名单 123456",
+    acceptableCodes: ["0x00"],
+    request: buildRequest("whitelist.addPassword"),
+    confirmation: {
+      label: "查询确认准备密码白名单",
+      kind: "bleContainsHex",
+      expected: { valueText: "123456" },
+      request: buildRequest("whitelist.queryPassword"),
+    },
+  }];
+}
+
+function isSuccessExpectedCode(code) {
+  const normalized = String(code || "").toLowerCase();
+  return normalized === "000000" || normalized === "0x00";
 }
 
 function buildBleVerificationRequests(item) {
@@ -745,35 +869,60 @@ function buildBleVerificationRequests(item) {
 
 function buildVerificationRequests(item, request) {
   if (request.cmd === "setConfig" && request.data && typeof request.data === "object") {
-    return flattenConfigData(request.data).map(({ key, value }) => ({
-      label: `查询确认 ${key}`,
-      kind: key === "sysInfo.sysTime" ? "configTime" : "configEquals",
-      expected: { key, value },
-      request: buildAdHocRequest("getConfig", configParentKey(key)),
-    }));
+    const grouped = new Map();
+    for (const item of flattenConfigData(request.data)) {
+      const section = configParentKey(item.key);
+      if (!grouped.has(section)) grouped.set(section, []);
+      grouped.get(section).push(item);
+    }
+    return [...grouped.entries()].map(([section, items]) => {
+      if (items.length === 1) {
+        const { key, value } = items[0];
+        return {
+          label: `查询确认 ${key}`,
+          kind: key === "sysInfo.sysTime" ? "configTime" : "configEquals",
+          expected: { key, value },
+          request: buildAdHocRequest("getConfig", section),
+        };
+      }
+      return {
+        label: `查询确认 ${section} 批量配置`,
+        kind: "configSubsetEquals",
+        expected: { values: Object.fromEntries(items.map(({ key, value }) => [key, value])) },
+        request: buildAdHocRequest("getConfig", section),
+      };
+    });
   }
   if (request.cmd === "insertPermission") {
+    const codes = permissionCodesFromInsertData(request.data);
     return [{
       label: "查询确认权限已新增",
       kind: "permissionContains",
-      expected: { codes: permissionCodesFromInsertData(request.data) },
-      request: buildAdHocRequest("getPermission", { page: 1, size: 20, type: 0 }),
+      expected: { codes },
+      request: buildAdHocRequest("getPermission", { page: 0, size: 5, type: 0, ...(codes[0] ? { code: codes[0] } : {}) }),
     }];
   }
   if (request.cmd === "delPermission") {
+    const codes = permissionCodesFromInsertData(request.data);
+    const hasData = request.data && typeof request.data === "object" && Object.keys(request.data).length > 0;
+    const deleteByType = hasData && request.data.type !== undefined && (!hasOwn(request.data, "code") || request.data.code === "");
+    const clearAll = !hasData;
+    const queryData = clearAll
+      ? { page: 0, size: 5 }
+      : { page: 0, size: 5, ...(request.data.type !== undefined ? { type: request.data.type } : {}), ...(codes[0] ? { code: codes[0] } : {}) };
     return [{
-      label: "查询确认权限已删除",
-      kind: "permissionNotContains",
-      expected: { codes: request.data || [] },
-      request: buildAdHocRequest("getPermission", { page: 1, size: 20, type: 0 }),
+      label: clearAll ? "查询确认全部权限已清空" : deleteByType ? `查询确认 type=${request.data.type} 权限已清空` : "查询确认权限已删除",
+      kind: clearAll || deleteByType ? "permissionEmpty" : "permissionNotContains",
+      expected: { codes },
+      request: buildAdHocRequest("getPermission", queryData),
     }];
   }
   if (request.cmd === "clearPermission") {
     return [{
       label: "查询确认权限已清空",
       kind: "permissionNotContains",
-      expected: { codes: ["123456", "654321", "654322", "654323", "654324", "654325", "654326"] },
-      request: buildAdHocRequest("getPermission", { page: 1, size: 20, type: 0 }),
+      expected: { codes: ["133456", "654321", "654322", "654323", "654324", "654327", "654328", "654329"] },
+      request: buildAdHocRequest("getPermission", { page: 0, size: 5, type: 0 }),
     }];
   }
   return [];
@@ -816,20 +965,14 @@ function buildAdHocRequest(cmd, data) {
 }
 
 function permissionCodesFromInsertData(data) {
-  if (typeof data !== "string") return [];
-  try {
-    const parsed = JSON.parse(data);
-    if (parsed && typeof parsed === "object" && typeof parsed.code === "string") return [parsed.code];
-  } catch {
-    // plain password string
-  }
-  return [data];
+  if (data && typeof data === "object" && typeof data.code === "string") return [data.code];
+  if (typeof data === "string") return [data];
+  return [];
 }
 
 function buildListenRequest(items) {
   return {
     uuid: fields.uuid.value.trim(),
-    timeout: Number(fields.timeout.value || 5),
     topic: "access_device/v1/event",
     cases: items.map((item) => ({
       id: item.id,
@@ -863,8 +1006,9 @@ function replacePlaceholders(value) {
       next[key] = replacePlaceholders(item);
     });
     if ("clientId" in next) next.clientId = `${fields.uuid.value.trim()}_client`;
-    if (next.url === "__FIRMWARE_URL__") next.url = fields.firmwareUrl.value.trim();
-    if (next.md5 === "__FIRMWARE_MD5__") next.md5 = fields.firmwareMd5.value.trim();
+    const firmware = firmwareInputsForType(next.type);
+    if (next.url === "__FIRMWARE_URL__") next.url = firmware.url.value.trim();
+    if (next.md5 === "__FIRMWARE_MD5__") next.md5 = firmware.md5.value.trim();
     return next;
   }
   return value;
@@ -876,27 +1020,43 @@ function validateFirmwareInputs(item) {
   }
   if (item?.cmd !== "upgradeFirmware") return { ok: true };
   if (item?.allowInvalid) return { ok: true };
-  const url = fields.firmwareUrl.value.trim();
-  const md5 = fields.firmwareMd5.value.trim();
+  const type = state.presets[item.id]?.data?.type;
+  const firmware = firmwareInputsForType(type);
+  const url = firmware.url.value.trim();
+  const md5 = firmware.md5.value.trim();
   if (!url || !md5) {
-    return { ok: false, message: "请先填写升级 URL 和升级 MD5" };
+    return { ok: false, message: `请先填写${firmware.label}的升级 URL 和 MD5` };
   }
   if (!/^https?:\/\//.test(url)) {
-    return { ok: false, message: "升级 URL 必须以 http:// 或 https:// 开头" };
+    return { ok: false, message: `${firmware.label}升级 URL 必须以 http:// 或 https:// 开头` };
   }
   if (!/^[a-fA-F0-9]{32}$/.test(md5)) {
-    return { ok: false, message: "升级 MD5 必须是 32 位十六进制字符串" };
+    return { ok: false, message: `${firmware.label}升级 MD5 必须是 32 位十六进制字符串` };
   }
   return { ok: true };
+}
+
+function firmwareInputsForType(type) {
+  const normalizedType = Number(type);
+  if (normalizedType === 1) {
+    return { url: fields.firmwareType1Url, md5: fields.firmwareType1Md5, label: "子设备" };
+  }
+  if (normalizedType === 2) {
+    return { url: fields.firmwareType2Url, md5: fields.firmwareType2Md5, label: "WiFi 固件" };
+  }
+  return { url: fields.firmwareType0Url, md5: fields.firmwareType0Md5, label: "本机" };
 }
 
 function addRecord(item, request, built, result) {
   const received = result.received || [];
   const primarySent = result.published || { topic: built.topic, payload: built.payload };
-  const sent = buildSentSummary(primarySent, result.verifications || []);
-  const mergedReceived = buildReceivedSummary(received, result.verifications || []);
-  const verdict = judgeResult(result, primarySent.payload);
-  const closedVerdict = verdict.passed ? judgeClosure(result.verifications || []) : verdict;
+  const preparations = result.preparations || [];
+  const sent = buildSentSummary(primarySent, preparations, result.verifications || [], result.retryAttempts || []);
+  const mergedReceived = buildReceivedSummary(received, preparations, result.verifications || [], result.retryAttempts || []);
+  const preparationVerdict = judgePreparations(preparations);
+  const verdict = preparationVerdict.passed ? judgeResult(result, primarySent.payload, request.expectedCode) : preparationVerdict;
+  const dataVerdict = verdict.passed && isSuccessExpectedCode(request.expectedCode) ? judgeCaseData(item, request, result) : verdict;
+  const closedVerdict = dataVerdict.passed && (result.verifications || []).length ? judgeClosure(result.verifications || []) : dataVerdict;
   const record = {
     id: `${Date.now()}-${state.records.length + 1}`,
     caseId: item?.id || "",
@@ -909,6 +1069,7 @@ function addRecord(item, request, built, result) {
     status: closedVerdict.passed ? "成功" : "失败",
     message: closedVerdict.message,
     replyCode: closedVerdict.code,
+    expectedCode: request.expectedCode || "000000",
     elapsedMs: result.elapsedMs || 0,
     broker: state.protocol === "ble" ? maskBroker(request.ble || {}) : maskBroker(request.broker),
     sent,
@@ -919,7 +1080,7 @@ function addRecord(item, request, built, result) {
   state.records.push(record);
   state.selectedRecordId = record.id;
   renderSummary();
-  renderRows(record.id);
+  renderRows(record.id, { scrollTop: true });
   renderDetail(record);
 }
 
@@ -956,17 +1117,22 @@ function addErrorRecord(item, error) {
   state.records.push(record);
   state.selectedRecordId = record.id;
   renderSummary();
-  renderRows(record.id);
+  renderRows(record.id, { scrollTop: true });
   renderDetail(record);
 }
 
-function buildSentSummary(primarySent, verifications) {
-  if (!verifications.length) return primarySent;
+function buildSentSummary(primarySent, preparations, verifications, retryAttempts = []) {
+  if (!preparations.length && !verifications.length && !retryAttempts.length) return primarySent;
   if (state.protocol === "ble") {
     return {
       topic: primarySent.topic,
       payload: {
         ...(primarySent.payload || {}),
+        preparations: preparations.map((preparation) => ({
+          label: preparation.label,
+          sentFrame: preparation.result?.published?.payload?.rawHex || preparation.built?.payload?.rawHex || "",
+          receivedFrame: firstBleOuterFrame(preparation.result?.received || []),
+        })),
         verifications: verifications.map((verification) => ({
           label: verification.label,
           sentFrame: verification.result?.published?.payload?.rawHex || verification.built?.payload?.rawHex || "",
@@ -979,6 +1145,20 @@ function buildSentSummary(primarySent, verifications) {
     topic: primarySent.topic,
     payload: {
       主请求: primarySent.payload,
+      首次未回复请求: retryAttempts.map((attempt) => ({
+        topic: attempt.published?.topic || "",
+        payload: attempt.published?.payload || {},
+      })),
+      准备请求: preparations.map((preparation) => ({
+        说明: preparation.label,
+        topic: preparation.result?.published?.topic || preparation.built?.topic || "",
+        payload: preparation.result?.published?.payload || preparation.built?.payload || {},
+        确认请求: preparation.confirmation ? {
+          说明: preparation.confirmation.label,
+          topic: preparation.confirmation.result?.published?.topic || preparation.confirmation.built?.topic || "",
+          payload: preparation.confirmation.result?.published?.payload || preparation.confirmation.built?.payload || {},
+        } : null,
+      })),
       验证请求: verifications.map((verification) => ({
         说明: verification.label,
         topic: verification.result?.published?.topic || verification.built?.topic || "",
@@ -988,16 +1168,63 @@ function buildSentSummary(primarySent, verifications) {
   };
 }
 
-function buildReceivedSummary(primaryReceived, verifications) {
-  if (!verifications.length) return primaryReceived;
+function buildReceivedSummary(primaryReceived, preparations, verifications, retryAttempts = []) {
+  if (!preparations.length && !verifications.length && !retryAttempts.length) return primaryReceived;
   return [
-    { 阶段: "主请求回复", messages: primaryReceived },
+    ...preparations.flatMap((preparation) => [
+      {
+        阶段: preparation.label,
+        期望结果码: preparation.acceptableCodes,
+        messages: preparation.result?.received || [],
+      },
+      ...(preparation.confirmation ? [{
+        阶段: preparation.confirmation.label,
+        expected: preparation.confirmation.expected,
+        messages: preparation.confirmation.result?.received || [],
+      }] : []),
+    ]),
+    ...retryAttempts.map((attempt, index) => ({ 阶段: `主请求第 ${index + 1} 次未回复`, messages: attempt.received || [] })),
+    { 阶段: retryAttempts.length ? "主请求重试回复" : "主请求回复", messages: primaryReceived },
     ...verifications.map((verification) => ({
       阶段: verification.label,
       expected: verification.expected,
       messages: verification.result?.received || [],
     })),
   ];
+}
+
+function judgePreparations(preparations) {
+  for (const preparation of preparations) {
+    const sentPayload = preparation.result?.published?.payload || preparation.built?.payload;
+    const codes = preparation.acceptableCodes || ["000000"];
+    const verdicts = codes.map((code) => judgeResult(preparation.result || {}, sentPayload, code));
+    const replyPassed = verdicts.some((verdict) => verdict.passed);
+    if (preparation.confirmation) {
+      const confirmation = preparation.confirmation;
+      const confirmPayload = confirmation.result?.published?.payload || confirmation.built?.payload;
+      const confirmReply = judgeResult(confirmation.result || {}, confirmPayload, state.protocol === "ble" ? "0x00" : "000000");
+      const confirmData = confirmReply.passed
+        ? state.protocol === "ble" ? judgeBleVerificationData(confirmation) : judgeVerificationData(confirmation)
+        : confirmReply;
+      if (!confirmReply.passed || !confirmData.passed) {
+        return {
+          passed: false,
+          code: confirmReply.code || "",
+          message: `${confirmation.label}失败：${confirmReply.passed ? confirmData.message : confirmReply.message}`,
+        };
+      }
+      continue;
+    }
+    if (!replyPassed) {
+      const actual = verdicts[0]?.code || "无回复";
+      return {
+        passed: false,
+        code: actual === "无回复" ? "" : actual,
+        message: `${preparation.label}失败：期望 ${state.protocol === "ble" ? "status" : "code"}=${codes.join("/")}，实际 ${actual}`,
+      };
+    }
+  }
+  return { passed: true };
 }
 
 function addMonitorRecords(items, result) {
@@ -1022,25 +1249,34 @@ function addMonitorRecords(items, result) {
   matches.forEach(({ item, message }) => addMonitorRecord(item, result, message));
 }
 
-function addLiveMonitorRecords(items, result) {
+async function addLiveMonitorRecords(items, result) {
   const matches = [];
+  const completedIds = new Set(state.records.map((record) => record.caseId).filter(Boolean));
   for (const message of result.received || []) {
-    const key = `${message.topic}|${message.raw}`;
+    const key = `${message.topic}|${message.raw || JSON.stringify(message.payload || {})}`;
     if (state.seenLiveMessages.has(key)) continue;
     state.seenLiveMessages.add(key);
-    const item = bestMonitorMatch(message, items);
+    const pendingItems = items.filter((item) => !completedIds.has(item.id));
+    const item = bestMonitorMatch(message, pendingItems);
     if (item) {
       matches.push({ item, message });
+      completedIds.add(item.id);
     }
   }
   matches.forEach(({ item, message }) => addMonitorRecord(item, result, message));
   if (matches.length) {
-    state.plannedTotal = state.records.length;
-    setStatus(`监听中：已收到 ${state.records.length} 条匹配上报`, "ok");
+    const completed = new Set(state.records.map((record) => record.caseId).filter(Boolean)).size;
+    if (completed >= items.length) {
+      await stopLiveListen({ silent: true });
+      setStatus(`上报测试完成：${completed}/${items.length} 项全部匹配`, "ok");
+    } else {
+      setStatus(`监听中：已完成 ${completed}/${items.length} 项，无超时限制`, "ok");
+    }
   }
 }
 
 function addMonitorRecord(item, result, matchedMessage) {
+  const ble = state.protocol === "ble";
   const record = {
     id: `${Date.now()}-${state.records.length + 1}`,
     caseId: item?.id || "",
@@ -1049,12 +1285,12 @@ function addMonitorRecord(item, result, matchedMessage) {
     name: item?.title || item?.cmd || "",
     category: item?.category || "",
     cmd: item?.cmd || "",
-    uuid: fields.uuid.value.trim(),
+    uuid: ble ? fields.bleDeviceSelect.value || fields.bleSearchSn.value.trim() || "BLE" : fields.uuid.value.trim(),
     status: "成功",
     message: "已匹配设备上报",
     replyCode: "",
     elapsedMs: result.elapsedMs || 0,
-    broker: maskBroker({
+    broker: ble ? maskBroker(buildBleConfig()) : maskBroker({
       host: fields.host.value.trim(),
       port: Number(fields.port.value || 1883),
       username: fields.username.value.trim(),
@@ -1062,25 +1298,26 @@ function addMonitorRecord(item, result, matchedMessage) {
       clientId: fields.clientId.value.trim(),
     }),
     sent: {
-      topic: result.listenTopic || "access_device/v1/event",
+      topic: ble ? result.listenTopic || "BLE Notify" : result.listenTopic || "access_device/v1/event",
       payload: {
         说明: "监听设备真实上报",
         期望cmd: item?.cmd || "",
         期望数据: item?.matchData || {},
       },
     },
-    replyTopic: "无需回复，按设备上报数据判断",
+    replyTopic: ble ? firstBleOuterFrame([matchedMessage]) || "按 BLE Notify 帧判断" : "无需回复，按设备上报数据判断",
     received: [matchedMessage],
     error: result.error || "",
   };
   state.records.push(record);
   state.selectedRecordId = record.id;
   renderSummary();
-  renderRows(record.id);
+  renderRows(record.id, { scrollTop: true });
   renderDetail(record);
 }
 
 function addMonitorStatusRecord(items, result, message) {
+  const ble = state.protocol === "ble";
   const record = {
     id: `${Date.now()}-${state.records.length + 1}`,
     caseId: "",
@@ -1089,12 +1326,12 @@ function addMonitorStatusRecord(items, result, message) {
     name: items?.[0]?.category ? `${items[0].category}监听` : "上报监听",
     category: items?.[0]?.category || "上报监听",
     cmd: "event",
-    uuid: fields.uuid.value.trim(),
+    uuid: ble ? fields.bleDeviceSelect.value || fields.bleSearchSn.value.trim() || "BLE" : fields.uuid.value.trim(),
     status: "失败",
     message: message || result.error || "监听窗口内未收到设备上报",
     replyCode: "",
     elapsedMs: result.elapsedMs || 0,
-    broker: maskBroker({
+    broker: ble ? maskBroker(buildBleConfig()) : maskBroker({
       host: fields.host.value.trim(),
       port: Number(fields.port.value || 1883),
       username: fields.username.value.trim(),
@@ -1102,20 +1339,20 @@ function addMonitorStatusRecord(items, result, message) {
       clientId: fields.clientId.value.trim(),
     }),
     sent: {
-      topic: result.listenTopic || "access_device/v1/event",
+      topic: ble ? result.listenTopic || "BLE Notify" : result.listenTopic || "access_device/v1/event",
       payload: {
         说明: "监听设备真实上报",
         已选择项: (items || []).map((item) => item.title),
       },
     },
-    replyTopic: "无需回复，按设备上报数据判断",
+    replyTopic: ble ? "按 BLE Notify 帧判断" : "无需回复，按设备上报数据判断",
     received: result.received || [],
     error: result.error || "",
   };
   state.records.push(record);
   state.selectedRecordId = record.id;
   renderSummary();
-  renderRows(record.id);
+  renderRows(record.id, { scrollTop: true });
   renderDetail(record);
 }
 
@@ -1148,7 +1385,7 @@ function addSkippedRecord(item, message) {
   state.records.push(record);
   state.selectedRecordId = record.id;
   renderSummary();
-  renderRows(record.id);
+  renderRows(record.id, { scrollTop: true });
   renderDetail(record);
 }
 
@@ -1163,8 +1400,9 @@ function renderSummary() {
   renderRows();
 }
 
-function renderRows(selectedId) {
+function renderRows(selectedId, options = {}) {
   const activeId = selectedId || state.selectedRecordId;
+  const previousScrollTop = fields.resultRows.scrollTop;
   fields.resultRows.innerHTML = "";
   [...state.records].reverse().forEach((record) => {
     const row = document.createElement("button");
@@ -1176,13 +1414,19 @@ function renderRows(selectedId) {
       <small>${escapeHtml(record.message)} · ${record.elapsedMs}ms · 收到 ${record.received.length}</small>
     `;
     row.addEventListener("click", () => {
+      const scrollTop = fields.resultRows.scrollTop;
       state.selectedRecordId = record.id;
       renderRows(record.id);
+      fields.resultRows.scrollTop = scrollTop;
       renderDetail(record);
     });
     fields.resultRows.appendChild(row);
   });
-  if (selectedId) fields.resultRows.scrollTop = 0;
+  if (options.scrollTop) {
+    fields.resultRows.scrollTop = 0;
+  } else {
+    fields.resultRows.scrollTop = previousScrollTop;
+  }
 }
 
 function isBleRecord(record) {
@@ -1314,10 +1558,17 @@ async function exportReport() {
     setStatus("暂无结果可导出", "warn");
     return;
   }
+  const previewWindow = window.open("", "_blank");
+  if (previewWindow) {
+    previewWindow.document.title = "正在生成测试报告";
+    previewWindow.document.body.textContent = "正在生成测试报告...";
+  }
   const response = await postJson("/api/report", { protocol: state.protocol, summary: reportSummary(), records: state.records });
   if (response.ok) {
-    setStatus(`报告已导出：${response.markdown}`, "ok");
+    if (previewWindow && response.viewUrl) previewWindow.location.replace(response.viewUrl);
+    setStatus(`只读报告已导出：${response.html}`, "ok");
   } else {
+    if (previewWindow) previewWindow.close();
     setStatus(response.error || "报告导出失败", "bad");
   }
 }
@@ -1340,7 +1591,7 @@ function reportSummary() {
   return { total, completed, passed, failed, noReply };
 }
 
-function judgeResult(result, sentPayload) {
+function judgeResult(result, sentPayload, expectedCode = "000000") {
   if (!result.ok) {
     return { passed: false, code: "", message: result.error || "执行失败" };
   }
@@ -1355,15 +1606,16 @@ function judgeResult(result, sentPayload) {
       return { passed: false, code: "", message: "BLE 回复未解析出 status" };
     }
     const status = String(parsed.payload.status);
-    if (status === "0x00") {
-      return { passed: true, code: status, message: "status=0x00" };
+    const expected = normalizeBleStatus(expectedCode);
+    if (normalizeBleStatus(status) === expected) {
+      return { passed: true, code: status, message: `按预期返回 status=${status}` };
     }
-    return { passed: false, code: status, message: `status=${status}` };
+    return { passed: false, code: status, message: `期望 status=${expected}，实际 status=${status}` };
   }
 
   const serialNo = sentPayload?.serialNo;
   const matched = serialNo
-    ? received.filter((item) => item?.payload && typeof item.payload === "object" && item.payload.serialNo === serialNo)
+    ? received.filter((item) => item?.payload && typeof item.payload === "object" && serialMatches(serialNo, item.payload.serialNo))
     : received;
   const candidates = matched.length ? matched : received;
   const payloadWithCode = candidates.find((item) => item?.payload && typeof item.payload === "object" && "code" in item.payload);
@@ -1373,10 +1625,28 @@ function judgeResult(result, sentPayload) {
   }
 
   const code = String(payloadWithCode.payload.code);
-  if (code === "000000") {
-    return { passed: true, code, message: "code=000000" };
+  const expected = String(expectedCode || "000000");
+  const actualLabel = resultCodeLabel(code);
+  const expectedLabel = resultCodeLabel(expected);
+  if (code === expected) {
+    return { passed: true, code, message: `按预期返回 code=${code}${actualLabel}` };
   }
-  return { passed: false, code, message: `code=${code}` };
+  return { passed: false, code, message: `期望 code=${expected}${expectedLabel}，实际 code=${code}${actualLabel}` };
+}
+
+function normalizeBleStatus(value) {
+  const text = String(value || "0x00").trim();
+  if (/^0x[0-9a-f]+$/i.test(text)) return `0x${Number.parseInt(text.slice(2), 16).toString(16).padStart(2, "0").toUpperCase()}`;
+  if (/^\d+$/.test(text)) return `0x${Number(text).toString(16).padStart(2, "0").toUpperCase()}`;
+  return text;
+}
+
+function resultCodeLabel(code) {
+  const message = RESULT_CODE_MESSAGES[String(code)];
+  if (message) return `（${message}）`;
+  if (/^2\d{5}$/.test(String(code))) return "（参数异常）";
+  if (/^3\d{5}$/.test(String(code))) return "（其他异常）";
+  return "（未定义结果码）";
 }
 
 function judgeClosure(verifications) {
@@ -1397,6 +1667,190 @@ function judgeClosure(verifications) {
   }
   if (verifications.length) return { passed: true, code: "000000", message: "code=000000，闭环验证通过" };
   return { passed: true, code: "000000", message: "code=000000" };
+}
+
+function judgeCaseData(item, request, result) {
+  if (state.protocol === "ble") return judgeBleCaseData(item, request, result);
+  if (request.cmd === "getConfig" && request.allowInvalid) {
+    return { passed: true, code: "000000", message: "code=000000，查询项不存在时返回空数据，符合预期" };
+  }
+  if (request.allowInvalid) return { passed: true };
+  const payload = firstReplyPayload(result.received || [], result.published?.payload?.serialNo);
+  const data = payload?.data;
+  if (request.cmd === "getPermission") {
+    return judgePermissionQueryData(request, payload, data);
+  }
+  if (request.cmd === "control" && request.data?.command === 0) {
+    const connected = (result.received || []).some((message) => {
+      const event = message?.payload;
+      return message?.topic === "access_device/v1/event" && event?.cmd === "connect" && event?.uuid === request.uuid;
+    });
+    return connected
+      ? { passed: true, code: payload?.code || "000000", message: "重启指令成功，且已收到设备重新连接上报" }
+      : { passed: false, code: payload?.code || "000000", message: "重启指令已回复成功，但等待期间未收到设备连接上报" };
+  }
+  if (request.cmd !== "getConfig") return { passed: true };
+  const requested = request.data;
+
+  if (requested === null || requested === undefined) {
+    const missing = Object.entries(CONFIG_REQUIRED_FIELDS).flatMap(([sectionName, fields]) => {
+      const sectionData = configSectionData(data, sectionName);
+      if (!sectionData || typeof sectionData !== "object") return [sectionName];
+      return fields.filter((field) => !hasOwn(sectionData, field)).map((field) => `${sectionName}.${field}`);
+    });
+    return missing.length
+      ? { passed: false, code: payload?.code || "000000", message: `查询全部配置缺少：${missing.join("、")}` }
+      : { passed: true, code: payload?.code || "000000", message: "code=000000，四大类配置字段完整" };
+  }
+
+  if (typeof requested !== "string") return { passed: true };
+  const section = configSectionData(data, requested);
+  if (!section || typeof section !== "object") {
+    return { passed: false, code: payload?.code || "000000", message: `查询 ${requested} 成功返回，但未返回 ${requested} 数据` };
+  }
+
+  if (!Object.keys(section).length) {
+    return { passed: false, code: payload?.code || "000000", message: `查询 ${requested} 成功返回，但 ${requested} 数据为空` };
+  }
+
+  const missingFields = (CONFIG_REQUIRED_FIELDS[requested] || []).filter((field) => !hasOwn(section, field));
+  if (missingFields.length) {
+    return { passed: false, code: payload?.code || "000000", message: `查询 ${requested} 缺少字段：${missingFields.join("、")}` };
+  }
+
+  if (request.expectedConfigKey) {
+    let actual = extractConfigValue(data, request.expectedConfigKey);
+    if ((actual === undefined || actual === null) && request.expectedConfigKey.includes(".")) {
+      actual = extractConfigValue(section, request.expectedConfigKey.split(".").slice(1).join("."));
+    }
+    if (actual === undefined || actual === null || actual === "") {
+      return { passed: false, code: payload?.code || "000000", message: `查询 ${requested} 成功返回，但缺少字段 ${request.expectedConfigKey}` };
+    }
+  }
+  return { passed: true, code: payload?.code || "000000", message: "code=000000，业务数据校验通过" };
+}
+
+function judgeBleCaseData(item, request, result) {
+  if (request.allowInvalid) return { passed: true };
+  const payload = firstBlePayload(result.received || []);
+  if (!payload) return { passed: false, code: "", message: "BLE 成功回复缺少解析数据" };
+  const expectedTags = expectedBleTags(item);
+  if (!expectedTags.length) {
+    return { passed: true, code: payload.status || "0x00", message: "status=0x00，业务回复已解析" };
+  }
+  const actualTags = new Set((payload.tlv || []).map((entry) => normalizeBleTag(entry.tag)));
+  const missing = expectedTags.filter((tag) => !actualTags.has(tag));
+  if (missing.length) {
+    return { passed: false, code: payload.status || "0x00", message: `status=0x00，但回复缺少 TLV ${missing.join("、")}` };
+  }
+  return { passed: true, code: payload.status || "0x00", message: `status=0x00，已返回 TLV ${expectedTags.join("、")}` };
+}
+
+function expectedBleTags(item) {
+  if (!item || item.direction === "event") return [];
+  if (item.id === "devInfo.queryAll") return ["0x01", "0x02", "0x05", "0x06", "0x07", "0x08", "0x0D"];
+  const match = Array.isArray(item.matchData) ? item.matchData : [];
+  if (match.length && item.cmd === "0x07") return match.map((entry) => normalizeBleTag(entry.tag)).filter(Boolean);
+  if (typeof item.matchData === "string" && item.cmd === "0x01") {
+    const compact = item.matchData.replace(/\s+/g, "");
+    if (compact.length === 4) return [`0x${compact.slice(0, 2).toUpperCase()}`];
+  }
+  return [];
+}
+
+function normalizeBleTag(value) {
+  if (value === undefined || value === null || value === "") return "";
+  const text = String(value).trim();
+  if (/^0x[0-9a-f]+$/i.test(text)) return `0x${Number.parseInt(text.slice(2), 16).toString(16).padStart(2, "0").toUpperCase()}`;
+  if (/^\d+$/.test(text)) return `0x${Number(text).toString(16).padStart(2, "0").toUpperCase()}`;
+  return text;
+}
+
+function firstBlePayload(received) {
+  for (const message of flattenBleReceived(received)) {
+    if (message?.payload && typeof message.payload === "object") return message.payload;
+  }
+  return null;
+}
+
+function judgePermissionQueryData(request, payload, data) {
+  if (data === null || data === undefined || typeof data !== "object") {
+    return { passed: false, code: payload?.code || "000000", message: "查询权限成功返回，但缺少权限业务数据" };
+  }
+  const entries = permissionEntries(data);
+  if (!entries) {
+    return { passed: false, code: payload?.code || "000000", message: "查询权限成功返回，但缺少 content 权限列表" };
+  }
+  const requestedPage = request.data?.page;
+  const requestedSize = request.data?.size;
+  if (Number.isInteger(requestedPage) && hasOwn(data, "page") && Number(data.page) !== requestedPage) {
+    return { passed: false, code: payload?.code || "000000", message: `查询页码期望 ${requestedPage}，实际 ${JSON.stringify(data.page)}` };
+  }
+  if (Number.isInteger(requestedSize) && entries.length > requestedSize) {
+    return { passed: false, code: payload?.code || "000000", message: `查询返回 ${entries.length} 条，超过 size=${requestedSize}` };
+  }
+  const requestedCode = request.data?.code;
+  if (!requestedCode) {
+    if (request.expectPermissionData && permissionDataIsEmpty(data)) {
+      return { passed: false, code: payload?.code || "000000", message: "查询权限成功返回，但准备好的权限未出现在查询结果中" };
+    }
+  } else {
+    const matchingCodes = entries.filter((entry) => String(entry?.code ?? "") === String(requestedCode));
+    if (requestedCode === "NO_SUCH_PERMISSION") {
+      return matchingCodes.length
+        ? { passed: false, code: payload?.code || "000000", message: "查询不存在的权限，但回复中仍包含该 code" }
+        : { passed: true, code: payload?.code || "000000", message: "code=000000，确认不存在该权限" };
+    }
+    if (!matchingCodes.length) {
+      return { passed: false, code: payload?.code || "000000", message: `查询权限成功返回，但未找到 code=${requestedCode}` };
+    }
+    if (entries.some((entry) => String(entry?.code ?? "") !== String(requestedCode))) {
+      return { passed: false, code: payload?.code || "000000", message: `按 code=${requestedCode} 查询时返回了其他权限` };
+    }
+  }
+  if (request.data?.type !== undefined) {
+    const mismatched = entries.filter((entry) => Number(entry?.type) !== Number(request.data.type));
+    if (mismatched.length) {
+      return { passed: false, code: payload?.code || "000000", message: `按 type=${request.data.type} 查询时返回了其他类型权限` };
+    }
+  }
+  if (requestedCode) {
+    return { passed: true, code: payload?.code || "000000", message: `code=000000，已精确查询到权限 ${requestedCode}` };
+  }
+  if (request.data?.type !== undefined) {
+    return { passed: true, code: payload?.code || "000000", message: `code=000000，返回权限均为 type=${request.data.type}` };
+  }
+  return { passed: true, code: payload?.code || "000000", message: `code=000000，已按 page=${requestedPage}、size=${requestedSize} 校验分页结果` };
+}
+
+function permissionEntries(data) {
+  if (Array.isArray(data)) return data;
+  for (const key of ["content", "items", "records", "list"]) {
+    if (Array.isArray(data?.[key])) return data[key];
+  }
+  if (Array.isArray(data?.codes)) return data.codes.map((code) => ({ code }));
+  if (Number(data?.total) === 0) return [];
+  return null;
+}
+
+function hasAnyConfigSection(data, sections) {
+  if (!data || typeof data !== "object") return false;
+  return sections.some((section) => {
+    const value = configSectionData(data, section);
+    return value && typeof value === "object" && Object.keys(value).length > 0;
+  });
+}
+
+function configSectionData(data, section) {
+  if (!data || typeof data !== "object") return null;
+  if (data[section] && typeof data[section] === "object") return data[section];
+  if (!["sysInfo", "netInfo", "mqttInfo", "doorInfo"].includes(section)) return null;
+  if (Object.keys(data).length > 0 && !["sysInfo", "netInfo", "mqttInfo", "doorInfo"].some((key) => hasOwn(data, key))) return data;
+  return null;
+}
+
+function hasOwn(value, key) {
+  return Boolean(value && typeof value === "object" && Object.prototype.hasOwnProperty.call(value, key));
 }
 
 function judgeBleVerificationData(verification) {
@@ -1432,36 +1886,77 @@ function judgeVerificationData(verification) {
   const payload = firstReplyPayload(verification.result?.received || [], verification.result?.published?.payload?.serialNo);
   const data = payload?.data;
   if (verification.kind === "configEquals") {
-    const actual = extractConfigValue(data, verification.expected.key);
+    const actual = verificationConfigValue(data, verification.expected.key);
     return valuesEqual(actual, verification.expected.value)
       ? { passed: true }
       : { passed: false, message: `${verification.expected.key} 期望 ${JSON.stringify(verification.expected.value)}，实际 ${JSON.stringify(actual)}` };
   }
+  if (verification.kind === "configSubsetEquals") {
+    for (const [key, expected] of Object.entries(verification.expected.values || {})) {
+      const actual = verificationConfigValue(data, key);
+      if (!valuesEqual(actual, expected)) {
+        return { passed: false, message: `${key} 期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}` };
+      }
+    }
+    return { passed: true };
+  }
   if (verification.kind === "configTime") {
-    const actual = Number(extractConfigValue(data, verification.expected.key));
+    const actual = Number(verificationConfigValue(data, verification.expected.key));
     const expected = Number(verification.expected.value);
     return Number.isFinite(actual) && Math.abs(actual - expected) <= 10
       ? { passed: true }
       : { passed: false, message: `${verification.expected.key} 期望接近 ${expected}，实际 ${JSON.stringify(actual)}` };
   }
   if (verification.kind === "permissionContains") {
-    const haystack = JSON.stringify(data ?? "");
-    const missing = (verification.expected.codes || []).filter((code) => !haystack.includes(String(code)));
+    const codes = (permissionEntries(data) || []).map((entry) => String(entry?.code ?? ""));
+    const missing = (verification.expected.codes || []).filter((code) => !codes.includes(String(code)));
     return missing.length ? { passed: false, message: `未查询到权限 ${missing.join("、")}` } : { passed: true };
   }
   if (verification.kind === "permissionNotContains") {
-    const haystack = JSON.stringify(data ?? "");
-    const existing = (verification.expected.codes || []).filter((code) => haystack.includes(String(code)));
+    const codes = (permissionEntries(data) || []).map((entry) => String(entry?.code ?? ""));
+    const existing = (verification.expected.codes || []).filter((code) => codes.includes(String(code)));
     return existing.length ? { passed: false, message: `权限仍存在 ${existing.join("、")}` } : { passed: true };
+  }
+  if (verification.kind === "permissionEmpty") {
+    return permissionDataIsEmpty(data)
+      ? { passed: true }
+      : { passed: false, message: "查询结果中仍存在权限数据" };
   }
   return { passed: true };
 }
 
+function verificationConfigValue(data, key) {
+  let actual = extractConfigValue(data, key);
+  if ((actual === undefined || actual === null) && key.includes(".")) {
+    actual = extractConfigValue(data, key.split(".").slice(1).join("."));
+  }
+  return actual;
+}
+
+function permissionDataIsEmpty(data) {
+  if (data === null || data === undefined) return false;
+  if (Array.isArray(data)) return data.length === 0;
+  if (typeof data !== "object") return false;
+  if (Array.isArray(data.codes)) return data.codes.length === 0;
+  if (Number.isFinite(Number(data.total))) return Number(data.total) === 0;
+  for (const key of ["content", "items", "records", "list"]) {
+    if (Array.isArray(data[key])) return data[key].length === 0;
+  }
+  return Object.keys(data).length === 0;
+}
+
 function firstReplyPayload(received, serialNo) {
   const matched = serialNo
-    ? received.find((item) => item?.payload && typeof item.payload === "object" && item.payload.serialNo === serialNo)
+    ? received.find((item) => item?.payload && typeof item.payload === "object" && serialMatches(serialNo, item.payload.serialNo))
     : null;
   return matched?.payload || received.find((item) => item?.payload && typeof item.payload === "object")?.payload || null;
+}
+
+function serialMatches(requestSerial, replySerial) {
+  if (!requestSerial || !replySerial) return false;
+  const requestText = String(requestSerial);
+  const replyText = String(replySerial);
+  return requestText === replyText || requestText.startsWith(replyText) || replyText.startsWith(requestText);
 }
 
 function extractConfigValue(data, dottedKey) {
@@ -1486,7 +1981,7 @@ function valuesEqual(actual, expected) {
 function bestMonitorMatch(message, items) {
   if (state.protocol === "ble") {
     const command = message?.payload?.command;
-    return items.find((item) => item.cmd === "*" || item.cmd === command) || items[0] || null;
+    return items.find((item) => item.cmd === command) || items.find((item) => item.cmd === "*") || null;
   }
   const expectedUuid = fields.uuid.value.trim();
   const payload = message?.payload;
@@ -1563,7 +2058,7 @@ async function postJson(url, body, options = {}) {
 function setBusy(busy) {
   state.running = busy;
   fields.stopRun.disabled = !busy;
-  [fields.runSelected, fields.exportReport, fields.clearReport, fields.selectAll, fields.selectAllSafe, fields.selectNone].forEach((button) => {
+  [fields.runSelected, fields.exportReport, fields.clearReport, fields.selectAll, fields.selectNormal, fields.selectAbnormal, fields.selectAllSafe, fields.selectNone].forEach((button) => {
     button.disabled = busy;
   });
   fields.startLiveListen.disabled = busy || Boolean(state.liveListenSessionId);

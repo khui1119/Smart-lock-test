@@ -55,7 +55,6 @@ def test_get_config_supported_keys(config_key):
         {"doorInfo": {"lock": 1}},
         {"doorInfo": {"keyboard": 1}},
         {"doorInfo": {"keyboard": 0}},
-        {"doorInfo": {"alerts": 1}},
         {"doorInfo": {"sound": 1, "openTimeout": 5}},
     ],
 )
@@ -65,19 +64,43 @@ def test_set_config_writable_items(config_data):
     assert message.payload["data"] == config_data
 
 
-def test_insert_password_permission_data_is_string():
-    message = cmd_request("insertPermission", DEVICE_UUID, "123456")
+def test_insert_password_permission_data_is_object():
+    data = {"type": 0, "code": "123456", "repeat": 0}
+    message = cmd_request("insertPermission", DEVICE_UUID, data)
 
-    assert message.payload["data"] == "123456"
+    assert message.payload["data"] == data
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"type": 0, "code": "654321", "repeat": 0, "beginTime": 1780987745, "endTime": 1780988100},
+        {"type": 0, "code": "654322", "repeat": 16, "times": 3},
+        {"type": 0, "code": "654323", "repeat": 2, "timePeriodBegin1": 30600, "timePeriodEnd1": 66600},
+        {"type": 0, "code": "654327", "repeat": 4, "timePeriodBegin2": 32400, "timePeriodEnd2": 43200},
+        {"type": 0, "code": "654328", "repeat": 8, "timePeriodBegin3": 50400, "timePeriodEnd3": 61200},
+        {"type": 0, "code": "654324", "repeat": 1, "weekRepeat": 127},
+        {"type": 0, "code": "777101", "repeat": 0, "beginTime": 1780987745},
+        {"type": 0, "code": "777102", "repeat": 0, "beginTime": 1780988100, "endTime": 1780987745},
+        {"type": 0, "code": "777109", "repeat": 16, "times": 0},
+    ],
+)
+def test_insert_periodic_permission_uses_repeat_bitmask(data):
+    message = cmd_request("insertPermission", DEVICE_UUID, data)
+
+    assert message.payload["data"] == data
+    assert "tag" not in message.payload["data"]
+    assert "range" not in message.payload["data"]
 
 
 @pytest.mark.parametrize(
     "permission_query",
     [
-        {"page": 1, "size": 20},
-        {"page": 1, "size": 20, "code": "123456"},
-        {"page": 1, "size": 20, "type": 0},
-        {"page": 1, "size": 20, "code": "123456", "type": 0},
+        {"page": 0, "size": 20},
+        {"page": 0, "size": 20, "code": "123456"},
+        {"page": 0, "size": 20, "code": ""},
+        {"page": 0, "size": 20, "type": 0},
+        {"page": 0, "size": 20, "code": "123456", "type": 0},
     ],
 )
 def test_get_permission_query_variants(permission_query):
@@ -86,10 +109,20 @@ def test_get_permission_query_variants(permission_query):
     assert message.payload["data"] == permission_query
 
 
-def test_delete_permission_batch():
-    message = cmd_request("delPermission", DEVICE_UUID, ["qa-batch-pass", "qa-batch-card"])
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"type": 0, "code": "123456"},
+        {"type": 0, "code": ""},
+        {"type": 0},
+        {"code": "123456"},
+        {},
+    ],
+)
+def test_delete_permission_supports_all_delete_scopes(data):
+    message = cmd_request("delPermission", DEVICE_UUID, data)
 
-    assert message.payload["data"] == ["qa-batch-pass", "qa-batch-card"]
+    assert message.payload["data"] == data
 
 
 @pytest.mark.parametrize("command", sorted(CONTROL_COMMANDS))
@@ -182,14 +215,22 @@ def test_reply_result_codes(code):
         ("setConfig", {"doorInfo": {}}),
         ("setConfig", {"doorInfo": {"openTimeout": {"value": 5}}}),
         ("getPermission", {}),
-        ("getPermission", {"page": 1}),
+        ("getPermission", {"page": 0}),
         ("getPermission", {"size": 20}),
         ("getPermission", {"page": "", "size": 20}),
-        ("getPermission", {"page": 1, "size": ""}),
-        ("getPermission", {"page": 1, "size": 20, "code": ""}),
-        ("getPermission", {"page": 1, "size": 20, "type": 99}),
+        ("getPermission", {"page": 0, "size": ""}),
+        ("getPermission", {"page": 0, "size": 20, "type": 99}),
+        ("insertPermission", "123456"),
         ("insertPermission", ["123456"]),
         ("insertPermission", {"code": "123456"}),
+        ("insertPermission", {"type": 0, "code": "123456", "repeat": 32}),
+        ("insertPermission", {"type": 0, "code": "123456", "repeat": 1}),
+        ("insertPermission", {"type": 0, "code": "123456", "repeat": 2}),
+        ("insertPermission", {"type": 0, "code": "123456", "repeat": 1, "weekRepeat": 128}),
+        ("delPermission", ["123456"]),
+        ("delPermission", {"code": ""}),
+        ("delPermission", {"type": 99, "code": ""}),
+        ("delPermission", {"type": 0, "code": 123456}),
     ],
 )
 def test_expanded_invalid_payloads(cmd, data):

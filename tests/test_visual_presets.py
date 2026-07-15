@@ -1,7 +1,16 @@
-import json
-
 from mqtt_protocol import WRITABLE_CONFIG_KEYS, cmd_request
-from mqtt_visual_runner import COMMAND_PRESETS
+from mqtt_visual_runner import (
+    BLE_PRESETS,
+    CASE_DEPENDENCIES,
+    CASE_RUN_ORDER,
+    COMMAND_PRESETS,
+    DANGEROUS_PRESETS,
+    command_reply_succeeded,
+    contains_expected_event,
+    render_html_report,
+    render_markdown_report,
+    serial_matches,
+)
 
 
 def flatten_config_data(data):
@@ -38,7 +47,6 @@ def test_switch_config_presets_cover_on_and_off_values():
         "doorInfo.unlock": {0, 1},
         "doorInfo.lock": {0, 1},
         "doorInfo.keyboard": {0, 1},
-        "doorInfo.alerts": {0, 1},
     }
     actual = {key: set() for key in expected}
 
@@ -52,44 +60,119 @@ def test_switch_config_presets_cover_on_and_off_values():
     assert actual == expected
 
 
-def test_insert_permission_presets_only_keep_password_strings():
+def test_insert_permission_presets_use_permission_objects():
     insert_presets = {
         key: preset
         for key, preset in COMMAND_PRESETS.items()
         if (preset.get("cmd") or key) == "insertPermission"
     }
 
-    assert sorted(insert_presets) == [
+    expected = {
+        "insertPermission.codeEmpty",
+        "insertPermission.dataArray",
         "insertPermission.empty",
-        "insertPermission.object",
+        "insertPermission.effectiveTimeMissingEnd",
+        "insertPermission.effectiveTimeReversed",
+        "insertPermission.missingCode",
+        "insertPermission.missingRepeat",
+        "insertPermission.missingType",
+        "insertPermission.password.duplicate",
         "insertPermission.password",
-        "insertPermission.password.batchA",
-        "insertPermission.password.batchB",
+        "insertPermission.password.combined",
         "insertPermission.password.count",
         "insertPermission.password.effectiveTime",
         "insertPermission.password.period",
+        "insertPermission.password.period2",
+        "insertPermission.password.period3",
         "insertPermission.password.week",
-    ]
+        "insertPermission.period1MissingEnd",
+        "insertPermission.period2MissingBegin",
+        "insertPermission.period3InvalidType",
+        "insertPermission.countMissingTimes",
+        "insertPermission.countZero",
+        "insertPermission.combinedMissingPeriod3",
+        "insertPermission.repeatNegative",
+        "insertPermission.repeatString",
+        "insertPermission.typeInvalid",
+        "insertPermission.typeString",
+        "insertPermission.weekMissingValue",
+        "insertPermission.weekOutOfRange",
+    }
+    assert expected <= set(insert_presets)
     for preset in insert_presets.values():
         if preset.get("allowInvalid"):
             continue
-        assert isinstance(preset["data"], str)
+        assert set(preset["data"]) >= {"type", "code", "repeat"}
+        assert "tag" not in preset["data"]
+        assert "range" not in preset["data"]
         cmd_request("insertPermission", "114C27", preset["data"])
 
 
-def test_periodic_password_permission_variants_are_json_strings_for_password_type():
+def test_periodic_password_permission_variants_are_objects_for_password_type():
     expected = {
-        "insertPermission.password.effectiveTime": (1, "654321"),
-        "insertPermission.password.count": (4, "654322"),
+        "insertPermission.password.effectiveTime": (0, "654321"),
+        "insertPermission.password.count": (16, "654322"),
         "insertPermission.password.period": (2, "654323"),
-        "insertPermission.password.week": (3, "654324"),
+        "insertPermission.password.period2": (4, "654327"),
+        "insertPermission.password.period3": (8, "654328"),
+        "insertPermission.password.week": (1, "654324"),
+        "insertPermission.password.combined": (31, "654329"),
     }
 
-    for key, (interval_type, code) in expected.items():
-        parsed = json.loads(COMMAND_PRESETS[key]["data"])
-        assert parsed["code"] == code
-        assert parsed["type"] == 0
-        assert parsed["timeInterval"]["type"] == interval_type
+    for key, (repeat, code) in expected.items():
+        data = COMMAND_PRESETS[key]["data"]
+        assert data["code"] == code
+        assert data["type"] == 0
+        assert data["repeat"] == repeat
+
+    assert COMMAND_PRESETS["insertPermission.password.effectiveTime"]["data"] == {
+        "type": 0,
+        "code": "654321",
+        "repeat": 0,
+        "beginTime": 1780987745,
+        "endTime": 1780988100,
+    }
+    assert COMMAND_PRESETS["insertPermission.password.count"]["data"]["times"] == 3
+    assert COMMAND_PRESETS["insertPermission.password.period"]["data"]["timePeriodBegin1"] == 30600
+    assert COMMAND_PRESETS["insertPermission.password.period2"]["data"]["timePeriodBegin2"] == 32400
+    assert COMMAND_PRESETS["insertPermission.password.period3"]["data"]["timePeriodBegin3"] == 50400
+    assert COMMAND_PRESETS["insertPermission.password.week"]["data"]["weekRepeat"] == 127
+    combined = COMMAND_PRESETS["insertPermission.password.combined"]["data"]
+    assert set(combined) == {
+        "type", "code", "repeat", "beginTime", "endTime", "weekRepeat", "times",
+        "timePeriodBegin1", "timePeriodEnd1", "timePeriodBegin2", "timePeriodEnd2",
+        "timePeriodBegin3", "timePeriodEnd3",
+    }
+
+
+def test_delete_permission_presets_cover_exact_type_code_and_clear_scopes():
+    normal_delete_presets = {
+        key: preset
+        for key, preset in COMMAND_PRESETS.items()
+        if (preset.get("cmd") or key) == "delPermission" and not preset.get("allowInvalid")
+    }
+
+    assert {"delPermission.byType", "delPermission.byCode", "delPermission.clearAll"} <= set(normal_delete_presets)
+    assert normal_delete_presets["delPermission.byType"]["data"] == {"type": 0, "code": ""}
+    assert normal_delete_presets["delPermission.byCode"]["data"] == {"code": "755002"}
+    assert normal_delete_presets["delPermission.clearAll"]["data"] == {}
+    assert normal_delete_presets["delPermission.missingCode"]["data"] == {"type": 0}
+    assert not {
+        "insertPermission.forDeleteByType",
+        "insertPermission.forDeleteByCode",
+        "insertPermission.forClearAll",
+    } & set(COMMAND_PRESETS)
+    assert not {
+        "delPermission.effectiveTime",
+        "delPermission.count",
+        "delPermission.period",
+        "delPermission.period2",
+        "delPermission.period3",
+        "delPermission.week",
+        "delPermission.combined",
+    } & set(normal_delete_presets)
+    for preset in normal_delete_presets.values():
+        cmd_request("delPermission", "114C27", preset["data"])
 
 
 def test_get_permission_presets_cover_paging_filters_and_negative_shapes():
@@ -97,19 +180,21 @@ def test_get_permission_presets_cover_paging_filters_and_negative_shapes():
         "getPermission",
         "getPermission.byType",
         "getPermission.byCode",
-        "getPermission.byPeriodicCode",
-        "getPermission.byCountCode",
-        "getPermission.byPeriodCode",
-        "getPermission.byWeekCode",
         "getPermission.codeNotFound",
-        "getPermission.typeNfc",
         "getPermission.codeAndType",
+        "getPermission.pageOne",
+        "getPermission.sizeOne",
+        "getPermission.pageLarge",
         "getPermission.codeEmpty",
         "getPermission.missingPage",
         "getPermission.missingSize",
         "getPermission.missingPageSize",
         "getPermission.pageEmpty",
         "getPermission.sizeEmpty",
+        "getPermission.pageNegative",
+        "getPermission.sizeZero",
+        "getPermission.sizeNegative",
+        "getPermission.sizeLarge",
         "getPermission.typeInvalid",
     }
     actual = {
@@ -119,26 +204,67 @@ def test_get_permission_presets_cover_paging_filters_and_negative_shapes():
     }
 
     assert expected <= actual
-    for key in expected - {
-        "getPermission.codeEmpty",
+    invalid_keys = {
         "getPermission.missingPage",
         "getPermission.missingSize",
         "getPermission.missingPageSize",
         "getPermission.pageEmpty",
         "getPermission.sizeEmpty",
+        "getPermission.pageNegative",
+        "getPermission.sizeZero",
+        "getPermission.sizeNegative",
+        "getPermission.sizeLarge",
         "getPermission.typeInvalid",
-    }:
+    }
+    boundary_valid_keys = {
+        "getPermission.pageOne",
+        "getPermission.sizeOne",
+        "getPermission.pageLarge",
+    }
+    for key in expected - invalid_keys:
         cmd_request("getPermission", "114C27", COMMAND_PRESETS[key]["data"])
-    for key in {
-        "getPermission.codeEmpty",
-        "getPermission.missingPage",
-        "getPermission.missingSize",
-        "getPermission.missingPageSize",
-        "getPermission.pageEmpty",
-        "getPermission.sizeEmpty",
-        "getPermission.typeInvalid",
-    }:
+    for key in expected - invalid_keys - boundary_valid_keys:
+        assert COMMAND_PRESETS[key]["data"]["page"] == 0
+        assert COMMAND_PRESETS[key]["data"]["size"] == 5
+    assert COMMAND_PRESETS["getPermission.pageOne"]["data"] == {"page": 1, "size": 5}
+    assert COMMAND_PRESETS["getPermission.sizeOne"]["data"] == {"page": 0, "size": 1}
+    assert COMMAND_PRESETS["getPermission.pageLarge"]["data"] == {"page": 9999, "size": 5}
+    assert COMMAND_PRESETS["getPermission.codeEmpty"]["data"] == {"page": 0, "size": 5, "code": ""}
+    assert not COMMAND_PRESETS["getPermission.codeEmpty"].get("allowInvalid")
+    for key in invalid_keys:
         assert COMMAND_PRESETS[key]["allowInvalid"] is True
+
+
+def test_get_config_presets_query_only_whole_categories():
+    allowed_categories = {None, "sysInfo", "netInfo", "mqttInfo", "doorInfo"}
+    get_config_presets = {
+        key: preset
+        for key, preset in COMMAND_PRESETS.items()
+        if (preset.get("cmd") or key) == "getConfig" and not preset.get("allowInvalid")
+    }
+
+    assert set(get_config_presets) == {
+        "getConfig",
+        "getConfig.sysInfo",
+        "getConfig.netInfo",
+        "getConfig.mqttInfo",
+        "getConfig.doorInfo",
+    }
+    for key, preset in get_config_presets.items():
+        assert preset.get("data") in allowed_categories, key
+
+
+def test_invalid_get_config_cases_expect_success_code_with_empty_data_allowed():
+    for key in {
+        "getConfig.empty",
+        "getConfig.unknown",
+        "getConfig.invalidType",
+        "getConfig.invalidNumber",
+        "getConfig.invalidBool",
+    }:
+        preset = COMMAND_PRESETS[key]
+        assert preset["allowInvalid"] is True
+        assert preset["expectedCode"] == "000000"
 
 
 def test_command_presets_cover_positive_and_negative_shapes():
@@ -146,49 +272,306 @@ def test_command_presets_cover_positive_and_negative_shapes():
         "getConfig.empty",
         "getConfig.unknown",
         "getConfig.invalidType",
+        "getConfig.invalidNumber",
+        "getConfig.invalidBool",
         "setConfig.openTimeoutZero",
         "setConfig.soundOff",
         "setConfig.unlockOff",
         "setConfig.lockOff",
         "setConfig.keyboardOff",
-        "setConfig.alertsOff",
         "setConfig.multiSwitch",
-        "setConfig.unsupportedDeviceName",
-        "setConfig.unsupportedOpenMode",
         "setConfig.emptyData",
         "setConfig.invalidType",
         "setConfig.tooDeepKey",
+        "setConfig.dottedKey",
+        "setConfig.emptyGroup",
+        "setConfig.emptyKey",
+        "setConfig.openTimeoutNegative",
+        "setConfig.openTimeoutString",
+        "setConfig.soundInvalidValue",
+        "setConfig.unlockInvalidValue",
+        "setConfig.keyboardInvalidType",
+        "setConfig.sysTimeString",
+        "insertPermission.missingType",
+        "insertPermission.missingCode",
+        "insertPermission.missingRepeat",
+        "insertPermission.codeEmpty",
+        "insertPermission.typeInvalid",
+        "insertPermission.typeString",
+        "insertPermission.repeatNegative",
+        "insertPermission.repeatString",
+        "insertPermission.dataArray",
+        "insertPermission.weekMissingValue",
+        "insertPermission.weekOutOfRange",
+        "insertPermission.period1MissingEnd",
+        "insertPermission.period2MissingBegin",
+        "insertPermission.period3InvalidType",
+        "insertPermission.countMissingTimes",
+        "insertPermission.combinedMissingPeriod3",
         "delPermission.batch",
         "delPermission.notFound",
-        "delPermission.empty",
         "delPermission.invalidType",
-        "clearPermission.withData",
+        "delPermission.typeInvalid",
         "control.invalidCommand",
+        "control.commandNegative",
         "control.missingCommand",
         "control.invalidType",
+        "control.dataNull",
+        "control.dataArray",
         "upgradeFirmware.invalidType",
         "upgradeFirmware.invalidUrl",
         "upgradeFirmware.invalidMd5",
         "upgradeFirmware.missingUrl",
+        "upgradeFirmware.missingType",
+        "upgradeFirmware.missingMd5",
+        "upgradeFirmware.typeString",
+        "upgradeFirmware.urlEmpty",
+        "upgradeFirmware.md5Empty",
+        "upgradeFirmware.dataNull",
     }
 
     assert expected <= set(COMMAND_PRESETS)
     for key in {
         "getConfig.invalidType",
-        "setConfig.unsupportedDeviceName",
-        "setConfig.unsupportedOpenMode",
+        "getConfig.invalidNumber",
+        "getConfig.invalidBool",
         "setConfig.emptyData",
         "setConfig.invalidType",
         "setConfig.tooDeepKey",
-        "delPermission.empty",
+        "setConfig.dottedKey",
+        "setConfig.emptyGroup",
+        "setConfig.emptyKey",
+        "setConfig.openTimeoutNegative",
+        "setConfig.openTimeoutString",
+        "setConfig.soundInvalidValue",
+        "setConfig.unlockInvalidValue",
+        "setConfig.keyboardInvalidType",
+        "setConfig.sysTimeString",
+        "insertPermission.missingType",
+        "insertPermission.missingCode",
+        "insertPermission.missingRepeat",
+        "insertPermission.codeEmpty",
+        "insertPermission.typeInvalid",
+        "insertPermission.typeString",
+        "insertPermission.repeatNegative",
+        "insertPermission.repeatString",
+        "insertPermission.dataArray",
+        "insertPermission.weekMissingValue",
+        "insertPermission.weekOutOfRange",
+        "insertPermission.period1MissingEnd",
+        "insertPermission.period2MissingBegin",
+        "insertPermission.period3InvalidType",
+        "insertPermission.countMissingTimes",
+        "insertPermission.combinedMissingPeriod3",
+        "delPermission.batch",
         "delPermission.invalidType",
-        "clearPermission.withData",
+        "delPermission.typeInvalid",
         "control.invalidCommand",
+        "control.commandNegative",
         "control.missingCommand",
         "control.invalidType",
+        "control.dataNull",
+        "control.dataArray",
         "upgradeFirmware.invalidType",
         "upgradeFirmware.invalidUrl",
         "upgradeFirmware.invalidMd5",
         "upgradeFirmware.missingUrl",
+        "upgradeFirmware.missingType",
+        "upgradeFirmware.missingMd5",
+        "upgradeFirmware.typeString",
+        "upgradeFirmware.urlEmpty",
+        "upgradeFirmware.md5Empty",
+        "upgradeFirmware.dataNull",
     }:
         assert COMMAND_PRESETS[key]["allowInvalid"] is True
+
+
+def test_every_mqtt_command_case_defines_an_exact_expected_code():
+    command_presets = [
+        preset
+        for preset in COMMAND_PRESETS.values()
+        if preset.get("direction", "command") == "command"
+    ]
+
+    assert command_presets
+    assert all(preset.get("expectedCode") for preset in command_presets)
+    assert COMMAND_PRESETS["insertPermission.password.duplicate"]["expectedCode"] == "300007"
+    assert COMMAND_PRESETS["insertPermission.password.duplicate"]["allowInvalid"] is True
+    assert COMMAND_PRESETS["insertPermission.password.duplicate"]["data"] != COMMAND_PRESETS["insertPermission.password"]["data"]
+    assert COMMAND_PRESETS["insertPermission.password.duplicate"]["data"]["code"] == COMMAND_PRESETS["insertPermission.password"]["data"]["code"]
+    assert COMMAND_PRESETS["insertPermission.password.duplicate"]["data"]["type"] == COMMAND_PRESETS["insertPermission.password"]["data"]["type"]
+    assert COMMAND_PRESETS["insertPermission.password"]["data"] == {"type": 0, "code": "133456", "repeat": 0}
+    assert COMMAND_PRESETS["insertPermission.password.duplicate"]["data"] == {"type": 0, "code": "133456", "repeat": 16, "times": 1}
+    assert COMMAND_PRESETS["insertPermission.typeInvalid"]["expectedCode"] == "300009"
+    for key in {
+        "insertPermission.effectiveTimeMissingEnd",
+        "insertPermission.effectiveTimeReversed",
+        "insertPermission.countZero",
+    }:
+        assert COMMAND_PRESETS[key]["expectedCode"] == "000000"
+        assert not COMMAND_PRESETS[key].get("allowInvalid")
+    assert not any("alerts" in str(preset.get("data")) for preset in COMMAND_PRESETS.values() if (preset.get("cmd") or "") == "setConfig")
+    assert COMMAND_PRESETS["setConfig.multiSwitch"]["data"] == {"doorInfo": {"sound": 1, "unlock": 1, "lock": 1, "keyboard": 1}}
+    assert COMMAND_PRESETS["setConfig.multiSwitchOff"]["data"] == {"doorInfo": {"sound": 0, "unlock": 0, "lock": 0, "keyboard": 0}}
+    assert CASE_DEPENDENCIES == {}
+    assert CASE_RUN_ORDER["insertPermission.password"] < CASE_RUN_ORDER["insertPermission.password.duplicate"]
+
+
+def test_reboot_waits_for_same_device_connect_report():
+    preset = COMMAND_PRESETS["control.reboot"]
+    reply = {"topic": "access_device/v1/cmd/reply", "payload": {"serialNo": "abc123", "code": "000000"}}
+    connected = {"topic": "access_device/v1/event", "payload": {"uuid": "114C27", "cmd": "connect"}}
+
+    assert preset["waitForEvent"] == {"cmd": "connect"}
+    assert preset["eventTimeout"] == 30
+    assert command_reply_succeeded([reply], "abc123")
+    assert contains_expected_event([connected], "114C27", preset["waitForEvent"])
+    assert not contains_expected_event([connected], "OTHER", preset["waitForEvent"])
+
+
+def test_visual_presets_do_not_include_nfc_cases():
+    keys = [*COMMAND_PRESETS, *BLE_PRESETS]
+
+    assert not any("nfc" in key.lower() for key in keys)
+
+
+def test_upgrade_parameter_errors_cover_every_firmware_type():
+    suffixes = {"invalidUrl", "invalidMd5", "missingUrl", "missingMd5", "urlEmpty", "md5Empty"}
+
+    for suffix in suffixes:
+        keys = [f"upgradeFirmware.{suffix}", f"upgradeFirmware.{suffix}.type1", f"upgradeFirmware.{suffix}.type2"]
+        assert {COMMAND_PRESETS[key]["data"]["type"] for key in keys} == {0, 1, 2}
+        assert all(COMMAND_PRESETS[key]["allowInvalid"] is True for key in keys)
+        assert all(COMMAND_PRESETS[key]["expectedCode"] == "200000" for key in keys)
+        assert all(key in DANGEROUS_PRESETS for key in keys)
+
+
+def test_serial_matching_accepts_device_truncated_serial_no():
+    assert serial_matches("8a0a4ce8eafd49ba", "8a0a4ce8ea")
+    assert serial_matches("8a0a4ce8ea", "8a0a4ce8eafd49ba")
+    assert serial_matches("8a0a4ce8eafd49ba", "8a0a4ce8eafd49ba")
+    assert not serial_matches("8a0a4ce8eafd49ba", "5577190d0")
+
+
+def test_markdown_report_marks_failed_cases_red():
+    report = {
+        "generatedAt": "2026-07-10T12:00:00",
+        "protocol": "mqtt",
+        "summary": {"total": 1, "passed": 0, "failed": 1, "noReply": 0},
+        "records": [
+            {
+                "time": "2026/7/10 12:00:00",
+                "name": "异常用例",
+                "cmd": "control",
+                "uuid": "114C27",
+                "status": "失败",
+                "message": "期望 code=200000，实际 code=000000",
+                "elapsedMs": 10,
+                "sent": {"topic": "access_device/v1/cmd/114C27", "payload": {}},
+                "replyTopic": "access_device/v1/cmd/reply",
+                "received": [],
+                "broker": {"host": "127.0.0.1", "port": 1883},
+            }
+        ],
+    }
+
+    markdown = render_markdown_report(report)
+
+    assert 'white-space:nowrap;color:#bd2c22;font-weight:700">失败</span>' in markdown
+    assert "<li><strong>用例 1：异常用例</strong>" in markdown
+    assert "| 原因：期望 code=200000，实际 code=000000</li>" in markdown
+    assert "### 用例 1：异常用例" in markdown
+    assert "| 序号 | 时间 | 用例 |" not in markdown
+    assert "期望 code=200000，实际 code=000000" in markdown
+    assert "发送 Topic" not in markdown
+    assert "期望回复 Topic" not in markdown
+
+
+def test_markdown_report_shows_success_reason_and_html_safe_case_name():
+    report = {
+        "generatedAt": "2026-07-10T12:00:00",
+        "protocol": "mqtt",
+        "summary": {"total": 1, "passed": 1, "failed": 0, "noReply": 0},
+        "records": [
+            {
+                "time": "2026/7/10 12:00:00",
+                "name": "查询|应用版本",
+                "cmd": "getConfig",
+                "uuid": "114C27",
+                "status": "成功",
+                "message": "code=000000，且已返回应用版本",
+                "elapsedMs": 10,
+                "sent": {"topic": "access_device/v1/cmd/114C27", "payload": {}},
+                "replyTopic": "access_device/v1/cmd/reply",
+                "received": [{}],
+                "broker": {"host": "127.0.0.1", "port": 1883},
+            }
+        ],
+    }
+
+    markdown = render_markdown_report(report)
+
+    assert "查询|应用版本" in markdown
+    assert 'white-space:nowrap;color:#12844a;font-weight:700">成功</span>' in markdown
+    assert "成功/失败原因：code=000000，且已返回应用版本" in markdown
+
+
+def test_html_report_is_read_only_static_preview():
+    report = {
+        "generatedAt": "2026-07-10T12:00:00",
+        "protocol": "mqtt",
+        "summary": {"total": 1, "passed": 0, "failed": 1, "noReply": 0},
+        "records": [{
+            "name": "异常<用例>",
+            "cmd": "control",
+            "uuid": "114C27",
+            "status": "失败",
+            "message": "期望 code=200000，实际 code=000000",
+            "sent": {"payload": {"cmd": "control"}},
+            "received": [],
+            "broker": {},
+        }],
+    }
+
+    rendered = render_html_report(report)
+
+    assert "<!doctype html>" in rendered
+    assert "异常&lt;用例&gt;" in rendered
+    assert "期望 code=200000，实际 code=000000" in rendered
+    assert "contenteditable" not in rendered
+    assert "<textarea" not in rendered
+    assert "<input" not in rendered
+
+
+def test_reports_build_a_category_directory_and_grouped_sections():
+    records = [
+        {"category": "配置查询", "name": "查询配置", "status": "成功", "received": [], "sent": {}, "broker": {}},
+        {"category": "权限", "name": "查询权限", "status": "失败", "received": [], "sent": {}, "broker": {}},
+    ]
+    report = {"protocol": "mqtt", "summary": {"total": 2}, "records": records}
+
+    markdown = render_markdown_report(report)
+    rendered = render_html_report(report)
+
+    assert "## 目录" in markdown
+    assert markdown.count('<details class="report-directory-category">') == 2
+    assert "<li><strong>用例 1：查询配置</strong>" in markdown
+    assert "<li><strong>用例 1：查询权限</strong>" in markdown
+    assert "| 原因：符合用例预期</li>" in markdown
+    assert "| 原因：未提供判定说明</li>" in markdown
+    assert "## 配置查询" in markdown
+    assert "## 权限" in markdown
+    assert "<summary><strong>配置查询</strong>（1 条" in markdown
+    assert "<summary><strong>权限</strong>（1 条" in markdown
+    assert "<summary><strong>用例 1：查询配置</strong>" not in markdown
+    assert "### 用例 1：查询配置" in markdown
+    assert "### 用例 1：查询权限" in markdown
+    assert "成功/失败原因：符合用例预期" in markdown
+    assert markdown.count("<details>") == 0
+    assert markdown.count("</details>") == 2
+    assert '<section class="directory" aria-label="按大类折叠的测试目录">' in rendered
+    assert '<details class="category" id="category-1">' in rendered
+    assert '<details class="category" id="category-2">' in rendered
+    assert '<summary class="category-summary">' in rendered
+    assert "成功 1" in rendered
+    assert "失败 1" in rendered

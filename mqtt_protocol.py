@@ -45,7 +45,6 @@ WRITABLE_CONFIG_KEYS = {
     "doorInfo.unlock",
     "doorInfo.lock",
     "doorInfo.keyboard",
-    "doorInfo.alerts",
 }
 
 
@@ -147,8 +146,8 @@ def validate_cmd_request(payload: dict[str, Any]) -> None:
         "getConfig": validate_get_config,
         "setConfig": validate_set_config,
         "getPermission": validate_get_permission,
-        "insertPermission": validate_permission_string,
-        "delPermission": validate_id_list,
+        "insertPermission": validate_insert_permission,
+        "delPermission": validate_delete_permission,
         "clearPermission": validate_no_data,
         "control": validate_control,
         "upgradeFirmware": validate_upgrade_firmware,
@@ -206,7 +205,7 @@ def validate_set_config(data: Any) -> None:
             raise ProtocolError("setConfig 的 data 不能为空对象")
         for key in flatten_config_keys(data):
             if key not in WRITABLE_CONFIG_KEYS:
-                raise ProtocolError("setConfig 仅支持 sysTime、openTimeout、sound、unlock、lock、keyboard、alerts")
+                raise ProtocolError("setConfig 仅支持 sysTime、openTimeout、sound、unlock、lock、keyboard")
 
 
 def flatten_config_keys(data: dict[str, Any]) -> list[str]:
@@ -235,12 +234,12 @@ def validate_empty_or_object(data: Any) -> None:
 def validate_get_permission(data: Any) -> None:
     require_object(data, "查询权限 data")
     require_fields(data, {"page", "size"})
-    if not isinstance(data["page"], int) or data["page"] < 1:
-        raise ProtocolError("getPermission.page 必须是大于 0 的整数")
+    if not isinstance(data["page"], int) or data["page"] < 0:
+        raise ProtocolError("getPermission.page 必须是大于等于 0 的整数")
     if not isinstance(data["size"], int) or data["size"] < 1:
         raise ProtocolError("getPermission.size 必须是大于 0 的整数")
-    if "code" in data and (not isinstance(data["code"], str) or not data["code"]):
-        raise ProtocolError("getPermission.code 必须是非空字符串")
+    if "code" in data and not isinstance(data["code"], str):
+        raise ProtocolError("getPermission.code 必须是字符串")
     if "type" in data and data["type"] not in PERMISSION_TYPES:
         raise ProtocolError("getPermission.type 必须是 0、1、2、3 之一")
 
@@ -250,9 +249,77 @@ def validate_no_data(data: Any) -> None:
         raise ProtocolError("该指令不能携带 data")
 
 
-def validate_permission_string(data: Any) -> None:
-    if not isinstance(data, str) or not data:
-        raise ProtocolError("新增权限 data 必须是非空字符串")
+def validate_insert_permission(data: Any) -> None:
+    require_object(data, "新增权限 data")
+    require_fields(data, {"type", "code", "repeat"})
+    if data["type"] not in PERMISSION_TYPES:
+        raise ProtocolError("新增权限 type 必须是 0、1、2、3 之一")
+    if not isinstance(data["code"], str) or not data["code"]:
+        raise ProtocolError("新增权限 code 必须是非空字符串")
+    repeat = data["repeat"]
+    if not isinstance(repeat, int) or isinstance(repeat, bool) or not 0 <= repeat <= 0b11111:
+        raise ProtocolError("新增权限 repeat 必须是 0 到 31 的位掩码")
+    validate_optional_effective_time(data)
+    repeat_fields = (
+        (0b00001, ("weekRepeat",), "周重复"),
+        (0b00010, ("timePeriodBegin1", "timePeriodEnd1"), "时段1"),
+        (0b00100, ("timePeriodBegin2", "timePeriodEnd2"), "时段2"),
+        (0b01000, ("timePeriodBegin3", "timePeriodEnd3"), "时段3"),
+        (0b10000, ("times",), "次数"),
+    )
+    for bit, fields, label in repeat_fields:
+        if repeat & bit:
+            require_fields(data, set(fields))
+            if not all(isinstance(data[field], int) and not isinstance(data[field], bool) for field in fields):
+                raise ProtocolError(f"新增权限 {label} 字段必须是整数")
+    if repeat & 0b00001 and not 1 <= data["weekRepeat"] <= 127:
+        raise ProtocolError("新增权限 weekRepeat 必须是 1 到 127")
+    for bit, begin_key, end_key, label in (
+        (0b00010, "timePeriodBegin1", "timePeriodEnd1", "时段1"),
+        (0b00100, "timePeriodBegin2", "timePeriodEnd2", "时段2"),
+        (0b01000, "timePeriodBegin3", "timePeriodEnd3", "时段3"),
+    ):
+        if repeat & bit and not 0 <= data[begin_key] < data[end_key] <= 86400:
+            raise ProtocolError(f"新增权限 {label}必须满足 0 <= 开始 < 结束 <= 86400")
+    if repeat & 0b10000 and data["times"] < 0:
+        raise ProtocolError("新增权限 times 必须大于等于 0，0 表示不限制次数")
+
+
+def validate_optional_effective_time(data: dict[str, Any]) -> None:
+    for key in ("beginTime", "endTime"):
+        if key in data and (not isinstance(data[key], int) or isinstance(data[key], bool)):
+            raise ProtocolError(f"新增权限 {key} 必须是整数")
+
+
+def validate_optional_integer_pair(data: dict[str, Any], begin_key: str, end_key: str, label: str) -> None:
+    if begin_key not in data and end_key not in data:
+        return
+    require_fields(data, {begin_key, end_key})
+    if not all(isinstance(data[key], int) and not isinstance(data[key], bool) for key in (begin_key, end_key)):
+        raise ProtocolError(f"新增权限 {label}字段必须是整数")
+    if data[begin_key] >= data[end_key]:
+        raise ProtocolError(f"新增权限 {label}必须满足开始时间小于结束时间")
+
+
+def validate_delete_permission(data: Any) -> None:
+    if data is None:
+        raise ProtocolError("清空全部权限时 delPermission.data 必须传空对象")
+    require_object(data, "删除权限 data")
+    if not data:
+        return
+    unknown_fields = set(data) - {"type", "code"}
+    if unknown_fields:
+        raise ProtocolError("删除权限 data 仅支持 type 和 code")
+    if "type" in data and data["type"] not in PERMISSION_TYPES:
+        raise ProtocolError("删除权限 type 必须是 0、1、2、3 之一")
+    if "code" not in data:
+        if "type" in data:
+            return
+        raise ProtocolError("删除权限 data 必须包含 type 或 code")
+    if not isinstance(data["code"], str):
+        raise ProtocolError("删除权限 code 必须是字符串")
+    if data["code"] == "" and "type" not in data:
+        raise ProtocolError("code 为空时必须填写 type")
 
 
 def validate_id_list(data: Any) -> None:

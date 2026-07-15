@@ -240,7 +240,7 @@ button:disabled {
 
 .side-actions {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 8px;
 }
 
@@ -252,6 +252,43 @@ button:disabled {
 
 .report-actions {
   grid-template-columns: repeat(2, 1fr);
+}
+
+.case-partition {
+  margin-bottom: 18px;
+}
+
+.case-partition + .case-partition {
+  padding-top: 14px;
+  border-top: 2px solid var(--line);
+}
+
+.case-partition-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  border-left: 4px solid var(--accent);
+  background: #edf6f9;
+}
+
+.case-partition.abnormal .case-partition-head {
+  border-left-color: var(--bad);
+  background: #fff3f1;
+}
+
+.case-partition-head h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: 15px;
+}
+
+.case-partition-head span {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
 }
 
 .case-group {

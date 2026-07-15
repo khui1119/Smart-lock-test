@@ -27,9 +27,9 @@ DEVICE_UUID = "device-000001"
         ("getConfig", None),
         ("getConfig", "doorInfo"),
         ("setConfig", {"doorInfo": {"openTimeout": 5, "sound": 1}}),
-        ("getPermission", {"page": 1, "size": 20}),
-        ("insertPermission", "123456"),
-        ("delPermission", ["perm-001"]),
+        ("getPermission", {"page": 0, "size": 20}),
+        ("insertPermission", {"type": 0, "code": "123456", "repeat": 0}),
+        ("delPermission", {"type": 0, "code": "123456"}),
         ("clearPermission", None),
         ("control", {"command": 1}),
         ("upgradeFirmware", {"type": 0, "url": "https://example.com/firmware.bin", "md5": "521c2bdc835d4f13b5f9d6db164f0881"}),
@@ -109,8 +109,10 @@ def test_event_reply_uses_device_specific_reply_topic_and_original_serial():
     [
         ("control", {"command": 3}),
         ("upgradeFirmware", {"type": 9, "url": "ftp://example.com/fw.bin"}),
+        ("insertPermission", "123456"),
         ("insertPermission", ["123456"]),
         ("delPermission", []),
+        ("delPermission", None),
         ("clearPermission", {}),
     ],
 )

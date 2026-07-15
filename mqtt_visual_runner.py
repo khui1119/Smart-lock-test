@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import mimetypes
 import queue
@@ -63,16 +64,13 @@ BLE_PRESETS: dict[str, dict[str, Any]] = {
     "config.alertsOff": {"command": 0x07, "tlv": [{"tag": 0x08, "value": 0x00}], "category": "设备配置", "title": "关闭告警", "dangerous": True},
     "rssi.query": {"command": 0x08, "dataHex": "", "category": "蓝牙信号", "title": "获取蓝牙 RSSI"},
     "whitelist.addPassword": {"command": 0x10, "tlv": [{"tag": 0x01, "value": "123456"}], "category": "白名单", "title": "添加密码白名单", "dangerous": True},
-    "whitelist.addNfc": {"command": 0x10, "tlv": [{"tag": 0x02, "value": "04AABBCCDD"}], "category": "白名单", "title": "添加 NFC 白名单", "dangerous": True},
     "whitelist.addFingerprint": {"command": 0x10, "tlv": [{"tag": 0x03, "value": "finger-001"}], "category": "白名单", "title": "添加指纹白名单", "dangerous": True},
     "whitelist.deletePassword": {"command": 0x11, "tlv": [{"tag": 0x01, "value": "123456"}], "category": "白名单", "title": "删除密码白名单", "dangerous": True},
-    "whitelist.deleteNfc": {"command": 0x11, "tlv": [{"tag": 0x02, "value": "04AABBCCDD"}], "category": "白名单", "title": "删除 NFC 白名单", "dangerous": True},
     "whitelist.deleteFingerprint": {"command": 0x11, "tlv": [{"tag": 0x03, "value": "finger-001"}], "category": "白名单", "title": "删除指纹白名单", "dangerous": True},
     "whitelist.deleteAll": {"command": 0x11, "tlv": [{"tag": 0xFF, "valueHex": ""}], "category": "白名单", "title": "删除所有白名单", "dangerous": True},
     "whitelist.updatePassword": {"command": 0x12, "tlv": [{"tag": 0x01, "value": "654321"}], "category": "白名单", "title": "更新密码白名单", "dangerous": True},
     "whitelist.queryAll": {"command": 0x13, "dataHex": "", "category": "白名单", "title": "查询全部白名单"},
     "whitelist.queryPassword": {"command": 0x13, "tlv": [{"tag": 0x01, "valueHex": ""}], "category": "白名单", "title": "查询密码白名单"},
-    "whitelist.queryNfc": {"command": 0x13, "tlv": [{"tag": 0x02, "valueHex": ""}], "category": "白名单", "title": "查询 NFC 白名单"},
     "whitelist.queryFingerprint": {"command": 0x13, "tlv": [{"tag": 0x03, "valueHex": ""}], "category": "白名单", "title": "查询指纹白名单"},
     "whitelist.replacePassword": {"command": 0x18, "tlv": [{"tag": 0x01, "value": "135790"}], "category": "白名单", "title": "替换密码白名单", "dangerous": True},
     "whitelist.cancelEnroll": {"command": 0x1B, "dataHex": "", "category": "白名单", "title": "取消白名单录入", "dangerous": True},
@@ -104,60 +102,85 @@ BLE_EVENT_PRESETS: dict[str, dict[str, Any]] = {
 }
 
 
-def permission_json(code: str, tag: str, time_interval: dict[str, Any]) -> str:
-    return json.dumps(
-        {
-            "id": tag,
-            "code": code,
-            "type": 0,
-            "tag": tag,
-            "timeInterval": time_interval,
-        },
-        ensure_ascii=False,
-        separators=(",", ":"),
-    )
+def permission_data(code: str, repeat: int = 0, **extra: Any) -> dict[str, Any]:
+    data = {
+        "type": 0,
+        "code": code,
+        "repeat": repeat,
+    }
+    data.update(extra)
+    return data
 
 
 PERMISSION_CODES = {
-    "password": "123456",
+    "password": "133456",
     "effectiveTime": "654321",
     "count": "654322",
     "period": "654323",
     "week": "654324",
-    "batchA": "654325",
-    "batchB": "654326",
+    "period2": "654327",
+    "period3": "654328",
+    "combined": "654329",
 }
 
 PERIODIC_PERMISSION_CODES = [
     PERMISSION_CODES["effectiveTime"],
     PERMISSION_CODES["count"],
     PERMISSION_CODES["period"],
+    PERMISSION_CODES["period2"],
+    PERMISSION_CODES["period3"],
     PERMISSION_CODES["week"],
+    PERMISSION_CODES["combined"],
 ]
 
-PERMISSION_EFFECTIVE_TIME = permission_json(
+PERMISSION_PASSWORD = permission_data(PERMISSION_CODES["password"])
+PERMISSION_EFFECTIVE_TIME = permission_data(
     PERMISSION_CODES["effectiveTime"],
-    "qa-effective-time-pass",
-    {"type": 1, "range": {"beginTime": 1640917147, "endTime": 1690917147}},
+    0,
+    beginTime=1780987745,
+    endTime=1780988100,
 )
-PERMISSION_COUNT = permission_json(
+PERMISSION_COUNT = permission_data(
     PERMISSION_CODES["count"],
-    "qa-count-pass",
-    {"type": 4, "count": 3, "range": {"beginTime": 1640917147, "endTime": 1690917147}},
+    16,
+    times=3,
 )
-PERMISSION_PERIOD = permission_json(
+PERMISSION_PERIOD = permission_data(
     PERMISSION_CODES["period"],
-    "qa-period-pass",
-    {"type": 2, "beginTime": 30600, "endTime": 66600, "range": {"beginTime": 1640917147, "endTime": 1690917147}},
+    2,
+    timePeriodBegin1=30600,
+    timePeriodEnd1=66600,
 )
-PERMISSION_WEEK = permission_json(
+PERMISSION_PERIOD_2 = permission_data(
+    PERMISSION_CODES["period2"],
+    4,
+    timePeriodBegin2=32400,
+    timePeriodEnd2=43200,
+)
+PERMISSION_PERIOD_3 = permission_data(
+    PERMISSION_CODES["period3"],
+    8,
+    timePeriodBegin3=50400,
+    timePeriodEnd3=61200,
+)
+PERMISSION_WEEK = permission_data(
     PERMISSION_CODES["week"],
-    "qa-week-pass",
-    {
-        "type": 3,
-        "weekPeriodTime": {"1": "09:00-10:00", "3": "14:00-15:30"},
-        "range": {"beginTime": 1640917147, "endTime": 1690917147},
-    },
+    1,
+    weekRepeat=127,
+)
+PERMISSION_COMBINED = permission_data(
+    PERMISSION_CODES["combined"],
+    31,
+    beginTime=1780987745,
+    endTime=1780988100,
+    weekRepeat=127,
+    timePeriodBegin1=28800,
+    timePeriodEnd1=36000,
+    timePeriodBegin2=43200,
+    timePeriodEnd2=50400,
+    timePeriodBegin3=64800,
+    timePeriodEnd3=72000,
+    times=3,
 )
 
 
@@ -171,20 +194,11 @@ COMMAND_PRESETS: dict[str, dict[str, Any]] = {
     "getConfig.netInfo": {"direction": "command", "cmd": "getConfig", "data": "netInfo"},
     "getConfig.mqttInfo": {"direction": "command", "cmd": "getConfig", "data": "mqttInfo"},
     "getConfig.doorInfo": {"direction": "command", "cmd": "getConfig", "data": "doorInfo"},
-    "getConfig.sysTime": {"direction": "command", "cmd": "getConfig", "data": "sysInfo.sysTime"},
-    "getConfig.version": {"direction": "command", "cmd": "getConfig", "data": "sysInfo.version"},
-    "getConfig.battery": {"direction": "command", "cmd": "getConfig", "data": "sysInfo.battery"},
-    "getConfig.keyboardBattery": {"direction": "command", "cmd": "getConfig", "data": "sysInfo.keyBoardBattery"},
-    "getConfig.mac": {"direction": "command", "cmd": "getConfig", "data": "sysInfo.mac"},
-    "getConfig.subVersions": {"direction": "command", "cmd": "getConfig", "data": "sysInfo.subVersion1"},
-    "getConfig.lockStatus": {"direction": "command", "cmd": "getConfig", "data": "doorInfo.lockStatus"},
-    "getConfig.doorStatus": {"direction": "command", "cmd": "getConfig", "data": "doorInfo.doorStatus"},
-    "getConfig.openTimeout": {"direction": "command", "cmd": "getConfig", "data": "doorInfo.openTimeout"},
-    "getConfig.openMode": {"direction": "command", "cmd": "getConfig", "data": "doorInfo.openMode"},
-    "getConfig.keyboard": {"direction": "command", "cmd": "getConfig", "data": "doorInfo.keyboard"},
-    "getConfig.empty": {"direction": "command", "cmd": "getConfig", "data": ""},
-    "getConfig.unknown": {"direction": "command", "cmd": "getConfig", "data": "unknownInfo"},
-    "getConfig.invalidType": {"direction": "command", "cmd": "getConfig", "data": ["doorInfo"], "allowInvalid": True},
+    "getConfig.empty": {"direction": "command", "cmd": "getConfig", "data": "", "allowInvalid": True, "expectedCode": "000000"},
+    "getConfig.unknown": {"direction": "command", "cmd": "getConfig", "data": "unknownInfo", "allowInvalid": True, "expectedCode": "000000"},
+    "getConfig.invalidType": {"direction": "command", "cmd": "getConfig", "data": ["doorInfo"], "allowInvalid": True, "expectedCode": "000000"},
+    "getConfig.invalidNumber": {"direction": "command", "cmd": "getConfig", "data": 1, "allowInvalid": True, "expectedCode": "000000"},
+    "getConfig.invalidBool": {"direction": "command", "cmd": "getConfig", "data": True, "allowInvalid": True, "expectedCode": "000000"},
     "setConfig.openTimeout": {
         "direction": "command",
         "cmd": "setConfig",
@@ -195,49 +209,63 @@ COMMAND_PRESETS: dict[str, dict[str, Any]] = {
     "setConfig.unlock": {"direction": "command", "cmd": "setConfig", "data": cfg("doorInfo", "unlock", 1)},
     "setConfig.lock": {"direction": "command", "cmd": "setConfig", "data": cfg("doorInfo", "lock", 1)},
     "setConfig.keyboard": {"direction": "command", "cmd": "setConfig", "data": cfg("doorInfo", "keyboard", 1)},
-    "setConfig.alerts": {"direction": "command", "cmd": "setConfig", "data": cfg("doorInfo", "alerts", 1)},
     "setConfig.openTimeoutZero": {"direction": "command", "cmd": "setConfig", "data": cfg("doorInfo", "openTimeout", 0)},
     "setConfig.soundOff": {"direction": "command", "cmd": "setConfig", "data": cfg("doorInfo", "sound", 0)},
     "setConfig.unlockOff": {"direction": "command", "cmd": "setConfig", "data": cfg("doorInfo", "unlock", 0)},
     "setConfig.lockOff": {"direction": "command", "cmd": "setConfig", "data": cfg("doorInfo", "lock", 0)},
     "setConfig.keyboardOff": {"direction": "command", "cmd": "setConfig", "data": cfg("doorInfo", "keyboard", 0)},
-    "setConfig.alertsOff": {"direction": "command", "cmd": "setConfig", "data": cfg("doorInfo", "alerts", 0)},
     "setConfig.multiSwitch": {
         "direction": "command",
         "cmd": "setConfig",
-        "data": {"doorInfo": {"sound": 1, "unlock": 1, "lock": 1, "keyboard": 1, "alerts": 1}},
+        "data": {"doorInfo": {"sound": 1, "unlock": 1, "lock": 1, "keyboard": 1}},
     },
     "setConfig.multiSwitchOff": {
         "direction": "command",
         "cmd": "setConfig",
-        "data": {"doorInfo": {"sound": 0, "unlock": 0, "lock": 0, "keyboard": 0, "alerts": 0}},
+        "data": {"doorInfo": {"sound": 0, "unlock": 0, "lock": 0, "keyboard": 0}},
     },
-    "setConfig.unsupportedDeviceName": {"direction": "command", "cmd": "setConfig", "data": cfg("sysInfo", "deviceName", "QA-Lock"), "allowInvalid": True},
-    "setConfig.unsupportedOpenMode": {"direction": "command", "cmd": "setConfig", "data": cfg("doorInfo", "openMode", 0), "allowInvalid": True},
     "setConfig.emptyData": {"direction": "command", "cmd": "setConfig", "data": {}, "allowInvalid": True},
     "setConfig.invalidType": {"direction": "command", "cmd": "setConfig", "data": "doorInfo.openTimeout", "allowInvalid": True},
     "setConfig.tooDeepKey": {"direction": "command", "cmd": "setConfig", "data": {"doorInfo": {"openTimeout": {"value": 5}}}, "allowInvalid": True},
-    "getPermission": {"direction": "command", "data": {"page": 1, "size": 20}},
-    "getPermission.byType": {"direction": "command", "cmd": "getPermission", "data": {"page": 1, "size": 20, "type": 0}},
-    "getPermission.byCode": {"direction": "command", "cmd": "getPermission", "data": {"page": 1, "size": 20, "code": "123456"}},
-    "getPermission.byPeriodicCode": {"direction": "command", "cmd": "getPermission", "data": {"page": 1, "size": 20, "code": "654321"}},
-    "getPermission.byCountCode": {"direction": "command", "cmd": "getPermission", "data": {"page": 1, "size": 20, "code": "654322"}},
-    "getPermission.byPeriodCode": {"direction": "command", "cmd": "getPermission", "data": {"page": 1, "size": 20, "code": "654323"}},
-    "getPermission.byWeekCode": {"direction": "command", "cmd": "getPermission", "data": {"page": 1, "size": 20, "code": "654324"}},
-    "getPermission.codeNotFound": {"direction": "command", "cmd": "getPermission", "data": {"page": 1, "size": 20, "code": "NO_SUCH_PERMISSION"}},
-    "getPermission.typeNfc": {"direction": "command", "cmd": "getPermission", "data": {"page": 1, "size": 20, "type": 1}},
-    "getPermission.codeAndType": {"direction": "command", "cmd": "getPermission", "data": {"page": 1, "size": 20, "code": "123456", "type": 0}},
-    "getPermission.codeEmpty": {"direction": "command", "cmd": "getPermission", "data": {"page": 1, "size": 20, "code": ""}, "allowInvalid": True},
+    "setConfig.dottedKey": {"direction": "command", "cmd": "setConfig", "data": {"doorInfo.openTimeout": 5}, "allowInvalid": True},
+    "setConfig.emptyGroup": {"direction": "command", "cmd": "setConfig", "data": {"doorInfo": {}}, "allowInvalid": True},
+    "setConfig.emptyKey": {"direction": "command", "cmd": "setConfig", "data": {"doorInfo": {"": 1}}, "allowInvalid": True},
+    "setConfig.openTimeoutNegative": {"direction": "command", "cmd": "setConfig", "data": cfg("doorInfo", "openTimeout", -1), "allowInvalid": True},
+    "setConfig.openTimeoutString": {"direction": "command", "cmd": "setConfig", "data": cfg("doorInfo", "openTimeout", "5"), "allowInvalid": True},
+    "setConfig.soundInvalidValue": {"direction": "command", "cmd": "setConfig", "data": cfg("doorInfo", "sound", 2), "allowInvalid": True},
+    "setConfig.unlockInvalidValue": {"direction": "command", "cmd": "setConfig", "data": cfg("doorInfo", "unlock", -1), "allowInvalid": True},
+    "setConfig.keyboardInvalidType": {"direction": "command", "cmd": "setConfig", "data": cfg("doorInfo", "keyboard", "1"), "allowInvalid": True},
+    "setConfig.sysTimeString": {"direction": "command", "cmd": "setConfig", "data": cfg("sysInfo", "sysTime", "1783653977"), "allowInvalid": True},
+    "getPermission": {"direction": "command", "data": {"page": 0, "size": 5}},
+    "getPermission.byType": {"direction": "command", "cmd": "getPermission", "data": {"page": 0, "size": 5, "type": 0}},
+    "getPermission.byCode": {"direction": "command", "cmd": "getPermission", "data": {"page": 0, "size": 5, "code": PERMISSION_CODES["password"]}},
+    "getPermission.codeNotFound": {"direction": "command", "cmd": "getPermission", "data": {"page": 0, "size": 5, "code": "NO_SUCH_PERMISSION"}},
+    "getPermission.codeAndType": {"direction": "command", "cmd": "getPermission", "data": {"page": 0, "size": 5, "code": PERMISSION_CODES["password"], "type": 0}},
+    "getPermission.pageOne": {"direction": "command", "cmd": "getPermission", "data": {"page": 1, "size": 5}},
+    "getPermission.sizeOne": {"direction": "command", "cmd": "getPermission", "data": {"page": 0, "size": 1}},
+    "getPermission.pageLarge": {"direction": "command", "cmd": "getPermission", "data": {"page": 9999, "size": 5}},
+    "getPermission.codeEmpty": {"direction": "command", "cmd": "getPermission", "data": {"page": 0, "size": 5, "code": ""}},
     "getPermission.missingPage": {"direction": "command", "cmd": "getPermission", "data": {"size": 20}, "allowInvalid": True},
-    "getPermission.missingSize": {"direction": "command", "cmd": "getPermission", "data": {"page": 1}, "allowInvalid": True},
+    "getPermission.missingSize": {"direction": "command", "cmd": "getPermission", "data": {"page": 0}, "allowInvalid": True},
     "getPermission.missingPageSize": {"direction": "command", "cmd": "getPermission", "data": {}, "allowInvalid": True},
     "getPermission.pageEmpty": {"direction": "command", "cmd": "getPermission", "data": {"page": "", "size": 20}, "allowInvalid": True},
-    "getPermission.sizeEmpty": {"direction": "command", "cmd": "getPermission", "data": {"page": 1, "size": ""}, "allowInvalid": True},
-    "getPermission.typeInvalid": {"direction": "command", "cmd": "getPermission", "data": {"page": 1, "size": 20, "type": 99}, "allowInvalid": True},
+    "getPermission.sizeEmpty": {"direction": "command", "cmd": "getPermission", "data": {"page": 0, "size": ""}, "allowInvalid": True},
+    "getPermission.pageNegative": {"direction": "command", "cmd": "getPermission", "data": {"page": -1, "size": 5}, "allowInvalid": True},
+    "getPermission.sizeZero": {"direction": "command", "cmd": "getPermission", "data": {"page": 0, "size": 0}, "allowInvalid": True},
+    "getPermission.sizeNegative": {"direction": "command", "cmd": "getPermission", "data": {"page": 0, "size": -1}, "allowInvalid": True},
+    "getPermission.sizeLarge": {"direction": "command", "cmd": "getPermission", "data": {"page": 0, "size": 1000}, "allowInvalid": True},
+    "getPermission.typeInvalid": {"direction": "command", "cmd": "getPermission", "data": {"page": 0, "size": 5, "type": 99}, "allowInvalid": True},
     "insertPermission.password": {
         "direction": "command",
         "cmd": "insertPermission",
-        "data": PERMISSION_CODES["password"],
+        "data": PERMISSION_PASSWORD,
+    },
+    "insertPermission.password.duplicate": {
+        "direction": "command",
+        "cmd": "insertPermission",
+        "data": permission_data(PERMISSION_CODES["password"], 16, times=1),
+        "allowInvalid": True,
+        "expectedCode": "300007",
     },
     "insertPermission.password.effectiveTime": {
         "direction": "command",
@@ -254,45 +282,71 @@ COMMAND_PRESETS: dict[str, dict[str, Any]] = {
         "cmd": "insertPermission",
         "data": PERMISSION_PERIOD,
     },
+    "insertPermission.password.period2": {
+        "direction": "command",
+        "cmd": "insertPermission",
+        "data": PERMISSION_PERIOD_2,
+    },
+    "insertPermission.password.period3": {
+        "direction": "command",
+        "cmd": "insertPermission",
+        "data": PERMISSION_PERIOD_3,
+    },
     "insertPermission.password.week": {
         "direction": "command",
         "cmd": "insertPermission",
         "data": PERMISSION_WEEK,
     },
-    "insertPermission.password.batchA": {
+    "insertPermission.password.combined": {
         "direction": "command",
         "cmd": "insertPermission",
-        "data": PERMISSION_CODES["batchA"],
+        "data": PERMISSION_COMBINED,
     },
-    "insertPermission.password.batchB": {
-        "direction": "command",
-        "cmd": "insertPermission",
-        "data": PERMISSION_CODES["batchB"],
-    },
-    "insertPermission.empty": {"direction": "command", "cmd": "insertPermission", "data": "", "allowInvalid": True},
-    "insertPermission.object": {"direction": "command", "cmd": "insertPermission", "data": {"code": "123456"}, "allowInvalid": True},
-    "delPermission": {"direction": "command", "data": [PERMISSION_CODES["password"]]},
-    "delPermission.effectiveTime": {"direction": "command", "cmd": "delPermission", "data": [PERMISSION_CODES["effectiveTime"]]},
-    "delPermission.count": {"direction": "command", "cmd": "delPermission", "data": [PERMISSION_CODES["count"]]},
-    "delPermission.period": {"direction": "command", "cmd": "delPermission", "data": [PERMISSION_CODES["period"]]},
-    "delPermission.week": {"direction": "command", "cmd": "delPermission", "data": [PERMISSION_CODES["week"]]},
-    "delPermission.batch": {
-        "direction": "command",
-        "cmd": "delPermission",
-        "data": [PERMISSION_CODES["batchA"], PERMISSION_CODES["batchB"]],
-    },
-    "delPermission.notFound": {"direction": "command", "cmd": "delPermission", "data": ["NO_SUCH_PERMISSION"]},
-    "delPermission.empty": {"direction": "command", "cmd": "delPermission", "data": [], "allowInvalid": True},
+    "insertPermission.empty": {"direction": "command", "cmd": "insertPermission", "data": {}, "allowInvalid": True},
+    "insertPermission.missingType": {"direction": "command", "cmd": "insertPermission", "data": {"code": "777001", "repeat": 0}, "allowInvalid": True},
+    "insertPermission.missingCode": {"direction": "command", "cmd": "insertPermission", "data": {"type": 0, "repeat": 0}, "allowInvalid": True},
+    "insertPermission.missingRepeat": {"direction": "command", "cmd": "insertPermission", "data": {"type": 0, "code": "777002"}, "allowInvalid": True},
+    "insertPermission.codeEmpty": {"direction": "command", "cmd": "insertPermission", "data": {"type": 0, "code": "", "repeat": 0}, "allowInvalid": True},
+    "insertPermission.typeInvalid": {"direction": "command", "cmd": "insertPermission", "data": {"type": 99, "code": "777004", "repeat": 0}, "allowInvalid": True, "expectedCode": "300009"},
+    "insertPermission.typeString": {"direction": "command", "cmd": "insertPermission", "data": {"type": "0", "code": "777005", "repeat": 0}, "allowInvalid": True},
+    "insertPermission.repeatNegative": {"direction": "command", "cmd": "insertPermission", "data": {"type": 0, "code": "777006", "repeat": -1}, "allowInvalid": True},
+    "insertPermission.repeatString": {"direction": "command", "cmd": "insertPermission", "data": {"type": 0, "code": "777007", "repeat": "0"}, "allowInvalid": True},
+    "insertPermission.dataArray": {"direction": "command", "cmd": "insertPermission", "data": ["777008"], "allowInvalid": True},
+    "insertPermission.effectiveTimeMissingEnd": {"direction": "command", "cmd": "insertPermission", "data": {"type": 0, "code": "777101", "repeat": 0, "beginTime": 1780987745}},
+    "insertPermission.effectiveTimeReversed": {"direction": "command", "cmd": "insertPermission", "data": {"type": 0, "code": "777102", "repeat": 0, "beginTime": 1780988100, "endTime": 1780987745}},
+    "insertPermission.weekMissingValue": {"direction": "command", "cmd": "insertPermission", "data": {"type": 0, "code": "777103", "repeat": 1}, "allowInvalid": True},
+    "insertPermission.weekOutOfRange": {"direction": "command", "cmd": "insertPermission", "data": {"type": 0, "code": "777104", "repeat": 1, "weekRepeat": 128}, "allowInvalid": True},
+    "insertPermission.period1MissingEnd": {"direction": "command", "cmd": "insertPermission", "data": {"type": 0, "code": "777105", "repeat": 2, "timePeriodBegin1": 28800}, "allowInvalid": True},
+    "insertPermission.period2MissingBegin": {"direction": "command", "cmd": "insertPermission", "data": {"type": 0, "code": "777106", "repeat": 4, "timePeriodEnd2": 50400}, "allowInvalid": True},
+    "insertPermission.period3InvalidType": {"direction": "command", "cmd": "insertPermission", "data": {"type": 0, "code": "777107", "repeat": 8, "timePeriodBegin3": "64800", "timePeriodEnd3": 72000}, "allowInvalid": True},
+    "insertPermission.countMissingTimes": {"direction": "command", "cmd": "insertPermission", "data": {"type": 0, "code": "777108", "repeat": 16}, "allowInvalid": True},
+    "insertPermission.countZero": {"direction": "command", "cmd": "insertPermission", "data": {"type": 0, "code": "777109", "repeat": 16, "times": 0}},
+    "insertPermission.combinedMissingPeriod3": {"direction": "command", "cmd": "insertPermission", "data": {key: value for key, value in PERMISSION_COMBINED.items() if key != "timePeriodEnd3"}, "allowInvalid": True},
+    "delPermission": {"direction": "command", "data": {"type": 0, "code": PERMISSION_CODES["password"]}},
+    "delPermission.notFound": {"direction": "command", "cmd": "delPermission", "data": {"type": 0, "code": "NO_SUCH_PERMISSION"}},
+    "delPermission.byType": {"direction": "command", "cmd": "delPermission", "data": {"type": 0, "code": ""}},
+    "delPermission.byCode": {"direction": "command", "cmd": "delPermission", "data": {"code": "755002"}},
+    "delPermission.clearAll": {"direction": "command", "cmd": "delPermission", "data": {}},
     "delPermission.invalidType": {"direction": "command", "cmd": "delPermission", "data": "123456", "allowInvalid": True},
-    "clearPermission": {"direction": "command", "data": None},
-    "clearPermission.withData": {"direction": "command", "cmd": "clearPermission", "data": {"page": 1}, "allowInvalid": True},
-    "control.reboot": {"direction": "command", "cmd": "control", "data": {"command": 0}},
+    "delPermission.batch": {"direction": "command", "cmd": "delPermission", "data": [{"type": 0, "code": "654321"}, {"type": 0, "code": "654322"}], "allowInvalid": True},
+    "delPermission.missingCode": {"direction": "command", "cmd": "delPermission", "data": {"type": 0}},
+    "delPermission.typeInvalid": {"direction": "command", "cmd": "delPermission", "data": {"type": 99, "code": "133456"}, "allowInvalid": True},
+    "control.reboot": {
+        "direction": "command",
+        "cmd": "control",
+        "data": {"command": 0},
+        "waitForEvent": {"cmd": "connect"},
+        "eventTimeout": 30,
+    },
     "control.open": {"direction": "command", "cmd": "control", "data": {"command": 1}},
     "control.close": {"direction": "command", "cmd": "control", "data": {"command": 2}},
     "control.reset": {"direction": "command", "cmd": "control", "data": {"command": 4}},
     "control.invalidCommand": {"direction": "command", "cmd": "control", "data": {"command": 99}, "allowInvalid": True},
+    "control.commandNegative": {"direction": "command", "cmd": "control", "data": {"command": -1}, "allowInvalid": True},
     "control.missingCommand": {"direction": "command", "cmd": "control", "data": {}, "allowInvalid": True},
     "control.invalidType": {"direction": "command", "cmd": "control", "data": {"command": "1"}, "allowInvalid": True},
+    "control.dataNull": {"direction": "command", "cmd": "control", "data": None, "allowInvalid": True},
+    "control.dataArray": {"direction": "command", "cmd": "control", "data": [1], "allowInvalid": True},
     "upgradeFirmware": {
         "direction": "command",
         "cmd": "upgradeFirmware",
@@ -332,6 +386,42 @@ COMMAND_PRESETS: dict[str, dict[str, Any]] = {
         "data": {"type": 0, "md5": "__FIRMWARE_MD5__"},
         "allowInvalid": True,
     },
+    "upgradeFirmware.missingType": {
+        "direction": "command",
+        "cmd": "upgradeFirmware",
+        "data": {"url": "__FIRMWARE_URL__", "md5": "__FIRMWARE_MD5__"},
+        "allowInvalid": True,
+    },
+    "upgradeFirmware.missingMd5": {
+        "direction": "command",
+        "cmd": "upgradeFirmware",
+        "data": {"type": 0, "url": "__FIRMWARE_URL__"},
+        "allowInvalid": True,
+    },
+    "upgradeFirmware.typeString": {
+        "direction": "command",
+        "cmd": "upgradeFirmware",
+        "data": {"type": "0", "url": "__FIRMWARE_URL__", "md5": "__FIRMWARE_MD5__"},
+        "allowInvalid": True,
+    },
+    "upgradeFirmware.urlEmpty": {
+        "direction": "command",
+        "cmd": "upgradeFirmware",
+        "data": {"type": 0, "url": "", "md5": "__FIRMWARE_MD5__"},
+        "allowInvalid": True,
+    },
+    "upgradeFirmware.md5Empty": {
+        "direction": "command",
+        "cmd": "upgradeFirmware",
+        "data": {"type": 0, "url": "__FIRMWARE_URL__", "md5": ""},
+        "allowInvalid": True,
+    },
+    "upgradeFirmware.dataNull": {
+        "direction": "command",
+        "cmd": "upgradeFirmware",
+        "data": None,
+        "allowInvalid": True,
+    },
     "event.connect": {"direction": "event", "cmd": "connect", "data": {"clientId": "device-client-001"}},
     "event.alarm.doorClosed": {"direction": "event", "cmd": "alarm", "data": {"type": 0, "value": "0"}},
     "event.alarm.doorOpened": {"direction": "event", "cmd": "alarm", "data": {"type": 0, "value": "1"}},
@@ -367,11 +457,6 @@ COMMAND_PRESETS: dict[str, dict[str, Any]] = {
         "cmd": "access",
         "data": {"tag": "__ABSENT__"},
     },
-    "event.access.nfc": {
-        "direction": "event",
-        "cmd": "access",
-        "data": {"type": 1},
-    },
     "event.access.bluetooth": {
         "direction": "event",
         "cmd": "access",
@@ -386,6 +471,29 @@ COMMAND_PRESETS: dict[str, dict[str, Any]] = {
     "event.breakLink.longClientId": {"direction": "event", "cmd": "breakLink", "data": {"clientId": "device-client-001-long"}},
 }
 
+UPGRADE_ABNORMAL_TYPE_VARIANTS = {
+    "invalidUrl": "URL 异常",
+    "invalidMd5": "MD5 异常",
+    "missingUrl": "缺少 URL",
+    "missingMd5": "缺少 MD5",
+    "urlEmpty": "URL 为空",
+    "md5Empty": "MD5 为空",
+}
+UPGRADE_TYPE_NAMES = {0: "本机", 1: "子设备 1", 2: "WiFi 固件"}
+for _suffix in UPGRADE_ABNORMAL_TYPE_VARIANTS:
+    _source = COMMAND_PRESETS[f"upgradeFirmware.{_suffix}"]
+    for _upgrade_type in (1, 2):
+        _data = dict(_source["data"])
+        _data["type"] = _upgrade_type
+        COMMAND_PRESETS[f"upgradeFirmware.{_suffix}.type{_upgrade_type}"] = {
+            **_source,
+            "data": _data,
+        }
+
+for _preset in COMMAND_PRESETS.values():
+    if _preset.get("direction", "command") == "command":
+        _preset.setdefault("expectedCode", "200000" if _preset.get("allowInvalid") else "000000")
+
 
 SAFE_BATCH_PRESETS = [
     "getConfig",
@@ -393,8 +501,6 @@ SAFE_BATCH_PRESETS = [
     "getConfig.netInfo",
     "getConfig.mqttInfo",
     "getConfig.doorInfo",
-    "getConfig.lockStatus",
-    "getConfig.doorStatus",
     "getPermission",
     "event.connect",
     "event.alarm.doorClosed",
@@ -411,7 +517,6 @@ SAFE_BATCH_PRESETS = [
     "event.alarm.fingerLocked",
     "event.access.success",
     "event.access.failed",
-    "event.access.nfc",
     "event.access.bluetooth",
     "event.access.finger",
     "event.breakLink",
@@ -427,83 +532,80 @@ DANGEROUS_PRESETS = {
     "upgradeFirmware.invalidUrl",
     "upgradeFirmware.invalidMd5",
     "upgradeFirmware.missingUrl",
+    "upgradeFirmware.missingType",
+    "upgradeFirmware.missingMd5",
+    "upgradeFirmware.typeString",
+    "upgradeFirmware.urlEmpty",
+    "upgradeFirmware.md5Empty",
+    "upgradeFirmware.dataNull",
 }
+DANGEROUS_PRESETS.update(
+    key for key, preset in COMMAND_PRESETS.items() if (preset.get("cmd") or key) == "upgradeFirmware"
+)
 
-CASE_DEPENDENCIES = {
-    "getPermission": [
-        "insertPermission.password",
-        "insertPermission.password.effectiveTime",
-        "insertPermission.password.count",
-        "insertPermission.password.period",
-        "insertPermission.password.week",
-        "insertPermission.password.batchA",
-        "insertPermission.password.batchB",
-    ],
-    "getPermission.byType": ["insertPermission.password"],
-    "getPermission.byCode": ["insertPermission.password"],
-    "getPermission.byPeriodicCode": ["insertPermission.password.effectiveTime"],
-    "getPermission.byCountCode": ["insertPermission.password.count"],
-    "getPermission.byPeriodCode": ["insertPermission.password.period"],
-    "getPermission.byWeekCode": ["insertPermission.password.week"],
-    "getPermission.codeAndType": ["insertPermission.password"],
-    "delPermission": ["insertPermission.password"],
-    "delPermission.effectiveTime": ["insertPermission.password.effectiveTime"],
-    "delPermission.count": ["insertPermission.password.count"],
-    "delPermission.period": ["insertPermission.password.period"],
-    "delPermission.week": ["insertPermission.password.week"],
-    "delPermission.batch": [
-        "insertPermission.password.batchA",
-        "insertPermission.password.batchB",
-    ],
-    "clearPermission": [
-        "insertPermission.password",
-        "insertPermission.password.effectiveTime",
-        "insertPermission.password.count",
-        "insertPermission.password.period",
-        "insertPermission.password.week",
-        "insertPermission.password.batchA",
-        "insertPermission.password.batchB",
-    ],
-}
+CASE_DEPENDENCIES = {}
 
 CASE_RUN_ORDER = {
     "insertPermission.password": 300,
+    "insertPermission.password.duplicate": 305,
     "insertPermission.password.effectiveTime": 310,
     "insertPermission.password.count": 320,
     "insertPermission.password.period": 330,
-    "insertPermission.password.week": 340,
-    "insertPermission.password.batchA": 350,
-    "insertPermission.password.batchB": 360,
-    "insertPermission.empty": 370,
-    "insertPermission.object": 380,
-    "getPermission": 410,
-    "getPermission.byType": 420,
-    "getPermission.byCode": 430,
-    "getPermission.byPeriodicCode": 440,
-    "getPermission.byCountCode": 450,
-    "getPermission.byPeriodCode": 460,
-    "getPermission.byWeekCode": 470,
-    "getPermission.codeAndType": 480,
-    "getPermission.codeNotFound": 490,
-    "getPermission.typeNfc": 500,
-    "getPermission.codeEmpty": 510,
-    "getPermission.missingPage": 520,
-    "getPermission.missingSize": 530,
-    "getPermission.missingPageSize": 540,
-    "getPermission.pageEmpty": 550,
-    "getPermission.sizeEmpty": 560,
-    "getPermission.typeInvalid": 570,
-    "delPermission": 610,
-    "delPermission.effectiveTime": 620,
-    "delPermission.count": 630,
-    "delPermission.period": 640,
-    "delPermission.week": 650,
-    "delPermission.batch": 660,
-    "delPermission.notFound": 670,
-    "delPermission.empty": 680,
-    "delPermission.invalidType": 690,
-    "clearPermission": 710,
-    "clearPermission.withData": 720,
+    "insertPermission.password.period2": 340,
+    "insertPermission.password.period3": 350,
+    "insertPermission.password.week": 360,
+    "insertPermission.password.combined": 370,
+    "insertPermission.empty": 390,
+    "insertPermission.missingType": 400,
+    "insertPermission.missingCode": 410,
+    "insertPermission.missingRepeat": 420,
+    "insertPermission.codeEmpty": 430,
+    "insertPermission.typeInvalid": 440,
+    "insertPermission.typeString": 450,
+    "insertPermission.repeatNegative": 460,
+    "insertPermission.repeatString": 470,
+    "insertPermission.dataArray": 480,
+    "insertPermission.effectiveTimeMissingEnd": 490,
+    "insertPermission.effectiveTimeReversed": 500,
+    "insertPermission.weekMissingValue": 510,
+    "insertPermission.weekOutOfRange": 520,
+    "insertPermission.period1MissingEnd": 530,
+    "insertPermission.period2MissingBegin": 540,
+    "insertPermission.period3InvalidType": 550,
+    "insertPermission.countMissingTimes": 560,
+    "insertPermission.countZero": 570,
+    "insertPermission.combinedMissingPeriod3": 580,
+    "getPermission": 510,
+    "getPermission.byType": 520,
+    "getPermission.byCode": 530,
+    "getPermission.codeAndType": 600,
+    "getPermission.pageOne": 610,
+    "getPermission.sizeOne": 620,
+    "getPermission.pageLarge": 610,
+    "getPermission.codeNotFound": 620,
+    "getPermission.codeEmpty": 640,
+    "getPermission.missingPage": 650,
+    "getPermission.missingSize": 660,
+    "getPermission.missingPageSize": 670,
+    "getPermission.pageEmpty": 680,
+    "getPermission.sizeEmpty": 690,
+    "getPermission.pageNegative": 700,
+    "getPermission.sizeZero": 710,
+    "getPermission.sizeNegative": 720,
+    "getPermission.sizeLarge": 730,
+    "getPermission.typeInvalid": 740,
+    "delPermission": 760,
+    "delPermission.byType": 840,
+    "delPermission.byCode": 860,
+    "delPermission.clearAll": 880,
+    "delPermission.batch": 890,
+    "delPermission.notFound": 900,
+    "delPermission.invalidType": 910,
+    "delPermission.missingCode": 920,
+    "delPermission.typeInvalid": 930,
+    "control.commandNegative": 1010,
+    "control.dataNull": 1020,
+    "control.dataArray": 1030,
 }
 
 CASE_META = {
@@ -512,84 +614,103 @@ CASE_META = {
     "getConfig.netInfo": ("配置查询", "查询网络信息"),
     "getConfig.mqttInfo": ("配置查询", "查询 MQTT 信息"),
     "getConfig.doorInfo": ("配置查询", "查询门锁配置"),
-    "getConfig.sysTime": ("配置查询", "查询系统时间"),
-    "getConfig.version": ("配置查询", "查询应用版本"),
-    "getConfig.battery": ("配置查询", "查询本机电量"),
-    "getConfig.keyboardBattery": ("配置查询", "查询键盘电量"),
-    "getConfig.mac": ("配置查询", "查询 MAC 地址"),
-    "getConfig.subVersions": ("配置查询", "查询子版本号"),
-    "getConfig.lockStatus": ("配置查询", "查询锁状态"),
-    "getConfig.doorStatus": ("配置查询", "查询门状态"),
-    "getConfig.openTimeout": ("配置查询", "查询开门超时"),
-    "getConfig.openMode": ("配置查询", "查询开门模式"),
-    "getConfig.keyboard": ("配置查询", "查询键盘开关"),
     "getConfig.empty": ("配置查询", "空配置项查询"),
     "getConfig.unknown": ("配置查询", "未知配置项查询"),
     "getConfig.invalidType": ("配置查询", "配置项类型异常查询"),
+    "getConfig.invalidNumber": ("配置查询", "配置项数字类型异常"),
+    "getConfig.invalidBool": ("配置查询", "配置项布尔类型异常"),
     "setConfig.openTimeout": ("配置设置", "设置开门超时"),
     "setConfig.sysTime": ("配置设置", "设置系统时间"),
     "setConfig.sound": ("配置设置", "开启锁声音"),
     "setConfig.unlock": ("配置设置", "开启开锁开关"),
     "setConfig.lock": ("配置设置", "开启关锁开关"),
     "setConfig.keyboard": ("配置设置", "开启键盘开关"),
-    "setConfig.alerts": ("配置设置", "开启告警开关"),
     "setConfig.openTimeoutZero": ("配置设置", "设置开门超时为 0"),
     "setConfig.soundOff": ("配置设置", "关闭锁声音"),
     "setConfig.unlockOff": ("配置设置", "关闭开锁开关"),
     "setConfig.lockOff": ("配置设置", "关闭关锁开关"),
     "setConfig.keyboardOff": ("配置设置", "关闭键盘开关"),
-    "setConfig.alertsOff": ("配置设置", "关闭告警开关"),
     "setConfig.multiSwitch": ("配置设置", "批量开启开关"),
     "setConfig.multiSwitchOff": ("配置设置", "批量关闭开关"),
-    "setConfig.unsupportedDeviceName": ("配置设置", "不支持修改设备名称"),
-    "setConfig.unsupportedOpenMode": ("配置设置", "不支持修改开门模式"),
     "setConfig.emptyData": ("配置设置", "空配置设置"),
     "setConfig.invalidType": ("配置设置", "配置设置 data 类型异常"),
     "setConfig.tooDeepKey": ("配置设置", "配置 key 层级异常"),
+    "setConfig.dottedKey": ("配置设置", "配置点号 key 异常"),
+    "setConfig.emptyGroup": ("配置设置", "配置分组为空"),
+    "setConfig.emptyKey": ("配置设置", "配置 key 为空"),
+    "setConfig.openTimeoutNegative": ("配置设置", "开门超时负数边界"),
+    "setConfig.openTimeoutString": ("配置设置", "开门超时类型异常"),
+    "setConfig.soundInvalidValue": ("配置设置", "锁声音值越界"),
+    "setConfig.unlockInvalidValue": ("配置设置", "开锁开关值越界"),
+    "setConfig.keyboardInvalidType": ("配置设置", "键盘开关类型异常"),
+    "setConfig.sysTimeString": ("配置设置", "系统时间类型异常"),
     "getPermission": ("权限", "查询权限"),
     "getPermission.byType": ("权限", "按类型查询权限"),
     "getPermission.byCode": ("权限", "按 code 查询权限"),
-    "getPermission.byPeriodicCode": ("权限", "按生效时间密码 code 查询权限"),
-    "getPermission.byCountCode": ("权限", "按次数密码 code 查询权限"),
-    "getPermission.byPeriodCode": ("权限", "按时段密码 code 查询权限"),
-    "getPermission.byWeekCode": ("权限", "按周重复密码 code 查询权限"),
     "getPermission.codeNotFound": ("权限", "按不存在 code 查询权限"),
-    "getPermission.typeNfc": ("权限", "按 NFC 类型查询权限"),
     "getPermission.codeAndType": ("权限", "按 code 和 type 查询权限"),
-    "getPermission.codeEmpty": ("权限", "code 为空查询权限"),
+    "getPermission.pageOne": ("权限", "查询权限 page=1 边界"),
+    "getPermission.sizeOne": ("权限", "查询权限 size=1 边界"),
+    "getPermission.pageLarge": ("权限", "查询权限大页码边界"),
+    "getPermission.codeEmpty": ("权限", "code 为空按 page 和 size 查询权限"),
     "getPermission.missingPage": ("权限", "缺少 page 查询权限"),
     "getPermission.missingSize": ("权限", "缺少 size 查询权限"),
     "getPermission.missingPageSize": ("权限", "缺少 page 和 size 查询权限"),
     "getPermission.pageEmpty": ("权限", "page 为空查询权限"),
     "getPermission.sizeEmpty": ("权限", "size 为空查询权限"),
+    "getPermission.pageNegative": ("权限", "page 负数边界"),
+    "getPermission.sizeZero": ("权限", "size=0 边界"),
+    "getPermission.sizeNegative": ("权限", "size 负数边界"),
+    "getPermission.sizeLarge": ("权限", "size 超大边界"),
     "getPermission.typeInvalid": ("权限", "type 异常查询权限"),
     "insertPermission.password": ("权限", "新增密码权限"),
+    "insertPermission.password.duplicate": ("权限", "重复新增密码权限"),
     "insertPermission.password.effectiveTime": ("权限", "新增生效时间密码权限"),
     "insertPermission.password.count": ("权限", "新增次数生效密码权限"),
-    "insertPermission.password.period": ("权限", "新增时段生效密码权限"),
+    "insertPermission.password.period": ("权限", "新增时段1生效密码权限"),
+    "insertPermission.password.period2": ("权限", "新增时段2生效密码权限"),
+    "insertPermission.password.period3": ("权限", "新增时段3生效密码权限"),
     "insertPermission.password.week": ("权限", "新增周重复密码权限"),
-    "insertPermission.password.batchA": ("权限", "新增批量删除密码 A"),
-    "insertPermission.password.batchB": ("权限", "新增批量删除密码 B"),
+    "insertPermission.password.combined": ("权限", "新增全部周期组合密码权限"),
     "insertPermission.empty": ("权限", "新增空密码权限"),
-    "insertPermission.object": ("权限", "新增权限 data 类型异常"),
+    "insertPermission.missingType": ("权限", "新增权限缺少 type"),
+    "insertPermission.missingCode": ("权限", "新增权限缺少 code"),
+    "insertPermission.missingRepeat": ("权限", "新增权限缺少 repeat"),
+    "insertPermission.codeEmpty": ("权限", "新增权限 code 为空"),
+    "insertPermission.typeInvalid": ("权限", "新增权限 type 越界"),
+    "insertPermission.typeString": ("权限", "新增权限 type 类型异常"),
+    "insertPermission.repeatNegative": ("权限", "新增权限 repeat 负数"),
+    "insertPermission.repeatString": ("权限", "新增权限 repeat 类型异常"),
+    "insertPermission.dataArray": ("权限", "新增权限 data 数组异常"),
+    "insertPermission.effectiveTimeMissingEnd": ("权限", "新增生效时间缺少 endTime"),
+    "insertPermission.effectiveTimeReversed": ("权限", "新增生效时间起止倒置"),
+    "insertPermission.weekMissingValue": ("权限", "新增周重复缺少 weekRepeat"),
+    "insertPermission.weekOutOfRange": ("权限", "新增周重复 weekRepeat 越界"),
+    "insertPermission.period1MissingEnd": ("权限", "新增时段1缺少结束时间"),
+    "insertPermission.period2MissingBegin": ("权限", "新增时段2缺少开始时间"),
+    "insertPermission.period3InvalidType": ("权限", "新增时段3开始时间类型异常"),
+    "insertPermission.countMissingTimes": ("权限", "新增次数权限缺少 times"),
+    "insertPermission.countZero": ("权限", "新增次数权限 times=0"),
+    "insertPermission.combinedMissingPeriod3": ("权限", "新增全部周期组合缺少时段3结束时间"),
     "delPermission": ("权限", "删除密码权限"),
-    "delPermission.effectiveTime": ("权限", "删除生效时间密码权限"),
-    "delPermission.count": ("权限", "删除次数生效密码权限"),
-    "delPermission.period": ("权限", "删除时段生效密码权限"),
-    "delPermission.week": ("权限", "删除周重复密码权限"),
-    "delPermission.batch": ("权限", "批量删除周期密码权限"),
+    "delPermission.batch": ("权限", "删除权限数组类型异常"),
     "delPermission.notFound": ("权限", "删除不存在权限"),
-    "delPermission.empty": ("权限", "删除权限空列表"),
+    "delPermission.byType": ("权限", "code 为空按 type 删除全部"),
+    "delPermission.byCode": ("权限", "type 为空按 code 删除"),
+    "delPermission.clearAll": ("权限", "data 为空清空全部权限"),
     "delPermission.invalidType": ("权限", "删除权限 data 类型异常"),
-    "clearPermission": ("权限", "清空权限"),
-    "clearPermission.withData": ("权限", "清空权限携带 data"),
+    "delPermission.missingCode": ("权限", "code 缺省按 type 删除全部"),
+    "delPermission.typeInvalid": ("权限", "删除权限 type 越界"),
     "control.reboot": ("远程控制", "重启设备"),
     "control.open": ("远程控制", "远程开门"),
     "control.close": ("远程控制", "远程关门"),
     "control.reset": ("远程控制", "设备重置"),
     "control.invalidCommand": ("远程控制", "远程控制命令异常"),
+    "control.commandNegative": ("远程控制", "远程控制命令负数边界"),
     "control.missingCommand": ("远程控制", "远程控制缺少命令"),
     "control.invalidType": ("远程控制", "远程控制命令类型异常"),
+    "control.dataNull": ("远程控制", "远程控制 data 为空"),
+    "control.dataArray": ("远程控制", "远程控制 data 数组异常"),
     "upgradeFirmware": ("远程升级", "本机升级"),
     "upgradeFirmware.subDevice1": ("远程升级", "子设备 1 升级"),
     "upgradeFirmware.wifi": ("远程升级", "WiFi 固件升级"),
@@ -597,6 +718,12 @@ CASE_META = {
     "upgradeFirmware.invalidUrl": ("远程升级", "升级 URL 异常"),
     "upgradeFirmware.invalidMd5": ("远程升级", "升级 MD5 异常"),
     "upgradeFirmware.missingUrl": ("远程升级", "升级缺少 URL"),
+    "upgradeFirmware.missingType": ("远程升级", "升级缺少 type"),
+    "upgradeFirmware.missingMd5": ("远程升级", "升级缺少 MD5"),
+    "upgradeFirmware.typeString": ("远程升级", "升级 type 类型异常"),
+    "upgradeFirmware.urlEmpty": ("远程升级", "升级 URL 为空"),
+    "upgradeFirmware.md5Empty": ("远程升级", "升级 MD5 为空"),
+    "upgradeFirmware.dataNull": ("远程升级", "升级 data 为空"),
     "event.connect": ("事件上报", "连接上报"),
     "event.alarm.doorClosed": ("告警上报", "门关"),
     "event.alarm.doorOpened": ("告警上报", "门开"),
@@ -616,12 +743,17 @@ CASE_META = {
     "event.access.failed": ("通行上报", "通行失败"),
     "event.access.password": ("通行上报", "密码通行"),
     "event.access.noTag": ("通行上报", "无标签通行"),
-    "event.access.nfc": ("通行上报", "NFC 通行"),
     "event.access.bluetooth": ("通行上报", "蓝牙通行"),
     "event.access.finger": ("通行上报", "指纹通行"),
     "event.breakLink": ("遗嘱消息", "设备离线遗嘱"),
     "event.breakLink.longClientId": ("遗嘱消息", "长客户端 ID 离线遗嘱"),
 }
+for _suffix, _description in UPGRADE_ABNORMAL_TYPE_VARIANTS.items():
+    for _upgrade_type in (1, 2):
+        CASE_META[f"upgradeFirmware.{_suffix}.type{_upgrade_type}"] = (
+            "远程升级",
+            f"{UPGRADE_TYPE_NAMES[_upgrade_type]}升级{_description}",
+        )
 
 
 def list_cases() -> list[dict[str, Any]]:
@@ -651,19 +783,20 @@ def list_ble_cases() -> list[dict[str, Any]]:
     for key, preset in {**BLE_PRESETS, **BLE_EVENT_PRESETS}.items():
         dangerous = is_dangerous_ble_preset(key, preset)
         command = int(preset["command"])
+        allow_invalid = bool(preset.get("allowInvalid"))
         cases.append(
             {
                 "id": key,
                 "title": preset.get("title", key),
                 "category": preset.get("category", "BLE"),
                 "dangerous": dangerous,
-                "defaultSelected": not dangerous,
+                "defaultSelected": not dangerous and not allow_invalid,
                 "dependencies": [],
                 "runOrder": len(cases) * 10,
                 "direction": preset.get("direction", "command"),
                 "cmd": "*" if command < 0 else f"0x{command:02X}",
                 "matchData": preset.get("dataHex") or preset.get("tlv") or [],
-                "allowInvalid": False,
+                "allowInvalid": allow_invalid,
             }
         )
     return cases
@@ -1227,6 +1360,8 @@ def run_mqtt_case(request: dict[str, Any]) -> dict[str, Any]:
     def on_connect(client, userdata, flags, reason_code, properties=None):
         events.append({"type": "connect", "reason": str(reason_code)})
         client.subscribe(reply_topic, qos=0)
+        if request.get("waitForEvent"):
+            client.subscribe(protocol.EVENT_TOPIC, qos=0)
 
     def on_message(client, userdata, mqtt_message):
         raw = mqtt_message.payload.decode("utf-8", errors="replace")
@@ -1250,6 +1385,9 @@ def run_mqtt_case(request: dict[str, Any]) -> dict[str, Any]:
         publish_info = client.publish(message.topic, message.json(), qos=0)
         publish_info.wait_for_publish(timeout=timeout)
         replies = collect_command_replies(received, timeout, message.payload.get("serialNo"))
+        expected_event = request.get("waitForEvent")
+        if expected_event and command_reply_succeeded(replies, message.payload.get("serialNo")) and not contains_expected_event(replies, request["uuid"], expected_event):
+            replies.extend(collect_expected_event(received, float(request.get("eventTimeout") or timeout), request["uuid"], expected_event))
     finally:
         client.loop_stop()
         client.disconnect()
@@ -1440,11 +1578,50 @@ def collect_command_replies(messages: queue.Queue[dict[str, Any]], timeout: floa
         if (
             serial_no
             and isinstance(payload, dict)
-            and payload.get("serialNo") == serial_no
+            and serial_matches(serial_no, payload.get("serialNo"))
             and "code" in payload
         ):
             break
     return items
+
+
+def command_reply_succeeded(items: list[dict[str, Any]], serial_no: str | None) -> bool:
+    return any(
+        isinstance(item.get("payload"), dict)
+        and serial_matches(serial_no, item["payload"].get("serialNo"))
+        and item["payload"].get("code") == protocol.SUCCESS_CODE
+        for item in items
+    )
+
+
+def contains_expected_event(items: list[dict[str, Any]], device_uuid: str, expected: dict[str, Any]) -> bool:
+    return any(
+        item.get("topic") == protocol.EVENT_TOPIC
+        and isinstance(item.get("payload"), dict)
+        and item["payload"].get("uuid") == device_uuid
+        and item["payload"].get("cmd") == expected.get("cmd")
+        for item in items
+    )
+
+
+def collect_expected_event(messages: queue.Queue[dict[str, Any]], timeout: float, device_uuid: str, expected: dict[str, Any]) -> list[dict[str, Any]]:
+    deadline = time.time() + timeout
+    items = []
+    while time.time() < deadline:
+        try:
+            item = messages.get(timeout=0.2)
+        except queue.Empty:
+            continue
+        items.append(item)
+        if contains_expected_event([item], device_uuid, expected):
+            break
+    return items
+
+
+def serial_matches(request_serial: str | None, reply_serial: Any) -> bool:
+    if not request_serial or not isinstance(reply_serial, str) or not reply_serial:
+        return False
+    return request_serial == reply_serial or request_serial.startswith(reply_serial) or reply_serial.startswith(request_serial)
 
 
 def import_paho():
@@ -1465,8 +1642,11 @@ class Handler(BaseHTTPRequestHandler):
             self.write_json({"presets": COMMAND_PRESETS, "safeBatch": safe_batch, "cases": list_cases()})
             return
         if parsed.path == "/api/ble/presets":
-            safe_batch = [key for key, value in BLE_PRESETS.items() if not value.get("dangerous")]
+            safe_batch = [key for key, value in BLE_PRESETS.items() if not is_dangerous_ble_preset(key, value) and not value.get("allowInvalid")]
             self.write_json({"presets": BLE_PRESETS, "safeBatch": safe_batch, "cases": list_ble_cases()})
+            return
+        if parsed.path.startswith("/reports/"):
+            self.serve_file(REPORT_ROOT, parsed.path.removeprefix("/reports/"))
             return
         path = "index.html" if parsed.path in {"", "/"} else parsed.path.lstrip("/")
         self.serve_static(path)
@@ -1522,8 +1702,11 @@ class Handler(BaseHTTPRequestHandler):
             self.write_json({"ok": False, "error": str(exc)}, status=400)
 
     def serve_static(self, relative_path: str) -> None:
-        target = (WEB_ROOT / relative_path).resolve()
-        if not str(target).startswith(str(WEB_ROOT.resolve())) or not target.is_file():
+        self.serve_file(WEB_ROOT, relative_path)
+
+    def serve_file(self, root: Path, relative_path: str) -> None:
+        target = (root / relative_path).resolve()
+        if not target.is_relative_to(root.resolve()) or not target.is_file():
             self.send_error(404)
             return
         content_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
@@ -1573,6 +1756,7 @@ def save_report(body: dict[str, Any]) -> dict[str, Any]:
     prefix = "ble" if report_protocol == "ble" else "mqtt"
     json_path = REPORT_ROOT / f"{prefix}_report_{stamp}.json"
     md_path = REPORT_ROOT / f"{prefix}_report_{stamp}.md"
+    html_path = REPORT_ROOT / f"{prefix}_report_{stamp}.html"
     payload = {
         "generatedAt": datetime.now().isoformat(timespec="seconds"),
         "protocol": report_protocol,
@@ -1581,10 +1765,16 @@ def save_report(body: dict[str, Any]) -> dict[str, Any]:
     }
     json_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     md_path.write_text(render_markdown_report(payload), encoding="utf-8")
+    html_path.write_text(render_html_report(payload), encoding="utf-8")
+    md_path.chmod(0o444)
+    html_path.chmod(0o444)
     return {
         "ok": True,
         "markdown": str(md_path),
+        "html": str(html_path),
+        "viewUrl": f"/reports/{html_path.name}",
         "json": str(json_path),
+        "readOnly": True,
     }
 
 
@@ -1603,54 +1793,193 @@ def render_markdown_report(report: dict[str, Any]) -> str:
         f"- 失败：{summary.get('failed', 0)}",
         f"- 未收到：{summary.get('noReply', 0)}",
         "",
-        "| 序号 | 时间 | 用例 | CMD | UUID | 结果 | 耗时(ms) | 发送 Topic | 期望回复 Topic | 接收条数 |",
-        "| --- | --- | --- | --- | --- | --- | ---: | --- | --- | ---: |",
+        "## 目录",
+        "",
     ]
-    for index, record in enumerate(records, start=1):
-        lines.append(
-            "| {index} | {time} | {name} | {cmd} | {uuid} | {status} | {elapsed} | `{sent}` | `{reply}` | {received} |".format(
-                index=index,
-                time=record.get("time", ""),
-                name=record.get("name", ""),
-                cmd=record.get("cmd", ""),
-                uuid=record.get("uuid", ""),
-                status=record.get("status", ""),
-                elapsed=record.get("elapsedMs", ""),
-                sent=record.get("sent", {}).get("topic", ""),
-                reply=record.get("replyTopic", ""),
-                received=len(record.get("received") or []),
+    grouped = group_report_records(records)
+    for group_index, (category, group_records) in enumerate(grouped, start=1):
+        passed_count = sum(1 for _, record in group_records if record.get("status") == "成功")
+        failed_count = sum(1 for _, record in group_records if record.get("status") == "失败")
+        lines.extend([
+            '<details class="report-directory-category">',
+            (
+                f"<summary><strong>{html_text(category)}</strong>（{len(group_records)} 条，"
+                f'<span style="color:#12844a;font-weight:700">成功 {passed_count}</span>，'
+                f'<span style="color:#bd2c22;font-weight:700">失败 {failed_count}</span>）</summary>'
+            ),
+            "<ul>",
+        ])
+        for case_number, (_, record) in enumerate(group_records, start=1):
+            status = str(record.get("status") or "")
+            status_color = "#12844a" if status == "成功" else "#bd2c22" if status == "失败" else "#667386"
+            lines.append(
+                f'<li><strong>用例 {case_number}：{html_text(record.get("name", ""))}</strong> '
+                f'| <span style="color:{status_color};font-weight:700">{html_text(status)}</span> '
+                f'| 原因：{html_text(report_reason(record))}</li>'
             )
+        lines.extend(["</ul>", "</details>", ""])
+
+    for group_index, (category, group_records) in enumerate(grouped, start=1):
+        lines.extend([
+            f'<a id="category-{group_index}"></a>',
+            f"## {category}",
+            "",
+        ])
+        for case_number, (_, record) in enumerate(group_records, start=1):
+            reason = report_reason(record)
+            lines.extend(
+                [
+                    f"### 用例 {case_number}：{record.get('name', '')}",
+                    "",
+                    f"- 结果：{markdown_status(record.get('status', ''))}",
+                    f"- 成功/失败原因：{reason}",
+                    f"- 时间：{record.get('time', '')}",
+                    f"- CMD：{record.get('cmd', '')}",
+                    f"- UUID：{record.get('uuid', '')}",
+                    f"- 耗时：{record.get('elapsedMs', '')} ms",
+                    f"- 接收条数：{len(record.get('received') or [])}",
+                    f"- MQTT 地址：{record.get('broker', {}).get('host', '')}:{record.get('broker', {}).get('port', '')}",
+                    "",
+                    "**发送数据**",
+                    "",
+                    "```json",
+                    json.dumps(record.get("sent", {}).get("payload", {}), ensure_ascii=False, indent=2),
+                    "```",
+                    "",
+                    "**接收数据**",
+                    "",
+                    "```json",
+                    json.dumps(record.get("received") or [], ensure_ascii=False, indent=2),
+                    "```",
+                ]
+            )
+            if record.get("error"):
+                lines.extend(["**错误信息**", "", str(record["error"]), ""])
+            lines.append("")
+    return "\n".join(lines)
+
+
+def group_report_records(records: list[dict[str, Any]]) -> list[tuple[str, list[tuple[int, dict[str, Any]]]]]:
+    grouped: dict[str, list[tuple[int, dict[str, Any]]]] = {}
+    for index, record in enumerate(records, start=1):
+        category = str(record.get("category") or "未分类")
+        grouped.setdefault(category, []).append((index, record))
+    return list(grouped.items())
+
+
+def markdown_status(status: Any) -> str:
+    text = str(status or "")
+    if text == "失败":
+        return '<span style="display:inline-block;min-width:2.5em;white-space:nowrap;color:#bd2c22;font-weight:700">失败</span>'
+    if text == "成功":
+        return '<span style="display:inline-block;min-width:2.5em;white-space:nowrap;color:#12844a;font-weight:700">成功</span>'
+    return text
+
+
+def report_reason(record: dict[str, Any]) -> str:
+    message = str(record.get("message") or "").strip()
+    error = str(record.get("error") or "").strip()
+    if message:
+        return message
+    if error:
+        return error
+    return "符合用例预期" if record.get("status") == "成功" else "未提供判定说明"
+
+
+def markdown_table_text(value: Any) -> str:
+    return str(value or "").replace("|", "\\|").replace("\r", " ").replace("\n", "<br>")
+
+
+def render_html_report(report: dict[str, Any]) -> str:
+    summary = report.get("summary") or {}
+    records = report.get("records") or []
+    protocol_name = "BLE" if report.get("protocol") == "ble" else "MQTT"
+    sections = []
+    for group_index, (category, group_records) in enumerate(group_report_records(records), start=1):
+        passed_count = sum(1 for _, record in group_records if record.get("status") == "成功")
+        failed_count = sum(1 for _, record in group_records if record.get("status") == "失败")
+        details = []
+        for index, record in group_records:
+            status = str(record.get("status") or "")
+            status_class = "passed" if status == "成功" else "failed" if status == "失败" else "other"
+            sent_json = json.dumps(record.get("sent", {}).get("payload", {}), ensure_ascii=False, indent=2)
+            received_json = json.dumps(record.get("received") or [], ensure_ascii=False, indent=2)
+            details.append(
+                f"<details class=\"case-detail\" id=\"case-{index}\">"
+                f"<summary><span><b>用例 {index}</b>{html_text(record.get('name', ''))}<small>{html_text(record.get('cmd', ''))}</small></span>"
+                f"<span class=\"result {status_class}\">{html_text(status)}</span></summary>"
+                f"<p><strong>判定说明：</strong>{html_text(report_reason(record))}</p>"
+                f"<p><strong>MQTT 地址：</strong>{html_text(record.get('broker', {}).get('host', ''))}:{html_text(record.get('broker', {}).get('port', ''))}</p>"
+                "<h3>发送数据</h3>"
+                f"<pre>{html_text(sent_json)}</pre>"
+                "<h3>接收数据</h3>"
+                f"<pre>{html_text(received_json)}</pre>"
+                "</details>"
+            )
+        sections.append(
+            f'<details class="category" id="category-{group_index}">'
+            '<summary class="category-summary">'
+            f'<strong>{html_text(category)}</strong>'
+            f'<span class="category-counts"><b>{len(group_records)} 项</b><i class="passed">成功 {passed_count}</i><i class="failed">失败 {failed_count}</i></span>'
+            '</summary>'
+            f'<div class="category-content">{"".join(details)}</div></details>'
         )
 
-    for index, record in enumerate(records, start=1):
-        lines.extend(
-            [
-                "",
-                f"## 用例 {index}：{record.get('name', '')}",
-                "",
-                f"- 结果：{record.get('status', '')}",
-                f"- 说明：{record.get('message', '')}",
-                f"- MQTT 地址：{record.get('broker', {}).get('host', '')}:{record.get('broker', {}).get('port', '')}",
-                f"- 发送 Topic：`{record.get('sent', {}).get('topic', '')}`",
-                f"- 期望回复 Topic：`{record.get('replyTopic', '')}`",
-                "",
-                "### 发送数据",
-                "",
-                "```json",
-                json.dumps(record.get("sent", {}).get("payload", {}), ensure_ascii=False, indent=2),
-                "```",
-                "",
-                "### 接收数据",
-                "",
-                "```json",
-                json.dumps(record.get("received") or [], ensure_ascii=False, indent=2),
-                "```",
-            ]
-        )
-        if record.get("error"):
-            lines.extend(["", "### 错误信息", "", str(record["error"])])
-    lines.append("")
-    return "\n".join(lines)
+    return f"""<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{protocol_name} 协议自动化测试报告</title>
+  <style>
+    * {{ box-sizing: border-box; }}
+    body {{ margin: 0; color: #20262e; background: #f5f7f8; font: 14px/1.55 "Microsoft YaHei", sans-serif; }}
+    main {{ width: min(1440px, calc(100% - 32px)); margin: 24px auto 48px; }}
+    h1 {{ margin: 0 0 16px; font-size: 28px; letter-spacing: 0; }}
+    .summary {{ display: flex; flex-wrap: wrap; gap: 8px 24px; margin-bottom: 18px; padding: 14px 16px; background: #fff; border: 1px solid #d9dee3; border-radius: 6px; }}
+    .directory-title {{ margin: 20px 0 10px; font-size: 20px; }}
+    .directory {{ display: grid; gap: 10px; }}
+    .category {{ margin: 0; overflow: hidden; }}
+    .category-summary {{ align-items: center; padding: 14px 16px; background: #eef3f6; }}
+    .category-summary strong {{ font-size: 17px; }}
+    .category-counts {{ display: flex; align-items: center; gap: 16px; }}
+    .category-counts b, .category-counts i {{ font-style: normal; white-space: nowrap; }}
+    .category-content {{ padding: 2px 12px 12px; border-top: 1px solid #d9dee3; }}
+    .result {{ display: inline-block; min-width: 3em; font-weight: 700; text-align: center; white-space: nowrap; }}
+    .passed {{ color: #087f46; }}
+    .failed {{ color: #bd2c22; }}
+    details {{ margin-top: 8px; background: #fff; border: 1px solid #d9dee3; border-radius: 6px; }}
+    summary {{ display: flex; justify-content: space-between; gap: 16px; padding: 12px 14px; cursor: pointer; font-weight: 700; }}
+    .case-detail summary > span:first-child {{ display: flex; align-items: center; gap: 10px; }}
+    .case-detail summary b {{ color: #667386; font-size: 12px; }}
+    .case-detail summary small {{ color: #667386; font-family: Consolas, monospace; font-weight: 400; }}
+    details > p, details > h3, details > pre {{ margin-left: 14px; margin-right: 14px; }}
+    h3 {{ margin-top: 18px; margin-bottom: 8px; font-size: 15px; }}
+    pre {{ overflow: auto; padding: 12px; color: #17212b; background: #f3f5f6; border: 1px solid #e0e4e7; border-radius: 4px; font: 13px/1.5 Consolas, monospace; white-space: pre-wrap; word-break: break-word; }}
+    code {{ font-family: Consolas, monospace; }}
+    @media (max-width: 640px) {{ main {{ width: calc(100% - 16px); margin-top: 12px; }} h1 {{ font-size: 22px; }} .category-counts {{ gap: 8px; font-size: 12px; }} .case-detail summary > span:first-child {{ align-items: flex-start; flex-direction: column; gap: 2px; }} }}
+  </style>
+</head>
+<body>
+  <main>
+    <h1>{protocol_name} 协议自动化测试报告</h1>
+    <section class="summary">
+      <span>生成时间：{html_text(report.get('generatedAt', ''))}</span>
+      <span>总用例数：{html_text(summary.get('total', len(records)))}</span>
+      <span>成功：{html_text(summary.get('passed', 0))}</span>
+      <span>失败：{html_text(summary.get('failed', 0))}</span>
+      <span>未收到：{html_text(summary.get('noReply', 0))}</span>
+    </section>
+    <h2 class="directory-title">测试目录</h2>
+    <section class="directory" aria-label="按大类折叠的测试目录">{''.join(sections)}</section>
+  </main>
+</body>
+</html>
+"""
+
+
+def html_text(value: Any) -> str:
+    return html.escape(str(value if value is not None else ""), quote=True)
 
 
 def render_ble_markdown_report(report: dict[str, Any]) -> str:
@@ -1676,7 +2005,7 @@ def render_ble_markdown_report(report: dict[str, Any]) -> str:
                 name=record.get("name", ""),
                 cmd=record.get("cmd", ""),
                 uuid=record.get("uuid", ""),
-                status=record.get("status", ""),
+                status=markdown_status(record.get("status", "")),
                 elapsed=record.get("elapsedMs", ""),
                 sent=ble_sent_frame(record),
                 reply=ble_reply_frame(record),
@@ -1690,7 +2019,7 @@ def render_ble_markdown_report(report: dict[str, Any]) -> str:
                 "",
                 f"## 用例 {index}：{record.get('name', '')}",
                 "",
-                f"- 结果：{record.get('status', '')}",
+                f"- 结果：{markdown_status(record.get('status', ''))}",
                 f"- 说明：{record.get('message', '')}",
                 f"- 设备：{record.get('uuid', '')}",
                 f"- 发送帧：`{ble_sent_frame(record)}`",
