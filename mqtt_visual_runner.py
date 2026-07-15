@@ -84,10 +84,10 @@ BLE_PRESETS: dict[str, dict[str, Any]] = {
     "wifi.scanOff": {"command": 0x19, "tlv": [{"tag": 0x01, "value": 0x00}], "category": "WiFi", "title": "关闭 WiFi 扫描"},
     "wifi.list": {"command": 0x1A, "dataHex": "", "category": "WiFi", "title": "获取 WiFi 列表"},
     "event.ack": {"command": 0x70, "dataHex": "", "category": "事件上报", "title": "事件上报应答"},
-    "resource.otaDownload": {"command": 0xA3, "tlv": [{"tag": 0x01, "value": "https://example.com/ota.bin"}, {"tag": 0x02, "value": "0123456789abcdef0123456789abcdef"}], "category": "资源传输", "title": "OTA 下载", "dangerous": True},
-    "resource.transferStart": {"command": 0xA4, "tlv": [{"tag": 0x01, "value": 0x01}, {"tag": 0x02, "valueHex": "00000400"}], "category": "资源传输", "title": "传输开始", "dangerous": True},
-    "resource.pushPacket0": {"command": 0xA5, "tlv": [{"tag": 0x01, "valueHex": "0000"}, {"tag": 0x02, "valueHex": "0011223344556677"}], "category": "资源传输", "title": "数据包推送 0", "dangerous": True},
-    "resource.transferFinish": {"command": 0xA6, "tlv": [{"tag": 0x01, "valueHex": "00000400"}], "category": "资源传输", "title": "传输完成", "dangerous": True},
+    "resource.queryResume": {"command": 0xA3, "category": "资源传输", "title": "资源传输 0：查询续传点", "dangerous": True, "control": 0},
+    "resource.init": {"command": 0xA3, "category": "资源传输", "title": "资源传输 1：初始化", "dangerous": True, "control": 1},
+    "resource.pushPacket": {"command": 0xA3, "category": "资源传输", "title": "资源传输 2：发送数据包", "dangerous": True, "control": 2},
+    "resource.finish": {"command": 0xA3, "category": "资源传输", "title": "资源传输 3：结束校验", "dangerous": True, "control": 3},
     "restore.factoryConfig": {"command": 0xB0, "tlv": [{"tag": 0x01, "value": 0x01}], "category": "设备恢复", "title": "配置恢复出厂", "dangerous": True},
     "restore.reboot": {"command": 0xB0, "tlv": [{"tag": 0x01, "value": 0x02}], "category": "设备恢复", "title": "设备重启", "dangerous": True},
     "restore.voltageCompensation": {"command": 0xB1, "dataHex": "", "category": "设备恢复", "title": "电压补偿重新校准", "dangerous": True},
@@ -814,6 +814,9 @@ def ble_preset_for_request(case_id: str, request: dict[str, Any]) -> dict[str, A
     if not preset:
         return None
     preset = dict(preset)
+    if preset.get("command") == 0xA3 and case_id.startswith("resource."):
+        preset["tlv"] = build_ble_resource_tlv(preset, request.get("resource") or {})
+        return preset
     resource = request.get("resource") or {}
     if not case_id.startswith("resource.") or not resource:
         return preset
@@ -826,6 +829,47 @@ def ble_preset_for_request(case_id: str, request: dict[str, Any]) -> dict[str, A
     elif case_id == "resource.transferFinish":
         preset["tlv"] = [{"tag": 0x01, "valueHex": size.to_bytes(4, "big").hex()}]
     return preset
+
+
+def build_ble_resource_tlv(preset: dict[str, Any], resource: dict[str, Any]) -> list[dict[str, Any]]:
+    control = int(resource.get("control", preset.get("control", 0)))
+    if control < 0 or control > 3:
+        raise ble_protocol.ProtocolError("资源传输控制字必须是 0、1、2、3")
+    file_type = int(resource.get("fileType") or 1)
+    if file_type < 1 or file_type > 8:
+        raise ble_protocol.ProtocolError("资源文件类型必须是 1~8")
+    size = max(0, int(resource.get("size") or 0))
+    packet_no = max(0, int(resource.get("packetNo") or 0))
+    chunk_hex = normalize_hex_string(str(resource.get("chunkHex") or ""))
+    md5_hex = normalize_hex_string(str(resource.get("md5") or ""))
+
+    items = [
+        {"tag": 0x01, "value": file_type},
+        {"tag": 0x02, "value": control},
+    ]
+    if control in {1, 3}:
+        if size <= 0:
+            raise ble_protocol.ProtocolError("资源传输初始化/结束需要选择对应文件")
+        if len(md5_hex) != 32:
+            raise ble_protocol.ProtocolError("资源文件 MD5 必须是 16 字节")
+        items.extend([
+            {"tag": 0x03, "valueHex": size.to_bytes(4, "little").hex()},
+            {"tag": 0x04, "valueHex": md5_hex},
+        ])
+    if control == 2:
+        if not chunk_hex:
+            raise ble_protocol.ProtocolError("资源数据传输需要选择对应文件并提供当前包数据")
+        if len(chunk_hex) > 256:
+            raise ble_protocol.ProtocolError("Windows BLE 单包资源数据不能超过 128 字节")
+        items.extend([
+            {"tag": 0x05, "valueHex": packet_no.to_bytes(2, "little").hex()},
+            {"tag": 0x06, "valueHex": chunk_hex},
+        ])
+    return items
+
+
+def normalize_hex_string(value: str) -> str:
+    return "".join(ch for ch in value if ch not in " \n\r\t_-:").upper()
 
 
 def build_ble_message(request: dict[str, Any]) -> dict[str, Any]:

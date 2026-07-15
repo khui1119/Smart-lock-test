@@ -14,7 +14,7 @@ const state = {
   selectedRecordId: "",
   bleSessionId: "",
   bleDevices: [],
-  bleResource: null,
+  bleResources: {},
 };
 
 const el = (id) => document.getElementById(id);
@@ -69,7 +69,10 @@ const fields = {
   bleDeviceSelect: el("bleDeviceSelect"),
   bleAuthKey: el("bleAuthKey"),
   bleTimeout: el("bleTimeout"),
-  bleResourceFile: el("bleResourceFile"),
+  bleResourceType: el("bleResourceType"),
+  bleResourcePacketNo: el("bleResourcePacketNo"),
+  bleResourceChunkSize: el("bleResourceChunkSize"),
+  bleResourcePanel: el("bleResourcePanel"),
   bleScan: el("bleScan"),
   bleSearchConnect: el("bleSearchConnect"),
   bleConnect: el("bleConnect"),
@@ -134,7 +137,9 @@ function bindActions() {
   fields.bleSearchConnect.addEventListener("click", searchAndConnectBleDevice);
   fields.bleConnect.addEventListener("click", connectBleDevice);
   fields.bleDisconnect.addEventListener("click", disconnectBleDevice);
-  fields.bleResourceFile.addEventListener("change", loadBleResourceFile);
+  document.querySelectorAll("[data-ble-resource-file]").forEach((input) => {
+    input.addEventListener("change", () => loadBleResourceFile(input));
+  });
 }
 
 async function loadCases() {
@@ -163,6 +168,7 @@ async function switchProtocol(protocol) {
   fields.bleTab.classList.toggle("active", protocol === "ble");
   fields.mqttConfig.classList.toggle("hidden", protocol !== "mqtt");
   fields.bleConfig.classList.toggle("hidden", protocol !== "ble");
+  fields.bleResourcePanel.classList.toggle("hidden", protocol !== "ble");
   fields.reportPanel.classList.toggle("hidden", false);
   fields.startLiveListen.classList.toggle("hidden", false);
   fields.stopLiveListen.classList.toggle("hidden", false);
@@ -331,21 +337,173 @@ function deviceLabelByAddress(address) {
   return device ? formatBleDeviceLabel(device) : "";
 }
 
-async function loadBleResourceFile() {
-  const file = fields.bleResourceFile.files?.[0];
+async function loadBleResourceFile(input) {
+  const fileType = String(input.dataset.bleResourceFile || "");
+  const file = input.files?.[0];
   if (!file) {
-    state.bleResource = null;
+    delete state.bleResources[fileType];
     return;
   }
   const buffer = await file.arrayBuffer();
   const bytes = new Uint8Array(buffer);
-  const chunk = bytes.slice(0, 240);
-  state.bleResource = {
+  state.bleResources[fileType] = {
+    name: file.name,
+    fileType: Number(fileType),
+    size: file.size,
+    md5: md5Bytes(bytes),
+    bytes,
+  };
+  setStatus(`资源 0x${Number(fileType).toString(16).padStart(2, "0").toUpperCase()} 已选择：${file.name}，${file.size} 字节`, "ok");
+}
+
+function buildBleResourcePayload(caseId) {
+  const preset = state.presets[caseId] || {};
+  const control = Number(preset.control ?? 0);
+  const fileType = Number(fields.bleResourceType.value || 1);
+  const packetNo = Math.max(0, Number(fields.bleResourcePacketNo.value || 0));
+  const chunkSize = Math.min(128, Math.max(1, Number(fields.bleResourceChunkSize.value || 128)));
+  const file = state.bleResources[String(fileType)];
+  const payload = { control, fileType, packetNo, chunkSize };
+  if (!file) return payload;
+  const start = packetNo * chunkSize;
+  const chunk = file.bytes.slice(start, start + chunkSize);
+  return {
+    ...payload,
     name: file.name,
     size: file.size,
-    chunkHex: [...chunk].map((value) => value.toString(16).padStart(2, "0")).join("").toUpperCase(),
+    md5: file.md5,
+    chunkHex: bytesToHex(chunk),
+    chunkBytes: chunk.length,
   };
-  setStatus(`资源已选择：${file.name}，${file.size} 字节`, "ok");
+}
+
+function bytesToHex(bytes) {
+  return [...bytes].map((value) => value.toString(16).padStart(2, "0")).join("").toUpperCase();
+}
+
+function md5Bytes(input) {
+  const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+  const words = [];
+  for (let i = 0; i < bytes.length; i += 1) {
+    words[i >> 2] = (words[i >> 2] || 0) | (bytes[i] << ((i % 4) * 8));
+  }
+  const bitLength = bytes.length * 8;
+  words[bitLength >> 5] = (words[bitLength >> 5] || 0) | (0x80 << (bitLength % 32));
+  words[(((bitLength + 64) >>> 9) << 4) + 14] = bitLength;
+
+  let a = 0x67452301;
+  let b = 0xefcdab89;
+  let c = 0x98badcfe;
+  let d = 0x10325476;
+  for (let i = 0; i < words.length; i += 16) {
+    const olda = a;
+    const oldb = b;
+    const oldc = c;
+    const oldd = d;
+
+    a = md5ff(a, b, c, d, words[i + 0] || 0, 7, -680876936);
+    d = md5ff(d, a, b, c, words[i + 1] || 0, 12, -389564586);
+    c = md5ff(c, d, a, b, words[i + 2] || 0, 17, 606105819);
+    b = md5ff(b, c, d, a, words[i + 3] || 0, 22, -1044525330);
+    a = md5ff(a, b, c, d, words[i + 4] || 0, 7, -176418897);
+    d = md5ff(d, a, b, c, words[i + 5] || 0, 12, 1200080426);
+    c = md5ff(c, d, a, b, words[i + 6] || 0, 17, -1473231341);
+    b = md5ff(b, c, d, a, words[i + 7] || 0, 22, -45705983);
+    a = md5ff(a, b, c, d, words[i + 8] || 0, 7, 1770035416);
+    d = md5ff(d, a, b, c, words[i + 9] || 0, 12, -1958414417);
+    c = md5ff(c, d, a, b, words[i + 10] || 0, 17, -42063);
+    b = md5ff(b, c, d, a, words[i + 11] || 0, 22, -1990404162);
+    a = md5ff(a, b, c, d, words[i + 12] || 0, 7, 1804603682);
+    d = md5ff(d, a, b, c, words[i + 13] || 0, 12, -40341101);
+    c = md5ff(c, d, a, b, words[i + 14] || 0, 17, -1502002290);
+    b = md5ff(b, c, d, a, words[i + 15] || 0, 22, 1236535329);
+
+    a = md5gg(a, b, c, d, words[i + 1] || 0, 5, -165796510);
+    d = md5gg(d, a, b, c, words[i + 6] || 0, 9, -1069501632);
+    c = md5gg(c, d, a, b, words[i + 11] || 0, 14, 643717713);
+    b = md5gg(b, c, d, a, words[i + 0] || 0, 20, -373897302);
+    a = md5gg(a, b, c, d, words[i + 5] || 0, 5, -701558691);
+    d = md5gg(d, a, b, c, words[i + 10] || 0, 9, 38016083);
+    c = md5gg(c, d, a, b, words[i + 15] || 0, 14, -660478335);
+    b = md5gg(b, c, d, a, words[i + 4] || 0, 20, -405537848);
+    a = md5gg(a, b, c, d, words[i + 9] || 0, 5, 568446438);
+    d = md5gg(d, a, b, c, words[i + 14] || 0, 9, -1019803690);
+    c = md5gg(c, d, a, b, words[i + 3] || 0, 14, -187363961);
+    b = md5gg(b, c, d, a, words[i + 8] || 0, 20, 1163531501);
+    a = md5gg(a, b, c, d, words[i + 13] || 0, 5, -1444681467);
+    d = md5gg(d, a, b, c, words[i + 2] || 0, 9, -51403784);
+    c = md5gg(c, d, a, b, words[i + 7] || 0, 14, 1735328473);
+    b = md5gg(b, c, d, a, words[i + 12] || 0, 20, -1926607734);
+
+    a = md5hh(a, b, c, d, words[i + 5] || 0, 4, -378558);
+    d = md5hh(d, a, b, c, words[i + 8] || 0, 11, -2022574463);
+    c = md5hh(c, d, a, b, words[i + 11] || 0, 16, 1839030562);
+    b = md5hh(b, c, d, a, words[i + 14] || 0, 23, -35309556);
+    a = md5hh(a, b, c, d, words[i + 1] || 0, 4, -1530992060);
+    d = md5hh(d, a, b, c, words[i + 4] || 0, 11, 1272893353);
+    c = md5hh(c, d, a, b, words[i + 7] || 0, 16, -155497632);
+    b = md5hh(b, c, d, a, words[i + 10] || 0, 23, -1094730640);
+    a = md5hh(a, b, c, d, words[i + 13] || 0, 4, 681279174);
+    d = md5hh(d, a, b, c, words[i + 0] || 0, 11, -358537222);
+    c = md5hh(c, d, a, b, words[i + 3] || 0, 16, -722521979);
+    b = md5hh(b, c, d, a, words[i + 6] || 0, 23, 76029189);
+    a = md5hh(a, b, c, d, words[i + 9] || 0, 4, -640364487);
+    d = md5hh(d, a, b, c, words[i + 12] || 0, 11, -421815835);
+    c = md5hh(c, d, a, b, words[i + 15] || 0, 16, 530742520);
+    b = md5hh(b, c, d, a, words[i + 2] || 0, 23, -995338651);
+
+    a = md5ii(a, b, c, d, words[i + 0] || 0, 6, -198630844);
+    d = md5ii(d, a, b, c, words[i + 7] || 0, 10, 1126891415);
+    c = md5ii(c, d, a, b, words[i + 14] || 0, 15, -1416354905);
+    b = md5ii(b, c, d, a, words[i + 5] || 0, 21, -57434055);
+    a = md5ii(a, b, c, d, words[i + 12] || 0, 6, 1700485571);
+    d = md5ii(d, a, b, c, words[i + 3] || 0, 10, -1894986606);
+    c = md5ii(c, d, a, b, words[i + 10] || 0, 15, -1051523);
+    b = md5ii(b, c, d, a, words[i + 1] || 0, 21, -2054922799);
+    a = md5ii(a, b, c, d, words[i + 8] || 0, 6, 1873313359);
+    d = md5ii(d, a, b, c, words[i + 15] || 0, 10, -30611744);
+    c = md5ii(c, d, a, b, words[i + 6] || 0, 15, -1560198380);
+    b = md5ii(b, c, d, a, words[i + 13] || 0, 21, 1309151649);
+    a = md5ii(a, b, c, d, words[i + 4] || 0, 6, -145523070);
+    d = md5ii(d, a, b, c, words[i + 11] || 0, 10, -1120210379);
+    c = md5ii(c, d, a, b, words[i + 2] || 0, 15, 718787259);
+    b = md5ii(b, c, d, a, words[i + 9] || 0, 21, -343485551);
+
+    a = add32(a, olda);
+    b = add32(b, oldb);
+    c = add32(c, oldc);
+    d = add32(d, oldd);
+  }
+  return [a, b, c, d].flatMap((word) => [word & 0xff, (word >>> 8) & 0xff, (word >>> 16) & 0xff, (word >>> 24) & 0xff])
+    .map((value) => value.toString(16).padStart(2, "0")).join("").toUpperCase();
+}
+
+function md5cmn(q, a, b, x, s, t) {
+  return add32(rotl(add32(add32(a, q), add32(x, t)), s), b);
+}
+
+function md5ff(a, b, c, d, x, s, t) {
+  return md5cmn((b & c) | (~b & d), a, b, x, s, t);
+}
+
+function md5gg(a, b, c, d, x, s, t) {
+  return md5cmn((b & d) | (c & ~d), a, b, x, s, t);
+}
+
+function md5hh(a, b, c, d, x, s, t) {
+  return md5cmn(b ^ c ^ d, a, b, x, s, t);
+}
+
+function md5ii(a, b, c, d, x, s, t) {
+  return md5cmn(c ^ (b | ~d), a, b, x, s, t);
+}
+
+function add32(a, b) {
+  return (a + b) & 0xffffffff;
+}
+
+function rotl(value, count) {
+  return (value << count) | (value >>> (32 - count));
 }
 
 function renderCases() {
@@ -700,9 +858,9 @@ function buildRequest(caseId) {
       timeout: Number(fields.bleTimeout.value || 5),
       sessionId: state.bleSessionId,
       ble: buildBleConfig(),
-      resource: caseId.startsWith("resource.") ? state.bleResource : null,
+      resource: caseId.startsWith("resource.") ? buildBleResourcePayload(caseId) : null,
       allowInvalid: Boolean(preset.allowInvalid),
-      expectedCode: String(preset.expectedCode || preset.expectedStatus || "0x00"),
+      expectedCode: String(bleExpectedCodeForCase(caseId) || preset.expectedCode || preset.expectedStatus || "0x00"),
     };
   }
   const cmd = preset.cmd || caseId;
@@ -729,6 +887,14 @@ function buildRequest(caseId) {
       clientId: fields.clientId.value.trim(),
     },
   };
+}
+
+function bleExpectedCodeForCase(caseId) {
+  if (caseId !== "resource.pushPacket") return "";
+  const resource = buildBleResourcePayload(caseId);
+  if (!resource.size || !resource.chunkBytes) return "0x00";
+  const sentEnd = resource.packetNo * resource.chunkSize + resource.chunkBytes;
+  return sentEnd < resource.size ? "NO_REPLY" : "0x00";
 }
 
 async function runCaseWithClosure(caseId, item) {
@@ -1015,8 +1181,17 @@ function replacePlaceholders(value) {
 }
 
 function validateFirmwareInputs(item) {
-  if (state.protocol === "ble" && item?.id?.startsWith("resource.") && !state.bleResource) {
-    return { ok: false, message: "请先在 BLE 配置栏选择资源文件" };
+  if (state.protocol === "ble" && item?.id?.startsWith("resource.")) {
+    const resource = buildBleResourcePayload(item.id);
+    if (resource.chunkSize > 128) {
+      return { ok: false, message: "Windows BLE 每包资源数据不能超过 128 字节" };
+    }
+    if (resource.control !== 0 && !state.bleResources[String(resource.fileType)]) {
+      return { ok: false, message: `请先选择资源类型 0x${resource.fileType.toString(16).padStart(2, "0").toUpperCase()} 对应的文件` };
+    }
+    if (resource.control === 2 && !resource.chunkHex) {
+      return { ok: false, message: "当前包号已超出资源文件范围" };
+    }
   }
   if (item?.cmd !== "upgradeFirmware") return { ok: true };
   if (item?.allowInvalid) return { ok: true };
@@ -1596,6 +1771,11 @@ function judgeResult(result, sentPayload, expectedCode = "000000") {
     return { passed: false, code: "", message: result.error || "执行失败" };
   }
   const received = result.received || [];
+  if (String(expectedCode) === "NO_REPLY") {
+    return received.length
+      ? { passed: false, code: "", message: "期望中间资源包无应答，但收到了回复" }
+      : { passed: true, code: "NO_REPLY", message: "中间资源包按预期无应答" };
+  }
   if (!received.length) {
     return { passed: false, code: "", message: "未收到回复" };
   }

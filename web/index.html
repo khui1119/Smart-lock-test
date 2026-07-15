@@ -41,13 +41,36 @@
         <label>扫描到的设备<select id="bleDeviceSelect"><option value="">未扫描</option></select></label>
         <label>认证秘钥<input id="bleAuthKey" value="01234567890123456789012345678901" placeholder="16字节HEX或16位文本" autocomplete="off" /></label>
         <label>等待回复秒数<input id="bleTimeout" type="number" min="1" max="60" value="5" /></label>
-        <label class="ble-resource">资源文件<input id="bleResourceFile" type="file" /></label>
+        <label>资源类型
+          <select id="bleResourceType">
+            <option value="1">0x01 外锁</option>
+            <option value="2">0x02 内锁</option>
+            <option value="3">0x03 开机音频</option>
+            <option value="4">0x04 开锁音频</option>
+            <option value="5">0x05 关锁音频</option>
+            <option value="6">0x06 MQTT Root CA</option>
+            <option value="7">0x07 MQTT Client Cert</option>
+            <option value="8">0x08 MQTT Private Key</option>
+          </select>
+        </label>
+        <label>资源包号<input id="bleResourcePacketNo" type="number" min="0" value="0" /></label>
+        <label>每包字节<input id="bleResourceChunkSize" type="number" min="1" max="128" value="128" /></label>
         <div class="ble-actions">
           <button type="button" id="bleScan">扫描设备</button>
           <button type="button" id="bleSearchConnect">搜索并连接</button>
           <button type="button" id="bleConnect" class="primary">连接选中</button>
           <button type="button" id="bleDisconnect" class="danger" disabled>断开连接</button>
         </div>
+      </section>
+      <section class="ble-resource-panel panel hidden" id="bleResourcePanel">
+        <label>0x01 外锁<input data-ble-resource-file="1" type="file" /></label>
+        <label>0x02 内锁<input data-ble-resource-file="2" type="file" /></label>
+        <label>0x03 开机音频<input data-ble-resource-file="3" type="file" /></label>
+        <label>0x04 开锁音频<input data-ble-resource-file="4" type="file" /></label>
+        <label>0x05 关锁音频<input data-ble-resource-file="5" type="file" /></label>
+        <label>0x06 Root CA<input data-ble-resource-file="6" type="file" /></label>
+        <label>0x07 Client Cert<input data-ble-resource-file="7" type="file" /></label>
+        <label>0x08 Private Key<input data-ble-resource-file="8" type="file" /></label>
       </section>
 
       <section class="layout">
