@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from mqtt_protocol import WRITABLE_CONFIG_KEYS, cmd_request
 from mqtt_visual_runner import (
     BLE_PRESETS,
@@ -444,6 +446,34 @@ def test_upgrade_parameter_errors_cover_every_firmware_type():
         assert all(COMMAND_PRESETS[key]["allowInvalid"] is True for key in keys)
         assert all(COMMAND_PRESETS[key]["expectedCode"] == "200000" for key in keys)
         assert all(key in DANGEROUS_PRESETS for key in keys)
+
+
+def test_normal_upgrades_wait_for_reconnect_and_define_version_closure_ui():
+    for key, upgrade_type in {
+        "upgradeFirmware": 0,
+        "upgradeFirmware.subDevice1": 1,
+        "upgradeFirmware.wifi": 2,
+    }.items():
+        preset = COMMAND_PRESETS[key]
+        assert preset["data"]["type"] == upgrade_type
+        assert preset["waitForEvent"] == {"cmd": "connect"}
+        assert preset["eventTimeout"] == 300
+
+    root = Path(__file__).resolve().parents[1]
+    app_js = (root / "web" / "app.js").read_text(encoding="utf-8")
+    index_html = (root / "web" / "index.html").read_text(encoding="utf-8")
+    assert 'versionKey: "sysInfo.version"' in app_js
+    assert 'versionKey: "sysInfo.subVersion1"' in app_js
+    assert 'versionKey: "sysInfo.subVersion2"' in app_js
+    assert 'kind: "upgradeVersion"' in app_js
+    assert "hasExpectedMqttEvent(result, request)" in app_js
+    for field_id in {
+        "firmwareReconnectTimeout",
+        "firmwareType0Version",
+        "firmwareType1Version",
+        "firmwareType2Version",
+    }:
+        assert f'id="{field_id}"' in index_html
 
 
 def test_serial_matching_accepts_device_truncated_serial_no():

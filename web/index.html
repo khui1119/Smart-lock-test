@@ -28,12 +28,16 @@
         <label>客户端 ID<input id="clientId" placeholder="自动生成" autocomplete="off" /></label>
         <label>设备 UUID<input id="uuid" value="1" autocomplete="off" /></label>
         <label>等待回复秒数<input id="timeout" type="number" min="1" max="60" value="5" /></label>
+        <label>升级重连等待秒数<input id="firmwareReconnectTimeout" type="number" min="30" max="1800" value="300" /></label>
         <label>本机升级 URL（type=0）<input id="firmwareType0Url" placeholder="本机固件地址" autocomplete="off" /></label>
         <label>本机升级 MD5（type=0）<input id="firmwareType0Md5" placeholder="本机固件 32 位 MD5" autocomplete="off" /></label>
+        <label>本机期望版本（version）<input id="firmwareType0Version" placeholder="升级后的本机版本号" autocomplete="off" /></label>
         <label>子设备升级 URL（type=1）<input id="firmwareType1Url" placeholder="子设备固件地址" autocomplete="off" /></label>
         <label>子设备升级 MD5（type=1）<input id="firmwareType1Md5" placeholder="子设备固件 32 位 MD5" autocomplete="off" /></label>
+        <label>子设备期望版本（subVersion1）<input id="firmwareType1Version" placeholder="升级后的子设备版本号" autocomplete="off" /></label>
         <label>WiFi 升级 URL（type=2）<input id="firmwareType2Url" placeholder="WiFi 固件地址" autocomplete="off" /></label>
         <label>WiFi 升级 MD5（type=2）<input id="firmwareType2Md5" placeholder="WiFi 固件 32 位 MD5" autocomplete="off" /></label>
+        <label>WiFi 期望版本（subVersion2）<input id="firmwareType2Version" placeholder="升级后的 WiFi 版本号" autocomplete="off" /></label>
       </section>
 
       <section class="config panel hidden" id="bleConfig">

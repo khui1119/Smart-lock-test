@@ -471,16 +471,22 @@ COMMAND_PRESETS: dict[str, dict[str, Any]] = {
         "direction": "command",
         "cmd": "upgradeFirmware",
         "data": {"type": 0, "url": "__FIRMWARE_URL__", "md5": "__FIRMWARE_MD5__"},
+        "waitForEvent": {"cmd": "connect"},
+        "eventTimeout": 300,
     },
     "upgradeFirmware.subDevice1": {
         "direction": "command",
         "cmd": "upgradeFirmware",
         "data": {"type": 1, "url": "__FIRMWARE_URL__", "md5": "__FIRMWARE_MD5__"},
+        "waitForEvent": {"cmd": "connect"},
+        "eventTimeout": 300,
     },
     "upgradeFirmware.wifi": {
         "direction": "command",
         "cmd": "upgradeFirmware",
         "data": {"type": 2, "url": "__FIRMWARE_URL__", "md5": "__FIRMWARE_MD5__"},
+        "waitForEvent": {"cmd": "connect"},
+        "eventTimeout": 300,
     },
     "upgradeFirmware.invalidType": {
         "direction": "command",

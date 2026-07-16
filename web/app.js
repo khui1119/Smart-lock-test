@@ -58,12 +58,16 @@ const fields = {
   password: el("password"),
   clientId: el("clientId"),
   timeout: el("timeout"),
+  firmwareReconnectTimeout: el("firmwareReconnectTimeout"),
   firmwareType0Url: el("firmwareType0Url"),
   firmwareType0Md5: el("firmwareType0Md5"),
+  firmwareType0Version: el("firmwareType0Version"),
   firmwareType1Url: el("firmwareType1Url"),
   firmwareType1Md5: el("firmwareType1Md5"),
+  firmwareType1Version: el("firmwareType1Version"),
   firmwareType2Url: el("firmwareType2Url"),
   firmwareType2Md5: el("firmwareType2Md5"),
+  firmwareType2Version: el("firmwareType2Version"),
   uuid: el("uuid"),
   bleSearchSn: el("bleSearchSn"),
   bleDeviceSelect: el("bleDeviceSelect"),
@@ -871,15 +875,19 @@ function buildRequest(caseId) {
   if (!preset.expectedCode) {
     throw new Error(`测试用例 ${caseId} 未定义预期结果码`);
   }
+  const data = cloneWithUuid(preset.data);
+  const firmware = cmd === "upgradeFirmware" && !preset.allowInvalid ? firmwareInputsForType(data?.type) : null;
   return {
     uuid: fields.uuid.value.trim(),
     direction: preset.direction || "command",
     cmd,
-    data: cloneWithUuid(preset.data),
+    data,
     allowInvalid: Boolean(preset.allowInvalid),
     expectedCode: String(preset.expectedCode),
     waitForEvent: preset.waitForEvent ? cloneWithUuid(preset.waitForEvent) : null,
-    eventTimeout: Number(preset.eventTimeout || 0),
+    eventTimeout: firmware ? Number(fields.firmwareReconnectTimeout.value || preset.eventTimeout || 300) : Number(preset.eventTimeout || 0),
+    expectedUpgradeVersion: firmware?.version.value.trim() || "",
+    upgradeVersionKey: firmware?.versionKey || "",
     expectedConfigKey: preset.expectedConfigKey || "",
     expectPermissionData: ["getPermission", "getPermission.byType"].includes(caseId),
     timeout: Number(fields.timeout.value || 5),
@@ -918,6 +926,9 @@ async function runCaseWithClosure(caseId, item) {
     preparations.push({ ...preparation, built: prepareBuilt, result: prepareResult, confirmation });
     if (state.stopRequested) break;
   }
+  if (request.cmd === "upgradeFirmware" && request.waitForEvent) {
+    setStatus(`升级指令执行中：回复成功后最多等待 ${request.eventTimeout} 秒连接上报`, "warn");
+  }
   let result = await postJson(runUrl, request, { abortable: true });
   if (request.cmd === "getPermission" && !(result.received || []).length && !state.stopRequested) {
     const firstAttempt = result;
@@ -929,10 +940,13 @@ async function runCaseWithClosure(caseId, item) {
   result.restorations = [];
 
   const primaryVerdict = judgeResult(result, result.published?.payload || built.payload, request.expectedCode);
-  if (primaryVerdict.passed && isSuccessExpectedCode(request.expectedCode) && !request.allowInvalid) {
+  const expectedEventReceived = !request.waitForEvent || hasExpectedMqttEvent(result, request);
+  if (primaryVerdict.passed && isSuccessExpectedCode(request.expectedCode) && !request.allowInvalid && expectedEventReceived) {
     if (!state.stopRequested) {
       const verificationRequests = state.protocol === "ble" ? buildBleVerificationRequests(item) : buildVerificationRequests(item, request);
-      const verificationDelayMs = verificationRequests.length ? bleCaseDelayMs(item, "verificationDelayMs", 0) : 0;
+      const verificationDelayMs = request.cmd === "upgradeFirmware"
+        ? 1000
+        : verificationRequests.length ? bleCaseDelayMs(item, "verificationDelayMs", 0) : 0;
       if (verificationDelayMs > 0 && !state.stopRequested) {
         setStatus(`等待设备状态稳定后回查：${Math.round(verificationDelayMs / 1000)} 秒`, "warn");
         await sleep(verificationDelayMs);
@@ -1100,6 +1114,14 @@ function buildBleRestorationRequests(item) {
 }
 
 function buildVerificationRequests(item, request) {
+  if (request.cmd === "upgradeFirmware" && request.expectedUpgradeVersion && request.upgradeVersionKey) {
+    return [{
+      label: `查询确认升级版本 ${request.upgradeVersionKey}`,
+      kind: "upgradeVersion",
+      expected: { key: request.upgradeVersionKey, value: request.expectedUpgradeVersion },
+      request: buildAdHocRequest("getConfig", "sysInfo"),
+    }];
+  }
   if (request.cmd === "setConfig" && request.data && typeof request.data === "object") {
     const grouped = new Map();
     for (const item of flattenConfigData(request.data)) {
@@ -1259,8 +1281,9 @@ function validateFirmwareInputs(item) {
   const firmware = firmwareInputsForType(type);
   const url = firmware.url.value.trim();
   const md5 = firmware.md5.value.trim();
-  if (!url || !md5) {
-    return { ok: false, message: `\u8bf7\u5148\u586b\u5199${firmware.label}\u7684\u5347\u7ea7 URL \u548c MD5` };
+  const version = firmware.version.value.trim();
+  if (!url || !md5 || !version) {
+    return { ok: false, message: `请先填写${firmware.label}的升级 URL、MD5 和期望版本` };
   }
   if (!/^https?:\/\//.test(url)) {
     return { ok: false, message: `${firmware.label}\u5347\u7ea7 URL \u5fc5\u987b\u4ee5 http:// \u6216 https:// \u5f00\u5934` };
@@ -1268,17 +1291,21 @@ function validateFirmwareInputs(item) {
   if (!/^[a-fA-F0-9]{32}$/.test(md5)) {
     return { ok: false, message: `${firmware.label}\u5347\u7ea7 MD5 \u5fc5\u987b\u662f 32 \u4f4d\u5341\u516d\u8fdb\u5236\u5b57\u7b26\u4e32` };
   }
+  const reconnectTimeout = Number(fields.firmwareReconnectTimeout.value);
+  if (!Number.isInteger(reconnectTimeout) || reconnectTimeout < 30 || reconnectTimeout > 1800) {
+    return { ok: false, message: "升级重连等待秒数必须是 30~1800 的整数" };
+  }
   return { ok: true };
 }
 function firmwareInputsForType(type) {
   const normalizedType = Number(type);
   if (normalizedType === 1) {
-    return { url: fields.firmwareType1Url, md5: fields.firmwareType1Md5, label: "子设备" };
+    return { url: fields.firmwareType1Url, md5: fields.firmwareType1Md5, version: fields.firmwareType1Version, versionKey: "sysInfo.subVersion1", label: "子设备" };
   }
   if (normalizedType === 2) {
-    return { url: fields.firmwareType2Url, md5: fields.firmwareType2Md5, label: "WiFi 固件" };
+    return { url: fields.firmwareType2Url, md5: fields.firmwareType2Md5, version: fields.firmwareType2Version, versionKey: "sysInfo.subVersion2", label: "WiFi 固件" };
   }
-  return { url: fields.firmwareType0Url, md5: fields.firmwareType0Md5, label: "本机" };
+  return { url: fields.firmwareType0Url, md5: fields.firmwareType0Md5, version: fields.firmwareType0Version, versionKey: "sysInfo.version", label: "本机" };
 }
 
 function addRecord(item, request, built, result) {
@@ -2023,6 +2050,10 @@ function judgeClosure(verifications) {
       return { passed: false, code: replyVerdict.code, message: `${verification.label}失败：${dataVerdict.message}` };
     }
   }
+  const upgrade = verifications.find((verification) => verification.kind === "upgradeVersion");
+  if (upgrade) {
+    return { passed: true, code: "000000", message: `升级完成，已收到设备连接上报，${upgrade.expected.key}=${upgrade.expected.value}` };
+  }
   if (state.protocol === "ble") {
     if (verifications.length) return { passed: true, code: "0x00", message: "status=0x00，闭环验证通过" };
     return { passed: true, code: "0x00", message: "status=0x00" };
@@ -2050,6 +2081,11 @@ function judgeCaseData(item, request, result) {
     return connected
       ? { passed: true, code: payload?.code || "000000", message: "重启指令成功，且已收到设备重新连接上报" }
       : { passed: false, code: payload?.code || "000000", message: "重启指令已回复成功，但等待期间未收到设备连接上报" };
+  }
+  if (request.cmd === "upgradeFirmware") {
+    return hasExpectedMqttEvent(result, request)
+      ? { passed: true, code: payload?.code || "000000", message: "升级指令成功，且已收到设备重新连接上报" }
+      : { passed: false, code: payload?.code || "000000", message: `升级指令已回复成功，但 ${request.eventTimeout} 秒内未收到设备连接上报` };
   }
   if (request.cmd !== "getConfig") return { passed: true };
   const requested = request.data;
@@ -2260,6 +2296,13 @@ function textToHex(text) {
 function judgeVerificationData(verification) {
   const payload = firstReplyPayload(verification.result?.received || [], verification.result?.published?.payload?.serialNo);
   const data = payload?.data;
+  if (verification.kind === "upgradeVersion") {
+    const actual = verificationConfigValue(data, verification.expected.key);
+    const expected = String(verification.expected.value || "").trim();
+    return String(actual ?? "").trim() === expected
+      ? { passed: true }
+      : { passed: false, message: `${verification.expected.key} 期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}` };
+  }
   if (verification.kind === "configEquals") {
     const actual = verificationConfigValue(data, verification.expected.key);
     return valuesEqual(actual, verification.expected.value)
@@ -2298,6 +2341,16 @@ function judgeVerificationData(verification) {
       : { passed: false, message: "查询结果中仍存在权限数据" };
   }
   return { passed: true };
+}
+
+function hasExpectedMqttEvent(result, request) {
+  if (!request?.waitForEvent) return true;
+  return (result?.received || []).some((message) => {
+    const event = message?.payload;
+    return message?.topic === "access_device/v1/event"
+      && event?.cmd === request.waitForEvent.cmd
+      && event?.uuid === request.uuid;
+  });
 }
 
 function verificationConfigValue(data, key) {
