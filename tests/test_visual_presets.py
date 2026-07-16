@@ -1,5 +1,8 @@
+import json
 from pathlib import Path
+from types import SimpleNamespace
 
+import mqtt_visual_runner as visual_runner
 from mqtt_protocol import WRITABLE_CONFIG_KEYS, cmd_request
 from mqtt_visual_runner import (
     BLE_PRESETS,
@@ -9,6 +12,7 @@ from mqtt_visual_runner import (
     DANGEROUS_PRESETS,
     command_reply_succeeded,
     contains_expected_event,
+    list_cases,
     render_html_report,
     render_markdown_report,
     serial_matches,
@@ -474,6 +478,93 @@ def test_normal_upgrades_wait_for_reconnect_and_define_version_closure_ui():
         "firmwareType2Version",
     }:
         assert f'id="{field_id}"' in index_html
+
+
+def test_upgrade_busy_command_cases_cover_all_firmware_types():
+    cases = {
+        "upgradeFirmware.busyCommand": 0,
+        "upgradeFirmware.busyCommand.subDevice1": 1,
+        "upgradeFirmware.busyCommand.wifi": 2,
+    }
+    listed = {item["id"]: item for item in list_cases()}
+
+    for key, upgrade_type in cases.items():
+        preset = COMMAND_PRESETS[key]
+        assert preset["data"]["type"] == upgrade_type
+        assert preset["expectedCode"] == "000000"
+        assert preset["duringUpgrade"] == {"cmd": "getConfig", "data": "sysInfo", "expectedCode": "100002"}
+        assert preset["waitForEvent"] == {"cmd": "connect"}
+        assert key in DANGEROUS_PRESETS
+        assert listed[key]["allowInvalid"] is True
+
+    app_js = (Path(__file__).resolve().parents[1] / "web" / "app.js").read_text(encoding="utf-8")
+    assert 'kind: "duringUpgradeCode"' in app_js
+    assert 'verification.expected?.code || "000000"' in app_js
+
+
+def test_upgrade_busy_command_transport_preserves_connect_and_busy_reply(monkeypatch):
+    published_commands = []
+
+    class PublishInfo:
+        def wait_for_publish(self, timeout=None):
+            return None
+
+    class Client:
+        def __init__(self, *args, **kwargs):
+            self.on_connect = None
+            self.on_message = None
+
+        def username_pw_set(self, username, password):
+            return None
+
+        def connect(self, host, port, keepalive=30):
+            self.on_connect(self, None, None, 0)
+
+        def subscribe(self, topic, qos=0):
+            return None
+
+        def loop_start(self):
+            return None
+
+        def loop_stop(self):
+            return None
+
+        def disconnect(self):
+            return None
+
+        def publish(self, topic, payload, qos=0):
+            message = json.loads(payload)
+            published_commands.append(message["cmd"])
+            if message["cmd"] == "upgradeFirmware":
+                reply = {"serialNo": message["serialNo"], "uuid": message["uuid"], "cmd": message["cmd"], "code": "000000"}
+                self.on_message(self, None, SimpleNamespace(topic="access_device/v1/cmd/reply", payload=json.dumps(reply).encode()))
+            else:
+                connected = {"uuid": message["uuid"], "cmd": "connect", "data": {"clientId": "device"}}
+                busy = {"serialNo": message["serialNo"], "uuid": message["uuid"], "cmd": message["cmd"], "code": "100002"}
+                self.on_message(self, None, SimpleNamespace(topic="access_device/v1/event", payload=json.dumps(connected).encode()))
+                self.on_message(self, None, SimpleNamespace(topic="access_device/v1/cmd/reply", payload=json.dumps(busy).encode()))
+            return PublishInfo()
+
+    fake_mqtt = SimpleNamespace(CallbackAPIVersion=SimpleNamespace(VERSION2=2), Client=Client)
+    monkeypatch.setattr(visual_runner, "import_paho", lambda: fake_mqtt)
+    monkeypatch.setattr(visual_runner.time, "sleep", lambda _seconds: None)
+
+    result = visual_runner.run_mqtt_case({
+        "uuid": "114C27",
+        "cmd": "upgradeFirmware",
+        "data": {"type": 0, "url": "https://example.com/fw.bin", "md5": "0" * 32},
+        "timeout": 1,
+        "broker": {"host": "127.0.0.1", "port": 1883},
+        "waitForEvent": {"cmd": "connect"},
+        "eventTimeout": 1,
+        "duringUpgrade": {"cmd": "getConfig", "data": "sysInfo", "expectedCode": "100002"},
+    })
+
+    assert published_commands == ["upgradeFirmware", "getConfig"]
+    assert visual_runner.contains_expected_event(result["received"], "114C27", {"cmd": "connect"})
+    assert result["duringUpgrade"]["published"]["payload"]["cmd"] == "getConfig"
+    assert visual_runner.command_reply_succeeded(result["received"], result["published"]["payload"]["serialNo"])
+    assert any(item["payload"].get("code") == "100002" for item in result["duringUpgrade"]["received"] if isinstance(item["payload"], dict))
 
 
 def test_serial_matching_accepts_device_truncated_serial_no():

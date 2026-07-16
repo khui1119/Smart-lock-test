@@ -888,6 +888,7 @@ function buildRequest(caseId) {
     eventTimeout: firmware ? Number(fields.firmwareReconnectTimeout.value || preset.eventTimeout || 300) : Number(preset.eventTimeout || 0),
     expectedUpgradeVersion: firmware?.version.value.trim() || "",
     upgradeVersionKey: firmware?.versionKey || "",
+    duringUpgrade: preset.duringUpgrade ? cloneWithUuid(preset.duringUpgrade) : null,
     expectedConfigKey: preset.expectedConfigKey || "",
     expectPermissionData: ["getPermission", "getPermission.byType"].includes(caseId),
     timeout: Number(fields.timeout.value || 5),
@@ -936,7 +937,13 @@ async function runCaseWithClosure(caseId, item) {
     result.retryAttempts = [firstAttempt];
   }
   result.preparations = preparations;
-  result.verifications = [];
+  result.verifications = result.duringUpgrade ? [{
+    label: "升级过程中发送配置查询",
+    kind: "duringUpgradeCode",
+    expected: { code: request.duringUpgrade?.expectedCode || "100002" },
+    request: request.duringUpgrade,
+    result: result.duringUpgrade,
+  }] : [];
   result.restorations = [];
 
   const primaryVerdict = judgeResult(result, result.published?.payload || built.payload, request.expectedCode);
@@ -1276,7 +1283,7 @@ function validateFirmwareInputs(item) {
     }
   }
   if (item?.cmd !== "upgradeFirmware") return { ok: true };
-  if (item?.allowInvalid) return { ok: true };
+  if (item?.allowInvalid && !state.presets[item.id]?.duringUpgrade) return { ok: true };
   const type = state.presets[item.id]?.data?.type;
   const firmware = firmwareInputsForType(type);
   const url = firmware.url.value.trim();
@@ -2041,7 +2048,7 @@ function resultCodeLabel(code) {
 function judgeClosure(verifications) {
   for (const verification of verifications) {
     const sentPayload = verification.result?.published?.payload || verification.built?.payload;
-    const replyVerdict = judgeResult(verification.result || {}, sentPayload);
+    const replyVerdict = judgeResult(verification.result || {}, sentPayload, verification.expected?.code || "000000");
     if (!replyVerdict.passed) {
       return { passed: false, code: replyVerdict.code, message: `${verification.label}失败：${replyVerdict.message}` };
     }
@@ -2052,7 +2059,9 @@ function judgeClosure(verifications) {
   }
   const upgrade = verifications.find((verification) => verification.kind === "upgradeVersion");
   if (upgrade) {
-    return { passed: true, code: "000000", message: `升级完成，已收到设备连接上报，${upgrade.expected.key}=${upgrade.expected.value}` };
+    const duringUpgrade = verifications.find((verification) => verification.kind === "duringUpgradeCode");
+    const busyMessage = duringUpgrade ? `，升级期间其他指令按预期返回 code=${duringUpgrade.expected.code}` : "";
+    return { passed: true, code: "000000", message: `升级完成${busyMessage}，已收到设备连接上报，${upgrade.expected.key}=${upgrade.expected.value}` };
   }
   if (state.protocol === "ble") {
     if (verifications.length) return { passed: true, code: "0x00", message: "status=0x00，闭环验证通过" };
