@@ -69,9 +69,6 @@ const fields = {
   bleDeviceSelect: el("bleDeviceSelect"),
   bleAuthKey: el("bleAuthKey"),
   bleTimeout: el("bleTimeout"),
-  bleResourceType: el("bleResourceType"),
-  bleResourcePacketNo: el("bleResourcePacketNo"),
-  bleResourceChunkSize: el("bleResourceChunkSize"),
   bleResourcePanel: el("bleResourcePanel"),
   bleScan: el("bleScan"),
   bleSearchConnect: el("bleSearchConnect"),
@@ -358,22 +355,16 @@ async function loadBleResourceFile(input) {
 
 function buildBleResourcePayload(caseId) {
   const preset = state.presets[caseId] || {};
-  const control = Number(preset.control ?? 0);
-  const fileType = Number(fields.bleResourceType.value || 1);
-  const packetNo = Math.max(0, Number(fields.bleResourcePacketNo.value || 0));
-  const chunkSize = Math.min(128, Math.max(1, Number(fields.bleResourceChunkSize.value || 128)));
+  const fileType = Number(preset.fileType || String(caseId).match(/^resource\.type(\d+)\.full$/)?.[1] || 1);
   const file = state.bleResources[String(fileType)];
-  const payload = { control, fileType, packetNo, chunkSize };
+  const payload = { fileType, chunkSize: 128 };
   if (!file) return payload;
-  const start = packetNo * chunkSize;
-  const chunk = file.bytes.slice(start, start + chunkSize);
   return {
     ...payload,
     name: file.name,
     size: file.size,
     md5: file.md5,
-    chunkHex: bytesToHex(chunk),
-    chunkBytes: chunk.length,
+    fileHex: bytesToHex(file.bytes),
   };
 }
 
@@ -890,11 +881,7 @@ function buildRequest(caseId) {
 }
 
 function bleExpectedCodeForCase(caseId) {
-  if (caseId !== "resource.pushPacket") return "";
-  const resource = buildBleResourcePayload(caseId);
-  if (!resource.size || !resource.chunkBytes) return "0x00";
-  const sentEnd = resource.packetNo * resource.chunkSize + resource.chunkBytes;
-  return sentEnd < resource.size ? "NO_REPLY" : "0x00";
+  return "";
 }
 
 async function runCaseWithClosure(caseId, item) {
@@ -1183,14 +1170,8 @@ function replacePlaceholders(value) {
 function validateFirmwareInputs(item) {
   if (state.protocol === "ble" && item?.id?.startsWith("resource.")) {
     const resource = buildBleResourcePayload(item.id);
-    if (resource.chunkSize > 128) {
-      return { ok: false, message: "Windows BLE 每包资源数据不能超过 128 字节" };
-    }
-    if (resource.control !== 0 && !state.bleResources[String(resource.fileType)]) {
-      return { ok: false, message: `请先选择资源类型 0x${resource.fileType.toString(16).padStart(2, "0").toUpperCase()} 对应的文件` };
-    }
-    if (resource.control === 2 && !resource.chunkHex) {
-      return { ok: false, message: "当前包号已超出资源文件范围" };
+    if (!state.bleResources[String(resource.fileType)]) {
+      return { ok: false, message: `\u8bf7\u5148\u9009\u62e9\u8d44\u6e90\u7c7b\u578b 0x${resource.fileType.toString(16).padStart(2, "0").toUpperCase()} \u5bf9\u5e94\u7684\u6587\u4ef6` };
     }
   }
   if (item?.cmd !== "upgradeFirmware") return { ok: true };
@@ -1200,17 +1181,16 @@ function validateFirmwareInputs(item) {
   const url = firmware.url.value.trim();
   const md5 = firmware.md5.value.trim();
   if (!url || !md5) {
-    return { ok: false, message: `请先填写${firmware.label}的升级 URL 和 MD5` };
+    return { ok: false, message: `\u8bf7\u5148\u586b\u5199${firmware.label}\u7684\u5347\u7ea7 URL \u548c MD5` };
   }
   if (!/^https?:\/\//.test(url)) {
-    return { ok: false, message: `${firmware.label}升级 URL 必须以 http:// 或 https:// 开头` };
+    return { ok: false, message: `${firmware.label}\u5347\u7ea7 URL \u5fc5\u987b\u4ee5 http:// \u6216 https:// \u5f00\u5934` };
   }
   if (!/^[a-fA-F0-9]{32}$/.test(md5)) {
-    return { ok: false, message: `${firmware.label}升级 MD5 必须是 32 位十六进制字符串` };
+    return { ok: false, message: `${firmware.label}\u5347\u7ea7 MD5 \u5fc5\u987b\u662f 32 \u4f4d\u5341\u516d\u8fdb\u5236\u5b57\u7b26\u4e32` };
   }
   return { ok: true };
 }
-
 function firmwareInputsForType(type) {
   const normalizedType = Number(type);
   if (normalizedType === 1) {
@@ -1632,6 +1612,14 @@ function formatBleSent(record) {
       lines.push(`#${index + 1} ${item.label || ""}`);
       lines.push(`验证发送帧: ${item.sentFrame || "-"}`);
       lines.push(`验证返回帧: ${item.receivedFrame || "-"}`);
+    });
+  }
+  if (Array.isArray(payload.steps) && payload.steps.length) {
+    lines.push("", "\u8d44\u6e90\u4f20\u8f93\u6b65\u9aa4:");
+    payload.steps.forEach((item, index) => {
+      const frame = item.payload || {};
+      lines.push(`#${index + 1} ${item.label || ""}${item.waitReply ? "" : "\uff08\u5141\u8bb8\u65e0\u5e94\u7b54\uff09"}`);
+      lines.push(`\u53d1\u9001\u5e27: ${frame.rawHex || "-"}`);
     });
   }
   return lines.join("\n");

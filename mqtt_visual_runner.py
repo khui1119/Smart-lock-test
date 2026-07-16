@@ -25,6 +25,17 @@ LISTEN_SESSIONS_LOCK = threading.Lock()
 BLE_SESSIONS: dict[str, "BleConnectionSession"] = {}
 BLE_SESSIONS_LOCK = threading.Lock()
 
+BLE_RESOURCE_FILE_TYPES: dict[int, str] = {
+    1: "0x01 外锁",
+    2: "0x02 内锁",
+    3: "0x03 开机音频",
+    4: "0x04 开锁音频",
+    5: "0x05 关锁音频",
+    6: "0x06 MQTT Root CA",
+    7: "0x07 MQTT Client Cert",
+    8: "0x08 MQTT Private Key",
+}
+
 
 BLE_PRESETS: dict[str, dict[str, Any]] = {
     "devInfo.queryStatus": {"command": 0x01, "dataHex": "0100", "category": "设备信息", "title": "查询设备状态"},
@@ -94,6 +105,20 @@ BLE_PRESETS: dict[str, dict[str, Any]] = {
     "restore.currentCompensation": {"command": 0xB2, "dataHex": "", "category": "设备恢复", "title": "电流补偿重新校准", "dangerous": True},
     "restore.queryVoltageCurrent": {"command": 0xB3, "dataHex": "", "category": "设备恢复", "title": "查询当前电压电流"},
 }
+
+for _legacy_resource_case in ("resource.queryResume", "resource.init", "resource.pushPacket", "resource.finish"):
+    BLE_PRESETS.pop(_legacy_resource_case, None)
+
+for _resource_type, _resource_label in BLE_RESOURCE_FILE_TYPES.items():
+    BLE_PRESETS[f"resource.type{_resource_type}.full"] = {
+        "command": 0xA3,
+        "category": "资源传输",
+        "title": f"资源传输完整流程：{_resource_label}",
+        "dangerous": True,
+        "resourceFlow": True,
+        "fileType": _resource_type,
+    }
+
 
 BLE_EVENT_PRESETS: dict[str, dict[str, Any]] = {
     "event.any": {"command": -1, "category": "设备主动上报", "title": "任意 BLE Notify 上报", "direction": "event"},
@@ -814,20 +839,11 @@ def ble_preset_for_request(case_id: str, request: dict[str, Any]) -> dict[str, A
     if not preset:
         return None
     preset = dict(preset)
+    if preset.get("resourceFlow"):
+        return preset
     if preset.get("command") == 0xA3 and case_id.startswith("resource."):
         preset["tlv"] = build_ble_resource_tlv(preset, request.get("resource") or {})
         return preset
-    resource = request.get("resource") or {}
-    if not case_id.startswith("resource.") or not resource:
-        return preset
-    size = max(0, int(resource.get("size") or 0))
-    chunk_hex = str(resource.get("chunkHex") or "")[:480]
-    if case_id == "resource.transferStart":
-        preset["tlv"] = [{"tag": 0x01, "value": 0x01}, {"tag": 0x02, "valueHex": size.to_bytes(4, "big").hex()}]
-    elif case_id == "resource.pushPacket0":
-        preset["tlv"] = [{"tag": 0x01, "valueHex": "0000"}, {"tag": 0x02, "valueHex": chunk_hex}]
-    elif case_id == "resource.transferFinish":
-        preset["tlv"] = [{"tag": 0x01, "valueHex": size.to_bytes(4, "big").hex()}]
     return preset
 
 
@@ -868,6 +884,58 @@ def build_ble_resource_tlv(preset: dict[str, Any], resource: dict[str, Any]) -> 
     return items
 
 
+def build_ble_resource_chunks(resource: dict[str, Any], chunk_size: int = 128) -> list[dict[str, Any]]:
+    file_hex = normalize_hex_string(str(resource.get("fileHex") or ""))
+    if not file_hex:
+        raise ble_protocol.ProtocolError("资源传输需要选择对应资源文件")
+    if len(file_hex) % 2:
+        raise ble_protocol.ProtocolError("资源文件 HEX 长度必须为偶数")
+    try:
+        file_bytes = bytes.fromhex(file_hex)
+    except ValueError as exc:
+        raise ble_protocol.ProtocolError("资源文件 HEX 包含非法字符") from exc
+    if not file_bytes:
+        raise ble_protocol.ProtocolError("资源文件不能为空")
+    if chunk_size < 1 or chunk_size > 128:
+        raise ble_protocol.ProtocolError("Windows BLE 单包资源数据不能超过 128 字节")
+    return [
+        {"packetNo": packet_no, "chunkHex": file_bytes[offset : offset + chunk_size].hex().upper()}
+        for packet_no, offset in enumerate(range(0, len(file_bytes), chunk_size))
+    ]
+
+
+def build_ble_resource_flow_frames(preset: dict[str, Any], resource: dict[str, Any], ble_config: dict[str, Any]) -> list[tuple[str, ble_protocol.BleFrame, bool]]:
+    file_type = int(preset.get("fileType") or resource.get("fileType") or 1)
+    merged = dict(resource)
+    merged["fileType"] = file_type
+    chunks = build_ble_resource_chunks(merged, 128)
+    size = int(merged.get("size") or 0)
+    md5_hex = normalize_hex_string(str(merged.get("md5") or ""))
+    if size <= 0:
+        raise ble_protocol.ProtocolError("资源传输需要资源文件大小")
+    if len(md5_hex) != 32:
+        raise ble_protocol.ProtocolError("资源文件 MD5 必须是 16 字节")
+
+    steps: list[tuple[str, dict[str, Any], bool]] = [
+        ("0 查询续传点", {"control": 0, "fileType": file_type}, True),
+        ("1 初始化", {"control": 1, "fileType": file_type, "size": size, "md5": md5_hex}, True),
+    ]
+    for index, chunk in enumerate(chunks):
+        wait_reply = index == len(chunks) - 1
+        steps.append((
+            f"2 发送数据包 #{chunk['packetNo']}",
+            {"control": 2, "fileType": file_type, "packetNo": chunk["packetNo"], "chunkHex": chunk["chunkHex"]},
+            wait_reply,
+        ))
+    steps.append(("3 结束校验", {"control": 3, "fileType": file_type, "size": size, "md5": md5_hex}, True))
+
+    frames = []
+    for label, step_resource, wait_reply in steps:
+        step_preset = {"command": 0xA3, "tlv": build_ble_resource_tlv({"control": step_resource["control"]}, step_resource)}
+        frames.append((label, ble_protocol.build_case_request(step_preset, ble_config), wait_reply))
+    return frames
+
+
 def normalize_hex_string(value: str) -> str:
     return "".join(ch for ch in value if ch not in " \n\r\t_-:").upper()
 
@@ -878,6 +946,23 @@ def build_ble_message(request: dict[str, Any]) -> dict[str, Any]:
     if not preset:
         command = int(str(request.get("cmd", "0")).replace("0x", ""), 16)
         preset = {"command": command, "dataHex": request.get("dataHex", "")}
+    if preset.get("resourceFlow"):
+        frames = build_ble_resource_flow_frames(preset, request.get("resource") or {}, request.get("ble") or {})
+        first_frame = frames[0][1]
+        return {
+            "ok": True,
+            "topic": "BLE GATT Write",
+            "payload": {
+                **ble_protocol.frame_summary(first_frame),
+                "resourceFlow": True,
+                "fileType": preset.get("fileType"),
+                "steps": [
+                    {"label": label, "waitReply": wait_reply, "payload": ble_protocol.frame_summary(frame)}
+                    for label, frame, wait_reply in frames
+                ],
+            },
+            "json": first_frame.hex,
+        }
     frame = ble_protocol.build_case_request(preset, request.get("ble") or {})
     return {"ok": True, "topic": "BLE GATT Write", "payload": ble_protocol.frame_summary(frame), "json": frame.hex}
 
@@ -1146,6 +1231,17 @@ class BleConnectionSession:
         self.messages.put(bytes(data))
 
     def write_and_wait(self, frame: ble_protocol.BleFrame, timeout: float) -> dict[str, Any]:
+        result = self.write_and_collect(frame, timeout)
+        return {
+            "ok": True,
+            "elapsedMs": result["elapsedMs"],
+            "published": result["published"],
+            "replyTopic": result["replyTopic"],
+            "received": result["received"],
+            "events": self.events,
+        }
+
+    def write_and_collect(self, frame: ble_protocol.BleFrame, timeout: float) -> dict[str, Any]:
         with self.command_lock:
             self._drain_messages()
             started = time.time()
@@ -1162,12 +1258,52 @@ class BleConnectionSession:
             except ble_protocol.ProtocolError as exc:
                 parsed.append({"rawHex": ble_protocol.bytes_to_hex(item), "error": str(exc)})
         return {
-            "ok": True,
             "elapsedMs": int((time.time() - started) * 1000),
             "published": {"topic": f"BLE GATT Write {self.write_uuid}", "payload": ble_protocol.frame_summary(frame)},
             "replyTopic": f"BLE Notify {self.notify_uuid}",
             "received": [{"topic": self.notify_uuid, "payload": item} for item in parsed],
+        }
+
+    def run_resource_flow(self, preset: dict[str, Any], resource: dict[str, Any], ble_config: dict[str, Any], timeout: float) -> dict[str, Any]:
+        frames = build_ble_resource_flow_frames(preset, resource, ble_config)
+        started = time.time()
+        steps = []
+        received = []
+        first_published = None
+        for label, frame, wait_reply in frames:
+            step_timeout = timeout if wait_reply else min(0.25, timeout)
+            step_result = self.write_and_collect(frame, step_timeout)
+            if first_published is None:
+                first_published = step_result["published"]
+            messages = step_result["received"]
+            status = "ok" if messages or not wait_reply else "no_reply"
+            if wait_reply and not messages:
+                raise ble_protocol.ProtocolError(f"资源传输步骤无应答：{label}")
+            for message in messages:
+                payload = message.get("payload") if isinstance(message, dict) else None
+                if isinstance(payload, dict) and payload.get("status") not in (None, "0x00"):
+                    raise ble_protocol.ProtocolError(f"资源传输步骤失败：{label} status={payload.get('status')}")
+            steps.append({
+                "label": label,
+                "waitReply": wait_reply,
+                "status": status,
+                "sentFrame": step_result["published"]["payload"],
+                "received": messages,
+                "elapsedMs": step_result["elapsedMs"],
+            })
+            for message in messages:
+                copied = dict(message)
+                copied["stage"] = label
+                received.append(copied)
+            time.sleep(0.04)
+        return {
+            "ok": True,
+            "elapsedMs": int((time.time() - started) * 1000),
+            "published": first_published or {"topic": f"BLE GATT Write {self.write_uuid}", "payload": {}},
+            "replyTopic": f"BLE Notify {self.notify_uuid}",
+            "received": received,
             "events": self.events,
+            "steps": steps,
         }
 
     async def _write(self, frame: ble_protocol.BleFrame) -> None:
@@ -1346,6 +1482,8 @@ def run_ble_visual_case(request: dict[str, Any]) -> dict[str, Any]:
         session = BLE_SESSIONS.get(session_id)
     if not session:
         raise ble_protocol.ProtocolError("BLE 未连接，请先连接设备")
+    if preset.get("resourceFlow"):
+        return session.run_resource_flow(preset, request.get("resource") or {}, request.get("ble") or {}, float(request.get("timeout") or 5))
     return session.write_and_wait(frame, float(request.get("timeout") or 5))
 
 

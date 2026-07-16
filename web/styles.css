@@ -116,7 +116,7 @@ span {
 }
 
 #bleConfig {
-  grid-template-columns: minmax(160px, 1fr) minmax(220px, 1.3fr) minmax(220px, 1.25fr) minmax(92px, 0.5fr) minmax(160px, 0.9fr) minmax(96px, 0.5fr) minmax(96px, 0.5fr) minmax(430px, 2.4fr);
+  grid-template-columns: minmax(180px, 1fr) minmax(260px, 1.3fr) minmax(260px, 1.35fr) minmax(100px, 0.5fr) minmax(430px, 2.2fr);
   align-items: end;
 }
 
