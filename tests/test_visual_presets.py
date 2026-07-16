@@ -471,6 +471,10 @@ def test_normal_upgrades_wait_for_reconnect_and_define_version_closure_ui():
     assert 'versionKey: "sysInfo.subVersion2"' in app_js
     assert 'kind: "upgradeVersion"' in app_js
     assert "hasExpectedMqttEvent(result, request)" in app_js
+    assert 'kind: "upgradeConfigSnapshot"' in app_js
+    assert 'request: buildAdHocRequest("getConfig", null)' in app_js
+    assert "upgradeConfigChanges(verification.baseline, data, verification.expected.key)" in app_js
+    assert "升级前后配置一致" in app_js
     for field_id in {"firmwareReconnectTimeout", "firmwareType0Url", "firmwareType1Url", "firmwareType2Url"}:
         assert f'id="{field_id}"' in index_html
     for removed_field_id in {"clientId", "firmwareType0Version", "firmwareType1Version", "firmwareType2Version"}:

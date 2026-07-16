@@ -922,6 +922,22 @@ async function runCaseWithClosure(caseId, item) {
     preparations.push({ ...preparation, built: prepareBuilt, result: prepareResult, confirmation });
     if (state.stopRequested) break;
   }
+  const upgradeSnapshot = preparations.find((preparation) => preparation.kind === "upgradeConfigSnapshot");
+  if (upgradeSnapshot) {
+    const snapshotPayload = upgradeSnapshot.result?.published?.payload || upgradeSnapshot.built?.payload;
+    const snapshotReply = judgeResult(upgradeSnapshot.result || {}, snapshotPayload, "000000");
+    const snapshotData = firstReplyPayload(
+      upgradeSnapshot.result?.received || [],
+      upgradeSnapshot.result?.published?.payload?.serialNo,
+    )?.data;
+    const snapshotDataVerdict = snapshotReply.passed
+      ? judgeCaseData(null, upgradeSnapshot.request, upgradeSnapshot.result || {})
+      : snapshotReply;
+    if (!snapshotReply.passed || !snapshotDataVerdict.passed || !snapshotData || typeof snapshotData !== "object") {
+      throw new Error(`升级前配置快照失败，已取消升级：${snapshotReply.passed ? snapshotDataVerdict.message : snapshotReply.message}`);
+    }
+    request.upgradeConfigBefore = snapshotData;
+  }
   if (request.cmd === "upgradeFirmware" && request.waitForEvent) {
     setStatus(`升级指令执行中：回复成功后最多等待 ${request.eventTimeout} 秒连接上报`, "warn");
   }
@@ -961,6 +977,7 @@ async function runCaseWithClosure(caseId, item) {
           label: verification.label,
           kind: verification.kind,
           expected: verification.expected,
+          baseline: verification.baseline,
           request: verification.request,
           built: verifyBuilt,
           result: verifyResult,
@@ -990,6 +1007,14 @@ async function runCaseWithClosure(caseId, item) {
 
 function buildPreparationRequests(item, request) {
   if (state.protocol === "ble") return buildBlePreparationRequests(item);
+  if (request.cmd === "upgradeFirmware" && !request.allowInvalid) {
+    return [{
+      label: "升级前查询完整配置快照",
+      kind: "upgradeConfigSnapshot",
+      acceptableCodes: ["000000"],
+      request: buildAdHocRequest("getConfig", null),
+    }];
+  }
   const id = item?.id || "";
   let permission = null;
 
@@ -1118,10 +1143,11 @@ function buildBleRestorationRequests(item) {
 function buildVerificationRequests(item, request) {
   if (request.cmd === "upgradeFirmware" && request.expectedUpgradeVersion && request.upgradeVersionKey) {
     return [{
-      label: `查询确认升级版本 ${request.upgradeVersionKey}`,
+      label: `查询确认升级版本和配置 ${request.upgradeVersionKey}`,
       kind: "upgradeVersion",
       expected: { key: request.upgradeVersionKey, value: request.expectedUpgradeVersion },
-      request: buildAdHocRequest("getConfig", "sysInfo"),
+      baseline: request.upgradeConfigBefore,
+      request: buildAdHocRequest("getConfig", null),
     }];
   }
   if (request.cmd === "setConfig" && request.data && typeof request.data === "object") {
@@ -2078,7 +2104,7 @@ function judgeClosure(verifications) {
   if (upgrade) {
     const duringUpgrade = verifications.find((verification) => verification.kind === "duringUpgradeCode");
     const busyMessage = duringUpgrade ? `，升级期间其他指令按预期返回 code=${duringUpgrade.expected.code}` : "";
-    return { passed: true, code: "000000", message: `升级完成${busyMessage}，已收到设备连接上报，${upgrade.expected.key}=${upgrade.expected.value}` };
+    return { passed: true, code: "000000", message: `升级完成${busyMessage}，已收到设备连接上报，${upgrade.expected.key}=${upgrade.expected.value}，升级前后配置一致` };
   }
   if (state.protocol === "ble") {
     if (verifications.length) return { passed: true, code: "0x00", message: "status=0x00，闭环验证通过" };
@@ -2325,9 +2351,13 @@ function judgeVerificationData(verification) {
   if (verification.kind === "upgradeVersion") {
     const actual = verificationConfigValue(data, verification.expected.key);
     const expected = String(verification.expected.value || "").trim();
-    return String(actual ?? "").trim() === expected
-      ? { passed: true }
-      : { passed: false, message: `${verification.expected.key} 期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}` };
+    if (String(actual ?? "").trim() !== expected) {
+      return { passed: false, message: `${verification.expected.key} 期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}` };
+    }
+    const changes = upgradeConfigChanges(verification.baseline, data, verification.expected.key);
+    return changes.length
+      ? { passed: false, message: `升级后配置发生变化：${changes.slice(0, 8).join("；")}` }
+      : { passed: true };
   }
   if (verification.kind === "configEquals") {
     const actual = verificationConfigValue(data, verification.expected.key);
@@ -2367,6 +2397,45 @@ function judgeVerificationData(verification) {
       : { passed: false, message: "查询结果中仍存在权限数据" };
   }
   return { passed: true };
+}
+
+function upgradeConfigChanges(before, after, targetVersionKey) {
+  const previous = stableUpgradeConfig(before, targetVersionKey);
+  const current = stableUpgradeConfig(after, targetVersionKey);
+  const changes = [];
+  const walk = (left, right, path = "") => {
+    const keys = new Set([...Object.keys(left || {}), ...Object.keys(right || {})]);
+    for (const key of keys) {
+      const nextPath = path ? `${path}.${key}` : key;
+      const leftValue = left?.[key];
+      const rightValue = right?.[key];
+      if (leftValue && rightValue && typeof leftValue === "object" && typeof rightValue === "object") {
+        walk(leftValue, rightValue, nextPath);
+      } else if (!valuesEqual(leftValue, rightValue)) {
+        changes.push(`${nextPath}：${JSON.stringify(leftValue)} -> ${JSON.stringify(rightValue)}`);
+      }
+    }
+  };
+  walk(previous, current);
+  return changes;
+}
+
+function stableUpgradeConfig(data, targetVersionKey) {
+  const pick = (source, keys) => Object.fromEntries(keys.filter((key) => hasOwn(source, key)).map((key) => [key, source[key]]));
+  const sysInfo = configSectionData(data, "sysInfo") || {};
+  const netInfo = configSectionData(data, "netInfo") || {};
+  const mqttInfo = configSectionData(data, "mqttInfo") || {};
+  const doorInfo = configSectionData(data, "doorInfo") || {};
+  const versions = ["version", "subVersion1", "subVersion2", "subVersion3"]
+    .filter((key) => `sysInfo.${key}` !== targetVersionKey);
+  const networkKeys = ["type", "ssid", "pwd", "dhcp", "mac", "ntp", "ntpAddr"];
+  if (Number(netInfo.dhcp) === 0) networkKeys.push("ip", "gateway", "subnetMask", "dns0", "dns1");
+  return {
+    sysInfo: pick(sysInfo, ["deviceName", "mac", ...versions]),
+    netInfo: pick(netInfo, networkKeys),
+    mqttInfo: pick(mqttInfo, ["mqttAddr", "mqttPort", "clientId", "mqttName", "password", "qos"]),
+    doorInfo: pick(doorInfo, ["openMode", "openTimeout", "sound", "lock", "unlock", "keyboard"]),
+  };
 }
 
 function hasExpectedMqttEvent(result, request) {
