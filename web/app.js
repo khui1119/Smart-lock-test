@@ -926,27 +926,46 @@ async function runCaseWithClosure(caseId, item) {
   }
   result.preparations = preparations;
   result.verifications = [];
+  result.restorations = [];
 
   const primaryVerdict = judgeResult(result, result.published?.payload || built.payload, request.expectedCode);
-  if (primaryVerdict.passed && isSuccessExpectedCode(request.expectedCode) && !request.allowInvalid && !state.stopRequested) {
-    const verificationRequests = state.protocol === "ble" ? buildBleVerificationRequests(item) : buildVerificationRequests(item, request);
-    const verificationDelayMs = verificationRequests.length ? bleCaseDelayMs(item, "verificationDelayMs", 0) : 0;
-    if (verificationDelayMs > 0 && !state.stopRequested) {
-      setStatus(`等待设备状态稳定后回查：${Math.round(verificationDelayMs / 1000)} 秒`, "warn");
-      await sleep(verificationDelayMs);
+  if (primaryVerdict.passed && isSuccessExpectedCode(request.expectedCode) && !request.allowInvalid) {
+    if (!state.stopRequested) {
+      const verificationRequests = state.protocol === "ble" ? buildBleVerificationRequests(item) : buildVerificationRequests(item, request);
+      const verificationDelayMs = verificationRequests.length ? bleCaseDelayMs(item, "verificationDelayMs", 0) : 0;
+      if (verificationDelayMs > 0 && !state.stopRequested) {
+        setStatus(`等待设备状态稳定后回查：${Math.round(verificationDelayMs / 1000)} 秒`, "warn");
+        await sleep(verificationDelayMs);
+      }
+      for (const verification of verificationRequests) {
+        const verifyBuilt = await postJson(state.protocol === "ble" ? "/api/ble/build" : "/api/build", verification.request);
+        if (!verifyBuilt.ok) throw new Error(verifyBuilt.error || "构造验证消息失败");
+        const verifyResult = await postJson(state.protocol === "ble" ? "/api/ble/run" : "/api/run", verification.request, { abortable: true });
+        result.verifications.push({
+          label: verification.label,
+          kind: verification.kind,
+          expected: verification.expected,
+          request: verification.request,
+          built: verifyBuilt,
+          result: verifyResult,
+        });
+      }
     }
-    for (const verification of verificationRequests) {
-      const verifyBuilt = await postJson(state.protocol === "ble" ? "/api/ble/build" : "/api/build", verification.request);
-      if (!verifyBuilt.ok) throw new Error(verifyBuilt.error || "构造验证消息失败");
-      const verifyResult = await postJson(state.protocol === "ble" ? "/api/ble/run" : "/api/run", verification.request, { abortable: true });
-      result.verifications.push({
-        label: verification.label,
-        kind: verification.kind,
-        expected: verification.expected,
-        request: verification.request,
-        built: verifyBuilt,
-        result: verifyResult,
-      });
+    for (const restoration of state.protocol === "ble" ? buildBleRestorationRequests(item) : []) {
+      const restoreBuilt = await postJson("/api/ble/build", restoration.request);
+      if (!restoreBuilt.ok) throw new Error(restoreBuilt.error || "构造恢复消息失败");
+      setStatus(restoration.label, "warn");
+      const restoreResult = await postJson("/api/ble/run", restoration.request);
+      let confirmation = null;
+      if (restoration.confirmation) {
+        const delayMs = Number(restoration.confirmationDelayMs || 0);
+        if (delayMs > 0) await sleep(delayMs);
+        const confirmBuilt = await postJson("/api/ble/build", restoration.confirmation.request);
+        if (!confirmBuilt.ok) throw new Error(confirmBuilt.error || "构造恢复确认消息失败");
+        const confirmResult = await postJson("/api/ble/run", restoration.confirmation.request);
+        confirmation = { ...restoration.confirmation, built: confirmBuilt, result: confirmResult };
+      }
+      result.restorations.push({ ...restoration, built: restoreBuilt, result: restoreResult, confirmation });
     }
   }
 
@@ -1051,6 +1070,32 @@ function buildBleVerificationRequests(item) {
     kind: spec.kind || "bleTlvEquals",
     expected: spec,
     request: buildRequest(spec.id),
+  }];
+}
+
+function buildBleRestorationRequests(item) {
+  const map = {
+    "config.soundOff": { restoreId: "config.soundOn", queryId: "config.querySound", tag: "0x02", valueHex: "01", label: "恢复锁声音开启" },
+    "config.autoUnlockOff": { restoreId: "config.autoUnlockOn", queryId: "config.queryAutoUnlock", tag: "0x03", valueHex: "01", label: "恢复自动开锁开启" },
+    "config.autoLockOff": { restoreId: "config.autoLockOn", queryId: "config.queryAutoLock", tag: "0x04", valueHex: "01", label: "恢复自动落锁开启" },
+    "config.keyboardOff": { restoreId: "config.keyboardOn", queryId: "config.queryKeyboard", tag: "0x05", valueHex: "01", label: "恢复键盘启用" },
+    "config.alertsOff": { restoreId: "config.alertsOn", queryId: "config.queryAlerts", tag: "0x14", valueHex: "01", label: "恢复告警开启" },
+    "wifi.scanOff": { restoreId: "wifi.scanOn", queryId: "wifi.list", kind: "bleStatusOnly", label: "恢复 WiFi 扫描开启" },
+  };
+  const spec = map[item?.id];
+  if (!spec) return [];
+  const confirmation = spec.queryId ? {
+    label: `${spec.label}后回查确认`,
+    kind: spec.kind || "bleTlvEquals",
+    expected: spec,
+    request: buildRequest(spec.queryId),
+  } : null;
+  return [{
+    label: spec.label,
+    acceptableCodes: ["0x00"],
+    request: buildRequest(spec.restoreId),
+    confirmation,
+    confirmationDelayMs: 600,
   }];
 }
 
@@ -1240,12 +1285,15 @@ function addRecord(item, request, built, result) {
   const received = result.received || [];
   const primarySent = result.published || { topic: built.topic, payload: built.payload };
   const preparations = result.preparations || [];
-  const sent = buildSentSummary(primarySent, preparations, result.verifications || [], result.retryAttempts || []);
-  const mergedReceived = buildReceivedSummary(received, preparations, result.verifications || [], result.retryAttempts || []);
+  const restorations = result.restorations || [];
+  const sent = buildSentSummary(primarySent, preparations, result.verifications || [], result.retryAttempts || [], restorations);
+  const mergedReceived = buildReceivedSummary(received, preparations, result.verifications || [], result.retryAttempts || [], restorations);
   const preparationVerdict = judgePreparations(preparations);
   const verdict = preparationVerdict.passed ? judgeResult(result, primarySent.payload, request.expectedCode) : preparationVerdict;
   const dataVerdict = verdict.passed && isSuccessExpectedCode(request.expectedCode) ? judgeCaseData(item, request, result) : verdict;
   const closedVerdict = dataVerdict.passed && (result.verifications || []).length ? judgeClosure(result.verifications || []) : dataVerdict;
+  const restorationVerdict = judgeRestorations(restorations);
+  const finalVerdict = restorationVerdict.passed ? closedVerdict : restorationVerdict;
   const record = {
     id: `${Date.now()}-${state.records.length + 1}`,
     caseId: item?.id || "",
@@ -1255,9 +1303,9 @@ function addRecord(item, request, built, result) {
     category: item?.category || "",
     cmd: request.cmd,
     uuid: state.protocol === "ble" ? request.ble?.address || "BLE" : request.uuid,
-    status: closedVerdict.passed ? "成功" : "失败",
-    message: closedVerdict.message,
-    replyCode: closedVerdict.code,
+    status: finalVerdict.passed ? "成功" : "失败",
+    message: finalVerdict.message,
+    replyCode: finalVerdict.code,
     expectedCode: request.expectedCode || "000000",
     elapsedMs: result.elapsedMs || 0,
     broker: state.protocol === "ble" ? maskBroker(request.ble || {}) : maskBroker(request.broker),
@@ -1310,8 +1358,8 @@ function addErrorRecord(item, error) {
   renderDetail(record);
 }
 
-function buildSentSummary(primarySent, preparations, verifications, retryAttempts = []) {
-  if (!preparations.length && !verifications.length && !retryAttempts.length) return primarySent;
+function buildSentSummary(primarySent, preparations, verifications, retryAttempts = [], restorations = []) {
+  if (!preparations.length && !verifications.length && !retryAttempts.length && !restorations.length) return primarySent;
   if (state.protocol === "ble") {
     return {
       topic: primarySent.topic,
@@ -1326,6 +1374,13 @@ function buildSentSummary(primarySent, preparations, verifications, retryAttempt
           label: verification.label,
           sentFrame: verification.result?.published?.payload?.rawHex || verification.built?.payload?.rawHex || "",
           receivedFrame: firstBleOuterFrame(verification.result?.received || []),
+        })),
+        restorations: restorations.map((restoration) => ({
+          label: restoration.label,
+          sentFrame: restoration.result?.published?.payload?.rawHex || restoration.built?.payload?.rawHex || "",
+          receivedFrame: firstBleOuterFrame(restoration.result?.received || []),
+          confirmationSentFrame: restoration.confirmation?.result?.published?.payload?.rawHex || restoration.confirmation?.built?.payload?.rawHex || "",
+          confirmationReceivedFrame: firstBleOuterFrame(restoration.confirmation?.result?.received || []),
         })),
       },
     };
@@ -1353,12 +1408,17 @@ function buildSentSummary(primarySent, preparations, verifications, retryAttempt
         topic: verification.result?.published?.topic || verification.built?.topic || "",
         payload: verification.result?.published?.payload || verification.built?.payload || {},
       })),
+      恢复请求: restorations.map((restoration) => ({
+        说明: restoration.label,
+        topic: restoration.result?.published?.topic || restoration.built?.topic || "",
+        payload: restoration.result?.published?.payload || restoration.built?.payload || {},
+      })),
     },
   };
 }
 
-function buildReceivedSummary(primaryReceived, preparations, verifications, retryAttempts = []) {
-  if (!preparations.length && !verifications.length && !retryAttempts.length) return primaryReceived;
+function buildReceivedSummary(primaryReceived, preparations, verifications, retryAttempts = [], restorations = []) {
+  if (!preparations.length && !verifications.length && !retryAttempts.length && !restorations.length) return primaryReceived;
   return [
     ...preparations.flatMap((preparation) => [
       {
@@ -1379,6 +1439,18 @@ function buildReceivedSummary(primaryReceived, preparations, verifications, retr
       expected: verification.expected,
       messages: verification.result?.received || [],
     })),
+    ...restorations.flatMap((restoration) => [
+      {
+        阶段: restoration.label,
+        期望结果码: restoration.acceptableCodes,
+        messages: restoration.result?.received || [],
+      },
+      ...(restoration.confirmation ? [{
+        阶段: restoration.confirmation.label,
+        expected: restoration.confirmation.expected,
+        messages: restoration.confirmation.result?.received || [],
+      }] : []),
+    ]),
   ];
 }
 
@@ -1411,6 +1483,37 @@ function judgePreparations(preparations) {
         code: actual === "无回复" ? "" : actual,
         message: `${preparation.label}失败：期望 ${state.protocol === "ble" ? "status" : "code"}=${codes.join("/")}，实际 ${actual}`,
       };
+    }
+  }
+  return { passed: true };
+}
+
+function judgeRestorations(restorations) {
+  for (const restoration of restorations) {
+    const sentPayload = restoration.result?.published?.payload || restoration.built?.payload;
+    const codes = restoration.acceptableCodes || ["0x00"];
+    const verdicts = codes.map((code) => judgeResult(restoration.result || {}, sentPayload, code));
+    const replyPassed = verdicts.some((verdict) => verdict.passed);
+    if (!replyPassed) {
+      const actual = verdicts[0]?.code || "无回复";
+      return {
+        passed: false,
+        code: actual === "无回复" ? "" : actual,
+        message: `${restoration.label}失败：期望 status=${codes.join("/")}，实际 ${actual}`,
+      };
+    }
+    if (restoration.confirmation) {
+      const confirmation = restoration.confirmation;
+      const confirmPayload = confirmation.result?.published?.payload || confirmation.built?.payload;
+      const confirmReply = judgeResult(confirmation.result || {}, confirmPayload, "0x00");
+      const confirmData = confirmReply.passed ? judgeBleVerificationData(confirmation) : confirmReply;
+      if (!confirmReply.passed || !confirmData.passed) {
+        return {
+          passed: false,
+          code: confirmReply.code || "",
+          message: `${confirmation.label}失败：${confirmReply.passed ? confirmData.message : confirmReply.message}`,
+        };
+      }
     }
   }
   return { passed: true };
@@ -1646,6 +1749,18 @@ function formatBleSent(record) {
       lines.push(`#${index + 1} ${item.label || ""}`);
       lines.push(`验证发送帧: ${item.sentFrame || "-"}`);
       lines.push(`验证返回帧: ${item.receivedFrame || "-"}`);
+    });
+  }
+  if (Array.isArray(payload.restorations) && payload.restorations.length) {
+    lines.push("", "后置恢复:");
+    payload.restorations.forEach((item, index) => {
+      lines.push(`#${index + 1} ${item.label || ""}`);
+      lines.push(`恢复发送帧: ${item.sentFrame || "-"}`);
+      lines.push(`恢复返回帧: ${item.receivedFrame || "-"}`);
+      if (item.confirmationSentFrame || item.confirmationReceivedFrame) {
+        lines.push(`恢复确认发送帧: ${item.confirmationSentFrame || "-"}`);
+        lines.push(`恢复确认返回帧: ${item.confirmationReceivedFrame || "-"}`);
+      }
     });
   }
   if (Array.isArray(payload.steps) && payload.steps.length) {

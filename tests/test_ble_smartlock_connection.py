@@ -70,6 +70,27 @@ def test_ble_frontend_defines_closure_for_state_changing_operations():
     assert "verificationDelayMs" in app_js
 
 
+def test_ble_frontend_restores_disabled_features_after_negative_switch_cases():
+    app_js = (Path(__file__).resolve().parents[1] / "web" / "app.js").read_text(encoding="utf-8")
+
+    expected_restore_pairs = {
+        "config.soundOff": "config.soundOn",
+        "config.autoUnlockOff": "config.autoUnlockOn",
+        "config.autoLockOff": "config.autoLockOn",
+        "config.keyboardOff": "config.keyboardOn",
+        "config.alertsOff": "config.alertsOn",
+        "wifi.scanOff": "wifi.scanOn",
+    }
+
+    assert "buildBleRestorationRequests" in app_js
+    assert "result.restorations" in app_js
+    assert "judgeRestorations" in app_js
+    assert "后置恢复" in app_js
+    for disabled_case, restore_case in expected_restore_pairs.items():
+        assert f'"{disabled_case}"' in app_js
+        assert f'restoreId: "{restore_case}"' in app_js
+
+
 def test_ble_resource_init_uses_control_word_and_uploaded_file_metadata():
     tlv = runner.build_ble_resource_tlv(
         {"control": 1},
