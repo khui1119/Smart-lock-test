@@ -24,6 +24,9 @@ LISTEN_SESSIONS: dict[str, "ListenSession"] = {}
 LISTEN_SESSIONS_LOCK = threading.Lock()
 BLE_SESSIONS: dict[str, "BleConnectionSession"] = {}
 BLE_SESSIONS_LOCK = threading.Lock()
+BLE_SCAN_CACHE: dict[str, Any] = {}
+BLE_SCAN_CACHE_LOCK = threading.Lock()
+DEFAULT_BLE_SCAN_TIMEOUT = 8.0
 
 BLE_RESOURCE_FILE_TYPES: dict[int, str] = {
     1: "0x01 外锁",
@@ -1028,19 +1031,34 @@ def scan_ble_devices(request: dict[str, Any]) -> dict[str, Any]:
 async def scan_ble_devices_async(request: dict[str, Any]) -> dict[str, Any]:
     bleak = ble_protocol.import_bleak()
     keyword = normalize_ble_keyword(request.get("sn") or request.get("keyword") or "")
-    timeout = float(request.get("timeout") or 6)
+    timeout = max(DEFAULT_BLE_SCAN_TIMEOUT, float(request.get("timeout") or DEFAULT_BLE_SCAN_TIMEOUT))
     discovered = await bleak.BleakScanner.discover(timeout=timeout, return_adv=True)
     devices = []
     values = discovered.values() if isinstance(discovered, dict) else discovered
     for item in values:
         device, adv = item if isinstance(item, tuple) else (item, None)
         summary = summarize_ble_device(device, adv)
+        cache_ble_device(summary.get("address"), device)
         haystack = normalize_ble_keyword(" ".join(str(value) for value in summary.values() if value is not None))
         summary["matched"] = bool(keyword and keyword in haystack)
         if (not keyword or summary["matched"]) and summary.get("isSmartLock"):
             devices.append(summary)
     devices.sort(key=lambda item: (not item.get("matched"), -(item.get("rssi") or -999)))
     return {"ok": True, "keyword": request.get("sn") or request.get("keyword") or "", "devices": devices}
+
+
+def cache_ble_device(address: str | None, device: Any) -> None:
+    if not address or device is None:
+        return
+    with BLE_SCAN_CACHE_LOCK:
+        BLE_SCAN_CACHE[str(address)] = device
+
+
+def cached_ble_device(address: str) -> Any:
+    if not address:
+        return None
+    with BLE_SCAN_CACHE_LOCK:
+        return BLE_SCAN_CACHE.get(str(address))
 
 
 def summarize_ble_device(device: Any, adv: Any) -> dict[str, Any]:
@@ -1141,16 +1159,24 @@ def normalize_uuid(value: Any) -> str:
 
 def resolve_ble_address_from_sn(config: dict[str, Any]) -> dict[str, Any]:
     keyword = config.get("scanSn") or config.get("snSearch") or ""
-    if config.get("address") or not keyword:
+    if not keyword:
+        config = dict(config)
+        if config.get("address"):
+            config["device"] = cached_ble_device(config["address"])
         return config
-    scan_result = scan_ble_devices({"sn": keyword, "timeout": config.get("scanTimeout") or config.get("timeout") or 6})
+    scan_result = scan_ble_devices({"sn": keyword, "timeout": config.get("scanTimeout") or DEFAULT_BLE_SCAN_TIMEOUT})
     devices = scan_result.get("devices") or []
     matched = next((item for item in devices if item.get("matched")), None)
     if not matched:
-        raise ble_protocol.ProtocolError(f"未扫描到包含 SN/名称 {keyword} 的 BLE 设备")
+        current = config.get("address")
+        if current:
+            matched = next((item for item in devices if item.get("address") == current), None)
+        if not matched:
+            raise ble_protocol.ProtocolError(f"未扫描到包含 SN/名称 {keyword} 的 BLE 设备")
     config = dict(config)
     config["address"] = matched["address"]
     config["matchedDevice"] = matched
+    config["device"] = cached_ble_device(matched["address"])
     return config
 
 
@@ -1159,6 +1185,8 @@ class BleConnectionSession:
         self.session_id = protocol.serial_no()
         self.config = config
         self.address = config.get("address") or ""
+        self.device = config.get("device")
+        self.scan_sn = config.get("scanSn") or config.get("snSearch") or ""
         self.auth_key = parse_auth_key(config.get("authKey") or "")
         self.write_uuid = config.get("writeUuid") or ""
         self.notify_uuid = config.get("notifyUuid") or self.write_uuid
@@ -1204,12 +1232,48 @@ class BleConnectionSession:
         bleak = ble_protocol.import_bleak()
         if not self.address:
             raise ble_protocol.ProtocolError("请填写 BLE 设备地址")
-        self.client = bleak.BleakClient(self.address, timeout=self.timeout)
-        await self.client.connect()
+        await self._connect_client(bleak)
         await self._resolve_characteristics()
         await self._start_notify_with_fallback()
         self.events.append({"type": "connect", "address": self.address, "writeUuid": self.write_uuid, "notifyUuid": self.notify_uuid})
         await self._authenticate()
+
+    async def _connect_client(self, bleak: Any) -> None:
+        target = self.device or cached_ble_device(self.address) or self.address
+        try:
+            self.client = bleak.BleakClient(target, timeout=self.timeout)
+            await self.client.connect()
+        except Exception as exc:
+            message = str(exc)
+            if "was not found" not in message and "not found" not in message.lower():
+                raise
+            self.events.append({"type": "connectRetry", "reason": message})
+            await self._refresh_device_for_connect(bleak)
+            target = self.device or self.address
+            self.client = bleak.BleakClient(target, timeout=self.timeout)
+            await self.client.connect()
+
+    async def _refresh_device_for_connect(self, bleak: Any) -> None:
+        keyword = normalize_ble_keyword(self.scan_sn)
+        timeout = max(DEFAULT_BLE_SCAN_TIMEOUT, self.timeout)
+        discovered = await bleak.BleakScanner.discover(timeout=timeout, return_adv=True)
+        values = discovered.values() if isinstance(discovered, dict) else discovered
+        fallback = None
+        for item in values:
+            device, adv = item if isinstance(item, tuple) else (item, None)
+            summary = summarize_ble_device(device, adv)
+            cache_ble_device(summary.get("address"), device)
+            if summary.get("address") == self.address:
+                fallback = device
+            haystack = normalize_ble_keyword(" ".join(str(value) for value in summary.values() if value is not None))
+            if keyword and keyword in haystack and summary.get("isSmartLock"):
+                self.address = summary.get("address") or self.address
+                self.device = device
+                return
+        if fallback is not None:
+            self.device = fallback
+            return
+        raise ble_protocol.ProtocolError(f"重新扫描后仍未找到 BLE 设备：{self.scan_sn or self.address}")
 
     async def _resolve_characteristics(self) -> None:
         if self.write_uuid and self.notify_uuid:

@@ -106,3 +106,28 @@ def test_ble_presets_match_v12_document_payload_shapes():
     add_password = runner.build_ble_message({"caseId": "whitelist.addPassword", "ble": {"headerMode": "none"}})["payload"]["dataHex"]
     assert add_password.startswith("00 00 00 00 00 00 00 00 00 00 00")
     assert "00 00 06 31 32 33 34 35 36" in add_password
+
+
+def test_ble_connect_rescans_when_sn_is_provided_even_with_stale_address(monkeypatch):
+    calls = []
+
+    def fake_scan(request):
+        calls.append(request)
+        return {"devices": [{"matched": True, "address": "D8:5F:77:EA:8B:D8", "isSmartLock": True, "sn": "114C27"}]}
+
+    monkeypatch.setattr(runner, "scan_ble_devices", fake_scan)
+
+    resolved = runner.resolve_ble_address_from_sn({"address": "OLD", "scanSn": "114C27", "scanTimeout": 8})
+
+    assert calls
+    assert resolved["address"] == "D8:5F:77:EA:8B:D8"
+    assert resolved["matchedDevice"]["sn"] == "114C27"
+
+
+def test_ble_connect_uses_cached_scanned_device_without_sn():
+    device = object()
+    runner.cache_ble_device("D8:5F:77:EA:8B:D8", device)
+
+    resolved = runner.resolve_ble_address_from_sn({"address": "D8:5F:77:EA:8B:D8"})
+
+    assert resolved["device"] is device

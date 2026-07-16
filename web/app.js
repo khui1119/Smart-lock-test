@@ -212,7 +212,7 @@ async function scanBleDevices() {
   fields.bleConnect.disabled = true;
   const response = await postJson("/api/ble/scan", {
     sn: keyword,
-    timeout: Number(fields.bleTimeout.value || 8),
+    timeout: 8,
   });
   if (!response.ok) {
     state.bleDevices = [];
@@ -243,7 +243,7 @@ async function searchAndConnectBleDevice() {
   fields.bleScan.disabled = true;
   fields.bleSearchConnect.disabled = true;
   fields.bleConnect.disabled = true;
-  const response = await postJson("/api/ble/connect", { ble: buildBleConfig({ address: "", scanSn: keyword }) });
+  const response = await postJson("/api/ble/connect", { ble: buildBleConfig({ address: "", scanSn: keyword, scanTimeout: 8 }) });
   if (!response.ok || !response.connected) {
     state.bleSessionId = "";
     updateBleConnectionUi();
@@ -285,6 +285,7 @@ function buildBleConfig(extra = {}) {
     authKey: fields.bleAuthKey.value.trim(),
     headerMode: "none",
     timeout: Number(fields.bleTimeout.value || 8),
+    scanTimeout: 8,
     writeWithResponse: true,
     ...extra,
   };
