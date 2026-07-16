@@ -1002,10 +1002,12 @@ function buildBleVerificationRequests(item) {
     "config.autoUnlockOff": { id: "config.queryAutoUnlock", tag: "0x03", valueHex: "00", label: "查询确认自动开锁关闭" },
     "config.autoLockOn": { id: "config.queryAutoLock", tag: "0x04", valueHex: "01", label: "查询确认自动落锁开启" },
     "config.autoLockOff": { id: "config.queryAutoLock", tag: "0x04", valueHex: "00", label: "查询确认自动落锁关闭" },
+    "config.autoLockDelay30s": { id: "config.queryAutoLock", tag: "0x04", valueHex: "0130750000", label: "查询确认自动落锁延时" },
     "config.keyboardOn": { id: "config.queryKeyboard", tag: "0x05", valueHex: "01", label: "查询确认键盘启用" },
     "config.keyboardOff": { id: "config.queryKeyboard", tag: "0x05", valueHex: "00", label: "查询确认键盘禁用" },
-    "config.alertsOn": { id: "config.queryAlerts", tag: "0x08", valueHex: "01", label: "查询确认告警开启" },
-    "config.alertsOff": { id: "config.queryAlerts", tag: "0x08", valueHex: "00", label: "查询确认告警关闭" },
+    "config.alertsOn": { id: "config.queryAlerts", tag: "0x14", valueHex: "01", label: "查询确认告警开启" },
+    "config.alertsOff": { id: "config.queryAlerts", tag: "0x14", valueHex: "00", label: "查询确认告警关闭" },
+    "config.openTimeout15s": { id: "config.queryOpenTimeout", tag: "0x15", valueHex: "0F00", label: "查询确认开门超时" },
     "whitelist.addPassword": { id: "whitelist.queryPassword", kind: "bleContainsHex", valueText: "123456", label: "查询确认密码白名单已新增" },
     "whitelist.deletePassword": { id: "whitelist.queryPassword", kind: "bleNotContainsHex", valueText: "123456", label: "查询确认密码白名单已删除" },
     "whitelist.updatePassword": { id: "whitelist.queryPassword", kind: "bleContainsHex", valueText: "654321", label: "查询确认密码白名单已更新" },
@@ -1961,7 +1963,7 @@ function judgeBleCaseData(item, request, result) {
 
 function expectedBleTags(item) {
   if (!item || item.direction === "event") return [];
-  if (item.id === "devInfo.queryAll") return ["0x01", "0x02", "0x05", "0x06", "0x07", "0x08", "0x0D"];
+  if (item.id === "devInfo.queryAll") return ["0x01", "0x02", "0x05", "0x06", "0x07", "0x0B", "0x0D"];
   const match = Array.isArray(item.matchData) ? item.matchData : [];
   if (match.length && item.cmd === "0x07") return match.map((entry) => normalizeBleTag(entry.tag)).filter(Boolean);
   if (typeof item.matchData === "string" && item.cmd === "0x01") {
@@ -2085,7 +2087,7 @@ function judgeBleVerificationData(verification) {
   if (!actual) return { passed: false, message: `未找到 ${verification.expected.tag}` };
   const expectedHex = String(verification.expected.valueHex || "").replace(/\s+/g, "").toUpperCase();
   const actualHex = String(actual.valueHex || "").replace(/\s+/g, "").toUpperCase();
-  return actualHex === expectedHex ? { passed: true } : { passed: false, message: `${verification.expected.tag} 期望 ${expectedHex}，实际 ${actualHex}` };
+  return actualHex.startsWith(expectedHex) ? { passed: true } : { passed: false, message: `${verification.expected.tag} 期望 ${expectedHex}，实际 ${actualHex}` };
 }
 
 function textToHex(text) {

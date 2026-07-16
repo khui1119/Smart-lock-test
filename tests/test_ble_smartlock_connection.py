@@ -23,6 +23,10 @@ def test_ble_case_metadata_matches_mqtt_style_partitions():
     assert cases["config.soundOn"]["direction"] == "command"
     assert cases["config.soundOn"]["dangerous"] is False
     assert cases["config.soundOn"]["defaultSelected"] is True
+    assert "devInfo.querySubVersion2" in cases
+    assert "config.queryOpenTimeout" in cases
+    assert "net.queryWifiMqtt" in cases
+    assert "wifi.listStrong" in cases
     assert cases["resource.type1.full"]["dangerous"] is True
     assert cases["resource.type8.full"]["cmd"] == "0xA3"
     assert cases["restore.reboot"]["dangerous"] is True
@@ -91,3 +95,14 @@ def test_ble_resource_full_flow_builds_all_control_words_and_auto_packets():
     assert [wait_reply for _, _, wait_reply in frames] == [True, True, False, True, True]
     assert frames[2][1].data == bytes.fromhex("01 01 03 02 01 02 05 02 00 00 06 80") + bytes.fromhex("AA" * 128)
     assert frames[3][1].data == bytes.fromhex("01 01 03 02 01 02 05 02 01 00 06 02 AA AA")
+
+
+def test_ble_presets_match_v12_document_payload_shapes():
+    assert runner.build_ble_message({"caseId": "devInfo.queryBattery", "ble": {"headerMode": "none"}})["payload"]["dataHex"] == "0B 00"
+    assert runner.build_ble_message({"caseId": "config.queryAlerts", "ble": {"headerMode": "none"}})["payload"]["dataHex"] == "14 00"
+    assert runner.build_ble_message({"caseId": "wifi.scanOn", "ble": {"headerMode": "none"}})["payload"]["dataHex"] == "01"
+    assert runner.build_ble_message({"caseId": "access.queryRecords", "ble": {"headerMode": "none"}})["payload"]["dataHex"] == "00 00 FF 00 00 00 00 00 00 00 00 00 00 00 00"
+    assert runner.build_ble_message({"caseId": "whitelist.queryPassword", "ble": {"headerMode": "none"}})["payload"]["dataHex"] == "00 00 00 06 31 32 33 34 35 36"
+    add_password = runner.build_ble_message({"caseId": "whitelist.addPassword", "ble": {"headerMode": "none"}})["payload"]["dataHex"]
+    assert add_password.startswith("00 00 00 00 00 00 00 00 00 00 00")
+    assert "00 00 06 31 32 33 34 35 36" in add_password

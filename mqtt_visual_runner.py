@@ -37,15 +37,57 @@ BLE_RESOURCE_FILE_TYPES: dict[int, str] = {
 }
 
 
+def hex_text(value: str) -> str:
+    return value.encode("utf-8").hex().upper()
+
+
+def ble_whitelist_record(credential: str, credential_type: int = 0, source: int = 0, name: str = "") -> str:
+    credential_hex = hex_text(credential)
+    name_hex = hex_text(name)
+    return (
+        "0000000000"  # 生效时间：任意
+        "0000000000"  # 失效时间：任意
+        "00"  # 周重复：不限制
+        "000000000000"  # 时段1：任意
+        "000000000000"  # 时段2：任意
+        "000000000000"  # 时段3：任意
+        "0000"  # 次数：不限
+        "00"  # 循环使能：不启用
+        f"{credential_type:02X}"
+        f"{source:02X}"
+        f"{len(bytes.fromhex(credential_hex)):02X}{credential_hex}"
+        f"{len(bytes.fromhex(name_hex)):02X}{name_hex}"
+    )
+
+
+def ble_query_credential(credential: str = "", credential_type: int = 0xFF) -> str:
+    credential_hex = hex_text(credential)
+    return f"0000{credential_type:02X}{len(bytes.fromhex(credential_hex)):02X}{credential_hex}"
+
+
+def ble_access_record_filter(credential: str = "", credential_type: int = 0xFF, name: str = "") -> str:
+    credential_hex = hex_text(credential)
+    name_hex = hex_text(name)
+    return (
+        f"0000{credential_type:02X}{len(bytes.fromhex(credential_hex)):02X}{credential_hex}"
+        f"{len(bytes.fromhex(name_hex)):02X}{name_hex}"
+        "0000000000"
+        "0000000000"
+    )
+
+
 BLE_PRESETS: dict[str, dict[str, Any]] = {
     "devInfo.queryStatus": {"command": 0x01, "dataHex": "0100", "category": "设备信息", "title": "查询设备状态"},
     "devInfo.queryVersion": {"command": 0x01, "dataHex": "0200", "category": "设备信息", "title": "查询设备版本"},
     "devInfo.queryBindStatus": {"command": 0x01, "dataHex": "0500", "category": "设备信息", "title": "查询绑定状态"},
     "devInfo.queryLockStatus": {"command": 0x01, "dataHex": "0600", "category": "设备信息", "title": "查询锁体状态"},
     "devInfo.queryMac": {"command": 0x01, "dataHex": "0700", "category": "设备信息", "title": "查询 MAC"},
-    "devInfo.queryBattery": {"command": 0x01, "dataHex": "0800", "category": "设备信息", "title": "查询电池电量"},
+    "devInfo.querySubVersion": {"command": 0x01, "dataHex": "0800", "category": "设备信息", "title": "查询子设备版本"},
+    "devInfo.querySubVersion2": {"command": 0x01, "dataHex": "0900", "category": "设备信息", "title": "查询子设备版本 2"},
+    "devInfo.queryBattery": {"command": 0x01, "dataHex": "0B00", "category": "设备信息", "title": "查询电池电量"},
+    "devInfo.queryReleaseTime": {"command": 0x01, "dataHex": "1000", "category": "设备信息", "title": "查询固件发布时间"},
     "devInfo.queryDoorStatus": {"command": 0x01, "dataHex": "0D00", "category": "设备信息", "title": "查询门状态"},
-    "devInfo.queryAll": {"command": 0x01, "dataHex": "0100020005000600070008000D00", "category": "设备信息", "title": "查询常用设备信息"},
+    "devInfo.queryAll": {"command": 0x01, "dataHex": "0100020005000600070008000B000D00", "category": "设备信息", "title": "查询常用设备信息"},
     "bind.unbindAll": {"command": 0x02, "tlv": [{"tag": 0x01, "value": 0x00}], "category": "设备绑定", "title": "解绑所有", "dangerous": True},
     "bind.registerPassword": {"command": 0x02, "tlv": [{"tag": 0x02, "value": "666555"}], "category": "设备绑定", "title": "绑定注册密码", "dangerous": True},
     "calibrate.startBolt": {"command": 0x05, "tlv": [{"tag": 0x02, "value": 0x01}], "category": "设备校准", "title": "开始锁舌校准", "dangerous": True},
@@ -57,6 +99,7 @@ BLE_PRESETS: dict[str, dict[str, Any]] = {
     "control.cancel": {"command": 0x06, "tlv": [{"tag": 0x04, "value": 0x01}], "category": "远程控制", "title": "取消控制", "dangerous": True},
     "control.queryResult": {"command": 0x06, "tlv": [{"tag": 0x03, "valueHex": ""}], "category": "远程控制", "title": "查询控制结果"},
     "config.querySound": {"command": 0x07, "tlv": [{"tag": 0x02, "valueHex": ""}], "category": "设备配置", "title": "查询锁声音"},
+    "config.querySn": {"command": 0x07, "tlv": [{"tag": 0x01, "valueHex": ""}], "category": "设备配置", "title": "查询设备 SN"},
     "config.soundOn": {"command": 0x07, "tlv": [{"tag": 0x02, "value": 0x01}], "category": "设备配置", "title": "打开锁声音", "dangerous": True},
     "config.soundOff": {"command": 0x07, "tlv": [{"tag": 0x02, "value": 0x00}], "category": "设备配置", "title": "关闭锁声音", "dangerous": True},
     "config.queryAutoUnlock": {"command": 0x07, "tlv": [{"tag": 0x03, "valueHex": ""}], "category": "设备配置", "title": "查询自动开锁"},
@@ -69,31 +112,40 @@ BLE_PRESETS: dict[str, dict[str, Any]] = {
     "config.keyboardOn": {"command": 0x07, "tlv": [{"tag": 0x05, "value": 0x01}], "category": "设备配置", "title": "启用键盘", "dangerous": True},
     "config.keyboardOff": {"command": 0x07, "tlv": [{"tag": 0x05, "value": 0x00}], "category": "设备配置", "title": "禁用键盘", "dangerous": True},
     "config.setTime": {"command": 0x07, "tlv": [{"tag": 0x06, "valueHex": "00C7A56500"}], "category": "设备配置", "title": "配置设备时间", "dangerous": True},
+    "config.queryTime": {"command": 0x07, "tlv": [{"tag": 0x06, "valueHex": ""}], "category": "设备配置", "title": "查询设备时间"},
     "config.setTimezoneEast8": {"command": 0x07, "tlv": [{"tag": 0x07, "value": 0x08}], "category": "设备配置", "title": "配置东八区", "dangerous": True},
-    "config.queryAlerts": {"command": 0x07, "tlv": [{"tag": 0x08, "valueHex": ""}], "category": "设备配置", "title": "查询告警开关"},
-    "config.alertsOn": {"command": 0x07, "tlv": [{"tag": 0x08, "value": 0x01}], "category": "设备配置", "title": "开启告警", "dangerous": True},
-    "config.alertsOff": {"command": 0x07, "tlv": [{"tag": 0x08, "value": 0x00}], "category": "设备配置", "title": "关闭告警", "dangerous": True},
+    "config.queryTimezone": {"command": 0x07, "tlv": [{"tag": 0x07, "valueHex": ""}], "category": "设备配置", "title": "查询设备时区"},
+    "config.queryBleAdvertise": {"command": 0x07, "tlv": [{"tag": 0x08, "valueHex": ""}], "category": "设备配置", "title": "查询蓝牙广播间隔"},
+    "config.queryAlerts": {"command": 0x07, "tlv": [{"tag": 0x14, "valueHex": ""}], "category": "设备配置", "title": "查询告警开关"},
+    "config.alertsOn": {"command": 0x07, "tlv": [{"tag": 0x14, "value": 0x01}], "category": "设备配置", "title": "开启告警", "dangerous": True},
+    "config.alertsOff": {"command": 0x07, "tlv": [{"tag": 0x14, "value": 0x00}], "category": "设备配置", "title": "关闭告警", "dangerous": True},
+    "config.queryOpenTimeout": {"command": 0x07, "tlv": [{"tag": 0x15, "valueHex": ""}], "category": "设备配置", "title": "查询开门超时时长"},
+    "config.openTimeout15s": {"command": 0x07, "tlv": [{"tag": 0x15, "valueHex": "0F00"}], "category": "设备配置", "title": "配置开门超时 15 秒", "dangerous": True},
+    "config.autoLockDelay30s": {"command": 0x07, "tlv": [{"tag": 0x04, "valueHex": "0130750000"}], "category": "设备配置", "title": "配置自动落锁 30 秒", "dangerous": True},
     "rssi.query": {"command": 0x08, "dataHex": "", "category": "蓝牙信号", "title": "获取蓝牙 RSSI"},
-    "whitelist.addPassword": {"command": 0x10, "tlv": [{"tag": 0x01, "value": "123456"}], "category": "白名单", "title": "添加密码白名单", "dangerous": True},
-    "whitelist.addFingerprint": {"command": 0x10, "tlv": [{"tag": 0x03, "value": "finger-001"}], "category": "白名单", "title": "添加指纹白名单", "dangerous": True},
-    "whitelist.deletePassword": {"command": 0x11, "tlv": [{"tag": 0x01, "value": "123456"}], "category": "白名单", "title": "删除密码白名单", "dangerous": True},
-    "whitelist.deleteFingerprint": {"command": 0x11, "tlv": [{"tag": 0x03, "value": "finger-001"}], "category": "白名单", "title": "删除指纹白名单", "dangerous": True},
-    "whitelist.deleteAll": {"command": 0x11, "tlv": [{"tag": 0xFF, "valueHex": ""}], "category": "白名单", "title": "删除所有白名单", "dangerous": True},
-    "whitelist.updatePassword": {"command": 0x12, "tlv": [{"tag": 0x01, "value": "654321"}], "category": "白名单", "title": "更新密码白名单", "dangerous": True},
-    "whitelist.queryAll": {"command": 0x13, "dataHex": "", "category": "白名单", "title": "查询全部白名单"},
-    "whitelist.queryPassword": {"command": 0x13, "tlv": [{"tag": 0x01, "valueHex": ""}], "category": "白名单", "title": "查询密码白名单"},
-    "whitelist.queryFingerprint": {"command": 0x13, "tlv": [{"tag": 0x03, "valueHex": ""}], "category": "白名单", "title": "查询指纹白名单"},
-    "whitelist.replacePassword": {"command": 0x18, "tlv": [{"tag": 0x01, "value": "135790"}], "category": "白名单", "title": "替换密码白名单", "dangerous": True},
+    "whitelist.addPassword": {"command": 0x10, "dataHex": ble_whitelist_record("123456", 0x00, 0x00, "Test"), "category": "白名单", "title": "添加密码白名单", "dangerous": True},
+    "whitelist.addBluetooth": {"command": 0x10, "dataHex": ble_whitelist_record("1234567890", 0x02, 0x00, "BLE"), "category": "白名单", "title": "添加蓝牙白名单", "dangerous": True},
+    "whitelist.addFingerprint": {"command": 0x10, "dataHex": ble_whitelist_record("", 0x03, 0x01, ""), "category": "白名单", "title": "发起指纹白名单录入", "dangerous": True},
+    "whitelist.deletePassword": {"command": 0x11, "dataHex": f"00{len(hex_text('123456')) // 2:02X}{hex_text('123456')}", "category": "白名单", "title": "删除密码白名单", "dangerous": True},
+    "whitelist.deleteFingerprint": {"command": 0x11, "dataHex": "0300", "category": "白名单", "title": "删除所有指纹白名单", "dangerous": True},
+    "whitelist.deleteAll": {"command": 0x11, "dataHex": "FF00", "category": "白名单", "title": "删除所有白名单", "dangerous": True},
+    "whitelist.updatePassword": {"command": 0x12, "dataHex": ble_whitelist_record("654321", 0x00, 0x00, "Test"), "category": "白名单", "title": "更新密码白名单", "dangerous": True},
+    "whitelist.queryAll": {"command": 0x13, "dataHex": ble_query_credential("", 0xFF), "category": "白名单", "title": "查询全部白名单"},
+    "whitelist.queryPassword": {"command": 0x13, "dataHex": ble_query_credential("123456", 0x00), "category": "白名单", "title": "查询密码白名单"},
+    "whitelist.queryBluetooth": {"command": 0x13, "dataHex": ble_query_credential("1234567890", 0x02), "category": "白名单", "title": "查询蓝牙白名单"},
+    "whitelist.queryFingerprint": {"command": 0x13, "dataHex": ble_query_credential("", 0x03), "category": "白名单", "title": "查询指纹白名单"},
+    "whitelist.replacePassword": {"command": 0x18, "dataHex": f"{len(hex_text('123456')) // 2:02X}{hex_text('123456')}{ble_whitelist_record('135790', 0x00, 0x00, 'Test')}", "category": "白名单", "title": "替换密码白名单", "dangerous": True},
     "whitelist.cancelEnroll": {"command": 0x1B, "dataHex": "", "category": "白名单", "title": "取消白名单录入", "dangerous": True},
-    "access.queryRecords": {"command": 0x14, "dataHex": "", "category": "通行记录", "title": "查询通行记录"},
-    "access.queryRecordsPage1": {"command": 0x14, "tlv": [{"tag": 0x01, "value": 0x01}, {"tag": 0x02, "value": 20}], "category": "通行记录", "title": "分页查询通行记录"},
-    "access.deleteRecords": {"command": 0x15, "dataHex": "", "category": "通行记录", "title": "删除通行记录", "dangerous": True},
-    "access.reportAck": {"command": 0x16, "dataHex": "", "category": "通行记录", "title": "通行记录上报应答"},
-    "net.configWifiMqtt": {"command": 0x17, "tlv": [{"tag": 0x01, "value": "QA-WIFI"}, {"tag": 0x02, "value": "password"}, {"tag": 0x03, "value": "broker.example.com"}, {"tag": 0x04, "value": "1883"}], "category": "配网/MQTT", "title": "配置 WiFi 和 MQTT", "dangerous": True},
-    "net.configMqttHost": {"command": 0x17, "tlv": [{"tag": 0x03, "value": "broker.example.com"}, {"tag": 0x04, "value": "1883"}], "category": "配网/MQTT", "title": "配置 MQTT 地址", "dangerous": True},
-    "wifi.scanOn": {"command": 0x19, "tlv": [{"tag": 0x01, "value": 0x01}], "category": "WiFi", "title": "开启 WiFi 扫描"},
-    "wifi.scanOff": {"command": 0x19, "tlv": [{"tag": 0x01, "value": 0x00}], "category": "WiFi", "title": "关闭 WiFi 扫描"},
+    "access.queryRecords": {"command": 0x14, "dataHex": ble_access_record_filter(), "category": "通行记录", "title": "查询通行记录"},
+    "access.queryBluetoothRecords": {"command": 0x14, "dataHex": ble_access_record_filter("1234567890", 0x02), "category": "通行记录", "title": "按蓝牙凭证查询通行记录"},
+    "access.deleteRecords": {"command": 0x15, "dataHex": ble_access_record_filter(), "category": "通行记录", "title": "删除通行记录", "dangerous": True},
+    "net.queryWifiMqtt": {"command": 0x17, "dataHex": "", "category": "配网/MQTT", "title": "查询 WiFi 和 MQTT 配置"},
+    "net.configWifiMqtt": {"command": 0x17, "tlv": [{"tag": 0x01, "value": 0x00}, {"tag": 0x02, "value": "QA-WIFI"}, {"tag": 0x03, "value": "password"}, {"tag": 0x04, "value": 0x00}, {"tag": 0x05, "value": "broker.example.com"}, {"tag": 0x06, "valueHex": "5B07"}, {"tag": 0x08, "value": "admin"}, {"tag": 0x09, "value": "password"}, {"tag": 0x0A, "value": 0x00}, {"tag": 0x0B, "valueHex": "3C00"}, {"tag": 0x0C, "value": 0x00}], "category": "配网/MQTT", "title": "配置 WiFi 和 MQTT", "dangerous": True},
+    "net.configMqttHost": {"command": 0x17, "tlv": [{"tag": 0x05, "value": "broker.example.com"}, {"tag": 0x06, "valueHex": "5B07"}, {"tag": 0x08, "value": "admin"}, {"tag": 0x09, "value": "password"}, {"tag": 0x0A, "value": 0x00}], "category": "配网/MQTT", "title": "配置 MQTT 地址", "dangerous": True},
+    "wifi.scanOn": {"command": 0x19, "dataHex": "01", "category": "WiFi", "title": "开启 WiFi 扫描"},
+    "wifi.scanOff": {"command": 0x19, "dataHex": "00", "category": "WiFi", "title": "关闭 WiFi 扫描"},
     "wifi.list": {"command": 0x1A, "dataHex": "", "category": "WiFi", "title": "获取 WiFi 列表"},
+    "wifi.listStrong": {"command": 0x1A, "dataHex": "C4", "category": "WiFi", "title": "获取 RSSI 大于 -60dBm 的 WiFi 列表"},
     "event.ack": {"command": 0x70, "dataHex": "", "category": "事件上报", "title": "事件上报应答"},
     "resource.queryResume": {"command": 0xA3, "category": "资源传输", "title": "资源传输 0：查询续传点", "dangerous": True, "control": 0},
     "resource.init": {"command": 0xA3, "category": "资源传输", "title": "资源传输 1：初始化", "dangerous": True, "control": 1},
@@ -106,7 +158,7 @@ BLE_PRESETS: dict[str, dict[str, Any]] = {
     "restore.queryVoltageCurrent": {"command": 0xB3, "dataHex": "", "category": "设备恢复", "title": "查询当前电压电流"},
 }
 
-for _legacy_resource_case in ("resource.queryResume", "resource.init", "resource.pushPacket", "resource.finish"):
+for _legacy_resource_case in ("event.ack", "resource.queryResume", "resource.init", "resource.pushPacket", "resource.finish"):
     BLE_PRESETS.pop(_legacy_resource_case, None)
 
 for _resource_type, _resource_label in BLE_RESOURCE_FILE_TYPES.items():
