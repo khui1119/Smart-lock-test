@@ -174,6 +174,46 @@ for _resource_type, _resource_label in BLE_RESOURCE_FILE_TYPES.items():
         "fileType": _resource_type,
     }
 
+BLE_CASE_TIMING: dict[str, dict[str, int]] = {
+    "control.unlock": {"verificationDelayMs": 5000, "postDelayMs": 500},
+    "control.lock": {"verificationDelayMs": 5000, "postDelayMs": 500},
+    "control.cancel": {"verificationDelayMs": 1000, "postDelayMs": 500},
+    "calibrate.startBolt": {"verificationDelayMs": 3000, "postDelayMs": 1000},
+    "calibrate.timeout10s": {"verificationDelayMs": 500, "postDelayMs": 500},
+    "config.setTime": {"verificationDelayMs": 800, "postDelayMs": 300},
+    "config.setTimezoneEast8": {"verificationDelayMs": 800, "postDelayMs": 300},
+    "config.soundOn": {"verificationDelayMs": 600, "postDelayMs": 300},
+    "config.soundOff": {"verificationDelayMs": 600, "postDelayMs": 300},
+    "config.autoUnlockOn": {"verificationDelayMs": 600, "postDelayMs": 300},
+    "config.autoUnlockOff": {"verificationDelayMs": 600, "postDelayMs": 300},
+    "config.autoLockOn": {"verificationDelayMs": 600, "postDelayMs": 300},
+    "config.autoLockOff": {"verificationDelayMs": 600, "postDelayMs": 300},
+    "config.autoLockDelay30s": {"verificationDelayMs": 600, "postDelayMs": 300},
+    "config.keyboardOn": {"verificationDelayMs": 600, "postDelayMs": 300},
+    "config.keyboardOff": {"verificationDelayMs": 600, "postDelayMs": 300},
+    "config.alertsOn": {"verificationDelayMs": 600, "postDelayMs": 300},
+    "config.alertsOff": {"verificationDelayMs": 600, "postDelayMs": 300},
+    "config.openTimeout15s": {"verificationDelayMs": 600, "postDelayMs": 300},
+    "whitelist.addPassword": {"verificationDelayMs": 1000, "postDelayMs": 500},
+    "whitelist.addBluetooth": {"verificationDelayMs": 1000, "postDelayMs": 500},
+    "whitelist.addFingerprint": {"verificationDelayMs": 3000, "postDelayMs": 1000},
+    "whitelist.deletePassword": {"verificationDelayMs": 1000, "postDelayMs": 500},
+    "whitelist.deleteFingerprint": {"verificationDelayMs": 8000, "postDelayMs": 500},
+    "whitelist.deleteAll": {"verificationDelayMs": 8000, "postDelayMs": 500},
+    "whitelist.updatePassword": {"verificationDelayMs": 1000, "postDelayMs": 500},
+    "whitelist.replacePassword": {"verificationDelayMs": 1000, "postDelayMs": 500},
+    "whitelist.cancelEnroll": {"verificationDelayMs": 1000, "postDelayMs": 500},
+    "access.deleteRecords": {"verificationDelayMs": 1000, "postDelayMs": 500},
+    "net.configWifiMqtt": {"verificationDelayMs": 1500, "postDelayMs": 500},
+    "net.configMqttHost": {"verificationDelayMs": 1500, "postDelayMs": 500},
+    "wifi.scanOn": {"verificationDelayMs": 800, "postDelayMs": 500},
+    "wifi.scanOff": {"verificationDelayMs": 800, "postDelayMs": 500},
+}
+
+for _timing_case, _timing in BLE_CASE_TIMING.items():
+    if _timing_case in BLE_PRESETS:
+        BLE_PRESETS[_timing_case].update(_timing)
+
 
 BLE_EVENT_PRESETS: dict[str, dict[str, Any]] = {
     "event.any": {"command": -1, "category": "设备主动上报", "title": "任意 BLE Notify 上报", "direction": "event"},
@@ -877,6 +917,8 @@ def list_ble_cases() -> list[dict[str, Any]]:
                 "cmd": "*" if command < 0 else f"0x{command:02X}",
                 "matchData": preset.get("dataHex") or preset.get("tlv") or [],
                 "allowInvalid": allow_invalid,
+                "verificationDelayMs": int(preset.get("verificationDelayMs") or 0),
+                "postDelayMs": int(preset.get("postDelayMs") or 0),
             }
         )
     return cases

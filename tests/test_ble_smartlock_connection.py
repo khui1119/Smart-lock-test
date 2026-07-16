@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import mqtt_visual_runner as runner
 
 
@@ -32,6 +34,40 @@ def test_ble_case_metadata_matches_mqtt_style_partitions():
     assert cases["restore.reboot"]["dangerous"] is True
     assert cases["event.any"]["direction"] == "event"
     assert cases["event.any"]["cmd"] == "*"
+
+
+def test_ble_state_changing_cases_expose_closure_pacing_metadata():
+    cases = {case["id"]: case for case in runner.list_ble_cases()}
+
+    assert cases["control.unlock"]["verificationDelayMs"] >= 5000
+    assert cases["control.lock"]["verificationDelayMs"] >= 5000
+    assert cases["whitelist.deleteAll"]["verificationDelayMs"] >= 8000
+    assert cases["config.soundOn"]["verificationDelayMs"] >= 500
+    assert cases["net.configWifiMqtt"]["verificationDelayMs"] >= 1000
+    assert cases["control.unlock"]["postDelayMs"] >= 500
+
+
+def test_ble_frontend_defines_closure_for_state_changing_operations():
+    app_js = (Path(__file__).resolve().parents[1] / "web" / "app.js").read_text(encoding="utf-8")
+
+    for case_id in [
+        "control.unlock",
+        "control.lock",
+        "config.setTime",
+        "config.setTimezoneEast8",
+        "whitelist.addBluetooth",
+        "whitelist.deleteAll",
+        "whitelist.replacePassword",
+        "net.configWifiMqtt",
+        "net.configMqttHost",
+        "wifi.scanOn",
+        "wifi.scanOff",
+    ]:
+        assert f'"{case_id}"' in app_js
+
+    assert "bleTlvExists" in app_js
+    assert "bleTlvContains" in app_js
+    assert "verificationDelayMs" in app_js
 
 
 def test_ble_resource_init_uses_control_word_and_uploaded_file_metadata():

@@ -787,7 +787,11 @@ async function runSelectedCases() {
       }
       completed += 1;
       setStatus(`执行中：${completed}/${commandIds.length}`, "warn");
-      await sleep(120);
+      const postDelayMs = bleCaseDelayMs(item, "postDelayMs", 0);
+      if (state.protocol === "ble" && postDelayMs > 120 && !state.stopRequested) {
+        setStatus(`等待设备动作完成：${Math.round(postDelayMs / 1000)} 秒`, "warn");
+      }
+      await sleep(Math.max(120, postDelayMs));
     }
     const summary = reportSummary();
     if (state.stopRequested) {
@@ -811,6 +815,14 @@ async function runSelectedCases() {
 
 function sleep(ms) {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+function bleCaseDelayMs(item, key, fallback = 0) {
+  if (state.protocol !== "ble") return 0;
+  const preset = state.presets[item?.id] || {};
+  const raw = item?.[key] ?? preset?.[key] ?? fallback;
+  const value = Number(raw || 0);
+  return Number.isFinite(value) && value > 0 ? value : 0;
 }
 
 function isMonitorCase(item) {
@@ -918,6 +930,11 @@ async function runCaseWithClosure(caseId, item) {
   const primaryVerdict = judgeResult(result, result.published?.payload || built.payload, request.expectedCode);
   if (primaryVerdict.passed && isSuccessExpectedCode(request.expectedCode) && !request.allowInvalid && !state.stopRequested) {
     const verificationRequests = state.protocol === "ble" ? buildBleVerificationRequests(item) : buildVerificationRequests(item, request);
+    const verificationDelayMs = verificationRequests.length ? bleCaseDelayMs(item, "verificationDelayMs", 0) : 0;
+    if (verificationDelayMs > 0 && !state.stopRequested) {
+      setStatus(`等待设备状态稳定后回查：${Math.round(verificationDelayMs / 1000)} 秒`, "warn");
+      await sleep(verificationDelayMs);
+    }
     for (const verification of verificationRequests) {
       const verifyBuilt = await postJson(state.protocol === "ble" ? "/api/ble/build" : "/api/build", verification.request);
       if (!verifyBuilt.ok) throw new Error(verifyBuilt.error || "构造验证消息失败");
@@ -996,6 +1013,9 @@ function isSuccessExpectedCode(code) {
 
 function buildBleVerificationRequests(item) {
   const map = {
+    "control.unlock": { id: "devInfo.queryLockStatus", tag: "0x06", valueHex: "01", label: "查询确认锁体已开锁" },
+    "control.lock": { id: "devInfo.queryLockStatus", tag: "0x06", valueHex: "00", label: "查询确认锁体已落锁" },
+    "control.cancel": { id: "control.queryResult", kind: "bleTlvExists", tag: "0x03", label: "查询确认控制结果已更新" },
     "bind.registerPassword": { id: "devInfo.queryBindStatus", kind: "bleStatusOnly", label: "查询确认绑定状态" },
     "config.soundOn": { id: "config.querySound", tag: "0x02", valueHex: "01", label: "查询确认锁声音开启" },
     "config.soundOff": { id: "config.querySound", tag: "0x02", valueHex: "00", label: "查询确认锁声音关闭" },
@@ -1009,9 +1029,20 @@ function buildBleVerificationRequests(item) {
     "config.alertsOn": { id: "config.queryAlerts", tag: "0x14", valueHex: "01", label: "查询确认告警开启" },
     "config.alertsOff": { id: "config.queryAlerts", tag: "0x14", valueHex: "00", label: "查询确认告警关闭" },
     "config.openTimeout15s": { id: "config.queryOpenTimeout", tag: "0x15", valueHex: "0F00", label: "查询确认开门超时" },
+    "config.setTime": { id: "config.queryTime", kind: "bleTlvExists", tag: "0x06", label: "查询确认设备时间已返回" },
+    "config.setTimezoneEast8": { id: "config.queryTimezone", tag: "0x07", valueHex: "08", label: "查询确认设备时区" },
     "whitelist.addPassword": { id: "whitelist.queryPassword", kind: "bleContainsHex", valueText: "123456", label: "查询确认密码白名单已新增" },
+    "whitelist.addBluetooth": { id: "whitelist.queryBluetooth", kind: "bleContainsHex", valueText: "1234567890", label: "查询确认蓝牙白名单已新增" },
     "whitelist.deletePassword": { id: "whitelist.queryPassword", kind: "bleNotContainsHex", valueText: "123456", label: "查询确认密码白名单已删除" },
+    "whitelist.deleteFingerprint": { id: "whitelist.queryFingerprint", kind: "bleStatusOnly", label: "查询确认指纹白名单删除后可正常查询" },
+    "whitelist.deleteAll": { id: "whitelist.queryAll", kind: "bleNotContainsHex", valueText: "123456", label: "查询确认白名单已清空" },
     "whitelist.updatePassword": { id: "whitelist.queryPassword", kind: "bleContainsHex", valueText: "654321", label: "查询确认密码白名单已更新" },
+    "whitelist.replacePassword": { id: "whitelist.queryPassword", kind: "bleContainsHex", valueText: "135790", label: "查询确认密码白名单已替换" },
+    "access.deleteRecords": { id: "access.queryRecords", kind: "bleStatusOnly", label: "查询确认通行记录删除后可正常查询" },
+    "net.configWifiMqtt": { id: "net.queryWifiMqtt", kind: "bleTlvContains", expectedTags: ["0x02", "0x05", "0x06"], label: "查询确认 WiFi/MQTT 配置已返回" },
+    "net.configMqttHost": { id: "net.queryWifiMqtt", kind: "bleTlvContains", expectedTags: ["0x05", "0x06"], label: "查询确认 MQTT 配置已返回" },
+    "wifi.scanOn": { id: "wifi.list", kind: "bleStatusOnly", label: "查询确认 WiFi 扫描开启后可获取列表" },
+    "wifi.scanOff": { id: "wifi.list", kind: "bleStatusOnly", label: "查询确认 WiFi 扫描关闭后设备仍可应答" },
   };
   const spec = map[item?.id];
   if (!spec) return [];
@@ -2076,19 +2107,32 @@ function judgeBleVerificationData(verification) {
   if (verification.kind === "bleStatusOnly") return { passed: true };
   const haystack = JSON.stringify(payload).toUpperCase();
   if (verification.kind === "bleContainsHex") {
-    const expected = textToHex(verification.expected.valueText);
+    const expected = expectedBleHex(verification.expected);
     return haystack.includes(expected) ? { passed: true } : { passed: false, message: `未找到 ${verification.expected.valueText}` };
   }
   if (verification.kind === "bleNotContainsHex") {
-    const expected = textToHex(verification.expected.valueText);
-    return haystack.includes(expected) ? { passed: false, message: `${verification.expected.valueText} 仍存在` } : { passed: true };
+    const expected = expectedBleHex(verification.expected);
+    const label = verification.expected.valueText || verification.expected.valueHex || expected;
+    return haystack.includes(expected) ? { passed: false, message: `${label} 仍存在` } : { passed: true };
   }
   const tlv = Array.isArray(payload.tlv) ? payload.tlv : [];
-  const actual = tlv.find((item) => item.tag === verification.expected.tag);
+  if (verification.kind === "bleTlvContains") {
+    const actualTags = new Set(tlv.map((item) => normalizeBleTag(item.tag)));
+    const missing = (verification.expected.expectedTags || []).map(normalizeBleTag).filter((tag) => !actualTags.has(tag));
+    return missing.length ? { passed: false, message: `未找到 TLV ${missing.join("、")}` } : { passed: true };
+  }
+  const expectedTag = normalizeBleTag(verification.expected.tag);
+  const actual = tlv.find((item) => normalizeBleTag(item.tag) === expectedTag);
   if (!actual) return { passed: false, message: `未找到 ${verification.expected.tag}` };
+  if (verification.kind === "bleTlvExists") return { passed: true };
   const expectedHex = String(verification.expected.valueHex || "").replace(/\s+/g, "").toUpperCase();
   const actualHex = String(actual.valueHex || "").replace(/\s+/g, "").toUpperCase();
   return actualHex.startsWith(expectedHex) ? { passed: true } : { passed: false, message: `${verification.expected.tag} 期望 ${expectedHex}，实际 ${actualHex}` };
+}
+
+function expectedBleHex(expected) {
+  if (expected.valueHex) return String(expected.valueHex).replace(/\s+/g, "").toUpperCase();
+  return textToHex(expected.valueText);
 }
 
 function textToHex(text) {
