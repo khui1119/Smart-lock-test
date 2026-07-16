@@ -30,10 +30,18 @@ def test_ble_case_metadata_matches_mqtt_style_partitions():
     assert "net.queryWifiMqtt" in cases
     assert "wifi.listStrong" in cases
     assert cases["resource.type1.full"]["dangerous"] is True
-    assert cases["resource.type8.full"]["cmd"] == "0xA3"
+    assert cases["resource.type8.full"]["cmd"] == "0xA4"
+    assert "resource.type11.full" in cases
     assert cases["restore.reboot"]["dangerous"] is True
     assert cases["event.any"]["direction"] == "event"
     assert cases["event.any"]["cmd"] == "*"
+
+
+def test_ble_resource_file_inputs_cover_firmware_audio_and_cert_types():
+    index_html = (Path(__file__).resolve().parents[1] / "web" / "index.html").read_text(encoding="utf-8")
+
+    for file_type in range(1, 12):
+        assert f'data-ble-resource-file="{file_type}"' in index_html
 
 
 def test_ble_state_changing_cases_expose_closure_pacing_metadata():
@@ -91,67 +99,54 @@ def test_ble_frontend_restores_disabled_features_after_negative_switch_cases():
         assert f'restoreId: "{restore_case}"' in app_js
 
 
-def test_ble_resource_init_uses_control_word_and_uploaded_file_metadata():
+def test_ble_resource_start_uses_fast_update_start_metadata():
     tlv = runner.build_ble_resource_tlv(
-        {"control": 1},
-        {"control": 1, "fileType": 3, "size": 1025, "md5": "00112233445566778899AABBCCDDEEFF"},
+        {},
+        {"fileType": 3, "size": 1025, "md5": "00112233445566778899AABBCCDDEEFF"},
     )
-    frame = runner.ble_protocol.build_case_request({"command": 0xA3, "tlv": tlv}, {"headerMode": "none"})
+    frame = runner.ble_protocol.build_case_request({"command": 0xA4, "tlv": tlv}, {"headerMode": "none"})
 
-    assert frame.command == 0xA3
-    assert runner.ble_protocol.bytes_to_hex(frame.data) == "01 01 03 02 01 01 03 04 01 04 00 00 04 10 00 11 22 33 44 55 66 77 88 99 AA BB CC DD EE FF"
-
-
-def test_ble_resource_packet_uses_control_word_packet_no_and_128_byte_chunk():
-    tlv = runner.build_ble_resource_tlv(
-        {"control": 2},
-        {"control": 2, "fileType": 3, "packetNo": 2, "chunkHex": "AABBCC"},
-    )
-    frame = runner.ble_protocol.build_case_request({"command": 0xA3, "tlv": tlv}, {"headerMode": "none"})
-
-    assert runner.ble_protocol.bytes_to_hex(frame.data) == "01 01 03 02 01 02 05 02 02 00 06 03 AA BB CC"
+    assert frame.command == 0xA4
+    assert runner.ble_protocol.bytes_to_hex(frame.data) == "01 01 03 02 04 01 04 00 00 03 10 00 11 22 33 44 55 66 77 88 99 AA BB CC DD EE FF"
 
 
-def test_ble_resource_query_resume_does_not_require_file():
-    tlv = runner.build_ble_resource_tlv({"control": 0}, {"control": 0, "fileType": 8})
-    frame = runner.ble_protocol.build_case_request({"command": 0xA3, "tlv": tlv}, {"headerMode": "none"})
+def test_ble_resource_push_uses_fast_update_packet_no_and_chunk():
+    frame = runner.ble_protocol.build_case_request({"command": 0xA5, "dataHex": "0200AABBCC"}, {"headerMode": "none"})
 
-    assert runner.ble_protocol.bytes_to_hex(frame.data) == "01 01 08 02 01 00"
+    assert frame.command == 0xA5
+    assert runner.ble_protocol.bytes_to_hex(frame.data) == "02 00 AA BB CC"
 
 
 def test_ble_resource_packet_rejects_windows_oversized_chunk():
     try:
-        runner.build_ble_resource_tlv(
-            {"control": 2},
-            {"control": 2, "fileType": 3, "packetNo": 0, "chunkHex": "AA" * 129},
-        )
+        runner.build_ble_resource_chunks({"fileHex": "AA" * 129}, 129)
     except runner.ble_protocol.ProtocolError as exc:
         assert "128" in str(exc)
     else:
         raise AssertionError("oversized BLE resource packet should be rejected")
 
 
-def test_ble_resource_full_flow_builds_all_control_words_and_auto_packets():
+def test_ble_resource_full_flow_builds_fast_update_frames_and_auto_packets():
     resource = {
         "fileType": 3,
         "size": 130,
         "md5": "00112233445566778899AABBCCDDEEFF",
         "fileHex": "AA" * 130,
     }
-    preset = {"command": 0xA3, "resourceFlow": True, "fileType": 3}
+    preset = {"command": 0xA4, "resourceFlow": True, "fileType": 3}
 
     frames = runner.build_ble_resource_flow_frames(preset, resource, {"headerMode": "none"})
 
     assert [label for label, _, _ in frames] == [
-        "0 查询续传点",
-        "1 初始化",
-        "2 发送数据包 #0",
-        "2 发送数据包 #1",
-        "3 结束校验",
+        "A4 开始传输",
+        "A5 发送数据包 #0",
+        "A5 发送数据包 #1",
+        "A6 结束校验",
     ]
-    assert [wait_reply for _, _, wait_reply in frames] == [True, True, False, True, True]
-    assert frames[2][1].data == bytes.fromhex("01 01 03 02 01 02 05 02 00 00 06 80") + bytes.fromhex("AA" * 128)
-    assert frames[3][1].data == bytes.fromhex("01 01 03 02 01 02 05 02 01 00 06 02 AA AA")
+    assert [frame.command for _, frame, _ in frames] == [0xA4, 0xA5, 0xA5, 0xA6]
+    assert [wait_reply for _, _, wait_reply in frames] == [True, False, True, True]
+    assert frames[1][1].data == bytes.fromhex("00 00") + bytes.fromhex("AA" * 128)
+    assert frames[2][1].data == bytes.fromhex("01 00 AA AA")
 
 
 def test_ble_presets_match_v12_document_payload_shapes():

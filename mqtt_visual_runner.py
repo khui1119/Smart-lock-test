@@ -29,14 +29,17 @@ BLE_SCAN_CACHE_LOCK = threading.Lock()
 DEFAULT_BLE_SCAN_TIMEOUT = 8.0
 
 BLE_RESOURCE_FILE_TYPES: dict[int, str] = {
-    1: "0x01 外锁",
-    2: "0x02 内锁",
+    1: "0x01 外锁 BLE 固件",
+    2: "0x02 触摸固件",
     3: "0x03 开机音频",
     4: "0x04 开锁音频",
     5: "0x05 关锁音频",
     6: "0x06 MQTT Root CA",
     7: "0x07 MQTT Client Cert",
     8: "0x08 MQTT Private Key",
+    9: "0x09 HTTPS Root CA",
+    10: "0x0A HTTPS Client Cert",
+    11: "0x0B HTTPS Private Key",
 }
 
 
@@ -166,7 +169,7 @@ for _legacy_resource_case in ("event.ack", "resource.queryResume", "resource.ini
 
 for _resource_type, _resource_label in BLE_RESOURCE_FILE_TYPES.items():
     BLE_PRESETS[f"resource.type{_resource_type}.full"] = {
-        "command": 0xA3,
+        "command": 0xA4,
         "category": "资源传输",
         "title": f"资源传输完整流程：{_resource_label}",
         "dangerous": True,
@@ -487,6 +490,33 @@ COMMAND_PRESETS: dict[str, dict[str, Any]] = {
         "data": {"type": 2, "url": "__FIRMWARE_URL__", "md5": "__FIRMWARE_MD5__"},
         "waitForEvent": {"cmd": "connect"},
         "eventTimeout": 300,
+    },
+    "upgradeFirmware.busyCommand": {
+        "direction": "command",
+        "cmd": "upgradeFirmware",
+        "data": {"type": 0, "url": "__FIRMWARE_URL__", "md5": "__FIRMWARE_MD5__"},
+        "waitForEvent": {"cmd": "connect"},
+        "eventTimeout": 300,
+        "caseVariant": "abnormal",
+        "duringUpgrade": {"cmd": "getConfig", "data": "sysInfo", "expectedCode": "100002"},
+    },
+    "upgradeFirmware.busyCommand.subDevice1": {
+        "direction": "command",
+        "cmd": "upgradeFirmware",
+        "data": {"type": 1, "url": "__FIRMWARE_URL__", "md5": "__FIRMWARE_MD5__"},
+        "waitForEvent": {"cmd": "connect"},
+        "eventTimeout": 300,
+        "caseVariant": "abnormal",
+        "duringUpgrade": {"cmd": "getConfig", "data": "sysInfo", "expectedCode": "100002"},
+    },
+    "upgradeFirmware.busyCommand.wifi": {
+        "direction": "command",
+        "cmd": "upgradeFirmware",
+        "data": {"type": 2, "url": "__FIRMWARE_URL__", "md5": "__FIRMWARE_MD5__"},
+        "waitForEvent": {"cmd": "connect"},
+        "eventTimeout": 300,
+        "caseVariant": "abnormal",
+        "duringUpgrade": {"cmd": "getConfig", "data": "sysInfo", "expectedCode": "100002"},
     },
     "upgradeFirmware.invalidType": {
         "direction": "command",
@@ -840,6 +870,9 @@ CASE_META = {
     "upgradeFirmware": ("远程升级", "本机升级"),
     "upgradeFirmware.subDevice1": ("远程升级", "子设备 1 升级"),
     "upgradeFirmware.wifi": ("远程升级", "WiFi 固件升级"),
+    "upgradeFirmware.busyCommand": ("远程升级", "本机升级过程中查询配置"),
+    "upgradeFirmware.busyCommand.subDevice1": ("远程升级", "子设备升级过程中查询配置"),
+    "upgradeFirmware.busyCommand.wifi": ("远程升级", "WiFi 升级过程中查询配置"),
     "upgradeFirmware.invalidType": ("远程升级", "升级类型异常"),
     "upgradeFirmware.invalidUrl": ("远程升级", "升级 URL 异常"),
     "upgradeFirmware.invalidMd5": ("远程升级", "升级 MD5 异常"),
@@ -898,7 +931,7 @@ def list_cases() -> list[dict[str, Any]]:
                 "direction": preset.get("direction", "command"),
                 "cmd": preset.get("cmd", key),
                 "matchData": preset.get("data"),
-                "allowInvalid": bool(preset.get("allowInvalid")),
+                "allowInvalid": bool(preset.get("allowInvalid") or preset.get("caseVariant") == "abnormal"),
             }
         )
     return cases
@@ -944,47 +977,24 @@ def ble_preset_for_request(case_id: str, request: dict[str, Any]) -> dict[str, A
     preset = dict(preset)
     if preset.get("resourceFlow"):
         return preset
-    if preset.get("command") == 0xA3 and case_id.startswith("resource."):
-        preset["tlv"] = build_ble_resource_tlv(preset, request.get("resource") or {})
-        return preset
     return preset
 
 
 def build_ble_resource_tlv(preset: dict[str, Any], resource: dict[str, Any]) -> list[dict[str, Any]]:
-    control = int(resource.get("control", preset.get("control", 0)))
-    if control < 0 or control > 3:
-        raise ble_protocol.ProtocolError("资源传输控制字必须是 0、1、2、3")
     file_type = int(resource.get("fileType") or 1)
-    if file_type < 1 or file_type > 8:
-        raise ble_protocol.ProtocolError("资源文件类型必须是 1~8")
+    if file_type not in BLE_RESOURCE_FILE_TYPES:
+        raise ble_protocol.ProtocolError("资源文件类型必须是 1~11")
     size = max(0, int(resource.get("size") or 0))
-    packet_no = max(0, int(resource.get("packetNo") or 0))
-    chunk_hex = normalize_hex_string(str(resource.get("chunkHex") or ""))
     md5_hex = normalize_hex_string(str(resource.get("md5") or ""))
-
-    items = [
+    if size <= 0:
+        raise ble_protocol.ProtocolError("资源传输开始需要选择对应文件")
+    if len(md5_hex) != 32:
+        raise ble_protocol.ProtocolError("资源文件 MD5 必须是 16 字节")
+    return [
         {"tag": 0x01, "value": file_type},
-        {"tag": 0x02, "value": control},
+        {"tag": 0x02, "valueHex": size.to_bytes(4, "little").hex()},
+        {"tag": 0x03, "valueHex": md5_hex},
     ]
-    if control in {1, 3}:
-        if size <= 0:
-            raise ble_protocol.ProtocolError("资源传输初始化/结束需要选择对应文件")
-        if len(md5_hex) != 32:
-            raise ble_protocol.ProtocolError("资源文件 MD5 必须是 16 字节")
-        items.extend([
-            {"tag": 0x03, "valueHex": size.to_bytes(4, "little").hex()},
-            {"tag": 0x04, "valueHex": md5_hex},
-        ])
-    if control == 2:
-        if not chunk_hex:
-            raise ble_protocol.ProtocolError("资源数据传输需要选择对应文件并提供当前包数据")
-        if len(chunk_hex) > 256:
-            raise ble_protocol.ProtocolError("Windows BLE 单包资源数据不能超过 128 字节")
-        items.extend([
-            {"tag": 0x05, "valueHex": packet_no.to_bytes(2, "little").hex()},
-            {"tag": 0x06, "valueHex": chunk_hex},
-        ])
-    return items
 
 
 def build_ble_resource_chunks(resource: dict[str, Any], chunk_size: int = 128) -> list[dict[str, Any]]:
@@ -1019,23 +1029,18 @@ def build_ble_resource_flow_frames(preset: dict[str, Any], resource: dict[str, A
     if len(md5_hex) != 32:
         raise ble_protocol.ProtocolError("资源文件 MD5 必须是 16 字节")
 
-    steps: list[tuple[str, dict[str, Any], bool]] = [
-        ("0 查询续传点", {"control": 0, "fileType": file_type}, True),
-        ("1 初始化", {"control": 1, "fileType": file_type, "size": size, "md5": md5_hex}, True),
-    ]
+    frames: list[tuple[str, ble_protocol.BleFrame, bool]] = []
+    start_preset = {
+        "command": 0xA4,
+        "tlv": build_ble_resource_tlv({}, {"fileType": file_type, "size": size, "md5": md5_hex}),
+    }
+    frames.append(("A4 开始传输", ble_protocol.build_case_request(start_preset, ble_config), True))
     for index, chunk in enumerate(chunks):
         wait_reply = index == len(chunks) - 1
-        steps.append((
-            f"2 发送数据包 #{chunk['packetNo']}",
-            {"control": 2, "fileType": file_type, "packetNo": chunk["packetNo"], "chunkHex": chunk["chunkHex"]},
-            wait_reply,
-        ))
-    steps.append(("3 结束校验", {"control": 3, "fileType": file_type, "size": size, "md5": md5_hex}, True))
-
-    frames = []
-    for label, step_resource, wait_reply in steps:
-        step_preset = {"command": 0xA3, "tlv": build_ble_resource_tlv({"control": step_resource["control"]}, step_resource)}
-        frames.append((label, ble_protocol.build_case_request(step_preset, ble_config), wait_reply))
+        data_hex = chunk["packetNo"].to_bytes(2, "little").hex() + chunk["chunkHex"]
+        push_preset = {"command": 0xA5, "dataHex": data_hex}
+        frames.append((f"A5 发送数据包 #{chunk['packetNo']}", ble_protocol.build_case_request(push_preset, ble_config), wait_reply))
+    frames.append(("A6 结束校验", ble_protocol.build_case_request({"command": 0xA6, "dataHex": ""}, ble_config), True))
     return frames
 
 
@@ -1731,6 +1736,28 @@ def run_mqtt_case(request: dict[str, Any]) -> dict[str, Any]:
         publish_info = client.publish(message.topic, message.json(), qos=0)
         publish_info.wait_for_publish(timeout=timeout)
         replies = collect_command_replies(received, timeout, message.payload.get("serialNo"))
+        during_upgrade_result = None
+        during_upgrade = request.get("duringUpgrade")
+        if during_upgrade and command_reply_succeeded(replies, message.payload.get("serialNo")):
+            during_message = protocol.cmd_request(
+                str(during_upgrade.get("cmd") or "getConfig"),
+                request["uuid"],
+                during_upgrade.get("data"),
+            )
+            during_publish = client.publish(during_message.topic, during_message.json(), qos=0)
+            during_publish.wait_for_publish(timeout=timeout)
+            during_replies = collect_command_replies(received, timeout, during_message.payload.get("serialNo"))
+            replies.extend(
+                item
+                for item in during_replies
+                if item.get("topic") == protocol.EVENT_TOPIC and item not in replies
+            )
+            during_upgrade_result = {
+                "ok": True,
+                "published": {"topic": during_message.topic, "payload": during_message.payload},
+                "replyTopic": protocol.CMD_REPLY_TOPIC,
+                "received": during_replies,
+            }
         expected_event = request.get("waitForEvent")
         if expected_event and command_reply_succeeded(replies, message.payload.get("serialNo")) and not contains_expected_event(replies, request["uuid"], expected_event):
             replies.extend(collect_expected_event(received, float(request.get("eventTimeout") or timeout), request["uuid"], expected_event))
@@ -1745,6 +1772,7 @@ def run_mqtt_case(request: dict[str, Any]) -> dict[str, Any]:
         "replyTopic": reply_topic,
         "received": replies,
         "events": events,
+        "duringUpgrade": during_upgrade_result,
     }
 
 
