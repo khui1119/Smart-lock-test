@@ -2073,6 +2073,8 @@ def markdown_table_text(value: Any) -> str:
 
 
 def render_html_report(report: dict[str, Any]) -> str:
+    if report.get("protocol") == "ble":
+        return render_ble_html_report(report)
     summary = report.get("summary") or {}
     records = report.get("records") or []
     protocol_name = "BLE" if report.get("protocol") == "ble" else "MQTT"
@@ -2162,6 +2164,93 @@ def render_html_report(report: dict[str, Any]) -> str:
 
 def html_text(value: Any) -> str:
     return html.escape(str(value if value is not None else ""), quote=True)
+
+
+def render_ble_html_report(report: dict[str, Any]) -> str:
+    summary = report.get("summary") or {}
+    records = report.get("records") or []
+    sections = []
+    for group_index, (category, group_records) in enumerate(group_report_records(records), start=1):
+        passed_count = sum(1 for _, record in group_records if record.get("status") == "成功")
+        failed_count = sum(1 for _, record in group_records if record.get("status") == "失败")
+        details = []
+        for index, record in group_records:
+            status = str(record.get("status") or "")
+            status_class = "passed" if status == "成功" else "failed" if status == "失败" else "other"
+            details.append(
+                f"<details class=\"case-detail\" id=\"case-{index}\">"
+                f"<summary><span><b>用例 {index}</b>{html_text(record.get('name', ''))}<small>{html_text(record.get('cmd', ''))}</small></span>"
+                f"<span class=\"result {status_class}\">{html_text(status)}</span></summary>"
+                f"<p><strong>判定说明：</strong>{html_text(report_reason(record))}</p>"
+                f"<p><strong>设备：</strong>{html_text(record.get('uuid', ''))}</p>"
+                f"<p><strong>发送帧：</strong><code>{html_text(ble_sent_frame(record))}</code></p>"
+                f"<p><strong>返回帧：</strong><code>{html_text(ble_reply_frame(record) or '-')}</code></p>"
+                "<h3>发送帧解析</h3>"
+                f"<pre>{html_text(render_ble_sent_text(record))}</pre>"
+                "<h3>返回帧解析</h3>"
+                f"<pre>{html_text(render_ble_received_text(record.get('received') or []))}</pre>"
+                "</details>"
+            )
+        sections.append(
+            f'<details class="category" id="category-{group_index}" open>'
+            '<summary class="category-summary">'
+            f'<strong>{html_text(category)}</strong>'
+            f'<span class="category-counts"><b>{len(group_records)} 项</b><i class="passed">成功 {passed_count}</i><i class="failed">失败 {failed_count}</i></span>'
+            '</summary>'
+            f'<div class="category-content">{"".join(details)}</div></details>'
+        )
+
+    return f"""<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BLE 协议自动化测试报告</title>
+  <style>
+    * {{ box-sizing: border-box; }}
+    body {{ margin: 0; color: #20262e; background: #f5f7f8; font: 14px/1.55 "Microsoft YaHei", sans-serif; }}
+    main {{ width: min(1440px, calc(100% - 32px)); margin: 24px auto 48px; }}
+    h1 {{ margin: 0 0 16px; font-size: 28px; letter-spacing: 0; }}
+    .summary {{ display: flex; flex-wrap: wrap; gap: 8px 24px; margin-bottom: 18px; padding: 14px 16px; background: #fff; border: 1px solid #d9dee3; border-radius: 6px; }}
+    .directory-title {{ margin: 20px 0 10px; font-size: 20px; }}
+    .directory {{ display: grid; gap: 10px; }}
+    .category {{ margin: 0; overflow: hidden; }}
+    .category-summary {{ align-items: center; padding: 14px 16px; background: #eef3f6; }}
+    .category-summary strong {{ font-size: 17px; }}
+    .category-counts {{ display: flex; align-items: center; gap: 16px; }}
+    .category-counts b, .category-counts i {{ font-style: normal; white-space: nowrap; }}
+    .category-content {{ padding: 2px 12px 12px; border-top: 1px solid #d9dee3; }}
+    .result {{ display: inline-block; min-width: 3em; font-weight: 700; text-align: center; white-space: nowrap; }}
+    .passed {{ color: #087f46; }}
+    .failed {{ color: #bd2c22; }}
+    details {{ margin-top: 8px; background: #fff; border: 1px solid #d9dee3; border-radius: 6px; }}
+    summary {{ display: flex; justify-content: space-between; gap: 16px; padding: 12px 14px; cursor: pointer; font-weight: 700; }}
+    .case-detail summary > span:first-child {{ display: flex; align-items: center; gap: 10px; }}
+    .case-detail summary b {{ color: #667386; font-size: 12px; }}
+    .case-detail summary small {{ color: #667386; font-family: Consolas, monospace; font-weight: 400; }}
+    details > p, details > h3, details > pre {{ margin-left: 14px; margin-right: 14px; }}
+    h3 {{ margin-top: 18px; margin-bottom: 8px; font-size: 15px; }}
+    pre {{ overflow: auto; padding: 12px; color: #17212b; background: #f3f5f6; border: 1px solid #e0e4e7; border-radius: 4px; font: 13px/1.5 Consolas, monospace; white-space: pre-wrap; word-break: break-word; }}
+    code {{ font-family: Consolas, monospace; }}
+    @media (max-width: 640px) {{ main {{ width: calc(100% - 16px); margin-top: 12px; }} h1 {{ font-size: 22px; }} .category-counts {{ gap: 8px; font-size: 12px; }} .case-detail summary > span:first-child {{ align-items: flex-start; flex-direction: column; gap: 2px; }} }}
+  </style>
+</head>
+<body>
+  <main>
+    <h1>BLE 协议自动化测试报告</h1>
+    <section class="summary">
+      <span>生成时间：{html_text(report.get('generatedAt', ''))}</span>
+      <span>总用例数：{html_text(summary.get('total', len(records)))}</span>
+      <span>成功：{html_text(summary.get('passed', 0))}</span>
+      <span>失败：{html_text(summary.get('failed', 0))}</span>
+      <span>未收到：{html_text(summary.get('noReply', 0))}</span>
+    </section>
+    <h2 class="directory-title">测试目录</h2>
+    <section class="directory" aria-label="按大类折叠的测试目录">{''.join(sections)}</section>
+  </main>
+</body>
+</html>
+"""
 
 
 def render_ble_markdown_report(report: dict[str, Any]) -> str:
@@ -2274,7 +2363,10 @@ def render_ble_received_text(messages: list[Any]) -> str:
             continue
         tlv_lines = []
         for tlv in payload.get("tlv") or []:
-            tlv_lines.append(f"  {tlv.get('tag', '-')} L={tlv.get('length', '-')} V={tlv.get('valueHex') or '(空)'} {tlv.get('valueText') or ''}".rstrip())
+            plain = ble_plain_text(payload, tlv)
+            suffix = f"  明文={plain}" if plain else f"  {tlv.get('valueText') or ''}"
+            tlv_lines.append(f"  {tlv.get('tag', '-')} L={tlv.get('length', '-')} V={tlv.get('valueHex') or '(空)'}{suffix}".rstrip())
+        plain_lines = ble_plain_lines(payload)
         blocks.append(
             "\n".join(
                 [
@@ -2284,6 +2376,8 @@ def render_ble_received_text(messages: list[Any]) -> str:
                     f"数据区: {payload.get('dataHex') or '(空)'}",
                     "TLV:",
                     "\n".join(tlv_lines) if tlv_lines else "  (无)",
+                    "明文转换:",
+                    "\n".join(f"  {line}" for line in plain_lines) if plain_lines else "  (无)",
                     f"内层返回帧: {payload.get('rawHex') or '-'}",
                     f"完整返回帧: {payload.get('outerRawHex') or payload.get('rawHex') or '-'}",
                     f"BCC: {payload.get('outerBcc') or '-'}",
@@ -2291,6 +2385,38 @@ def render_ble_received_text(messages: list[Any]) -> str:
             )
         )
     return "\n\n".join(blocks)
+
+
+def ble_plain_lines(payload: dict[str, Any]) -> list[str]:
+    lines = []
+    for tlv in payload.get("tlv") or []:
+        plain = ble_plain_text(payload, tlv)
+        if plain:
+            lines.append(f"{tlv.get('tag', '-')}: {plain}")
+    return lines
+
+
+def ble_plain_text(payload: dict[str, Any], tlv: dict[str, Any]) -> str:
+    value_hex = str(tlv.get("valueHex") or "").replace(" ", "")
+    if not value_hex:
+        return ""
+    try:
+        raw = bytes.fromhex(value_hex)
+    except ValueError:
+        return ""
+    tag = str(tlv.get("tag") or "")
+    command = str(payload.get("command") or "")
+    if command == "0x01" and tag == "0x07" and len(raw) == 6:
+        return "MAC " + ":".join(f"{value:02X}" for value in raw)
+    if command == "0x01" and tag == "0x08" and len(raw) == 1:
+        return f"电量 {raw[0]}%"
+    if len(raw) == 1:
+        return f"十进制 {raw[0]}"
+    if len(raw) in {2, 4}:
+        return f"小端整数 {int.from_bytes(raw, 'little')}"
+    if all(32 <= value <= 126 for value in raw):
+        return raw.decode("ascii", errors="ignore")
+    return ""
 
 
 def main() -> None:

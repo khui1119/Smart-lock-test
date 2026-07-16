@@ -575,3 +575,43 @@ def test_reports_build_a_category_directory_and_grouped_sections():
     assert '<summary class="category-summary">' in rendered
     assert "成功 1" in rendered
     assert "失败 1" in rendered
+
+
+def test_ble_report_uses_frames_and_plaintext_without_mqtt_fields():
+    report = {
+        "generatedAt": "2026-07-16T12:00:00",
+        "protocol": "ble",
+        "summary": {"total": 1, "passed": 1, "failed": 0, "noReply": 0},
+        "records": [{
+            "category": "设备信息",
+            "name": "查询 MAC",
+            "cmd": "0x01",
+            "uuid": "114C27",
+            "status": "成功",
+            "message": "status=0x00，已返回 TLV 0x07",
+            "elapsedMs": 10,
+            "sent": {"payload": {"command": "0x01", "rawHex": "55 AA 0F 09 00 00 00 30 01 02 00 07 00 04 CF"}},
+            "received": [{
+                "payload": {
+                    "command": "0x01",
+                    "status": "0x00",
+                    "dataHex": "07 06 11 22 33 44 55 66",
+                    "rawHex": "01 00 08 00 07 06 11 22 33 44 55 66",
+                    "outerRawHex": "55 AA 0F 10 00 00 00 30 01 00 08 00 07 06 11 22 33 44 55 66 CC",
+                    "tlv": [{"tag": "0x07", "length": 6, "valueHex": "11 22 33 44 55 66", "valueText": ""}],
+                }
+            }],
+            "broker": {"host": "127.0.0.1", "port": 1883},
+        }],
+    }
+
+    markdown = render_markdown_report(report)
+    rendered = render_html_report(report)
+
+    assert "MQTT 地址" not in markdown
+    assert "MQTT 地址" not in rendered
+    assert "发送帧" in markdown
+    assert "返回帧" in rendered
+    assert "明文转换" in markdown
+    assert "MAC 11:22:33:44:55:66" in markdown
+    assert "MAC 11:22:33:44:55:66" in rendered

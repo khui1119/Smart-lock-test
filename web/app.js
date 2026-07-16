@@ -1625,11 +1625,55 @@ function formatBleSent(record) {
   return lines.join("\n");
 }
 
-function formatBleTlv(tlv) {
+function formatBleTlv(tlv, payload = null) {
   if (!Array.isArray(tlv) || !tlv.length) return "  (无)";
   return tlv
-    .map((item) => `  ${item.tag || "-"} ${bleTagName(item.tag)}  L=${item.length ?? "-"}  V=${item.valueHex || "(空)"}${item.valueText ? `  文本="${item.valueText}"` : ""}`)
+    .map((item) => {
+      const plain = blePlainText(payload, item);
+      return `  ${item.tag || "-"} ${bleTagName(item.tag)}  L=${item.length ?? "-"}  V=${item.valueHex || "(空)"}${plain ? `  明文="${plain}"` : item.valueText ? `  文本="${item.valueText}"` : ""}`;
+    })
     .join("\n");
+}
+
+function formatBlePlain(payload) {
+  const lines = (payload?.tlv || [])
+    .map((item) => {
+      const plain = blePlainText(payload, item);
+      return plain ? `  ${item.tag || "-"}: ${plain}` : "";
+    })
+    .filter(Boolean);
+  return lines.length ? lines.join("\n") : "  (无)";
+}
+
+function blePlainText(payload, tlv) {
+  const bytes = hexToBytes(tlv?.valueHex || "");
+  if (!bytes.length) return "";
+  const tag = tlv?.tag || "";
+  const command = payload?.command || "";
+  if ((command === "0x01" || !command) && tag === "0x07" && bytes.length === 6) {
+    return `MAC ${bytes.map((value) => value.toString(16).padStart(2, "0").toUpperCase()).join(":")}`;
+  }
+  if ((command === "0x01" || !command) && tag === "0x08" && bytes.length === 1) {
+    return `电量 ${bytes[0]}%`;
+  }
+  if (bytes.length === 1) return `十进制 ${bytes[0]}`;
+  if (bytes.length === 2 || bytes.length === 4) {
+    return `小端整数 ${bytes.reduce((sum, value, index) => sum + value * (256 ** index), 0)}`;
+  }
+  if (bytes.every((value) => value >= 32 && value <= 126)) {
+    return String.fromCharCode(...bytes);
+  }
+  return "";
+}
+
+function hexToBytes(value) {
+  const cleaned = String(value || "").replace(/[^0-9a-fA-F]/g, "");
+  if (!cleaned || cleaned.length % 2) return [];
+  const bytes = [];
+  for (let index = 0; index < cleaned.length; index += 2) {
+    bytes.push(Number.parseInt(cleaned.slice(index, index + 2), 16));
+  }
+  return bytes.some((item) => Number.isNaN(item)) ? [] : bytes;
 }
 
 function bleTagName(tag) {
@@ -1672,7 +1716,8 @@ function formatBleReceived(received) {
           `命令字: ${payload.command || "-"}`,
           `状态: ${payload.status || "-"}`,
           `数据区: ${payload.dataHex || "(空)"}`,
-          `TLV:\n${formatBleTlv(payload.tlv)}`,
+          `TLV:\n${formatBleTlv(payload.tlv, payload)}`,
+          `明文转换:\n${formatBlePlain(payload)}`,
           `内层返回帧: ${payload.rawHex || "-"}`,
           `完整返回帧: ${payload.outerRawHex || payload.rawHex || "-"}`,
           `BCC: ${payload.outerBcc || "-"}`,
@@ -1680,7 +1725,7 @@ function formatBleReceived(received) {
         if (payload.error) lines.splice(2, 0, `解析错误: ${payload.error}`);
         return lines.join("\n");
       }
-      return `#${index + 1}\n通知特征: ${item?.topic || "-"}\n原始数据: ${String(payload || "")}`;
+      return `#${index + 1}\n原始接收: ${String(payload || "")}`;
     })
     .join("\n\n");
 }
