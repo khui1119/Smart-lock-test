@@ -887,7 +887,7 @@ function buildRequest(caseId) {
     duringUpgrade: preset.duringUpgrade ? cloneWithUuid(preset.duringUpgrade) : null,
     expectedConfigKey: preset.expectedConfigKey || "",
     expectPermissionData: ["getPermission", "getPermission.byType"].includes(caseId),
-    timeout: Number(fields.timeout.value || 5),
+    timeout: Number(fields.timeout.value || 15),
     broker: {
       host: fields.host.value.trim(),
       port: Number(fields.port.value || 1883),
@@ -922,24 +922,25 @@ async function runCaseWithClosure(caseId, item) {
     preparations.push({ ...preparation, built: prepareBuilt, result: prepareResult, confirmation });
     if (state.stopRequested) break;
   }
-  const upgradeSnapshot = preparations.find((preparation) => preparation.kind === "upgradeConfigSnapshot");
-  if (upgradeSnapshot) {
-    const snapshotPayload = upgradeSnapshot.result?.published?.payload || upgradeSnapshot.built?.payload;
-    const snapshotReply = judgeResult(upgradeSnapshot.result || {}, snapshotPayload, "000000");
+  const configSnapshot = preparations.find((preparation) => preparation.kind === "actionConfigSnapshot");
+  if (configSnapshot) {
+    const snapshotPayload = configSnapshot.result?.published?.payload || configSnapshot.built?.payload;
+    const snapshotReply = judgeResult(configSnapshot.result || {}, snapshotPayload, "000000");
     const snapshotData = firstReplyPayload(
-      upgradeSnapshot.result?.received || [],
-      upgradeSnapshot.result?.published?.payload?.serialNo,
+      configSnapshot.result?.received || [],
+      configSnapshot.result?.published?.payload?.serialNo,
     )?.data;
     const snapshotDataVerdict = snapshotReply.passed
-      ? judgeCaseData(null, upgradeSnapshot.request, upgradeSnapshot.result || {})
+      ? judgeCaseData(null, configSnapshot.request, configSnapshot.result || {})
       : snapshotReply;
     if (!snapshotReply.passed || !snapshotDataVerdict.passed || !snapshotData || typeof snapshotData !== "object") {
-      throw new Error(`升级前配置快照失败，已取消升级：${snapshotReply.passed ? snapshotDataVerdict.message : snapshotReply.message}`);
+      throw new Error(`${configSnapshot.actionName}前配置快照失败，已取消${configSnapshot.actionName}：${snapshotReply.passed ? snapshotDataVerdict.message : snapshotReply.message}`);
     }
-    request.upgradeConfigBefore = snapshotData;
+    request.configBeforeAction = snapshotData;
   }
-  if (request.cmd === "upgradeFirmware" && request.waitForEvent) {
-    setStatus(`升级指令执行中：回复成功后最多等待 ${request.eventTimeout} 秒连接上报`, "warn");
+  if (request.waitForEvent && (request.cmd === "upgradeFirmware" || (request.cmd === "control" && request.data?.command === 0))) {
+    const actionName = request.cmd === "upgradeFirmware" ? "升级" : "重启";
+    setStatus(`${actionName}指令执行中：回复成功后最多等待 ${request.eventTimeout} 秒连接上报`, "warn");
   }
   let result = await postJson(runUrl, request, { abortable: true });
   if (request.cmd === "getPermission" && !(result.received || []).length && !state.stopRequested) {
@@ -1007,10 +1008,14 @@ async function runCaseWithClosure(caseId, item) {
 
 function buildPreparationRequests(item, request) {
   if (state.protocol === "ble") return buildBlePreparationRequests(item);
-  if (request.cmd === "upgradeFirmware" && !request.allowInvalid) {
+  const actionName = request.cmd === "upgradeFirmware"
+    ? "升级"
+    : request.cmd === "control" && request.data?.command === 0 ? "重启" : "";
+  if (actionName && !request.allowInvalid) {
     return [{
-      label: "升级前查询完整配置快照",
-      kind: "upgradeConfigSnapshot",
+      label: `${actionName}前查询完整配置快照`,
+      kind: "actionConfigSnapshot",
+      actionName,
       acceptableCodes: ["000000"],
       request: buildAdHocRequest("getConfig", null),
     }];
@@ -1146,7 +1151,16 @@ function buildVerificationRequests(item, request) {
       label: `查询确认升级版本和配置 ${request.upgradeVersionKey}`,
       kind: "upgradeVersion",
       expected: { key: request.upgradeVersionKey, value: request.expectedUpgradeVersion },
-      baseline: request.upgradeConfigBefore,
+      baseline: request.configBeforeAction,
+      request: buildAdHocRequest("getConfig", null),
+    }];
+  }
+  if (request.cmd === "control" && request.data?.command === 0 && request.waitForEvent) {
+    return [{
+      label: "重连后查询完整配置并确认未变化",
+      kind: "rebootConfig",
+      expected: {},
+      baseline: request.configBeforeAction,
       request: buildAdHocRequest("getConfig", null),
     }];
   }
@@ -1235,7 +1249,7 @@ function buildAdHocRequest(cmd, data) {
     direction: "command",
     cmd,
     data,
-    timeout: Number(fields.timeout.value || 5),
+    timeout: Number(fields.timeout.value || 15),
     broker: {
       host: fields.host.value.trim(),
       port: Number(fields.port.value || 1883),
@@ -1354,7 +1368,7 @@ function firmwareVersionFromUrl(value) {
     ];
     for (const pattern of patterns) {
       const matched = stem.match(pattern);
-      if (matched) return matched[0];
+      if (matched) return matched[0].replace(/(_[Vv]\d+)_([Vv])(?=\d+(?:\.|$))/, "$1_");
     }
     return /\d+(?:\.\d+)+/.test(stem) ? stem : "";
   } catch (_error) {
@@ -2106,6 +2120,10 @@ function judgeClosure(verifications) {
     const busyMessage = duringUpgrade ? `，升级期间其他指令按预期返回 code=${duringUpgrade.expected.code}` : "";
     return { passed: true, code: "000000", message: `升级完成${busyMessage}，已收到设备连接上报，${upgrade.expected.key}=${upgrade.expected.value}，升级前后配置一致` };
   }
+  const reboot = verifications.find((verification) => verification.kind === "rebootConfig");
+  if (reboot) {
+    return { passed: true, code: "000000", message: "重启完成，已收到设备连接上报，重启前后配置一致" };
+  }
   if (state.protocol === "ble") {
     if (verifications.length) return { passed: true, code: "0x00", message: "status=0x00，闭环验证通过" };
     return { passed: true, code: "0x00", message: "status=0x00" };
@@ -2357,6 +2375,12 @@ function judgeVerificationData(verification) {
     const changes = upgradeConfigChanges(verification.baseline, data, verification.expected.key);
     return changes.length
       ? { passed: false, message: `升级后配置发生变化：${changes.slice(0, 8).join("；")}` }
+      : { passed: true };
+  }
+  if (verification.kind === "rebootConfig") {
+    const changes = upgradeConfigChanges(verification.baseline, data, "");
+    return changes.length
+      ? { passed: false, message: `重启后配置发生变化：${changes.slice(0, 8).join("；")}` }
       : { passed: true };
   }
   if (verification.kind === "configEquals") {

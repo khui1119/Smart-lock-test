@@ -434,6 +434,13 @@ def test_reboot_waits_for_same_device_connect_report():
     assert contains_expected_event([connected], "114C27", preset["waitForEvent"])
     assert not contains_expected_event([connected], "OTHER", preset["waitForEvent"])
 
+    root = Path(__file__).resolve().parents[1]
+    app_js = (root / "web" / "app.js").read_text(encoding="utf-8")
+    assert 'kind: "actionConfigSnapshot"' in app_js
+    assert 'kind: "rebootConfig"' in app_js
+    assert "重启前后配置一致" in app_js
+    assert 'request: buildAdHocRequest("getConfig", null)' in app_js
+
 
 def test_visual_presets_do_not_include_nfc_cases():
     keys = [*COMMAND_PRESETS, *BLE_PRESETS]
@@ -471,7 +478,7 @@ def test_normal_upgrades_wait_for_reconnect_and_define_version_closure_ui():
     assert 'versionKey: "sysInfo.subVersion2"' in app_js
     assert 'kind: "upgradeVersion"' in app_js
     assert "hasExpectedMqttEvent(result, request)" in app_js
-    assert 'kind: "upgradeConfigSnapshot"' in app_js
+    assert 'kind: "actionConfigSnapshot"' in app_js
     assert 'request: buildAdHocRequest("getConfig", null)' in app_js
     assert "upgradeConfigChanges(verification.baseline, data, verification.expected.key)" in app_js
     assert "升级前后配置一致" in app_js
@@ -481,6 +488,8 @@ def test_normal_upgrades_wait_for_reconnect_and_define_version_closure_ui():
         assert f'id="{removed_field_id}"' not in index_html
     assert "function firmwareVersionFromUrl(value)" in app_js
     assert "firmwareVersionFromUrl(firmware.url.value)" in app_js
+    assert 'value="15"' in index_html
+    assert "fields.timeout.value || 15" in app_js
 
 
 def test_upgrade_busy_command_cases_cover_all_firmware_types():
