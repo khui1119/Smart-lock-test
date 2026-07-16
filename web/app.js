@@ -56,18 +56,14 @@ const fields = {
   port: el("port"),
   username: el("username"),
   password: el("password"),
-  clientId: el("clientId"),
   timeout: el("timeout"),
   firmwareReconnectTimeout: el("firmwareReconnectTimeout"),
   firmwareType0Url: el("firmwareType0Url"),
   firmwareType0Md5: el("firmwareType0Md5"),
-  firmwareType0Version: el("firmwareType0Version"),
   firmwareType1Url: el("firmwareType1Url"),
   firmwareType1Md5: el("firmwareType1Md5"),
-  firmwareType1Version: el("firmwareType1Version"),
   firmwareType2Url: el("firmwareType2Url"),
   firmwareType2Md5: el("firmwareType2Md5"),
-  firmwareType2Version: el("firmwareType2Version"),
   uuid: el("uuid"),
   bleSearchSn: el("bleSearchSn"),
   bleDeviceSelect: el("bleDeviceSelect"),
@@ -886,7 +882,7 @@ function buildRequest(caseId) {
     expectedCode: String(preset.expectedCode),
     waitForEvent: preset.waitForEvent ? cloneWithUuid(preset.waitForEvent) : null,
     eventTimeout: firmware ? Number(fields.firmwareReconnectTimeout.value || preset.eventTimeout || 300) : Number(preset.eventTimeout || 0),
-    expectedUpgradeVersion: firmware?.version.value.trim() || "",
+    expectedUpgradeVersion: firmware ? firmwareVersionFromUrl(firmware.url.value) : "",
     upgradeVersionKey: firmware?.versionKey || "",
     duringUpgrade: preset.duringUpgrade ? cloneWithUuid(preset.duringUpgrade) : null,
     expectedConfigKey: preset.expectedConfigKey || "",
@@ -897,7 +893,6 @@ function buildRequest(caseId) {
       port: Number(fields.port.value || 1883),
       username: fields.username.value.trim(),
       password: fields.password.value,
-      clientId: fields.clientId.value.trim(),
     },
   };
 }
@@ -1220,7 +1215,6 @@ function buildAdHocRequest(cmd, data) {
       port: Number(fields.port.value || 1883),
       username: fields.username.value.trim(),
       password: fields.password.value,
-      clientId: fields.clientId.value.trim(),
     },
   };
 }
@@ -1247,7 +1241,6 @@ function buildListenRequest(items) {
       port: Number(fields.port.value || 1883),
       username: fields.username.value.trim(),
       password: fields.password.value,
-      clientId: fields.clientId.value.trim(),
     },
   };
 }
@@ -1288,15 +1281,17 @@ function validateFirmwareInputs(item) {
   const firmware = firmwareInputsForType(type);
   const url = firmware.url.value.trim();
   const md5 = firmware.md5.value.trim();
-  const version = firmware.version.value.trim();
-  if (!url || !md5 || !version) {
-    return { ok: false, message: `请先填写${firmware.label}的升级 URL、MD5 和期望版本` };
+  if (!url || !md5) {
+    return { ok: false, message: `请先填写${firmware.label}的升级 URL 和 MD5` };
   }
   if (!/^https?:\/\//.test(url)) {
     return { ok: false, message: `${firmware.label}\u5347\u7ea7 URL \u5fc5\u987b\u4ee5 http:// \u6216 https:// \u5f00\u5934` };
   }
   if (!/^[a-fA-F0-9]{32}$/.test(md5)) {
     return { ok: false, message: `${firmware.label}\u5347\u7ea7 MD5 \u5fc5\u987b\u662f 32 \u4f4d\u5341\u516d\u8fdb\u5236\u5b57\u7b26\u4e32` };
+  }
+  if (!firmwareVersionFromUrl(url)) {
+    return { ok: false, message: `${firmware.label}升级 URL 的文件名中未识别到版本号` };
   }
   const reconnectTimeout = Number(fields.firmwareReconnectTimeout.value);
   if (!Number.isInteger(reconnectTimeout) || reconnectTimeout < 30 || reconnectTimeout > 1800) {
@@ -1307,12 +1302,38 @@ function validateFirmwareInputs(item) {
 function firmwareInputsForType(type) {
   const normalizedType = Number(type);
   if (normalizedType === 1) {
-    return { url: fields.firmwareType1Url, md5: fields.firmwareType1Md5, version: fields.firmwareType1Version, versionKey: "sysInfo.subVersion1", label: "子设备" };
+    return { url: fields.firmwareType1Url, md5: fields.firmwareType1Md5, versionKey: "sysInfo.subVersion1", label: "子设备" };
   }
   if (normalizedType === 2) {
-    return { url: fields.firmwareType2Url, md5: fields.firmwareType2Md5, version: fields.firmwareType2Version, versionKey: "sysInfo.subVersion2", label: "WiFi 固件" };
+    return { url: fields.firmwareType2Url, md5: fields.firmwareType2Md5, versionKey: "sysInfo.subVersion2", label: "WiFi 固件" };
   }
-  return { url: fields.firmwareType0Url, md5: fields.firmwareType0Md5, version: fields.firmwareType0Version, versionKey: "sysInfo.version", label: "本机" };
+  return { url: fields.firmwareType0Url, md5: fields.firmwareType0Md5, versionKey: "sysInfo.version", label: "本机" };
+}
+
+function firmwareVersionFromUrl(value) {
+  const raw = String(value || "").trim();
+  if (!raw) return "";
+  try {
+    const parsed = new URL(raw);
+    for (const key of ["version", "ver", "fwVersion"]) {
+      const parameter = parsed.searchParams.get(key);
+      if (parameter && /\d+(?:\.\d+)+/.test(parameter)) return parameter.trim();
+    }
+    const filename = decodeURIComponent(parsed.pathname.split("/").filter(Boolean).pop() || "");
+    const stem = filename.replace(/(?:\.(?:tar\.gz|bin|zip|img|ota|fw|gz))+$/i, "");
+    const patterns = [
+      /(?:Debug_)?[A-Za-z]\d{3}_[Vv]\d+_[Vv]?\d+(?:\.\d+){1,3}/,
+      /[A-Za-z]+\d{3}_[Vv]\d+_[A-Za-z0-9]+(?:_[A-Za-z0-9]+)*_\d+(?:\.\d+){1,3}/,
+      /lock_wifi_\d+(?:\.\d+){1,3}/i,
+    ];
+    for (const pattern of patterns) {
+      const matched = stem.match(pattern);
+      if (matched) return matched[0];
+    }
+    return /\d+(?:\.\d+)+/.test(stem) ? stem : "";
+  } catch (_error) {
+    return "";
+  }
 }
 
 function addRecord(item, request, built, result) {
@@ -1375,7 +1396,6 @@ function addErrorRecord(item, error) {
       port: Number(fields.port.value || 1883),
       username: fields.username.value.trim(),
       password: fields.password.value,
-      clientId: fields.clientId.value.trim(),
     }),
     sent: {
       topic: state.protocol === "ble" ? "BLE GATT Write" : request?.uuid && request?.direction === "command" ? `access_device/v1/cmd/${request.uuid}` : "未构造",
@@ -1621,7 +1641,6 @@ function addMonitorRecord(item, result, matchedMessage) {
       port: Number(fields.port.value || 1883),
       username: fields.username.value.trim(),
       password: fields.password.value,
-      clientId: fields.clientId.value.trim(),
     }),
     sent: {
       topic: ble ? result.listenTopic || "BLE Notify" : result.listenTopic || "access_device/v1/event",
@@ -1662,7 +1681,6 @@ function addMonitorStatusRecord(items, result, message) {
       port: Number(fields.port.value || 1883),
       username: fields.username.value.trim(),
       password: fields.password.value,
-      clientId: fields.clientId.value.trim(),
     }),
     sent: {
       topic: ble ? result.listenTopic || "BLE Notify" : result.listenTopic || "access_device/v1/event",
@@ -1701,7 +1719,6 @@ function addSkippedRecord(item, message) {
       port: Number(fields.port.value || 1883),
       username: fields.username.value.trim(),
       password: fields.password.value,
-      clientId: fields.clientId.value.trim(),
     }),
     sent: { topic: "未发送", payload: { 原因: message } },
     replyTopic: "未发送",
@@ -2465,7 +2482,6 @@ function maskBroker(broker) {
     username: broker.username || "",
     password: broker.password ? "******" : "",
     authKey: broker.authKey ? "******" : "",
-    clientId: broker.clientId || "",
   };
 }
 

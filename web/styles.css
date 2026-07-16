@@ -115,6 +115,75 @@ span {
   padding: 12px;
 }
 
+.mqtt-config {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+}
+
+.config-group + .config-group {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+
+.config-group h2 {
+  margin-bottom: 10px;
+  font-size: 15px;
+}
+
+.connection-fields {
+  display: grid;
+  grid-template-columns: minmax(220px, 1.4fr) 110px repeat(2, minmax(150px, 1fr)) minmax(150px, 0.9fr) 130px;
+  gap: 10px;
+}
+
+.upgrade-heading {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 10px;
+}
+
+.upgrade-heading h2 {
+  margin-bottom: 0;
+}
+
+.upgrade-heading label {
+  width: 180px;
+}
+
+.firmware-columns {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0;
+}
+
+.firmware-column {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(150px, 0.75fr);
+  gap: 10px;
+  padding: 0 14px;
+}
+
+.firmware-column:first-child {
+  padding-left: 0;
+}
+
+.firmware-column:last-child {
+  padding-right: 0;
+}
+
+.firmware-column + .firmware-column {
+  border-left: 1px solid var(--line);
+}
+
+.firmware-column h3 {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 13px;
+}
+
 #bleConfig {
   grid-template-columns: minmax(180px, 1fr) minmax(260px, 1.3fr) minmax(260px, 1.35fr) minmax(100px, 0.5fr) minmax(430px, 2.2fr);
   align-items: end;
@@ -498,5 +567,32 @@ pre {
 
   .summary-grid {
     grid-template-columns: repeat(2, 1fr);
+  }
+
+  .connection-fields,
+  .firmware-columns {
+    grid-template-columns: 1fr;
+  }
+
+  .firmware-column {
+    padding: 12px 0 0;
+  }
+
+  .firmware-column + .firmware-column {
+    margin-top: 12px;
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+}
+
+@media (max-width: 620px) {
+  .upgrade-heading {
+    display: grid;
+  }
+
+  .upgrade-heading label,
+  .firmware-column {
+    width: 100%;
+    grid-template-columns: 1fr;
   }
 }
