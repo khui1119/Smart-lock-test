@@ -49,14 +49,29 @@ class BleResponse:
         return self.status == 0
 
     def as_dict(self) -> dict[str, Any]:
-        return {
+        tlv_error = ""
+        try:
+            tlv_items = decode_tlv(self.data)
+        except ProtocolError as exc:
+            tlv_items = []
+            tlv_error = str(exc)
+        result = {
             "command": byte_hex(self.command),
             "status": byte_hex(self.status),
             "dataHex": bytes_to_hex(self.data),
             "headerHex": bytes_to_hex(self.header),
             "rawHex": bytes_to_hex(self.raw),
-            "tlv": decode_tlv(self.data),
+            "tlv": tlv_items,
         }
+        if tlv_error:
+            result["tlvError"] = tlv_error
+        if self.command == 0x1A:
+            result["wifiList"] = decode_wifi_list(self.data)
+        if self.command == 0x01:
+            state = decode_network_state(tlv_items)
+            if state:
+                result["networkState"] = state
+        return result
 
 
 def bcc(data: bytes) -> int:
@@ -147,6 +162,85 @@ def decode_tlv(data: bytes) -> list[dict[str, Any]]:
         items.append({"tag": byte_hex(tag), "length": length, "valueHex": bytes_to_hex(value), "valueText": safe_text(value)})
         offset = end
     return items
+
+
+def decode_wifi_list(data: bytes) -> list[dict[str, Any]]:
+    items = []
+    offset = 0
+    while offset < len(data):
+        size = data[offset]
+        start = offset + 1
+        end = start + size
+        if size < 8 or end > len(data):
+            break
+        bssid = data[start : start + 6]
+        rssi_raw = data[start + 6]
+        security = data[start + 7]
+        ssid = data[start + 8 : end]
+        rssi = rssi_raw - 256 if rssi_raw >= 128 else rssi_raw
+        items.append(
+            {
+                "ssid": safe_text(ssid) or bytes_to_hex(ssid),
+                "bssid": ":".join(f"{value:02X}" for value in bssid),
+                "rssi": rssi,
+                "security": security,
+                "securityText": wifi_security_text(security),
+                "rawHex": bytes_to_hex(data[offset:end]),
+            }
+        )
+        offset = end
+    return items
+
+
+def wifi_security_text(value: int) -> str:
+    names = {
+        0: "OPEN",
+        1: "WEP",
+        2: "WPA_PSK",
+        3: "WPA2_PSK",
+        4: "WPA_WPA2_PSK",
+        5: "WPA2_ENTERPRISE",
+        6: "WPA3_PSK",
+    }
+    return names.get(value, f"UNKNOWN_{value}")
+
+
+def decode_network_state(tlv_items: list[dict[str, Any]]) -> dict[str, Any]:
+    item = next((entry for entry in tlv_items if entry.get("tag") == "0x04"), None)
+    if not item:
+        return {}
+    try:
+        raw = bytes_from_hex(str(item.get("valueHex") or ""))
+    except ProtocolError:
+        return {}
+    if not raw:
+        return {}
+    names = {
+        0x00: "WiFi disabled",
+        0x02: "WiFi connecting",
+        0x04: "WiFi connected",
+        0x07: "MQTT connected",
+    }
+    result = {
+        "code": byte_hex(raw[0]),
+        "text": names.get(raw[0], f"Unknown state {byte_hex(raw[0])}"),
+        "mqttConnected": raw[0] == 0x07,
+    }
+    if len(raw) >= 21:
+        result.update(
+            {
+                "ip": ipv4_text(raw[1:5]),
+                "netmask": ipv4_text(raw[5:9]),
+                "gateway": ipv4_text(raw[9:13]),
+                "dns0": ipv4_text(raw[13:17]),
+                "dns1": ipv4_text(raw[17:21]),
+            }
+        )
+    return result
+
+
+def ipv4_text(value: bytes) -> str:
+    return ".".join(str(item) for item in value)
 
 
 def header_from_mode(mode: str, mac: str = "", sn: str = "") -> bytes:

@@ -39,9 +39,13 @@ def test_ble_case_metadata_matches_mqtt_style_partitions():
 
 def test_ble_resource_file_inputs_cover_firmware_audio_and_cert_types():
     index_html = (Path(__file__).resolve().parents[1] / "web" / "index.html").read_text(encoding="utf-8")
+    app_js = (Path(__file__).resolve().parents[1] / "web" / "app.js").read_text(encoding="utf-8")
 
     for file_type in range(1, 12):
         assert f'data-ble-resource-file="{file_type}"' in index_html
+    assert 'id="bleResourceType1Version"' in index_html
+    assert 'id="bleResourceType2Version"' in index_html
+    assert "expectedVersion: bleResourceExpectedVersion(fileType)" in app_js
 
 
 def test_ble_state_changing_cases_expose_closure_pacing_metadata():
@@ -49,10 +53,26 @@ def test_ble_state_changing_cases_expose_closure_pacing_metadata():
 
     assert cases["control.unlock"]["verificationDelayMs"] >= 5000
     assert cases["control.lock"]["verificationDelayMs"] >= 5000
-    assert cases["whitelist.deleteAll"]["verificationDelayMs"] >= 8000
     assert cases["config.soundOn"]["verificationDelayMs"] >= 500
     assert cases["net.configWifiMqtt"]["verificationDelayMs"] >= 1000
     assert cases["control.unlock"]["postDelayMs"] >= 500
+    for removed_id in [
+        "bind.unbindAll",
+        "bind.registerPassword",
+        "calibrate.readLockedPosition",
+        "calibrate.readUnlockedPosition",
+        "control.cancel",
+        "control.queryResult",
+        "whitelist.addBluetooth",
+        "whitelist.addFingerprint",
+        "whitelist.deleteAll",
+        "whitelist.queryAll",
+        "whitelist.queryBluetooth",
+        "whitelist.queryFingerprint",
+        "restore.voltageCompensation",
+        "restore.currentCompensation",
+    ]:
+        assert removed_id not in cases
 
 
 def test_ble_frontend_defines_closure_for_state_changing_operations():
@@ -63,8 +83,6 @@ def test_ble_frontend_defines_closure_for_state_changing_operations():
         "control.lock",
         "config.setTime",
         "config.setTimezoneEast8",
-        "whitelist.addBluetooth",
-        "whitelist.deleteAll",
         "whitelist.replacePassword",
         "net.configWifiMqtt",
         "net.configMqttHost",
@@ -75,6 +93,9 @@ def test_ble_frontend_defines_closure_for_state_changing_operations():
 
     assert "bleTlvExists" in app_js
     assert "bleTlvContains" in app_js
+    assert "bleMqttConnected" in app_js
+    assert "calibrate.readUnlockedPosition" in app_js
+    assert "calibrate.readLockedPosition" in app_js
     assert "verificationDelayMs" in app_js
 
 
@@ -149,15 +170,78 @@ def test_ble_resource_full_flow_builds_fast_update_frames_and_auto_packets():
     assert frames[2][1].data == bytes.fromhex("01 00 AA AA")
 
 
+def test_ble_firmware_resource_flow_defines_version_closure_and_reconnect():
+    assert runner.ble_resource_version_query_preset(1) == {
+        "command": 0x01,
+        "dataHex": "0200",
+        "versionTag": "0x02",
+        "versionName": "外锁 BLE 固件版本",
+    }
+    assert runner.ble_resource_version_query_preset(2) == {
+        "command": 0x01,
+        "dataHex": "0800",
+        "versionTag": "0x08",
+        "versionName": "触摸固件版本",
+    }
+    app_js = (Path(__file__).resolve().parents[1] / "web" / "app.js").read_text(encoding="utf-8")
+    runner_py = (Path(__file__).resolve().parents[1] / "mqtt_visual_runner.py").read_text(encoding="utf-8")
+    assert "reconnect_after_upgrade" in runner_py
+    assert "升级后重新扫描连接并认证" in runner_py
+    assert "bleResourceExpectedVersion(fileType)" in app_js
+    assert "bleResourceType1Version" in app_js
+    assert "bleResourceType2Version" in app_js
+
+
+def test_ble_version_from_result_reads_tlv_text():
+    result = {
+        "received": [{
+            "payload": {
+                "tlv": [{"tag": "0x02", "valueHex": "31 2E 32 2E 33", "valueText": "1.2.3"}],
+            },
+        }],
+    }
+
+    assert runner.ble_version_from_result(result, "0x02") == "1.2.3"
+
+
+def test_ble_response_decodes_wifi_list_and_network_state():
+    wifi_data = bytes([
+        11,
+        0xD8, 0x5F, 0x77, 0xEA, 0x8B, 0xD8,
+        0xC4,
+        0x03,
+        *b"QA1",
+    ])
+    wifi = runner.ble_protocol.build_response(0x1A, 0, wifi_data, b"")
+    wifi_payload = runner.ble_protocol.parse_response(wifi, b"").as_dict()
+
+    assert wifi_payload["wifiList"] == [{
+        "ssid": "QA1",
+        "bssid": "D8:5F:77:EA:8B:D8",
+        "rssi": -60,
+        "security": 3,
+        "securityText": "WPA2_PSK",
+        "rawHex": "0B D8 5F 77 EA 8B D8 C4 03 51 41 31",
+    }]
+
+    network_data = runner.ble_protocol.tlv(0x04, bytes([0x07]) + bytes([192, 168, 1, 10]) + bytes([255, 255, 255, 0]) + bytes([192, 168, 1, 1]) + bytes([8, 8, 8, 8]) + bytes([1, 1, 1, 1]))
+    network = runner.ble_protocol.build_response(0x01, 0, network_data, b"")
+    network_payload = runner.ble_protocol.parse_response(network, b"").as_dict()
+
+    assert network_payload["networkState"]["mqttConnected"] is True
+    assert network_payload["networkState"]["code"] == "0x07"
+    assert network_payload["networkState"]["ip"] == "192.168.1.10"
+
+
 def test_ble_presets_match_v12_document_payload_shapes():
     assert runner.build_ble_message({"caseId": "devInfo.queryBattery", "ble": {"headerMode": "none"}})["payload"]["dataHex"] == "0B 00"
     assert runner.build_ble_message({"caseId": "config.queryAlerts", "ble": {"headerMode": "none"}})["payload"]["dataHex"] == "14 00"
     assert runner.build_ble_message({"caseId": "wifi.scanOn", "ble": {"headerMode": "none"}})["payload"]["dataHex"] == "01"
     assert runner.build_ble_message({"caseId": "access.queryRecords", "ble": {"headerMode": "none"}})["payload"]["dataHex"] == "00 00 FF 00 00 00 00 00 00 00 00 00 00 00 00"
-    assert runner.build_ble_message({"caseId": "whitelist.queryPassword", "ble": {"headerMode": "none"}})["payload"]["dataHex"] == "00 00 00 06 31 32 33 34 35 36"
+    assert runner.build_ble_message({"caseId": "whitelist.queryPassword", "ble": {"headerMode": "none"}})["payload"]["dataHex"] == "00 00 00 0A 54 45 53 54 50 57 44 30 30 31"
     add_password = runner.build_ble_message({"caseId": "whitelist.addPassword", "ble": {"headerMode": "none"}})["payload"]["dataHex"]
     assert add_password.startswith("00 00 00 00 00 00 00 00 00 00 00")
-    assert "00 00 06 31 32 33 34 35 36" in add_password
+    assert "00 00 0A 54 45 53 54 50 57 44 30 30 31" in add_password
 
 
 def test_ble_connect_rescans_when_sn_is_provided_even_with_stale_address(monkeypatch):

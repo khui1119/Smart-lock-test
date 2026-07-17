@@ -70,6 +70,8 @@ const fields = {
   bleAuthKey: el("bleAuthKey"),
   bleTimeout: el("bleTimeout"),
   bleResourcePanel: el("bleResourcePanel"),
+  bleResourceType1Version: el("bleResourceType1Version"),
+  bleResourceType2Version: el("bleResourceType2Version"),
   bleScan: el("bleScan"),
   bleSearchConnect: el("bleSearchConnect"),
   bleConnect: el("bleConnect"),
@@ -358,7 +360,7 @@ function buildBleResourcePayload(caseId) {
   const preset = state.presets[caseId] || {};
   const fileType = Number(preset.fileType || String(caseId).match(/^resource\.type(\d+)\.full$/)?.[1] || 1);
   const file = state.bleResources[String(fileType)];
-  const payload = { fileType, chunkSize: 128 };
+  const payload = { fileType, chunkSize: 128, reconnectTimeout: 90, expectedVersion: bleResourceExpectedVersion(fileType) };
   if (!file) return payload;
   return {
     ...payload,
@@ -367,6 +369,12 @@ function buildBleResourcePayload(caseId) {
     md5: file.md5,
     fileHex: bytesToHex(file.bytes),
   };
+}
+
+function bleResourceExpectedVersion(fileType) {
+  if (Number(fileType) === 1) return fields.bleResourceType1Version?.value.trim() || "";
+  if (Number(fileType) === 2) return fields.bleResourceType2Version?.value.trim() || "";
+  return "";
 }
 
 function bytesToHex(bytes) {
@@ -1055,9 +1063,9 @@ function buildPreparationRequests(item, request) {
 
 function buildBlePreparationRequests(item) {
   const id = item?.id || "";
+  const primaryPassword = "TESTPWD001";
   const needsPassword = ["whitelist.deletePassword", "whitelist.updatePassword", "whitelist.replacePassword"].includes(id);
-  const needsAnyWhitelist = id === "whitelist.deleteAll";
-  if (!needsPassword && !needsAnyWhitelist) return [];
+  if (!needsPassword) return [];
   return [{
     label: "准备密码白名单 123456",
     acceptableCodes: ["0x00"],
@@ -1065,7 +1073,7 @@ function buildBlePreparationRequests(item) {
     confirmation: {
       label: "查询确认准备密码白名单",
       kind: "bleContainsHex",
-      expected: { valueText: "123456" },
+      expected: { valueText: primaryPassword },
       request: buildRequest("whitelist.queryPassword"),
     },
   }];
@@ -1077,6 +1085,9 @@ function isSuccessExpectedCode(code) {
 }
 
 function buildBleVerificationRequests(item) {
+  const primaryPassword = "TESTPWD001";
+  const updatedPassword = "TESTPWD002";
+  const replacedPassword = "TESTPWD003";
   const map = {
     "control.unlock": { id: "devInfo.queryLockStatus", tag: "0x06", valueHex: "01", label: "查询确认锁体已开锁" },
     "control.lock": { id: "devInfo.queryLockStatus", tag: "0x06", valueHex: "00", label: "查询确认锁体已落锁" },
@@ -1109,14 +1120,35 @@ function buildBleVerificationRequests(item) {
     "wifi.scanOn": { id: "wifi.list", kind: "bleStatusOnly", label: "查询确认 WiFi 扫描开启后可获取列表" },
     "wifi.scanOff": { id: "wifi.list", kind: "bleStatusOnly", label: "查询确认 WiFi 扫描关闭后设备仍可应答" },
   };
+  map["control.unlock"] = [
+    { id: "devInfo.queryLockStatus", tag: "0x06", valueHex: "01", label: "查询确认锁体已开锁" },
+    { id: "calibrate.readUnlockedPosition", kind: "bleStatusOnly", label: "读取开锁位置确认开锁动作完成" },
+  ];
+  map["control.lock"] = [
+    { id: "devInfo.queryLockStatus", tag: "0x06", valueHex: "00", label: "查询确认锁体已落锁" },
+    { id: "calibrate.readLockedPosition", kind: "bleStatusOnly", label: "读取关锁位置确认落锁动作完成" },
+  ];
+  map["whitelist.addPassword"] = { id: "whitelist.queryPassword", kind: "bleContainsHex", valueText: primaryPassword, label: "查询确认密码白名单已新增" };
+  map["whitelist.deletePassword"] = { id: "whitelist.queryPassword", kind: "bleNotContainsHex", valueText: primaryPassword, label: "查询确认密码白名单已删除" };
+  map["whitelist.updatePassword"] = { id: "whitelist.queryPassword", kind: "bleContainsHex", valueText: updatedPassword, label: "查询确认密码白名单已更新" };
+  map["whitelist.replacePassword"] = { id: "whitelist.queryPassword", kind: "bleContainsHex", valueText: replacedPassword, label: "查询确认密码白名单已替换" };
+  map["net.configWifiMqtt"] = [
+    { id: "net.queryWifiMqtt", kind: "bleTlvContains", expectedTags: ["0x02", "0x05", "0x06"], label: "查询确认 WiFi/MQTT 配置已写入" },
+    { id: "devInfo.queryNetworkState", kind: "bleMqttConnected", label: "查询确认设备已连接 MQTT" },
+  ];
+  map["net.configMqttHost"] = [
+    { id: "net.queryWifiMqtt", kind: "bleTlvContains", expectedTags: ["0x05", "0x06"], label: "查询确认 MQTT 配置已写入" },
+    { id: "devInfo.queryNetworkState", kind: "bleMqttConnected", label: "查询确认设备已连接 MQTT" },
+  ];
+
   const spec = map[item?.id];
   if (!spec) return [];
-  return [{
-    label: spec.label,
-    kind: spec.kind || "bleTlvEquals",
-    expected: spec,
-    request: buildRequest(spec.id),
-  }];
+  return (Array.isArray(spec) ? spec : [spec]).map((entry) => ({
+    label: entry.label,
+    kind: entry.kind || "bleTlvEquals",
+    expected: entry,
+    request: buildRequest(entry.id),
+  }));
 }
 
 function buildBleRestorationRequests(item) {
@@ -1314,6 +1346,9 @@ function validateFirmwareInputs(item) {
     if (!state.bleResources[String(resource.fileType)]) {
       return { ok: false, message: `\u8bf7\u5148\u9009\u62e9\u8d44\u6e90\u7c7b\u578b 0x${resource.fileType.toString(16).padStart(2, "0").toUpperCase()} \u5bf9\u5e94\u7684\u6587\u4ef6` };
     }
+    if ([1, 2].includes(Number(resource.fileType)) && !resource.expectedVersion) {
+      return { ok: false, message: `\u8bf7\u5148\u586b\u5199\u8d44\u6e90\u7c7b\u578b 0x${resource.fileType.toString(16).padStart(2, "0").toUpperCase()} \u5347\u7ea7\u540e\u7684\u671f\u671b\u7248\u672c` };
+    }
   }
   if (item?.cmd !== "upgradeFirmware") return { ok: true };
   if (item?.allowInvalid && !state.presets[item.id]?.duringUpgrade) return { ok: true };
@@ -1379,6 +1414,9 @@ function firmwareVersionFromUrl(value) {
 function addRecord(item, request, built, result) {
   const received = result.received || [];
   const primarySent = result.published || { topic: built.topic, payload: built.payload };
+  if (Array.isArray(result.steps) && result.steps.length) {
+    primarySent.payload = { ...(primarySent.payload || {}), steps: result.steps };
+  }
   const preparations = result.preparations || [];
   const restorations = result.restorations || [];
   const sent = buildSentSummary(primarySent, preparations, result.verifications || [], result.retryAttempts || [], restorations);
@@ -1857,9 +1895,12 @@ function formatBleSent(record) {
   if (Array.isArray(payload.steps) && payload.steps.length) {
     lines.push("", "\u8d44\u6e90\u4f20\u8f93\u6b65\u9aa4:");
     payload.steps.forEach((item, index) => {
-      const frame = item.payload || {};
+      const frame = item.payload || item.sentFrame || {};
       lines.push(`#${index + 1} ${item.label || ""}${item.waitReply ? "" : "\uff08\u5141\u8bb8\u65e0\u5e94\u7b54\uff09"}`);
       lines.push(`\u53d1\u9001\u5e27: ${frame.rawHex || "-"}`);
+      if (item.status) lines.push(`\u72b6\u6001: ${item.status}`);
+      if (item.version) lines.push(`\u7248\u672c: ${item.version}`);
+      if (item.expectedVersion || item.actualVersion) lines.push(`\u671f\u671b/\u5b9e\u9645\u7248\u672c: ${item.expectedVersion || "-"} / ${item.actualVersion || "-"}`);
     });
   }
   return lines.join("\n");
@@ -1876,6 +1917,8 @@ function formatBleTlv(tlv, payload = null) {
 }
 
 function formatBlePlain(payload) {
+  const structured = formatBleStructuredPlain(payload);
+  if (structured) return structured;
   const lines = (payload?.tlv || [])
     .map((item) => {
       const plain = blePlainText(payload, item);
@@ -1883,6 +1926,26 @@ function formatBlePlain(payload) {
     })
     .filter(Boolean);
   return lines.length ? lines.join("\n") : "  (无)";
+}
+
+function formatBleStructuredPlain(payload) {
+  if (Array.isArray(payload?.wifiList)) {
+    if (!payload.wifiList.length) return "  WiFi 列表为空";
+    return payload.wifiList
+      .map((item, index) => `  ${index + 1}. SSID=${item.ssid || "-"}  BSSID=${item.bssid || "-"}  RSSI=${item.rssi ?? "-"}dBm  安全=${item.securityText || item.security}`)
+      .join("\n");
+  }
+  if (payload?.networkState) {
+    const state = payload.networkState;
+    return [
+      `  网络状态: ${state.text || state.code || "-"}`,
+      `  MQTT 已连接: ${state.mqttConnected ? "是" : "否"}`,
+      state.ip ? `  IP: ${state.ip}` : "",
+      state.gateway ? `  网关: ${state.gateway}` : "",
+      state.dns0 ? `  DNS: ${state.dns0}${state.dns1 ? ` / ${state.dns1}` : ""}` : "",
+    ].filter(Boolean).join("\n");
+  }
+  return "";
 }
 
 function blePlainText(payload, tlv) {
@@ -2326,6 +2389,12 @@ function judgeBleVerificationData(verification) {
   const payload = received.find((item) => item?.payload && typeof item.payload === "object")?.payload;
   if (!payload) return { passed: false, message: "验证回复为空" };
   if (verification.kind === "bleStatusOnly") return { passed: true };
+  if (verification.kind === "bleMqttConnected") {
+    const state = payload.networkState || {};
+    return state.mqttConnected
+      ? { passed: true }
+      : { passed: false, message: `MQTT 未连接，当前状态 ${state.text || state.code || "未知"}` };
+  }
   const haystack = JSON.stringify(payload).toUpperCase();
   if (verification.kind === "bleContainsHex") {
     const expected = expectedBleHex(verification.expected);

@@ -82,6 +82,11 @@ def ble_access_record_filter(credential: str = "", credential_type: int = 0xFF, 
     )
 
 
+BLE_PASSWORD_PRIMARY = "TESTPWD001"
+BLE_PASSWORD_UPDATED = "TESTPWD002"
+BLE_PASSWORD_REPLACED = "TESTPWD003"
+
+
 BLE_PRESETS: dict[str, dict[str, Any]] = {
     "devInfo.queryStatus": {"command": 0x01, "dataHex": "0100", "category": "设备信息", "title": "查询设备状态"},
     "devInfo.queryVersion": {"command": 0x01, "dataHex": "0200", "category": "设备信息", "title": "查询设备版本"},
@@ -166,6 +171,57 @@ BLE_PRESETS: dict[str, dict[str, Any]] = {
 
 for _legacy_resource_case in ("event.ack", "resource.queryResume", "resource.init", "resource.pushPacket", "resource.finish"):
     BLE_PRESETS.pop(_legacy_resource_case, None)
+
+for _removed_ble_case in (
+    "bind.unbindAll",
+    "bind.registerPassword",
+    "calibrate.startBolt",
+    "calibrate.timeout10s",
+    "control.cancel",
+    "control.queryResult",
+    "whitelist.addBluetooth",
+    "whitelist.addFingerprint",
+    "whitelist.deleteFingerprint",
+    "whitelist.deleteAll",
+    "whitelist.queryAll",
+    "whitelist.queryBluetooth",
+    "whitelist.queryFingerprint",
+    "whitelist.cancelEnroll",
+    "restore.voltageCompensation",
+    "restore.currentCompensation",
+):
+    BLE_PRESETS.pop(_removed_ble_case, None)
+
+for _internal_ble_case in ("calibrate.readLockedPosition", "calibrate.readUnlockedPosition"):
+    if _internal_ble_case in BLE_PRESETS:
+        BLE_PRESETS[_internal_ble_case]["internal"] = True
+
+BLE_PRESETS["devInfo.queryNetworkState"] = {
+    "command": 0x01,
+    "dataHex": "0400",
+    "category": "Device info",
+    "title": "Query network/MQTT state",
+}
+BLE_PRESETS["whitelist.addPassword"].update(
+    {"dataHex": ble_whitelist_record(BLE_PASSWORD_PRIMARY, 0x00, 0x00, "Test")}
+)
+BLE_PRESETS["whitelist.deletePassword"].update(
+    {"dataHex": f"00{len(hex_text(BLE_PASSWORD_PRIMARY)) // 2:02X}{hex_text(BLE_PASSWORD_PRIMARY)}"}
+)
+BLE_PRESETS["whitelist.updatePassword"].update(
+    {"dataHex": ble_whitelist_record(BLE_PASSWORD_UPDATED, 0x00, 0x00, "Test")}
+)
+BLE_PRESETS["whitelist.queryPassword"].update(
+    {"dataHex": ble_query_credential(BLE_PASSWORD_PRIMARY, 0x00)}
+)
+BLE_PRESETS["whitelist.replacePassword"].update(
+    {
+        "dataHex": (
+            f"{len(hex_text(BLE_PASSWORD_PRIMARY)) // 2:02X}{hex_text(BLE_PASSWORD_PRIMARY)}"
+            f"{ble_whitelist_record(BLE_PASSWORD_REPLACED, 0x00, 0x00, 'Test')}"
+        )
+    }
+)
 
 for _resource_type, _resource_label in BLE_RESOURCE_FILE_TYPES.items():
     BLE_PRESETS[f"resource.type{_resource_type}.full"] = {
@@ -940,6 +996,8 @@ def list_cases() -> list[dict[str, Any]]:
 def list_ble_cases() -> list[dict[str, Any]]:
     cases = []
     for key, preset in {**BLE_PRESETS, **BLE_EVENT_PRESETS}.items():
+        if preset.get("internal"):
+            continue
         dangerous = is_dangerous_ble_preset(key, preset)
         command = int(preset["command"])
         allow_invalid = bool(preset.get("allowInvalid"))
@@ -1042,6 +1100,14 @@ def build_ble_resource_flow_frames(preset: dict[str, Any], resource: dict[str, A
         frames.append((f"A5 发送数据包 #{chunk['packetNo']}", ble_protocol.build_case_request(push_preset, ble_config), wait_reply))
     frames.append(("A6 结束校验", ble_protocol.build_case_request({"command": 0xA6, "dataHex": ""}, ble_config), True))
     return frames
+
+
+def ble_resource_version_query_preset(file_type: int) -> dict[str, Any] | None:
+    if file_type == 1:
+        return {"command": 0x01, "dataHex": "0200", "versionTag": "0x02", "versionName": "外锁 BLE 固件版本"}
+    if file_type == 2:
+        return {"command": 0x01, "dataHex": "0800", "versionTag": "0x08", "versionName": "触摸固件版本"}
+    return None
 
 
 def normalize_hex_string(value: str) -> str:
@@ -1275,11 +1341,11 @@ class BleConnectionSession:
         self.ready.set()
         self.loop.run_forever()
 
-    def _submit(self, coroutine):
+    def _submit(self, coroutine, wait_timeout: float | None = None):
         import asyncio
 
         future = asyncio.run_coroutine_threadsafe(coroutine, self.loop)
-        return future.result(timeout=max(self.timeout + 2, 5))
+        return future.result(timeout=wait_timeout or max(self.timeout + 2, 5))
 
     async def _connect(self) -> None:
         bleak = ble_protocol.import_bleak()
@@ -1435,10 +1501,28 @@ class BleConnectionSession:
 
     def run_resource_flow(self, preset: dict[str, Any], resource: dict[str, Any], ble_config: dict[str, Any], timeout: float) -> dict[str, Any]:
         frames = build_ble_resource_flow_frames(preset, resource, ble_config)
+        file_type = int(preset.get("fileType") or resource.get("fileType") or 0)
+        version_preset = ble_resource_version_query_preset(file_type)
+        expected_version = str(resource.get("expectedVersion") or "").strip()
+        reconnect_timeout = float(resource.get("reconnectTimeout") or 90)
+        if version_preset and not expected_version:
+            raise ble_protocol.ProtocolError(f"{version_preset['versionName']}升级需要填写升级后的期望版本")
         started = time.time()
         steps = []
         received = []
         first_published = None
+        if version_preset:
+            before_result = self._query_resource_version(version_preset, timeout)
+            steps.append({
+                "label": f"升级前查询{version_preset['versionName']}",
+                "waitReply": True,
+                "status": "ok",
+                "version": before_result["version"],
+                "sentFrame": before_result["result"]["published"]["payload"],
+                "received": before_result["result"]["received"],
+                "elapsedMs": before_result["result"]["elapsedMs"],
+            })
+            received.extend(dict(message, stage=steps[-1]["label"]) for message in before_result["result"]["received"])
         for label, frame, wait_reply in frames:
             step_timeout = timeout if wait_reply else min(0.25, timeout)
             step_result = self.write_and_collect(frame, step_timeout)
@@ -1446,12 +1530,15 @@ class BleConnectionSession:
                 first_published = step_result["published"]
             messages = step_result["received"]
             status = "ok" if messages or not wait_reply else "no_reply"
-            if wait_reply and not messages:
+            firmware_reboot_step = bool(version_preset and frame.command == 0xA6)
+            if wait_reply and not messages and not firmware_reboot_step:
                 raise ble_protocol.ProtocolError(f"资源传输步骤无应答：{label}")
             for message in messages:
                 payload = message.get("payload") if isinstance(message, dict) else None
                 if isinstance(payload, dict) and payload.get("status") not in (None, "0x00"):
                     raise ble_protocol.ProtocolError(f"资源传输步骤失败：{label} status={payload.get('status')}")
+            if wait_reply and not messages and firmware_reboot_step:
+                status = "wait_reboot"
             steps.append({
                 "label": label,
                 "waitReply": wait_reply,
@@ -1465,6 +1552,32 @@ class BleConnectionSession:
                 copied["stage"] = label
                 received.append(copied)
             time.sleep(0.04)
+        if version_preset:
+            reconnect_started = time.time()
+            self.reconnect_after_upgrade(reconnect_timeout)
+            steps.append({
+                "label": "升级后重新扫描连接并认证",
+                "waitReply": True,
+                "status": "ok",
+                "elapsedMs": int((time.time() - reconnect_started) * 1000),
+                "events": self.events,
+            })
+            after_result = self._query_resource_version(version_preset, timeout)
+            actual_version = after_result["version"]
+            version_status = "ok" if actual_version == expected_version else "mismatch"
+            steps.append({
+                "label": f"升级后查询{version_preset['versionName']}",
+                "waitReply": True,
+                "status": version_status,
+                "expectedVersion": expected_version,
+                "actualVersion": actual_version,
+                "sentFrame": after_result["result"]["published"]["payload"],
+                "received": after_result["result"]["received"],
+                "elapsedMs": after_result["result"]["elapsedMs"],
+            })
+            received.extend(dict(message, stage=steps[-1]["label"]) for message in after_result["result"]["received"])
+            if actual_version != expected_version:
+                raise ble_protocol.ProtocolError(f"{version_preset['versionName']}升级闭环失败：期望 {expected_version}，实际 {actual_version}")
         return {
             "ok": True,
             "elapsedMs": int((time.time() - started) * 1000),
@@ -1475,8 +1588,55 @@ class BleConnectionSession:
             "steps": steps,
         }
 
+    def _query_resource_version(self, version_preset: dict[str, Any], timeout: float) -> dict[str, Any]:
+        frame = ble_protocol.build_case_request(version_preset, {"headerMode": "none"})
+        result = self.write_and_collect(frame, timeout)
+        version = ble_version_from_result(result, version_preset["versionTag"])
+        if not version:
+            raise ble_protocol.ProtocolError(f"未查询到{version_preset['versionName']}")
+        return {"version": version, "result": result}
+
+    def reconnect_after_upgrade(self, timeout: float) -> None:
+        deadline = time.time() + max(timeout, self.timeout)
+        last_error = ""
+        self._submit(self._disconnect_client_only(), wait_timeout=max(self.timeout + 2, 5))
+        while time.time() < deadline:
+            try:
+                self._submit(self._reconnect(), wait_timeout=max(self.timeout + DEFAULT_BLE_SCAN_TIMEOUT + 5, 15))
+                return
+            except Exception as exc:
+                last_error = str(exc)
+                time.sleep(2)
+        raise ble_protocol.ProtocolError(f"升级后重新连接设备失败：{last_error}")
+
     async def _write(self, frame: ble_protocol.BleFrame) -> None:
         await self._write_raw(ble_protocol.build_outer_transparent(frame.raw), response=self.write_with_response)
+
+    async def _disconnect_client_only(self) -> None:
+        if self.keepalive_task:
+            self.keepalive_task.cancel()
+            self.keepalive_task = None
+        if self.client is not None:
+            try:
+                await self.client.stop_notify(self.notify_uuid)
+            except Exception:
+                pass
+            try:
+                await self.client.disconnect()
+            except Exception:
+                pass
+        self.client = None
+        self.authenticated = False
+        self.events.append({"type": "upgradeDisconnect"})
+
+    async def _reconnect(self) -> None:
+        bleak = ble_protocol.import_bleak()
+        await self._refresh_device_for_connect(bleak)
+        await self._connect_client(bleak)
+        await self._resolve_characteristics()
+        await self._start_notify_with_fallback()
+        self.events.append({"type": "upgradeReconnect", "address": self.address, "writeUuid": self.write_uuid, "notifyUuid": self.notify_uuid})
+        await self._authenticate()
 
     async def _write_raw_and_wait(self, data: bytes, timeout: float) -> bytes:
         import asyncio
@@ -1670,6 +1830,26 @@ def collect_ble_messages(messages: queue.Queue[bytes], timeout: float) -> list[b
             items.append(messages.get_nowait())
         except queue.Empty:
             return items
+
+
+def ble_version_from_result(result: dict[str, Any], tag: str) -> str:
+    expected = str(tag).upper()
+    for message in result.get("received") or []:
+        payload = message.get("payload") if isinstance(message, dict) else None
+        if not isinstance(payload, dict):
+            continue
+        for item in payload.get("tlv") or []:
+            if str(item.get("tag") or "").upper() != expected:
+                continue
+            text = str(item.get("valueText") or "").strip("\x00 \r\n\t")
+            if text:
+                return text
+            raw_hex = str(item.get("valueHex") or "").replace(" ", "")
+            try:
+                return bytes.fromhex(raw_hex).decode("utf-8", errors="ignore").strip("\x00 \r\n\t")
+            except ValueError:
+                return ""
+    return ""
 
 
 def build_message(request: dict[str, Any]) -> protocol.MqttMessage:
@@ -2580,12 +2760,43 @@ def render_ble_received_text(messages: list[Any]) -> str:
 
 
 def ble_plain_lines(payload: dict[str, Any]) -> list[str]:
+    structured = ble_structured_plain_lines(payload)
+    if structured:
+        return structured
     lines = []
     for tlv in payload.get("tlv") or []:
         plain = ble_plain_text(payload, tlv)
         if plain:
             lines.append(f"{tlv.get('tag', '-')}: {plain}")
     return lines
+
+
+def ble_structured_plain_lines(payload: dict[str, Any]) -> list[str]:
+    wifi_list = payload.get("wifiList")
+    if isinstance(wifi_list, list):
+        if not wifi_list:
+            return ["WiFi list is empty"]
+        return [
+            (
+                f"{index}. SSID={item.get('ssid') or '-'} "
+                f"BSSID={item.get('bssid') or '-'} "
+                f"RSSI={item.get('rssi', '-')}dBm "
+                f"security={item.get('securityText') or item.get('security')}"
+            )
+            for index, item in enumerate(wifi_list, start=1)
+            if isinstance(item, dict)
+        ]
+    state = payload.get("networkState")
+    if isinstance(state, dict):
+        lines = [
+            f"Network state: {state.get('text') or state.get('code') or '-'}",
+            f"MQTT connected: {'yes' if state.get('mqttConnected') else 'no'}",
+        ]
+        for key in ("ip", "gateway", "dns0", "dns1"):
+            if state.get(key):
+                lines.append(f"{key}: {state[key]}")
+        return lines
+    return []
 
 
 def ble_plain_text(payload: dict[str, Any], tlv: dict[str, Any]) -> str:
