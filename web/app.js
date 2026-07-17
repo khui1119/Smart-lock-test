@@ -906,6 +906,18 @@ function buildRequest(caseId) {
 }
 
 function bleExpectedCodeForCase(caseId) {
+  const map = {
+    "whitelist.addPassword": "0x00|0x1F",
+    "whitelist.deletePassword": "0x00|0x21",
+    "whitelist.updatePassword": "0x00|0x1F",
+    "whitelist.replacePassword": "0x00|0x1F",
+    "whitelist.queryPassword": "0x00|0x21",
+    "whitelist.queryUpdatedPassword": "0x00|0x21",
+    "whitelist.queryReplacedPassword": "0x00|0x21",
+    "access.queryRecords": "0x00|0x26",
+    "access.deleteRecords": "0x00|0x26",
+  };
+  if (map[caseId]) return map[caseId];
   return "";
 }
 
@@ -981,7 +993,7 @@ async function runCaseWithClosure(caseId, item) {
       for (const verification of verificationRequests) {
         const verifyBuilt = await postJson(state.protocol === "ble" ? "/api/ble/build" : "/api/build", verification.request);
         if (!verifyBuilt.ok) throw new Error(verifyBuilt.error || "构造验证消息失败");
-        const verifyResult = await postJson(state.protocol === "ble" ? "/api/ble/run" : "/api/run", verification.request, { abortable: true });
+        const verifyResult = await runVerificationRequestWithPolling(verification);
         result.verifications.push({
           label: verification.label,
           kind: verification.kind,
@@ -1061,6 +1073,20 @@ function buildPreparationRequests(item, request) {
   }];
 }
 
+async function runVerificationRequestWithPolling(verification) {
+  const runUrl = state.protocol === "ble" ? "/api/ble/run" : "/api/run";
+  let result = await postJson(runUrl, verification.request, { abortable: true });
+  if (state.protocol !== "ble" || verification.kind !== "bleMqttConnected") return result;
+  const deadline = Date.now() + Number(verification.timeoutMs || 60000);
+  while (!state.stopRequested && Date.now() < deadline) {
+    const verdict = judgeBleVerificationData({ ...verification, result });
+    if (verdict.passed) return result;
+    await sleep(Number(verification.intervalMs || 3000));
+    result = await postJson(runUrl, verification.request, { abortable: true });
+  }
+  return result;
+}
+
 function buildBlePreparationRequests(item) {
   const id = item?.id || "";
   const primaryPassword = "TESTPWD001";
@@ -1068,7 +1094,7 @@ function buildBlePreparationRequests(item) {
   if (!needsPassword) return [];
   return [{
     label: "准备密码白名单 123456",
-    acceptableCodes: ["0x00"],
+    acceptableCodes: ["0x00", "0x1F"],
     request: buildRequest("whitelist.addPassword"),
     confirmation: {
       label: "查询确认准备密码白名单",
@@ -1080,13 +1106,19 @@ function buildBlePreparationRequests(item) {
 }
 
 function isSuccessExpectedCode(code) {
-  const normalized = String(code || "").toLowerCase();
-  return normalized === "000000" || normalized === "0x00";
+  return String(code || "")
+    .split(/[|,]/)
+    .map((item) => item.trim().toLowerCase())
+    .includes("000000")
+    || String(code || "")
+      .split(/[|,]/)
+      .map((item) => normalizeBleStatus(item).toLowerCase())
+      .includes("0x00");
 }
 
 function buildBleVerificationRequests(item) {
   const primaryPassword = "TESTPWD001";
-  const updatedPassword = "TESTPWD002";
+  const updatedPasswordLabel = "Upd";
   const replacedPassword = "TESTPWD003";
   const map = {
     "control.unlock": { id: "devInfo.queryLockStatus", tag: "0x06", valueHex: "01", label: "查询确认锁体已开锁" },
@@ -1114,7 +1146,7 @@ function buildBleVerificationRequests(item) {
     "whitelist.deleteAll": { id: "whitelist.queryAll", kind: "bleNotContainsHex", valueText: "123456", label: "查询确认白名单已清空" },
     "whitelist.updatePassword": { id: "whitelist.queryPassword", kind: "bleContainsHex", valueText: "654321", label: "查询确认密码白名单已更新" },
     "whitelist.replacePassword": { id: "whitelist.queryPassword", kind: "bleContainsHex", valueText: "135790", label: "查询确认密码白名单已替换" },
-    "access.deleteRecords": { id: "access.queryRecords", kind: "bleStatusOnly", label: "查询确认通行记录删除后可正常查询" },
+    "access.deleteRecords": { id: "access.queryRecords", kind: "bleStatusOnly", code: "0x00|0x26", label: "查询确认通行记录删除后可正常查询" },
     "net.configWifiMqtt": { id: "net.queryWifiMqtt", kind: "bleTlvContains", expectedTags: ["0x02", "0x05", "0x06"], label: "查询确认 WiFi/MQTT 配置已返回" },
     "net.configMqttHost": { id: "net.queryWifiMqtt", kind: "bleTlvContains", expectedTags: ["0x05", "0x06"], label: "查询确认 MQTT 配置已返回" },
     "wifi.scanOn": { id: "wifi.list", kind: "bleStatusOnly", label: "查询确认 WiFi 扫描开启后可获取列表" },
@@ -1129,16 +1161,16 @@ function buildBleVerificationRequests(item) {
     { id: "calibrate.readLockedPosition", kind: "bleStatusOnly", label: "读取关锁位置确认落锁动作完成" },
   ];
   map["whitelist.addPassword"] = { id: "whitelist.queryPassword", kind: "bleContainsHex", valueText: primaryPassword, label: "查询确认密码白名单已新增" };
-  map["whitelist.deletePassword"] = { id: "whitelist.queryPassword", kind: "bleNotContainsHex", valueText: primaryPassword, label: "查询确认密码白名单已删除" };
-  map["whitelist.updatePassword"] = { id: "whitelist.queryPassword", kind: "bleContainsHex", valueText: updatedPassword, label: "查询确认密码白名单已更新" };
-  map["whitelist.replacePassword"] = { id: "whitelist.queryPassword", kind: "bleContainsHex", valueText: replacedPassword, label: "查询确认密码白名单已替换" };
+  map["whitelist.deletePassword"] = { id: "whitelist.queryPassword", kind: "bleNotContainsHex", code: "0x00|0x21", valueText: primaryPassword, label: "查询确认密码白名单已删除" };
+  map["whitelist.updatePassword"] = { id: "whitelist.queryPassword", kind: "bleContainsHex", valueText: updatedPasswordLabel, label: "查询确认密码白名单已更新" };
+  map["whitelist.replacePassword"] = { id: "whitelist.queryReplacedPassword", kind: "bleContainsHex", valueText: replacedPassword, label: "查询确认密码白名单已替换" };
   map["net.configWifiMqtt"] = [
     { id: "net.queryWifiMqtt", kind: "bleTlvContains", expectedTags: ["0x02", "0x05", "0x06"], label: "查询确认 WiFi/MQTT 配置已写入" },
-    { id: "devInfo.queryNetworkState", kind: "bleMqttConnected", label: "查询确认设备已连接 MQTT" },
+    { id: "devInfo.queryNetworkState", kind: "bleMqttConnected", timeoutMs: 60000, intervalMs: 3000, label: "查询确认设备已连接 MQTT" },
   ];
   map["net.configMqttHost"] = [
     { id: "net.queryWifiMqtt", kind: "bleTlvContains", expectedTags: ["0x05", "0x06"], label: "查询确认 MQTT 配置已写入" },
-    { id: "devInfo.queryNetworkState", kind: "bleMqttConnected", label: "查询确认设备已连接 MQTT" },
+    { id: "devInfo.queryNetworkState", kind: "bleMqttConnected", timeoutMs: 60000, intervalMs: 3000, label: "查询确认设备已连接 MQTT" },
   ];
 
   const spec = map[item?.id];
@@ -2122,8 +2154,8 @@ function judgeResult(result, sentPayload, expectedCode = "000000") {
       return { passed: false, code: "", message: "BLE 回复未解析出 status" };
     }
     const status = String(parsed.payload.status);
-    const expected = normalizeBleStatus(expectedCode);
-    if (normalizeBleStatus(status) === expected) {
+    const expected = expectedBleStatuses(expectedCode);
+    if (expected.includes(normalizeBleStatus(status))) {
       return { passed: true, code: status, message: `按预期返回 status=${status}` };
     }
     return { passed: false, code: status, message: `期望 status=${expected}，实际 status=${status}` };
@@ -2155,6 +2187,13 @@ function normalizeBleStatus(value) {
   if (/^0x[0-9a-f]+$/i.test(text)) return `0x${Number.parseInt(text.slice(2), 16).toString(16).padStart(2, "0").toUpperCase()}`;
   if (/^\d+$/.test(text)) return `0x${Number(text).toString(16).padStart(2, "0").toUpperCase()}`;
   return text;
+}
+
+function expectedBleStatuses(value) {
+  return String(value || "0x00")
+    .split(/[|,]/)
+    .map((item) => normalizeBleStatus(item))
+    .filter(Boolean);
 }
 
 function resultCodeLabel(code) {

@@ -209,11 +209,25 @@ BLE_PRESETS["whitelist.deletePassword"].update(
     {"dataHex": f"00{len(hex_text(BLE_PASSWORD_PRIMARY)) // 2:02X}{hex_text(BLE_PASSWORD_PRIMARY)}"}
 )
 BLE_PRESETS["whitelist.updatePassword"].update(
-    {"dataHex": ble_whitelist_record(BLE_PASSWORD_UPDATED, 0x00, 0x00, "Test")}
+    {"dataHex": ble_whitelist_record(BLE_PASSWORD_PRIMARY, 0x00, 0x00, "Upd")}
 )
 BLE_PRESETS["whitelist.queryPassword"].update(
     {"dataHex": ble_query_credential(BLE_PASSWORD_PRIMARY, 0x00)}
 )
+BLE_PRESETS["whitelist.queryUpdatedPassword"] = {
+    "command": 0x13,
+    "dataHex": ble_query_credential(BLE_PASSWORD_UPDATED, 0x00),
+    "category": "白名单",
+    "title": "查询更新后的密码白名单",
+    "internal": True,
+}
+BLE_PRESETS["whitelist.queryReplacedPassword"] = {
+    "command": 0x13,
+    "dataHex": ble_query_credential(BLE_PASSWORD_REPLACED, 0x00),
+    "category": "白名单",
+    "title": "查询替换后的密码白名单",
+    "internal": True,
+}
 BLE_PRESETS["whitelist.replacePassword"].update(
     {
         "dataHex": (

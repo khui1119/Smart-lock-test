@@ -94,6 +94,9 @@ def test_ble_frontend_defines_closure_for_state_changing_operations():
     assert "bleTlvExists" in app_js
     assert "bleTlvContains" in app_js
     assert "bleMqttConnected" in app_js
+    assert "runVerificationRequestWithPolling" in app_js
+    assert "0x00|0x1F" in app_js
+    assert "0x00|0x26" in app_js
     assert "calibrate.readUnlockedPosition" in app_js
     assert "calibrate.readLockedPosition" in app_js
     assert "verificationDelayMs" in app_js
@@ -242,6 +245,12 @@ def test_ble_presets_match_v12_document_payload_shapes():
     add_password = runner.build_ble_message({"caseId": "whitelist.addPassword", "ble": {"headerMode": "none"}})["payload"]["dataHex"]
     assert add_password.startswith("00 00 00 00 00 00 00 00 00 00 00")
     assert "00 00 0A 54 45 53 54 50 57 44 30 30 31" in add_password
+    update_password = runner.build_ble_message({"caseId": "whitelist.updatePassword", "ble": {"headerMode": "none"}})["payload"]["dataHex"]
+    assert "54 45 53 54 50 57 44 30 30 31" in update_password
+    assert "03 55 70 64" in update_password
+    replace_password = runner.build_ble_message({"caseId": "whitelist.replacePassword", "ble": {"headerMode": "none"}})["payload"]["dataHex"]
+    assert replace_password.startswith("0A 54 45 53 54 50 57 44 30 30 31")
+    assert "54 45 53 54 50 57 44 30 30 33" in replace_password
 
 
 def test_ble_connect_rescans_when_sn_is_provided_even_with_stale_address(monkeypatch):
