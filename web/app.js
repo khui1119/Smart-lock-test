@@ -908,14 +908,14 @@ function buildRequest(caseId) {
 function bleExpectedCodeForCase(caseId) {
   const map = {
     "whitelist.addPassword": "0x00|0x1F",
-    "whitelist.deletePassword": "0x00|0x21",
+    "whitelist.deletePassword": "0x00|0x13|0x21",
     "whitelist.updatePassword": "0x00|0x1F",
     "whitelist.replacePassword": "0x00|0x1F",
-    "whitelist.queryPassword": "0x00|0x21",
-    "whitelist.queryUpdatedPassword": "0x00|0x21",
-    "whitelist.queryReplacedPassword": "0x00|0x21",
-    "access.queryRecords": "0x00|0x26",
-    "access.deleteRecords": "0x00|0x26",
+    "whitelist.queryPassword": "0x00|0x13|0x21",
+    "whitelist.queryUpdatedPassword": "0x00|0x13|0x21",
+    "whitelist.queryReplacedPassword": "0x00|0x13|0x21",
+    "access.queryRecords": "0x00|0x13|0x26",
+    "access.deleteRecords": "0x00|0x13|0x26",
   };
   if (map[caseId]) return map[caseId];
   return "";
@@ -1146,7 +1146,7 @@ function buildBleVerificationRequests(item) {
     "whitelist.deleteAll": { id: "whitelist.queryAll", kind: "bleNotContainsHex", valueText: "123456", label: "查询确认白名单已清空" },
     "whitelist.updatePassword": { id: "whitelist.queryPassword", kind: "bleContainsHex", valueText: "654321", label: "查询确认密码白名单已更新" },
     "whitelist.replacePassword": { id: "whitelist.queryPassword", kind: "bleContainsHex", valueText: "135790", label: "查询确认密码白名单已替换" },
-    "access.deleteRecords": { id: "access.queryRecords", kind: "bleStatusOnly", code: "0x00|0x26", label: "查询确认通行记录删除后可正常查询" },
+    "access.deleteRecords": { id: "access.queryRecords", kind: "bleStatusOnly", code: "0x00|0x13|0x26", label: "查询确认通行记录删除后可正常查询" },
     "net.configWifiMqtt": { id: "net.queryWifiMqtt", kind: "bleTlvContains", expectedTags: ["0x02", "0x05", "0x06"], label: "查询确认 WiFi/MQTT 配置已返回" },
     "net.configMqttHost": { id: "net.queryWifiMqtt", kind: "bleTlvContains", expectedTags: ["0x05", "0x06"], label: "查询确认 MQTT 配置已返回" },
     "wifi.scanOn": { id: "wifi.list", kind: "bleStatusOnly", label: "查询确认 WiFi 扫描开启后可获取列表" },
@@ -1161,7 +1161,7 @@ function buildBleVerificationRequests(item) {
     { id: "calibrate.readLockedPosition", kind: "bleStatusOnly", label: "读取关锁位置确认落锁动作完成" },
   ];
   map["whitelist.addPassword"] = { id: "whitelist.queryPassword", kind: "bleContainsHex", valueText: primaryPassword, label: "查询确认密码白名单已新增" };
-  map["whitelist.deletePassword"] = { id: "whitelist.queryPassword", kind: "bleNotContainsHex", code: "0x00|0x21", valueText: primaryPassword, label: "查询确认密码白名单已删除" };
+  map["whitelist.deletePassword"] = { id: "whitelist.queryPassword", kind: "bleNotContainsHex", code: "0x00|0x13|0x21", valueText: primaryPassword, label: "查询确认密码白名单已删除" };
   map["whitelist.updatePassword"] = { id: "whitelist.queryPassword", kind: "bleContainsHex", valueText: updatedPasswordLabel, label: "查询确认密码白名单已更新" };
   map["whitelist.replacePassword"] = { id: "whitelist.queryReplacedPassword", kind: "bleContainsHex", valueText: replacedPassword, label: "查询确认密码白名单已替换" };
   map["net.configWifiMqtt"] = [

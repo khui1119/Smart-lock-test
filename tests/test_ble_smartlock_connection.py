@@ -98,7 +98,8 @@ def test_ble_frontend_defines_closure_for_state_changing_operations():
     assert "blePayloadContainsExpected" in app_js
     assert "normalizeHexText" in app_js
     assert "0x00|0x1F" in app_js
-    assert "0x00|0x26" in app_js
+    assert "0x00|0x13|0x21" in app_js
+    assert "0x00|0x13|0x26" in app_js
     assert "calibrate.readUnlockedPosition" in app_js
     assert "calibrate.readLockedPosition" in app_js
     assert "verificationDelayMs" in app_js
@@ -253,6 +254,25 @@ def test_ble_presets_match_v12_document_payload_shapes():
     replace_password = runner.build_ble_message({"caseId": "whitelist.replacePassword", "ble": {"headerMode": "none"}})["payload"]["dataHex"]
     assert replace_password.startswith("0A 54 45 53 54 50 57 44 30 30 31")
     assert "54 45 53 54 50 57 44 30 30 33" in replace_password
+
+
+def test_ble_report_lists_all_closure_frames_and_no_reply():
+    record = {
+        "sent": {
+            "payload": {
+                "rawHex": "MAIN_TX",
+                "preparations": [{"label": "prepare", "sentFrame": "PREP_TX", "receivedFrame": "PREP_RX"}],
+                "verifications": [{"label": "verify", "sentFrame": "VERIFY_TX", "receivedFrame": ""}],
+            }
+        },
+        "received": [{"payload": {"outerRawHex": "MAIN_RX", "rawHex": "INNER_RX", "tlv": []}}],
+    }
+
+    assert runner.ble_sent_frame(record) == "PREP_TX | MAIN_TX | VERIFY_TX"
+    assert runner.ble_reply_frame(record) == "PREP_RX | MAIN_RX | 无"
+    exchange = runner.render_ble_frame_exchange_text(record)
+    assert "完整发送帧: PREP_TX" in exchange
+    assert "完整返回帧: 无" in exchange
 
 
 def test_ble_connect_rescans_when_sn_is_provided_even_with_stale_address(monkeypatch):

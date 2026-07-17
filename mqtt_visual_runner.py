@@ -2572,9 +2572,9 @@ def render_ble_html_report(report: dict[str, Any]) -> str:
                 f"<p><strong>发送帧：</strong><code>{html_text(ble_sent_frame(record))}</code></p>"
                 f"<p><strong>返回帧：</strong><code>{html_text(ble_reply_frame(record) or '-')}</code></p>"
                 "<h3>发送帧解析</h3>"
-                f"<pre>{html_text(render_ble_sent_text(record))}</pre>"
+                f"<pre>{html_text(render_ble_frame_exchange_text(record))}</pre>"
                 "<h3>返回帧解析</h3>"
-                f"<pre>{html_text(render_ble_received_text(record.get('received') or []))}</pre>"
+                f"<pre>{html_text(render_ble_received_plain_text(record.get('received') or []))}</pre>"
                 "</details>"
             )
         sections.append(
@@ -2685,13 +2685,13 @@ def render_ble_markdown_report(report: dict[str, Any]) -> str:
                 "### 发送帧解析",
                 "",
                 "```text",
-                render_ble_sent_text(record),
+                render_ble_frame_exchange_text(record),
                 "```",
                 "",
                 "### 返回帧解析",
                 "",
                 "```text",
-                render_ble_received_text(record.get("received") or []),
+                render_ble_received_plain_text(record.get("received") or []),
                 "```",
             ]
         )
@@ -2702,11 +2702,38 @@ def render_ble_markdown_report(report: dict[str, Any]) -> str:
 
 
 def ble_sent_frame(record: dict[str, Any]) -> str:
-    return str(record.get("sent", {}).get("payload", {}).get("rawHex") or "")
+    frames = [item["sent"] for item in ble_frame_exchanges(record) if item.get("sent")]
+    return " | ".join(frames)
 
 
 def ble_reply_frame(record: dict[str, Any]) -> str:
-    for message in flatten_ble_report_messages(record.get("received") or []):
+    frames = [item["reply"] or "无" for item in ble_frame_exchanges(record)]
+    return " | ".join(frames)
+
+
+def ble_frame_exchanges(record: dict[str, Any]) -> list[dict[str, str]]:
+    payload = record.get("sent", {}).get("payload", {})
+    exchanges: list[dict[str, str]] = []
+
+    def add(label: str, sent: Any, reply: Any) -> None:
+        sent_text = str(sent or "")
+        reply_text = str(reply or "")
+        if sent_text or reply_text:
+            exchanges.append({"label": str(label or "主请求"), "sent": sent_text, "reply": reply_text})
+
+    for item in payload.get("preparations") or []:
+        add(item.get("label") or "准备请求", item.get("sentFrame"), item.get("receivedFrame"))
+    add("主请求", payload.get("rawHex"), first_ble_reply_frame(record.get("received") or []))
+    for item in payload.get("verifications") or []:
+        add(item.get("label") or "验证请求", item.get("sentFrame"), item.get("receivedFrame"))
+    for item in payload.get("restorations") or []:
+        add(item.get("label") or "恢复请求", item.get("sentFrame"), item.get("receivedFrame"))
+        add(f"{item.get('label') or '恢复请求'}确认", item.get("confirmationSentFrame"), item.get("confirmationReceivedFrame"))
+    return exchanges
+
+
+def first_ble_reply_frame(messages: list[Any]) -> str:
+    for message in flatten_ble_report_messages(messages):
         payload = message.get("payload") if isinstance(message, dict) else {}
         if isinstance(payload, dict):
             return str(payload.get("outerRawHex") or payload.get("rawHex") or "")
@@ -2735,6 +2762,46 @@ def render_ble_sent_text(record: dict[str, Any]) -> str:
             f"BCC: {payload.get('bcc') or '-'}",
         ]
     )
+
+
+def render_ble_frame_exchange_text(record: dict[str, Any]) -> str:
+    exchanges = ble_frame_exchanges(record)
+    if not exchanges:
+        return "无发送/返回帧"
+    lines = []
+    for index, item in enumerate(exchanges, start=1):
+        lines.extend(
+            [
+                f"#{index} {item.get('label') or ''}",
+                f"完整发送帧: {item.get('sent') or '无'}",
+                f"完整返回帧: {item.get('reply') or '无'}",
+            ]
+        )
+    return "\n".join(lines)
+
+
+def render_ble_received_plain_text(messages: list[Any]) -> str:
+    flattened = flatten_ble_report_messages(messages)
+    if not flattened:
+        return "无返回帧"
+    blocks = []
+    for index, item in enumerate(flattened, start=1):
+        payload = item.get("payload") if isinstance(item, dict) else {}
+        if not isinstance(payload, dict):
+            blocks.append(f"#{index}\n完整返回帧: {payload}\n明文转换:\n  (无)")
+            continue
+        plain_lines = ble_plain_lines(payload)
+        blocks.append(
+            "\n".join(
+                [
+                    f"#{index}",
+                    f"完整返回帧: {payload.get('outerRawHex') or payload.get('rawHex') or '无'}",
+                    "明文转换:",
+                    "\n".join(f"  {line}" for line in plain_lines) if plain_lines else "  (无)",
+                ]
+            )
+        )
+    return "\n\n".join(blocks)
 
 
 def render_ble_received_text(messages: list[Any]) -> str:
