@@ -149,7 +149,7 @@ BLE_PRESETS: dict[str, dict[str, Any]] = {
     "whitelist.cancelEnroll": {"command": 0x1B, "dataHex": "", "category": "白名单", "title": "取消白名单录入", "dangerous": True},
     "access.queryRecords": {"command": 0x14, "dataHex": ble_access_record_filter(), "category": "通行记录", "title": "查询通行记录"},
     "access.queryBluetoothRecords": {"command": 0x14, "dataHex": ble_access_record_filter("1234567890", 0x02), "category": "通行记录", "title": "按蓝牙凭证查询通行记录"},
-    "access.deleteRecords": {"command": 0x15, "dataHex": ble_access_record_filter(), "category": "通行记录", "title": "删除通行记录", "dangerous": True},
+    "access.deleteRecords": {"command": 0x15, "dataHex": ble_access_record_filter(), "category": "通行记录", "title": "清空通行记录", "dangerous": True},
     "net.queryWifiMqtt": {"command": 0x17, "dataHex": "", "category": "配网/MQTT", "title": "查询 WiFi 和 MQTT 配置"},
     "net.configWifiMqtt": {"command": 0x17, "tlv": [{"tag": 0x01, "value": 0x00}, {"tag": 0x02, "value": "QA-WIFI"}, {"tag": 0x03, "value": "password"}, {"tag": 0x04, "value": 0x00}, {"tag": 0x05, "value": "broker.example.com"}, {"tag": 0x06, "valueHex": "5B07"}, {"tag": 0x08, "value": "admin"}, {"tag": 0x09, "value": "password"}, {"tag": 0x0A, "value": 0x00}, {"tag": 0x0B, "valueHex": "3C00"}, {"tag": 0x0C, "value": 0x00}], "category": "配网/MQTT", "title": "配置 WiFi 和 MQTT", "dangerous": True},
     "net.configMqttHost": {"command": 0x17, "tlv": [{"tag": 0x05, "value": "broker.example.com"}, {"tag": 0x06, "valueHex": "5B07"}, {"tag": 0x08, "value": "admin"}, {"tag": 0x09, "value": "password"}, {"tag": 0x0A, "value": 0x00}], "category": "配网/MQTT", "title": "配置 MQTT 地址", "dangerous": True},
@@ -187,6 +187,8 @@ for _removed_ble_case in (
     "whitelist.queryBluetooth",
     "whitelist.queryFingerprint",
     "whitelist.cancelEnroll",
+    "access.queryBluetoothRecords",
+    "net.configMqttHost",
     "restore.voltageCompensation",
     "restore.currentCompensation",
 ):
@@ -248,8 +250,8 @@ for _resource_type, _resource_label in BLE_RESOURCE_FILE_TYPES.items():
     }
 
 BLE_CASE_TIMING: dict[str, dict[str, int]] = {
-    "control.unlock": {"verificationDelayMs": 5000, "postDelayMs": 500},
-    "control.lock": {"verificationDelayMs": 5000, "postDelayMs": 500},
+    "control.unlock": {"verificationDelayMs": 8000, "postDelayMs": 1000},
+    "control.lock": {"verificationDelayMs": 8000, "postDelayMs": 1000},
     "control.cancel": {"verificationDelayMs": 1000, "postDelayMs": 500},
     "calibrate.startBolt": {"verificationDelayMs": 3000, "postDelayMs": 1000},
     "calibrate.timeout10s": {"verificationDelayMs": 500, "postDelayMs": 500},
@@ -1047,9 +1049,35 @@ def ble_preset_for_request(case_id: str, request: dict[str, Any]) -> dict[str, A
     if not preset:
         return None
     preset = dict(preset)
+    if case_id == "net.configWifiMqtt":
+        preset["tlv"] = build_ble_net_mqtt_tlv(request.get("netMqtt") or {})
     if preset.get("resourceFlow"):
         return preset
     return preset
+
+
+def build_ble_net_mqtt_tlv(config: dict[str, Any]) -> list[dict[str, Any]]:
+    ssid = str(config.get("wifiSsid") or "").strip()
+    mqtt_host = str(config.get("mqttHost") or "").strip()
+    if not ssid:
+        raise ble_protocol.ProtocolError("配置 WiFi/MQTT 前请填写 WiFi SSID")
+    if not mqtt_host:
+        raise ble_protocol.ProtocolError("配置 WiFi/MQTT 前请填写 MQTT 地址")
+    port = max(1, min(65535, int(config.get("mqttPort") or 1883)))
+    keep_alive = max(1, min(65535, int(config.get("keepAlive") or 60)))
+    return [
+        {"tag": 0x01, "value": 0x00},
+        {"tag": 0x02, "value": ssid},
+        {"tag": 0x03, "value": str(config.get("wifiPassword") or "")},
+        {"tag": 0x04, "value": 0x00},
+        {"tag": 0x05, "value": mqtt_host},
+        {"tag": 0x06, "valueHex": port.to_bytes(2, "little").hex().upper()},
+        {"tag": 0x08, "value": str(config.get("mqttUsername") or "")},
+        {"tag": 0x09, "value": str(config.get("mqttPassword") or "")},
+        {"tag": 0x0A, "value": int(config.get("qos") or 0)},
+        {"tag": 0x0B, "valueHex": keep_alive.to_bytes(2, "little").hex().upper()},
+        {"tag": 0x0C, "value": int(config.get("tls") or 0)},
+    ]
 
 
 def build_ble_resource_tlv(preset: dict[str, Any], resource: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1497,7 +1525,7 @@ class BleConnectionSession:
             self._submit(self._write(frame))
             raw_messages = collect_ble_messages(self.messages, timeout)
         parsed = []
-        for item in raw_messages:
+        for item in coalesce_ble_notify_frames(raw_messages):
             try:
                 response = ble_protocol.parse_outer_response(item)
                 payload = response.as_dict()
@@ -1725,7 +1753,7 @@ class BleConnectionSession:
             except queue.Empty:
                 break
         parsed = []
-        for item in raw_messages:
+        for item in coalesce_ble_notify_frames(raw_messages):
             try:
                 response = ble_protocol.parse_outer_response(item)
                 payload = response.as_dict()
@@ -1844,6 +1872,31 @@ def collect_ble_messages(messages: queue.Queue[bytes], timeout: float) -> list[b
             items.append(messages.get_nowait())
         except queue.Empty:
             return items
+
+
+def coalesce_ble_notify_frames(raw_messages: list[bytes]) -> list[bytes]:
+    frames: list[bytes] = []
+    buffer = b""
+    for item in raw_messages:
+        buffer += bytes(item)
+        while True:
+            start = buffer.find(ble_protocol.HEADER_55AA)
+            if start < 0:
+                buffer = b""
+                break
+            if start > 0:
+                buffer = buffer[start:]
+            if len(buffer) < 6:
+                break
+            data_len = int.from_bytes(buffer[4:6], "little")
+            frame_len = 2 + 1 + 1 + 2 + data_len + 1
+            if len(buffer) < frame_len:
+                break
+            frames.append(buffer[:frame_len])
+            buffer = buffer[frame_len:]
+    if buffer:
+        frames.append(buffer)
+    return frames or raw_messages
 
 
 def ble_version_from_result(result: dict[str, Any], tag: str) -> str:

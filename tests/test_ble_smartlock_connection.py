@@ -43,6 +43,8 @@ def test_ble_resource_file_inputs_cover_firmware_audio_and_cert_types():
 
     for file_type in range(1, 12):
         assert f'data-ble-resource-file="{file_type}"' in index_html
+    assert 'id="wifiSsid"' in index_html
+    assert 'id="wifiPassword"' in index_html
     assert 'id="bleResourceType1Version"' in index_html
     assert 'id="bleResourceType2Version"' in index_html
     assert "expectedVersion: bleResourceExpectedVersion(fileType)" in app_js
@@ -51,11 +53,11 @@ def test_ble_resource_file_inputs_cover_firmware_audio_and_cert_types():
 def test_ble_state_changing_cases_expose_closure_pacing_metadata():
     cases = {case["id"]: case for case in runner.list_ble_cases()}
 
-    assert cases["control.unlock"]["verificationDelayMs"] >= 5000
-    assert cases["control.lock"]["verificationDelayMs"] >= 5000
+    assert cases["control.unlock"]["verificationDelayMs"] >= 8000
+    assert cases["control.lock"]["verificationDelayMs"] >= 8000
     assert cases["config.soundOn"]["verificationDelayMs"] >= 500
     assert cases["net.configWifiMqtt"]["verificationDelayMs"] >= 1000
-    assert cases["control.unlock"]["postDelayMs"] >= 500
+    assert cases["control.unlock"]["postDelayMs"] >= 1000
     for removed_id in [
         "bind.unbindAll",
         "bind.registerPassword",
@@ -71,6 +73,8 @@ def test_ble_state_changing_cases_expose_closure_pacing_metadata():
         "whitelist.queryFingerprint",
         "restore.voltageCompensation",
         "restore.currentCompensation",
+        "access.queryBluetoothRecords",
+        "net.configMqttHost",
     ]:
         assert removed_id not in cases
 
@@ -85,7 +89,6 @@ def test_ble_frontend_defines_closure_for_state_changing_operations():
         "config.setTimezoneEast8",
         "whitelist.replacePassword",
         "net.configWifiMqtt",
-        "net.configMqttHost",
         "wifi.scanOn",
         "wifi.scanOff",
     ]:
@@ -94,6 +97,7 @@ def test_ble_frontend_defines_closure_for_state_changing_operations():
     assert "bleTlvExists" in app_js
     assert "bleTlvContains" in app_js
     assert "bleMqttConnected" in app_js
+    assert "bleWifiListEmpty" in app_js
     assert "runVerificationRequestWithPolling" in app_js
     assert "blePayloadContainsExpected" in app_js
     assert "normalizeHexText" in app_js
@@ -254,6 +258,40 @@ def test_ble_presets_match_v12_document_payload_shapes():
     replace_password = runner.build_ble_message({"caseId": "whitelist.replacePassword", "ble": {"headerMode": "none"}})["payload"]["dataHex"]
     assert replace_password.startswith("0A 54 45 53 54 50 57 44 30 30 31")
     assert "54 45 53 54 50 57 44 30 30 33" in replace_password
+
+
+def test_ble_wifi_mqtt_config_uses_request_values():
+    built = runner.build_ble_message({
+        "caseId": "net.configWifiMqtt",
+        "ble": {"headerMode": "none"},
+        "netMqtt": {
+            "wifiSsid": "LAB-WIFI",
+            "wifiPassword": "wifi-pass",
+            "mqttHost": "192.168.1.20",
+            "mqttPort": 1884,
+            "mqttUsername": "u1",
+            "mqttPassword": "p1",
+            "keepAlive": 45,
+        },
+    })["payload"]["dataHex"]
+
+    assert "08 4C 41 42 2D 57 49 46 49" in built
+    assert "0C 31 39 32 2E 31 36 38 2E 31 2E 32 30" in built
+    assert "02 5C 07" in built
+    assert "02 2D 00" in built
+
+
+def test_ble_notify_fragments_are_coalesced_before_bcc_parse():
+    inner = runner.ble_protocol.build_response(0x1A, 0, bytes.fromhex("01 02 03 04 05 06 07 08 09"), b"")
+    outer = runner.ble_protocol.build_response(
+        0x0F,
+        0,
+        runner.ble_protocol.OUTER_P3_TRANSPARENT + inner,
+        runner.ble_protocol.HEADER_55AA,
+    )
+    chunks = [outer[:8], outer[8:15], outer[15:]]
+
+    assert runner.coalesce_ble_notify_frames(chunks) == [outer]
 
 
 def test_ble_report_lists_all_closure_frames_and_no_reply():

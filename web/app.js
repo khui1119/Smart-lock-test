@@ -56,6 +56,8 @@ const fields = {
   port: el("port"),
   username: el("username"),
   password: el("password"),
+  wifiSsid: el("wifiSsid"),
+  wifiPassword: el("wifiPassword"),
   timeout: el("timeout"),
   firmwareReconnectTimeout: el("firmwareReconnectTimeout"),
   firmwareType0Url: el("firmwareType0Url"),
@@ -863,6 +865,7 @@ function buildRequest(caseId) {
   const preset = state.presets[caseId];
   if (state.protocol === "ble") {
     const command = Number(preset.command);
+    const netMqtt = caseId === "net.configWifiMqtt" ? buildBleNetMqttConfig() : null;
     return {
       caseId,
       direction: "ble",
@@ -870,6 +873,7 @@ function buildRequest(caseId) {
       timeout: Number(fields.bleTimeout.value || 5),
       sessionId: state.bleSessionId,
       ble: buildBleConfig(),
+      netMqtt,
       resource: caseId.startsWith("resource.") ? buildBleResourcePayload(caseId) : null,
       allowInvalid: Boolean(preset.allowInvalid),
       expectedCode: String(bleExpectedCodeForCase(caseId) || preset.expectedCode || preset.expectedStatus || "0x00"),
@@ -902,6 +906,24 @@ function buildRequest(caseId) {
       username: fields.username.value.trim(),
       password: fields.password.value,
     },
+  };
+}
+
+function buildBleNetMqttConfig() {
+  const ssid = fields.wifiSsid.value.trim();
+  const host = fields.host.value.trim();
+  if (!ssid) throw new Error("配置 WiFi 和 MQTT 前请填写 WiFi SSID");
+  if (!host) throw new Error("配置 WiFi 和 MQTT 前请填写 MQTT 地址");
+  return {
+    wifiSsid: ssid,
+    wifiPassword: fields.wifiPassword.value,
+    mqttHost: host,
+    mqttPort: Number(fields.port.value || 1883),
+    mqttUsername: fields.username.value.trim(),
+    mqttPassword: fields.password.value,
+    qos: 0,
+    keepAlive: 60,
+    tls: 0,
   };
 }
 
@@ -1148,9 +1170,8 @@ function buildBleVerificationRequests(item) {
     "whitelist.replacePassword": { id: "whitelist.queryPassword", kind: "bleContainsHex", valueText: "135790", label: "查询确认密码白名单已替换" },
     "access.deleteRecords": { id: "access.queryRecords", kind: "bleStatusOnly", code: "0x00|0x13|0x26", label: "查询确认通行记录删除后可正常查询" },
     "net.configWifiMqtt": { id: "net.queryWifiMqtt", kind: "bleTlvContains", expectedTags: ["0x02", "0x05", "0x06"], label: "查询确认 WiFi/MQTT 配置已返回" },
-    "net.configMqttHost": { id: "net.queryWifiMqtt", kind: "bleTlvContains", expectedTags: ["0x05", "0x06"], label: "查询确认 MQTT 配置已返回" },
     "wifi.scanOn": { id: "wifi.list", kind: "bleStatusOnly", label: "查询确认 WiFi 扫描开启后可获取列表" },
-    "wifi.scanOff": { id: "wifi.list", kind: "bleStatusOnly", label: "查询确认 WiFi 扫描关闭后设备仍可应答" },
+    "wifi.scanOff": { id: "wifi.list", kind: "bleWifiListEmpty", label: "查询确认关闭扫描后 WiFi 列表为空" },
   };
   map["control.unlock"] = [
     { id: "devInfo.queryLockStatus", tag: "0x06", valueHex: "01", label: "查询确认锁体已开锁" },
@@ -1166,10 +1187,6 @@ function buildBleVerificationRequests(item) {
   map["whitelist.replacePassword"] = { id: "whitelist.queryReplacedPassword", kind: "bleContainsHex", valueText: replacedPassword, label: "查询确认密码白名单已替换" };
   map["net.configWifiMqtt"] = [
     { id: "net.queryWifiMqtt", kind: "bleTlvContains", expectedTags: ["0x02", "0x05", "0x06"], label: "查询确认 WiFi/MQTT 配置已写入" },
-    { id: "devInfo.queryNetworkState", kind: "bleMqttConnected", timeoutMs: 60000, intervalMs: 3000, label: "查询确认设备已连接 MQTT" },
-  ];
-  map["net.configMqttHost"] = [
-    { id: "net.queryWifiMqtt", kind: "bleTlvContains", expectedTags: ["0x05", "0x06"], label: "查询确认 MQTT 配置已写入" },
     { id: "devInfo.queryNetworkState", kind: "bleMqttConnected", timeoutMs: 60000, intervalMs: 3000, label: "查询确认设备已连接 MQTT" },
   ];
 
@@ -2433,6 +2450,13 @@ function judgeBleVerificationData(verification) {
     return state.mqttConnected
       ? { passed: true }
       : { passed: false, message: `MQTT 未连接，当前状态 ${state.text || state.code || "未知"}` };
+  }
+  if (verification.kind === "bleWifiListEmpty") {
+    const dataHex = normalizeHexText(payload.dataHex);
+    const list = Array.isArray(payload.wifiList) ? payload.wifiList : [];
+    return !dataHex || list.length === 0
+      ? { passed: true }
+      : { passed: false, message: `关闭扫描后仍返回 ${list.length || 1} 条 WiFi 数据` };
   }
   if (verification.kind === "bleContainsHex") {
     return blePayloadContainsExpected(payload, verification.expected)
