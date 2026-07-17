@@ -2434,6 +2434,17 @@ function judgeBleVerificationData(verification) {
       ? { passed: true }
       : { passed: false, message: `MQTT 未连接，当前状态 ${state.text || state.code || "未知"}` };
   }
+  if (verification.kind === "bleContainsHex") {
+    return blePayloadContainsExpected(payload, verification.expected)
+      ? { passed: true }
+      : { passed: false, message: `未找到 ${verification.expected.valueText || verification.expected.valueHex || expectedBleHex(verification.expected)}` };
+  }
+  if (verification.kind === "bleNotContainsHex") {
+    const label = verification.expected.valueText || verification.expected.valueHex || expectedBleHex(verification.expected);
+    return blePayloadContainsExpected(payload, verification.expected)
+      ? { passed: false, message: `${label} 仍存在` }
+      : { passed: true };
+  }
   const haystack = JSON.stringify(payload).toUpperCase();
   if (verification.kind === "bleContainsHex") {
     const expected = expectedBleHex(verification.expected);
@@ -2462,6 +2473,31 @@ function judgeBleVerificationData(verification) {
 function expectedBleHex(expected) {
   if (expected.valueHex) return String(expected.valueHex).replace(/\s+/g, "").toUpperCase();
   return textToHex(expected.valueText);
+}
+
+function blePayloadContainsExpected(payload, expected) {
+  const expectedHex = expectedBleHex(expected);
+  const expectedText = String(expected.valueText || "");
+  return blePayloadHexValues(payload).some((value) => value.includes(expectedHex))
+    || Boolean(expectedText && JSON.stringify(payload).includes(expectedText));
+}
+
+function blePayloadHexValues(payload) {
+  const values = [];
+  const pushHex = (value) => {
+    const normalized = normalizeHexText(value);
+    if (normalized) values.push(normalized);
+  };
+  pushHex(payload?.dataHex);
+  pushHex(payload?.rawHex);
+  pushHex(payload?.outerRawHex);
+  (payload?.tlv || []).forEach((item) => pushHex(item?.valueHex));
+  return values;
+}
+
+function normalizeHexText(value) {
+  const normalized = String(value || "").replace(/[^0-9a-fA-F]/g, "").toUpperCase();
+  return normalized.length % 2 === 0 ? normalized : "";
 }
 
 function textToHex(text) {

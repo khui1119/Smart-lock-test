@@ -95,6 +95,8 @@ def test_ble_frontend_defines_closure_for_state_changing_operations():
     assert "bleTlvContains" in app_js
     assert "bleMqttConnected" in app_js
     assert "runVerificationRequestWithPolling" in app_js
+    assert "blePayloadContainsExpected" in app_js
+    assert "normalizeHexText" in app_js
     assert "0x00|0x1F" in app_js
     assert "0x00|0x26" in app_js
     assert "calibrate.readUnlockedPosition" in app_js
