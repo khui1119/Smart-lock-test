@@ -333,6 +333,26 @@ export function physicalTimelineActions(actions) {
     });
 }
 
+export function selectCaseBaseVerdict(
+  executionVerdict,
+  preparationVerdict,
+  protocolVerdict,
+  physicalOwnsPrimary = false,
+) {
+  if (executionVerdict) return executionVerdict;
+  if (!preparationVerdict?.passed) return preparationVerdict;
+  if (physicalOwnsPrimary) {
+    return { passed: true, code: "", message: "主请求由机械臂物理闭环判定" };
+  }
+  return protocolVerdict;
+}
+
+export function combinedCaseElapsedMs(primaryElapsedMs, physicalElapsedMs, physicalOwnsPrimary = false) {
+  const primary = Number(primaryElapsedMs || 0);
+  const physical = Number(physicalElapsedMs || 0);
+  return physicalOwnsPrimary ? (physical || primary) : primary + physical;
+}
+
 export function extractConfigValue(data, dottedKey) {
   if (data === undefined || data === null) return undefined;
   if (typeof data !== "object") return data;

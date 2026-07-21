@@ -1,5 +1,6 @@
 import {
   accessResultMatchesRule,
+  combinedCaseElapsedMs,
   configSectionData,
   extractConfigValue,
   firmwareVersionFromUrl,
@@ -10,6 +11,7 @@ import {
   physicalPasswordDeletions,
   physicalPasswordPreflightPlan,
   physicalTimelineActions,
+  selectCaseBaseVerdict,
   serialMatches,
   upgradeConfigChanges,
   valuesEqual,
@@ -1100,7 +1102,7 @@ async function executeCaseWithClosure(caseId, item, context) {
       .map((action) => ({ topic: action.topic, payload: action.payload || {} }));
     const result = {
       ok: physical.status === "passed",
-      elapsedMs: Number(physical.elapsedMs || 0),
+      elapsedMs: 0,
       published: openSend ? { topic: openSend.topic, payload: openSend.payload } : { topic: "", payload: {} },
       replyTopic: "access_device/v1/cmd/reply",
       received,
@@ -1109,6 +1111,7 @@ async function executeCaseWithClosure(caseId, item, context) {
       verifications: [],
       restorations: [],
       physical,
+      primaryReplyOwnedByPhysical: true,
       error: physical.status === "passed" ? "" : physical.error || physical.message || "远程开关门物理闭环失败",
     };
     context.result = result;
@@ -2369,6 +2372,7 @@ function firmwareInputsForType(type) {
 
 function addRecord(item, request, built, result) {
   const received = result.received || [];
+  const physicalOwnsPrimary = result.primaryReplyOwnedByPhysical === true;
   const primarySent = result.mainRequestExecuted === false
     ? { topic: "", payload: { 状态: "主请求未发送" } }
     : result.published || { topic: built.topic, payload: built.payload };
@@ -2385,16 +2389,28 @@ function addRecord(item, request, built, result) {
     result.retryAttempts || [],
     restorations,
     result.physical,
-    result.mainRequestExecuted !== false,
+    result.mainRequestExecuted !== false && !physicalOwnsPrimary,
   );
   const timeline = state.protocol === "ble" ? [] : buildMqttTimeline(item, request, built, result);
   const executionVerdict = result.executionError
     ? { passed: false, code: "", message: result.executionError }
     : null;
   const preparationVerdict = judgePreparations(preparations);
-  const verdict = executionVerdict || (preparationVerdict.passed ? judgeResult(result, primarySent.payload, request.expectedCode) : preparationVerdict);
-  const dataVerdict = verdict.passed && isSuccessExpectedCode(request.expectedCode) ? judgeCaseData(item, request, result) : verdict;
-  const closedVerdict = dataVerdict.passed && (result.verifications || []).length ? judgeClosure(result.verifications || []) : dataVerdict;
+  const protocolVerdict = physicalOwnsPrimary
+    ? null
+    : judgeResult(result, primarySent.payload, request.expectedCode);
+  const verdict = selectCaseBaseVerdict(
+    executionVerdict,
+    preparationVerdict,
+    protocolVerdict,
+    physicalOwnsPrimary,
+  );
+  const dataVerdict = !physicalOwnsPrimary && verdict.passed && isSuccessExpectedCode(request.expectedCode)
+    ? judgeCaseData(item, request, result)
+    : verdict;
+  const closedVerdict = !physicalOwnsPrimary && dataVerdict.passed && (result.verifications || []).length
+    ? judgeClosure(result.verifications || [])
+    : dataVerdict;
   const physicalVerdict = closedVerdict.passed ? judgePhysicalScenario(request, result.physical) : closedVerdict;
   const restorationVerdict = judgeRestorations(restorations);
   const finalVerdict = restorationVerdict.passed ? physicalVerdict : restorationVerdict;
@@ -2411,7 +2427,7 @@ function addRecord(item, request, built, result) {
     message: finalVerdict.message,
     replyCode: finalVerdict.code,
     expectedCode: request.expectedCode || "000000",
-    elapsedMs: Number(result.elapsedMs || 0) + Number(result.physical?.elapsedMs || 0),
+    elapsedMs: combinedCaseElapsedMs(result.elapsedMs, result.physical?.elapsedMs, physicalOwnsPrimary),
     broker: state.protocol === "ble" ? maskBroker(request.ble || {}) : maskBroker(request.broker),
     sent,
     replyTopic: result.replyTopic || expectedReplyTopic(request),
@@ -2812,10 +2828,13 @@ function judgePhysicalScenario(request, physical) {
   if (!request.physicalScenario) return { passed: true };
   if (physical?.status === "passed" && physical.ok) {
     const peak = Number(physical.peakLoad || 0);
+    const successMessage = request.physicalScenario === "mqttRemoteDoor"
+      ? `${physical.message || "远程开关门物理闭环通过"}，峰值负载 ${peak}`
+      : `${physical.message || "全部密码物理闭环通过"}，测试密码已清理，峰值负载 ${peak}`;
     return {
       passed: true,
       code: "000000",
-      message: `${physical.message || "全部密码物理闭环通过"}，测试密码已清理，峰值负载 ${peak}`,
+      message: successMessage,
     };
   }
   return {

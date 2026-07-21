@@ -783,6 +783,9 @@ def test_frontend_has_realtime_log_and_ordered_mqtt_timeline():
     assert "function formatMqttTimeline(" in app_js
     assert "logProtocolStepResult(preparation.label, prepareResult)" in app_js
     assert "机械臂闭环：${current.message" in app_js
+    assert "primaryReplyOwnedByPhysical: true" in app_js
+    assert "selectCaseBaseVerdict(" in app_js
+    assert "result.mainRequestExecuted !== false && !physicalOwnsPrimary" in app_js
 
 
 def test_html_report_is_read_only_static_preview():

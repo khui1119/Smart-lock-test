@@ -104,6 +104,24 @@ def test_physical_timeline_hides_setup_and_combines_it_with_masked_password_inpu
     assert actions[0]["loadLimit"] == 500
 
 
+def test_remote_physical_case_uses_physical_verdict_and_does_not_double_elapsed_time():
+    values = run_domain("["
+        "domain.selectCaseBaseVerdict(null,{passed:true},{passed:false,message:'回复缺少 code'},true),"
+        "domain.selectCaseBaseVerdict(null,{passed:true},{passed:false,message:'回复缺少 code'},false),"
+        "domain.selectCaseBaseVerdict(null,{passed:false,message:'准备失败'},{passed:true},true),"
+        "domain.combinedCaseElapsedMs(8729,8729,true),"
+        "domain.combinedCaseElapsedMs(100,200,false)"
+        "]")
+
+    assert values == [
+        {"passed": True, "code": "", "message": "主请求由机械臂物理闭环判定"},
+        {"passed": False, "message": "回复缺少 code"},
+        {"passed": False, "message": "准备失败"},
+        8729,
+        300,
+    ]
+
+
 def test_physical_password_preflight_queries_all_without_optional_filters():
     plan = run_domain("domain.physicalPasswordPreflightPlan(['123456','789000','123456'], 0)")
 
