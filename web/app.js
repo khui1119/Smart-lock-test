@@ -803,6 +803,7 @@ function buildRequest(caseId) {
     duringUpgrade: preset.duringUpgrade ? cloneWithUuid(preset.duringUpgrade) : null,
     expectedConfigKey: preset.expectedConfigKey || "",
     physicalScenario: preset.physicalScenario || "",
+    physicalPasswords: preset.physicalPasswords ? [...preset.physicalPasswords] : [],
     robot: preset.physicalScenario ? buildRobotConfig() : null,
     expectPermissionData: ["getPermission", "getPermission.byType"].includes(caseId),
     timeout: Number(fields.timeout.value || 15),
@@ -822,6 +823,23 @@ function buildRobotConfig() {
     closeWorkflow: fields.robotCloseWorkflow.value.trim(),
     stepTimeout: Number(fields.robotStepTimeout.value || 45),
     workflowTimeout: Number(fields.robotWorkflowTimeout.value || 180),
+  };
+}
+
+function physicalPasswordsForRequest(request) {
+  const primary = String(request.data?.code || "").trim();
+  const configured = Array.isArray(request.physicalPasswords) ? request.physicalPasswords : [];
+  return [...new Set([primary, ...configured].map((value) => String(value || "").trim()).filter(Boolean))];
+}
+
+function buildPhysicalMqttRequest(request, cmd, data) {
+  return {
+    uuid: request.uuid,
+    direction: "command",
+    cmd,
+    data,
+    timeout: request.timeout,
+    broker: request.broker,
   };
 }
 
@@ -973,7 +991,7 @@ async function runCaseWithClosure(caseId, item) {
     const dataVerdict = primaryVerdict.passed ? judgeCaseData(item, request, result) : primaryVerdict;
     const closureVerdict = dataVerdict.passed ? judgeClosure(result.verifications || []) : dataVerdict;
     if (preparationVerdict.passed && closureVerdict.passed && !state.stopRequested) {
-      result.physical = await runMqttPasswordDoorScenario(request);
+      result.physical = await runMqttPasswordDoorCoverage(request);
     } else {
       const prerequisite = preparationVerdict.passed ? closureVerdict : preparationVerdict;
       result.physical = {
@@ -987,10 +1005,135 @@ async function runCaseWithClosure(caseId, item) {
         events: [],
       };
     }
-    result.restorations.push(await runMqttPhysicalCleanup(request));
+    result.restorations.push(...await runMqttPhysicalCleanup(request));
   }
 
   return { request, built, result };
+}
+
+async function runMqttPasswordDoorCoverage(request) {
+  const passwords = physicalPasswordsForRequest(request);
+  const credentials = [];
+  let elapsedMs = 0;
+  let peakLoad = 0;
+  const actions = [];
+  const events = [];
+
+  for (const [index, password] of passwords.entries()) {
+    let mqttSetup = { passed: true, source: "primary", message: "主请求已新增并回查存在" };
+    if (index > 0) {
+      setStatus(`新增补充测试密码 ${password} 并回查`, "warn");
+      mqttSetup = await insertAndVerifyPhysicalPassword(request, password);
+    }
+    if (!mqttSetup.passed) {
+      credentials.push({ password, mqtt: mqttSetup, physical: null });
+      return {
+        ok: false,
+        status: "failed",
+        phase: "credential_setup",
+        errorCode: "PHYSICAL_PASSWORD_SETUP_FAILED",
+        error: mqttSetup.message,
+        message: `测试密码 ${password} 新增或回查失败：${mqttSetup.message}`,
+        elapsedMs,
+        peakLoad,
+        actions,
+        events,
+        credentials,
+      };
+    }
+
+    const physicalRequest = {
+      ...request,
+      data: { ...(request.data || {}), code: password },
+    };
+    const physical = await runMqttPasswordDoorScenario(physicalRequest);
+    credentials.push({ password, mqtt: mqttSetup, physical });
+    elapsedMs += Number(physical.elapsedMs || 0);
+    peakLoad = Math.max(peakLoad, Number(physical.peakLoad || 0));
+    actions.push(...(physical.actions || []).map((action) => ({ password, ...action })));
+    events.push(...(physical.events || []).map((event) => ({ password, ...event })));
+    if (physical.status !== "passed" || !physical.ok) {
+      return {
+        ok: false,
+        status: physical.status || "failed",
+        phase: physical.phase || "physical",
+        errorCode: physical.errorCode || "PHYSICAL_CREDENTIAL_FAILED",
+        error: physical.error || physical.message || "机械臂闭环失败",
+        message: `测试密码 ${password} 物理闭环失败：${physical.message || physical.error || "未知错误"}`,
+        elapsedMs,
+        peakLoad,
+        actions,
+        events,
+        credentials,
+      };
+    }
+  }
+
+  return {
+    ok: true,
+    status: "passed",
+    phase: "completed",
+    message: `密码 ${passwords.join("、")} 均完成真实通行、开门、关门和锁定，数字 0~9、OK、锁定键已覆盖`,
+    elapsedMs,
+    peakLoad,
+    actions,
+    events,
+    credentials,
+  };
+}
+
+async function insertAndVerifyPhysicalPassword(request, password) {
+  const type = Number(request.data?.type ?? 0);
+  const insertRequest = buildPhysicalMqttRequest(
+    request,
+    "insertPermission",
+    { type, code: password, repeat: Number(request.data?.repeat ?? 0) },
+  );
+  const insertBuilt = await postJson("/api/build", insertRequest);
+  if (!insertBuilt.ok) {
+    return { passed: false, message: insertBuilt.error || "构造新增密码消息失败", insert: { request: insertRequest, built: insertBuilt } };
+  }
+  const insertResult = await postJson("/api/run", insertRequest, { abortable: true });
+  const insertVerdict = judgeResult(insertResult, insertResult.published?.payload || insertBuilt.payload, "000000");
+  if (!insertVerdict.passed) {
+    return {
+      passed: false,
+      message: insertVerdict.message,
+      insert: { request: insertRequest, built: insertBuilt, result: insertResult },
+    };
+  }
+
+  const queryRequest = buildPhysicalMqttRequest(
+    request,
+    "getPermission",
+    { page: 0, size: 5, type, code: password },
+  );
+  const queryBuilt = await postJson("/api/build", queryRequest);
+  if (!queryBuilt.ok) {
+    return {
+      passed: false,
+      message: queryBuilt.error || "构造密码回查消息失败",
+      insert: { request: insertRequest, built: insertBuilt, result: insertResult },
+      verification: { request: queryRequest, built: queryBuilt },
+    };
+  }
+  const queryResult = await postJson("/api/run", queryRequest, { abortable: true });
+  const verification = {
+    label: `查询确认补充测试密码 ${password} 已新增`,
+    kind: "permissionContains",
+    expected: { codes: [password] },
+    request: queryRequest,
+    built: queryBuilt,
+    result: queryResult,
+  };
+  const queryReply = judgeResult(queryResult, queryResult.published?.payload || queryBuilt.payload, "000000");
+  const queryData = queryReply.passed ? judgeVerificationData(verification) : queryReply;
+  return {
+    passed: queryReply.passed && queryData.passed,
+    message: queryReply.passed ? queryData.message : queryReply.message,
+    insert: { request: insertRequest, built: insertBuilt, result: insertResult },
+    verification,
+  };
 }
 
 async function runMqttPasswordDoorScenario(request) {
@@ -1053,17 +1196,24 @@ async function runMqttPasswordDoorScenario(request) {
 }
 
 async function runMqttPhysicalCleanup(request) {
-  const code = String(request.data?.code || "");
+  const restorations = [];
+  for (const code of physicalPasswordsForRequest(request)) {
+    restorations.push(await runMqttPhysicalCredentialCleanup(request, code));
+  }
+  return restorations;
+}
+
+async function runMqttPhysicalCredentialCleanup(request, code) {
   const type = Number(request.data?.type ?? 0);
   const restoration = {
     label: `用例结束清理测试密码 code=${code}`,
     acceptableCodes: ["000000"],
-    request: buildAdHocRequest("delPermission", { type, code }),
+    request: buildPhysicalMqttRequest(request, "delPermission", { type, code }),
     confirmation: {
       label: `查询确认测试密码 code=${code} 已删除`,
       kind: "permissionNotContains",
       expected: { codes: [code] },
-      request: buildAdHocRequest("getPermission", { page: 0, size: 5, type, code }),
+      request: buildPhysicalMqttRequest(request, "getPermission", { page: 0, size: 5, type, code }),
     },
   };
   setStatus(restoration.label, "warn");
@@ -1108,18 +1258,21 @@ function buildPreparationRequests(item, request) {
   }
   const id = item?.id || "";
   if (request.physicalScenario === "mqttPasswordDoor") {
-    const code = String(request.data?.code || "");
-    return [{
+    return physicalPasswordsForRequest(request).map((code) => ({
       label: `执行前清理测试密码 code=${code}`,
       acceptableCodes: ["000000"],
-      request: buildAdHocRequest("delPermission", { type: Number(request.data?.type ?? 0), code }),
+      request: buildPhysicalMqttRequest(request, "delPermission", { type: Number(request.data?.type ?? 0), code }),
       confirmation: {
         label: `查询确认测试密码 code=${code} 不存在`,
         kind: "permissionNotContains",
         expected: { codes: [code] },
-        request: buildAdHocRequest("getPermission", { page: 0, size: 5, type: Number(request.data?.type ?? 0), code }),
+        request: buildPhysicalMqttRequest(
+          request,
+          "getPermission",
+          { page: 0, size: 5, type: Number(request.data?.type ?? 0), code },
+        ),
       },
-    }];
+    }));
   }
   let permission = null;
 
@@ -1449,6 +1602,14 @@ function replacePlaceholders(value) {
 
 function validateFirmwareInputs(item) {
   if (item?.physicalScenario === "mqttPasswordDoor") {
+    const passwords = state.presets[item.id]?.physicalPasswords || [];
+    if (!passwords.length || passwords.some((password) => !/^\d{6}$/.test(String(password)))) {
+      return { ok: false, message: "机械臂按键覆盖密码必须全部是 6 位数字" };
+    }
+    const coveredDigits = new Set(passwords.join("").split(""));
+    if ([..."0123456789"].some((digit) => !coveredDigits.has(digit))) {
+      return { ok: false, message: "机械臂按键覆盖密码必须包含数字 0~9" };
+    }
     let robotUrl;
     try {
       robotUrl = new URL(fields.robotBaseUrl.value.trim());
@@ -1647,6 +1808,17 @@ function buildSentSummary(primarySent, preparations, verifications, retryAttempt
         runId: physical.runId || "",
         status: physical.status,
         phase: physical.phase,
+        credentials: (physical.credentials || []).map((credential) => ({
+          password: credential.password,
+          mqttInsert: credential.mqtt?.insert ? {
+            topic: credential.mqtt.insert.result?.published?.topic || credential.mqtt.insert.built?.topic || "",
+            payload: credential.mqtt.insert.result?.published?.payload || credential.mqtt.insert.built?.payload || {},
+          } : credential.mqtt?.source === "primary" ? "主请求" : null,
+          mqttQuery: credential.mqtt?.verification ? {
+            topic: credential.mqtt.verification.result?.published?.topic || credential.mqtt.verification.built?.topic || "",
+            payload: credential.mqtt.verification.result?.published?.payload || credential.mqtt.verification.built?.payload || {},
+          } : credential.mqtt?.source === "primary" ? "主请求回查" : null,
+        })),
       } : null,
       恢复请求: restorations.map((restoration) => ({
         说明: restoration.label,
@@ -1688,6 +1860,15 @@ function buildReceivedSummary(primaryReceived, preparations, verifications, retr
       peakLoad: physical.peakLoad,
       actions: physical.actions || [],
       events: physical.events || [],
+      credentials: (physical.credentials || []).map((credential) => ({
+        password: credential.password,
+        mqttPassed: Boolean(credential.mqtt?.passed),
+        mqttMessage: credential.mqtt?.message || "",
+        insertMessages: credential.mqtt?.insert?.result?.received || [],
+        queryMessages: credential.mqtt?.verification?.result?.received || [],
+        physicalStatus: credential.physical?.status || "",
+        physicalMessage: credential.physical?.message || "",
+      })),
     }] : []),
     ...restorations.flatMap((restoration) => [
       {
@@ -1711,7 +1892,7 @@ function judgePhysicalScenario(request, physical) {
     return {
       passed: true,
       code: "000000",
-      message: `密码已新增并回查存在，真实密码通行和机械臂开关门成功，测试密码已清理，峰值负载 ${peak}`,
+      message: `${physical.message || "全部密码物理闭环通过"}，测试密码已清理，峰值负载 ${peak}`,
     };
   }
   return {

@@ -71,12 +71,13 @@ class FakeMqttClient:
 
 
 class FakeRobot:
-    def __init__(self, order, client, *, emitted_password="111444", open_error=None):
+    def __init__(self, order, client, *, emitted_password="123456", open_error=None, lock_error=None):
         self.order = order
         self.client = client
         self.emitted_password = emitted_password
         self.open_error = open_error
-        self.keys = []
+        self.lock_error = lock_error
+        self.key_sequences = []
         self.workflows = []
         self.stop_calls = 0
 
@@ -87,14 +88,17 @@ class FakeRobot:
     def run_key_sequence(self, keys, cancel_event):
         if cancel_event.is_set():
             raise PhysicalScenarioError("CANCELLED", "用户终止了机械臂物理闭环", "cancelled")
-        self.keys = list(keys)
+        self.key_sequences.append(list(keys))
         self.order.append(("keys", list(keys)))
-        event = protocol.event_report(
-            "access",
-            "114C27",
-            {"type": 0, "code": self.emitted_password, "time": 1780000000, "result": 0},
-        )
-        self.client.emit(event.payload)
+        if keys == ["锁定"] and self.lock_error:
+            raise self.lock_error
+        if "OK" in keys:
+            event = protocol.event_report(
+                "access",
+                "114C27",
+                {"type": 0, "code": self.emitted_password, "time": 1780000000, "result": 0},
+            )
+            self.client.emit(event.payload)
         return RobotActionResult("动态密码输入", 20, 11, {"message": "完成"})
 
     def run_saved_workflow(self, name, cancel_event):
@@ -111,7 +115,7 @@ class FakeRobot:
 def physical_request(**overrides):
     request = {
         "uuid": "114C27",
-        "password": "111444",
+        "password": "123456",
         "eventTimeout": 1,
         "broker": {"host": "127.0.0.1", "port": 1883, "keepalive": 30},
         "robot": {"openWorkflow": "开门轨迹", "closeWorkflow": "关门轨迹"},
@@ -120,12 +124,18 @@ def physical_request(**overrides):
     return request
 
 
-def build_session(*, emitted_password="111444", open_error=None):
+def build_session(*, password="123456", emitted_password=None, open_error=None, lock_error=None):
     order = []
     mqtt = FakeMqttClient(order)
-    robot = FakeRobot(order, mqtt, emitted_password=emitted_password, open_error=open_error)
+    robot = FakeRobot(
+        order,
+        mqtt,
+        emitted_password=emitted_password or password,
+        open_error=open_error,
+        lock_error=lock_error,
+    )
     session = MqttPasswordDoorSession(
-        physical_request(),
+        physical_request(password=password),
         mqtt_factory=lambda: mqtt,
         robot=robot,
         auto_start=False,
@@ -133,22 +143,38 @@ def build_session(*, emitted_password="111444", open_error=None):
     return session, mqtt, robot, order
 
 
-def test_dynamic_password_waits_for_suback_and_completes_physical_closure():
+def test_dynamic_password_waits_for_suback_and_locks_after_door_close():
     session, mqtt, robot, order = build_session()
 
     session.run()
     status = session.status()
 
     assert status["status"] == "passed"
-    assert robot.keys == ["1", "1", "1", "4", "4", "4", "OK"]
-    assert order.index(("suback", protocol.EVENT_TOPIC)) < order.index(("keys", robot.keys))
+    assert robot.key_sequences == [
+        ["1", "2", "3", "4", "5", "6", "OK"],
+        ["锁定"],
+    ]
+    assert order.index(("suback", protocol.EVENT_TOPIC)) < order.index(("keys", robot.key_sequences[0]))
     assert robot.workflows == ["开门轨迹", "关门轨迹"]
+    preflight = next(item for item in order if item[0] == "preflight")
+    assert "锁定" in preflight[1]
+    assert order.index(("workflow", "关门轨迹")) < order.index(("keys", ["锁定"]))
+    assert status["actions"][-1]["name"] == "关门后按锁定键"
     assert status["peakLoad"] == 22
     assert mqtt.published[0][0] == protocol.event_reply_topic("114C27")
     assert mqtt.published[0][1]["cmd"] == "access"
     assert mqtt.published[0][1]["code"] == "000000"
     assert mqtt.published[0][2].waited is True
     assert mqtt.stopped is True
+
+
+def test_second_password_covers_remaining_digits_and_locks():
+    session, _mqtt, robot, _order = build_session(password="789000")
+
+    session.run()
+
+    assert session.status()["status"] == "passed"
+    assert robot.key_sequences == [["7", "8", "9", "0", "0", "0", "OK"], ["锁定"]]
 
 
 def test_wrong_password_access_event_does_not_pass():
@@ -183,6 +209,33 @@ def test_open_door_load_failure_is_classified_after_password_success():
     assert robot.workflows == ["开门轨迹"]
 
 
+def test_lock_key_failure_is_classified_after_close():
+    lock_error = PhysicalScenarioError("ROBOT_ACTION_FAILED", "锁定键没有按到", "按键 1/1")
+    session, _mqtt, robot, _order = build_session(lock_error=lock_error)
+
+    session.run()
+    status = session.status()
+
+    assert status["status"] == "failed"
+    assert status["phase"] == "door_lock"
+    assert status["errorCode"] == "LOCK_KEY_FAILED"
+    assert robot.workflows == ["开门轨迹", "关门轨迹"]
+
+
+def test_physical_password_must_have_exactly_six_digits():
+    order = []
+    mqtt = FakeMqttClient(order)
+    robot = FakeRobot(order, mqtt)
+
+    with pytest.raises(PhysicalScenarioError, match="必须是 6 位数字"):
+        MqttPasswordDoorSession(
+            physical_request(password="12345"),
+            mqtt_factory=lambda: mqtt,
+            robot=robot,
+            auto_start=False,
+        )
+
+
 def test_cancelled_session_never_presses_a_key():
     session, _mqtt, robot, _order = build_session()
     session.cancel_event.set()
@@ -190,7 +243,7 @@ def test_cancelled_session_never_presses_a_key():
     session.run()
 
     assert session.status()["status"] == "cancelled"
-    assert robot.keys == []
+    assert robot.key_sequences == []
     assert robot.workflows == []
 
 
@@ -205,9 +258,9 @@ def test_robot_http_client_generates_one_step_per_runtime_key(monkeypatch):
         lambda name, timeout, cancel_event: RobotActionResult(name, 1, 0, {}),
     )
 
-    client.run_key_sequence(list("111444") + ["OK"], threading.Event())
+    client.run_key_sequence(list("789000") + ["OK"], threading.Event())
 
-    assert [body["key_name"] for _method, _path, body in requests] == ["1", "1", "1", "4", "4", "4", "OK"]
+    assert [body["key_name"] for _method, _path, body in requests] == ["7", "8", "9", "0", "0", "0", "OK"]
     assert all(path == "/api/workflows/test-step" for _method, path, _body in requests)
 
 
@@ -220,12 +273,15 @@ def test_physical_case_is_dangerous_and_not_selected_by_default():
     case_id = "insertPermission.password.physical"
     listed = {item["id"]: item for item in list_cases()}
 
-    assert COMMAND_PRESETS[case_id]["data"] == {"type": 0, "code": "111444", "repeat": 0}
+    assert COMMAND_PRESETS[case_id]["data"] == {"type": 0, "code": "123456", "repeat": 0}
     assert COMMAND_PRESETS[case_id]["physicalScenario"] == "mqttPasswordDoor"
+    assert COMMAND_PRESETS[case_id]["physicalPasswords"] == ["123456", "789000"]
+    assert set("".join(COMMAND_PRESETS[case_id]["physicalPasswords"])) == set("0123456789")
     assert case_id in DANGEROUS_PRESETS
     assert listed[case_id]["dangerous"] is True
     assert listed[case_id]["defaultSelected"] is False
     assert listed[case_id]["physicalScenario"] == "mqttPasswordDoor"
+    assert listed[case_id]["physicalPasswords"] == ["123456", "789000"]
 
 
 def test_physical_runtime_stays_out_of_http_entrypoint():
@@ -250,8 +306,10 @@ def test_frontend_orchestrates_physical_stage_and_password_cleanup():
         "robotWorkflowTimeout",
     }:
         assert f'id="{field_id}"' in index
-    assert 'result.physical = await runMqttPasswordDoorScenario(request)' in app
-    assert 'result.restorations.push(await runMqttPhysicalCleanup(request))' in app
-    assert 'buildAdHocRequest("delPermission", { type, code })' in app
+    assert 'result.physical = await runMqttPasswordDoorCoverage(request)' in app
+    assert 'result.restorations.push(...await runMqttPhysicalCleanup(request))' in app
+    assert 'runMqttPasswordDoorScenario(physicalRequest)' in app
+    assert 'insertAndVerifyPhysicalPassword(request, password)' in app
+    assert 'buildPhysicalMqttRequest(request, "delPermission", { type, code })' in app
     assert 'kind: "permissionNotContains"' in app
     assert 'await postJson("/api/physical/stop"' in app

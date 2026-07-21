@@ -439,8 +439,9 @@ COMMAND_PRESETS: dict[str, dict[str, Any]] = {
     "insertPermission.password.physical": {
         "direction": "command",
         "cmd": "insertPermission",
-        "data": permission_data("111444", 0),
+        "data": permission_data("123456", 0),
         "physicalScenario": "mqttPasswordDoor",
+        "physicalPasswords": ["123456", "789000"],
     },
     "insertPermission.password.effectiveTime": {
         "direction": "command",
@@ -875,7 +876,7 @@ CASE_META = {
     "getPermission.typeInvalid": ("权限", "type 异常查询权限"),
     "insertPermission.password": ("权限", "新增密码权限"),
     "insertPermission.password.duplicate": ("权限", "重复新增密码权限"),
-    "insertPermission.password.physical": ("权限", "新增密码并机械臂开关门闭环"),
+    "insertPermission.password.physical": ("权限", "新增双密码并机械臂全键盘开关门闭环"),
     "insertPermission.password.effectiveTime": ("权限", "新增生效时间密码权限"),
     "insertPermission.password.count": ("权限", "新增次数生效密码权限"),
     "insertPermission.password.period": ("权限", "新增时段1生效密码权限"),
@@ -987,6 +988,7 @@ def list_cases() -> list[dict[str, Any]]:
                 "cmd": preset.get("cmd", key),
                 "matchData": preset.get("data"),
                 "physicalScenario": preset.get("physicalScenario"),
+                "physicalPasswords": preset.get("physicalPasswords"),
                 "allowInvalid": bool(preset.get("allowInvalid") or preset.get("caseVariant") == "abnormal"),
             }
         )

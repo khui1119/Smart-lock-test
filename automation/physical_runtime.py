@@ -246,8 +246,8 @@ class MqttPasswordDoorSession:
                 "首条机械臂闭环用例仅支持数字密码",
                 "preflight",
             )
-        if len(self.password) > 32:
-            raise PhysicalScenarioError("PASSWORD_TOO_LONG", "密码长度不能超过 32 位", "preflight")
+        if len(self.password) != 6:
+            raise PhysicalScenarioError("PASSWORD_LENGTH_INVALID", "机械臂闭环密码必须是 6 位数字", "preflight")
         broker = self.request.get("broker") or {}
         if not str(broker.get("host") or "").strip():
             raise PhysicalScenarioError("MQTT_HOST_MISSING", "请填写 MQTT Host", "preflight")
@@ -337,9 +337,10 @@ class MqttPasswordDoorSession:
         client = None
         try:
             self.status_name = "running"
-            keys = list(self.password) + ["OK"]
+            password_keys = list(self.password) + ["OK"]
+            required_keys = password_keys + ["锁定"]
             self._set_phase("preflight", "检查机械臂连接、标定和开关门流程")
-            preflight = self.robot.preflight(keys, [self.open_workflow, self.close_workflow])
+            preflight = self.robot.preflight(required_keys, [self.open_workflow, self.close_workflow])
             self.actions.append(
                 {
                     "name": "机械臂预检",
@@ -366,7 +367,7 @@ class MqttPasswordDoorSession:
             self._wait_subscription()
 
             self._set_phase("password_input", "机械臂正在动态输入密码并点击 OK")
-            password_result = self.robot.run_key_sequence(keys, self.cancel_event)
+            password_result = self.robot.run_key_sequence(password_keys, self.cancel_event)
             self.actions.append({"status": "passed", **password_result.as_dict()})
 
             self._set_phase("access_report", "等待 MQTT 密码通行成功上报")
@@ -408,8 +409,25 @@ class MqttPasswordDoorSession:
                 raise
             self.actions.append({"status": "passed", **close_result.as_dict()})
 
+            self._set_phase("door_lock", "机械臂正在按下锁定键")
+            try:
+                lock_result = self.robot.run_key_sequence(["锁定"], self.cancel_event)
+            except PhysicalScenarioError as exc:
+                if exc.code == "CANCELLED":
+                    raise
+                code = "LOCK_KEY_LOAD_EXCEEDED" if exc.code == "ROBOT_LOAD_EXCEEDED" else "LOCK_KEY_FAILED"
+                raise PhysicalScenarioError(
+                    code,
+                    f"关门完成，但按锁定键失败：{exc}",
+                    "door_lock",
+                    peak_load=exc.peak_load,
+                ) from exc
+            lock_action = {"status": "passed", **lock_result.as_dict()}
+            lock_action["name"] = "关门后按锁定键"
+            self.actions.append(lock_action)
+
             self.status_name = "passed"
-            self._set_phase("completed", "密码真实通行且机械臂开门、关门成功")
+            self._set_phase("completed", "密码真实通行且机械臂开门、关门、锁定成功")
         except PhysicalScenarioError as exc:
             self.status_name = "cancelled" if exc.code == "CANCELLED" else "failed"
             self.phase = exc.phase
