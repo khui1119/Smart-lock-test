@@ -1,4 +1,5 @@
 import {
+  activatePhysicalPermissionData,
   configSectionData,
   extractConfigValue,
   firmwareVersionFromUrl,
@@ -893,7 +894,10 @@ function buildRequest(caseId) {
   if (!preset.expectedCode) {
     throw new Error(`测试用例 ${caseId} 未定义预期结果码`);
   }
-  const data = cloneWithUuid(preset.data);
+  let data = cloneWithUuid(preset.data);
+  if (preset.physicalPermissionActive) {
+    data = activatePhysicalPermissionData(data);
+  }
   const firmware = cmd === "upgradeFirmware" && !preset.allowInvalid ? firmwareInputsForType(data?.type) : null;
   return {
     uuid: fields.uuid.value.trim(),

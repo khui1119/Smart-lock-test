@@ -87,6 +87,31 @@ def test_physical_password_preflight_queries_all_without_optional_filters():
     }
 
 
+def test_physical_permission_window_is_activated_without_losing_repeat_constraints():
+    active = run_domain(
+        "domain.activatePhysicalPermissionData("
+        "{type:0,code:'654329',repeat:31,beginTime:1,endTime:2,weekRepeat:1,"
+        "timePeriodBegin1:1,timePeriodEnd1:2,timePeriodBegin2:3,timePeriodEnd2:4,"
+        "timePeriodBegin3:5,timePeriodEnd3:6,times:0},200000)"
+    )
+
+    assert active == {
+        "type": 0,
+        "code": "654329",
+        "repeat": 31,
+        "beginTime": 113600,
+        "endTime": 286400,
+        "weekRepeat": 127,
+        "timePeriodBegin1": 0,
+        "timePeriodEnd1": 86400,
+        "timePeriodBegin2": 0,
+        "timePeriodEnd2": 86400,
+        "timePeriodBegin3": 0,
+        "timePeriodEnd3": 86400,
+        "times": 3,
+    }
+
+
 def test_physical_password_preflight_only_deletes_matching_existing_passwords():
     deletions = run_domain(
         "domain.physicalPasswordDeletions("

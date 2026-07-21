@@ -26,11 +26,13 @@ STATE_OPEN = "1"
 SCENARIO_PASSWORD_DOOR = "mqttPasswordDoor"
 SCENARIO_OPEN_TIMEOUT = "mqttOpenTimeout"
 SCENARIO_PASSWORD_SILENT = "mqttPasswordSilent"
+SCENARIO_PASSWORD_REJECTED = "mqttPasswordRejected"
 SCENARIO_REMOTE_DOOR = "mqttRemoteDoor"
 SUPPORTED_SCENARIOS = {
     SCENARIO_PASSWORD_DOOR,
     SCENARIO_OPEN_TIMEOUT,
     SCENARIO_PASSWORD_SILENT,
+    SCENARIO_PASSWORD_REJECTED,
     SCENARIO_REMOTE_DOOR,
 }
 
@@ -323,6 +325,20 @@ class MqttPasswordDoorSession:
             and str(data.get("code") or "") == self.password
         )
 
+    def _access_failure_matches(self, item: dict[str, Any]) -> bool:
+        payload = item.get("payload")
+        if item.get("topic") != protocol.EVENT_TOPIC or not isinstance(payload, dict):
+            return False
+        data = payload.get("data")
+        return (
+            payload.get("uuid") == self.device_uuid
+            and payload.get("cmd") == "access"
+            and isinstance(data, dict)
+            and data.get("type") == 0
+            and data.get("result") == 1
+            and str(data.get("code") or "") == self.password
+        )
+
     def _alarm_matches(self, item: dict[str, Any], alarm_type: int, value: str) -> bool:
         payload = item.get("payload")
         if item.get("topic") != protocol.EVENT_TOPIC or not isinstance(payload, dict):
@@ -506,6 +522,31 @@ class MqttPasswordDoorSession:
                 "status": "passed",
                 "observedReports": len(observed),
             }
+        )
+
+    def _wait_password_rejected(self, client: Any) -> dict[str, Any]:
+        deadline = time.time() + self.event_timeout
+        while time.time() < deadline:
+            item = self._next_event(deadline)
+            if item is None:
+                break
+            if not self._same_device_event(item):
+                continue
+            self._ack_event(client, item)
+            if self._access_matches(item) or self._alarm_matches(item, LOCK_STATE_ALARM_TYPE, STATE_OPEN):
+                payload = item.get("payload") or {}
+                data = payload.get("data") or {}
+                raise PhysicalScenarioError(
+                    "DELETED_PASSWORD_STILL_VALID",
+                    f"已删除密码仍产生有效通行或开锁上报：cmd={payload.get('cmd')}, data={json.dumps(data, ensure_ascii=False)}",
+                    "password_rejected_report",
+                )
+            if self._access_failure_matches(item):
+                return item
+        raise PhysicalScenarioError(
+            "DELETED_PASSWORD_FAILURE_REPORT_TIMEOUT",
+            f"输入已删除密码后 {self.event_timeout:g} 秒内未收到匹配的通行失败上报 access(type=0,result=1,code={self.password})",
+            "password_rejected_report",
         )
 
     def _publish_control_and_wait(
@@ -705,6 +746,14 @@ class MqttPasswordDoorSession:
             self._set_phase("password_input", "机械臂正在动态输入密码并点击 OK")
             password_result = self.robot.run_key_sequence(password_keys, self.cancel_event)
             self.actions.append({"status": "passed", **password_result.as_dict()})
+
+            if self.scenario == SCENARIO_PASSWORD_REJECTED:
+                self._set_phase("password_rejected_report", "等待已删除密码对应的 MQTT 通行失败上报")
+                rejected_event = self._wait_password_rejected(client)
+                self._record_report_action("MQTT 已删除密码通行失败上报", rejected_event)
+                self.status_name = "passed"
+                self._set_phase("completed", "密码删除并回查不存在后，机械臂输入相同密码并收到匹配的通行失败上报")
+                return
 
             if self.scenario == SCENARIO_PASSWORD_SILENT:
                 self._set_phase("silence_observation", f"观察 {self.silence_timeout:g} 秒确认密码输入没有产生有效上报")

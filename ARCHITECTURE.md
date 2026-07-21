@@ -5,7 +5,7 @@
 - `mqtt_visual_runner.py`：HTTP 路由、MQTT 执行和 MQTT 监听会话，只负责服务入口与模块组装。
 - `automation/cases.py`：MQTT/BLE 用例目录、分类、标题、危险标记和执行顺序。新增或调整测试项只改这里。
 - `automation/ble_runtime.py`：BLE 扫描、连接、认证、Notify、资源传输和 BLE 会话状态。
-- `automation/physical_runtime.py`：机械臂本地 HTTP 适配，以及 MQTT 密码开关门、开门超时、无上报负向验证和远程开关门物理闭环会话。只允许访问 loopback 地址，不承载 BLE 流程。
+- `automation/physical_runtime.py`：机械臂本地 HTTP 适配，以及 MQTT 密码开关门、开门超时、键盘关闭无上报、已删除密码失败通行和远程开关门物理闭环会话。只允许访问 loopback 地址，不承载 BLE 流程。
 - `automation/reporting.py`：MQTT/BLE 的 JSON、Markdown、HTML 报告保存与渲染。
 - `mqtt_protocol.py`：MQTT 消息构造与协议校验，不包含 UI 或网络会话状态。
 - `ble_protocol.py`：BLE 帧、TLV、BCC 和纯协议解析，不包含页面状态。
@@ -30,4 +30,4 @@
 
 ## MQTT 密码物理闭环边界
 
-`web/app.js` 负责用例级生命周期：执行前配置快照、测试密码清理与新增回查、启动对应物理会话、结束后配置恢复和测试密码清理、报告合并。`automation/physical_runtime.py` 负责单次物理阶段：先确认 MQTT 订阅，再执行动态按键或远程控制、匹配并 ACK 对应上报、驱动开关门轨迹、执行负载保护、超时分类和取消。远程开关门因“订阅必须早于指令”而由同一物理会话发送 MQTT 控制命令；BLE 仍保持独立，不进入这些 MQTT 物理用例。机械臂项目继续负责坐标、键盘标定、轨迹执行和底层负载保护。
+`web/app.js` 负责用例级生命周期：执行前配置快照、测试密码清理与新增回查、为物理权限生成当前有效的时间窗口、启动对应物理会话、结束后配置恢复和测试密码清理、报告合并。`automation/physical_runtime.py` 负责单次物理阶段：先确认 MQTT 订阅，再执行动态按键或远程控制、匹配并 ACK 对应上报、驱动开关门轨迹、执行负载保护、超时分类和取消。已删除密码必须匹配同 UUID、同 code 的通行失败记录，不能以静默代替；远程开关门因“订阅必须早于指令”而由同一物理会话发送 MQTT 控制命令。BLE 仍保持独立，不进入这些 MQTT 物理用例。机械臂项目继续负责坐标、键盘标定、轨迹执行和底层负载保护。

@@ -139,6 +139,13 @@ class FakeRobot:
                         {"type": 0, "code": self.emitted_password, "time": 1780000000, "result": 0},
                     )
                     self.client.emit(event.payload)
+                elif report_name == "access_failed":
+                    event = protocol.event_report(
+                        "access",
+                        "114C27",
+                        {"type": 0, "code": self.emitted_password, "time": 1780000000, "result": 1},
+                    )
+                    self.client.emit(event.payload)
                 elif report_name == "lock_open":
                     self.client.emit(protocol.event_report("alarm", "114C27", {"type": 1, "value": "1"}).payload)
                 elif report_name == "open_timeout":
@@ -337,18 +344,66 @@ def test_keyboard_disabled_scenario_fails_if_any_access_report_arrives():
     assert robot.workflows == []
 
 
-def test_deleted_password_scenario_rejects_success_and_unlock_reports():
-    session, _mqtt, robot, _order = build_session(
-        scenario="mqttPasswordSilent",
-        omitted_reports={"access", "lock_open"},
-        silence_policy="success",
+def test_deleted_password_scenario_requires_matching_failed_access_report():
+    session, mqtt, robot, _order = build_session(
+        scenario="mqttPasswordRejected",
+        password_report_order=("access_failed",),
     )
-    session.silence_timeout = 0.01
 
     session.run()
 
     assert session.status()["status"] == "passed"
-    assert "未产生通行成功或开锁上报" in session.status()["message"]
+    assert "收到匹配的通行失败上报" in session.status()["message"]
+    report = next(action for action in session.status()["actions"] if action["name"] == "MQTT 已删除密码通行失败上报")
+    assert report["payload"]["data"] == {
+        "type": 0,
+        "code": "123456",
+        "time": 1780000000,
+        "result": 1,
+    }
+    assert mqtt.published[-1][1]["cmd"] == "access"
+    assert robot.workflows == []
+
+
+def test_deleted_password_scenario_fails_without_failed_access_report():
+    session, _mqtt, robot, _order = build_session(
+        scenario="mqttPasswordRejected",
+        password_report_order=(),
+    )
+    session.event_timeout = 0.01
+
+    session.run()
+
+    assert session.status()["status"] == "failed"
+    assert session.status()["errorCode"] == "DELETED_PASSWORD_FAILURE_REPORT_TIMEOUT"
+    assert robot.workflows == []
+
+
+def test_deleted_password_scenario_ignores_failure_for_a_different_password():
+    session, _mqtt, robot, _order = build_session(
+        scenario="mqttPasswordRejected",
+        emitted_password="999999",
+        password_report_order=("access_failed",),
+    )
+    session.event_timeout = 0.01
+
+    session.run()
+
+    assert session.status()["status"] == "failed"
+    assert session.status()["errorCode"] == "DELETED_PASSWORD_FAILURE_REPORT_TIMEOUT"
+    assert robot.workflows == []
+
+
+def test_deleted_password_scenario_fails_if_password_still_succeeds():
+    session, _mqtt, robot, _order = build_session(
+        scenario="mqttPasswordRejected",
+        password_report_order=("access", "lock_open"),
+    )
+
+    session.run()
+
+    assert session.status()["status"] == "failed"
+    assert session.status()["errorCode"] == "DELETED_PASSWORD_STILL_VALID"
     assert robot.workflows == []
 
 
@@ -578,7 +633,14 @@ def test_additional_mqtt_physical_closures_are_explicit_and_dangerous():
         "setConfig.openTimeout.physical": "mqttOpenTimeout",
         "setConfig.keyboard.physical": "mqttPasswordDoor",
         "setConfig.keyboardOff.physical": "mqttPasswordSilent",
-        "delPermission.password.physical": "mqttPasswordSilent",
+        "insertPermission.password.effectiveTime.physical": "mqttPasswordDoor",
+        "insertPermission.password.count.physical": "mqttPasswordDoor",
+        "insertPermission.password.period.physical": "mqttPasswordDoor",
+        "insertPermission.password.period2.physical": "mqttPasswordDoor",
+        "insertPermission.password.period3.physical": "mqttPasswordDoor",
+        "insertPermission.password.week.physical": "mqttPasswordDoor",
+        "insertPermission.password.combined.physical": "mqttPasswordDoor",
+        "delPermission.password.physical": "mqttPasswordRejected",
         "control.open.physical": "mqttRemoteDoor",
     }
 
@@ -591,8 +653,23 @@ def test_additional_mqtt_physical_closures_are_explicit_and_dangerous():
     assert COMMAND_PRESETS["setConfig.openTimeout.physical"]["data"] == {"doorInfo": {"openTimeout": 5}}
     assert COMMAND_PRESETS["setConfig.keyboard.physical"]["data"] == {"doorInfo": {"keyboard": 1}}
     assert COMMAND_PRESETS["setConfig.keyboardOff.physical"]["silencePolicy"] == "all"
-    assert COMMAND_PRESETS["delPermission.password.physical"]["silencePolicy"] == "success"
+    assert "silencePolicy" not in COMMAND_PRESETS["delPermission.password.physical"]
     assert COMMAND_PRESETS["control.open.physical"]["data"] == {"command": 1}
+
+    periodic_ids = {
+        "insertPermission.password.effectiveTime.physical",
+        "insertPermission.password.count.physical",
+        "insertPermission.password.period.physical",
+        "insertPermission.password.period2.physical",
+        "insertPermission.password.period3.physical",
+        "insertPermission.password.week.physical",
+        "insertPermission.password.combined.physical",
+    }
+    for case_id in periodic_ids:
+        source_id = case_id.removesuffix(".physical")
+        assert COMMAND_PRESETS[case_id]["physicalPermissionActive"] is True
+        assert COMMAND_PRESETS[case_id]["data"] == COMMAND_PRESETS[source_id]["data"]
+        assert COMMAND_PRESETS[case_id]["physicalPasswords"] == [COMMAND_PRESETS[source_id]["data"]["code"]]
 
 
 def test_mqtt_protocol_and_full_flow_suites_replace_duplicate_happy_paths():
@@ -612,6 +689,13 @@ def test_mqtt_protocol_and_full_flow_suites_replace_duplicate_happy_paths():
     assert listed["control.open"]["suites"] == [MQTT_SUITE_PROTOCOL]
     assert listed["control.close"]["suites"] == [MQTT_SUITE_PROTOCOL]
     assert listed["control.open.physical"]["suites"] == [MQTT_SUITE_FULL]
+
+    command_cases = [item for item in listed.values() if item["direction"] == "command"]
+    protocol_cases = [item for item in command_cases if MQTT_SUITE_PROTOCOL in item["suites"]]
+    full_cases = [item for item in command_cases if MQTT_SUITE_FULL in item["suites"]]
+    assert len(protocol_cases) == 130
+    assert len(full_cases) == 129
+    assert sum(bool(item["physicalScenario"]) for item in full_cases) == 13
 
 
 def test_physical_runtime_stays_out_of_http_entrypoint():
@@ -642,6 +726,8 @@ def test_frontend_orchestrates_physical_stage_and_password_cleanup():
     assert 'result.restorations.push(...await runMqttPhysicalCleanup(request))' in app
     assert 'runMqttPasswordDoorScenario(physicalRequest)' in app
     assert 'postJson("/api/physical/mqtt/start"' in app
+    assert "activatePhysicalPermissionData," in app
+    assert "data = activatePhysicalPermissionData(data)" in app
     assert 'runMqttPhysicalConfigRestoration(request)' in app
     assert 'insertAndVerifyPhysicalPassword(request, password)' in app
     assert 'buildPhysicalMqttRequest(request, "delPermission", { type, code })' in app

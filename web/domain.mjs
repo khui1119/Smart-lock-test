@@ -97,6 +97,29 @@ export function permissionDataIsEmpty(data) {
   return Object.keys(data).length === 0;
 }
 
+export function activatePhysicalPermissionData(data, nowSeconds = Math.floor(Date.now() / 1000)) {
+  const active = data && typeof data === "object" && !Array.isArray(data) ? { ...data } : data;
+  if (!active || typeof active !== "object") return active;
+  if (hasOwn(active, "beginTime") || hasOwn(active, "endTime")) {
+    active.beginTime = nowSeconds - 86400;
+    active.endTime = nowSeconds + 86400;
+  }
+  const repeat = Number(active.repeat || 0);
+  if (repeat & 1) active.weekRepeat = 127;
+  [
+    [2, "timePeriodBegin1", "timePeriodEnd1"],
+    [4, "timePeriodBegin2", "timePeriodEnd2"],
+    [8, "timePeriodBegin3", "timePeriodEnd3"],
+  ].forEach(([bit, beginKey, endKey]) => {
+    if (repeat & bit) {
+      active[beginKey] = 0;
+      active[endKey] = 86400;
+    }
+  });
+  if ((repeat & 16) && Number(active.times) < 1) active.times = 3;
+  return active;
+}
+
 export function physicalPasswordPreflightPlan(passwords, type = 0) {
   const codes = [...new Set((passwords || []).map((code) => String(code || "").trim()).filter(Boolean))];
   const permissionType = Number(type);

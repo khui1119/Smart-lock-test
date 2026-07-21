@@ -357,6 +357,18 @@ def cfg(section: str, key: str, value: Any) -> dict[str, Any]:
     return {section: {key: value}}
 
 
+def physical_permission_preset(data: dict[str, Any]) -> dict[str, Any]:
+    """Create a full-flow password case whose validity window is activated at run time."""
+    return {
+        "direction": "command",
+        "cmd": "insertPermission",
+        "data": dict(data),
+        "physicalScenario": "mqttPasswordDoor",
+        "physicalPasswords": [str(data["code"])],
+        "physicalPermissionActive": True,
+    }
+
+
 COMMAND_PRESETS: dict[str, dict[str, Any]] = {
     "getConfig": {"direction": "command", "data": None},
     "getConfig.sysInfo": {"direction": "command", "cmd": "getConfig", "data": "sysInfo"},
@@ -474,36 +486,43 @@ COMMAND_PRESETS: dict[str, dict[str, Any]] = {
         "cmd": "insertPermission",
         "data": PERMISSION_EFFECTIVE_TIME,
     },
+    "insertPermission.password.effectiveTime.physical": physical_permission_preset(PERMISSION_EFFECTIVE_TIME),
     "insertPermission.password.count": {
         "direction": "command",
         "cmd": "insertPermission",
         "data": PERMISSION_COUNT,
     },
+    "insertPermission.password.count.physical": physical_permission_preset(PERMISSION_COUNT),
     "insertPermission.password.period": {
         "direction": "command",
         "cmd": "insertPermission",
         "data": PERMISSION_PERIOD,
     },
+    "insertPermission.password.period.physical": physical_permission_preset(PERMISSION_PERIOD),
     "insertPermission.password.period2": {
         "direction": "command",
         "cmd": "insertPermission",
         "data": PERMISSION_PERIOD_2,
     },
+    "insertPermission.password.period2.physical": physical_permission_preset(PERMISSION_PERIOD_2),
     "insertPermission.password.period3": {
         "direction": "command",
         "cmd": "insertPermission",
         "data": PERMISSION_PERIOD_3,
     },
+    "insertPermission.password.period3.physical": physical_permission_preset(PERMISSION_PERIOD_3),
     "insertPermission.password.week": {
         "direction": "command",
         "cmd": "insertPermission",
         "data": PERMISSION_WEEK,
     },
+    "insertPermission.password.week.physical": physical_permission_preset(PERMISSION_WEEK),
     "insertPermission.password.combined": {
         "direction": "command",
         "cmd": "insertPermission",
         "data": PERMISSION_COMBINED,
     },
+    "insertPermission.password.combined.physical": physical_permission_preset(PERMISSION_COMBINED),
     "insertPermission.empty": {"direction": "command", "cmd": "insertPermission", "data": {}, "allowInvalid": True},
     "insertPermission.missingType": {"direction": "command", "cmd": "insertPermission", "data": {"code": "777001", "repeat": 0}, "allowInvalid": True},
     "insertPermission.missingCode": {"direction": "command", "cmd": "insertPermission", "data": {"type": 0, "repeat": 0}, "allowInvalid": True},
@@ -529,10 +548,8 @@ COMMAND_PRESETS: dict[str, dict[str, Any]] = {
         "direction": "command",
         "cmd": "delPermission",
         "data": {"type": 0, "code": "123456"},
-        "physicalScenario": "mqttPasswordSilent",
+        "physicalScenario": "mqttPasswordRejected",
         "physicalPasswords": ["123456"],
-        "silencePolicy": "success",
-        "silenceTimeout": 5,
     },
     "delPermission.notFound": {"direction": "command", "cmd": "delPermission", "data": {"type": 0, "code": "NO_SUCH_PERMISSION"}},
     "delPermission.byType": {"direction": "command", "cmd": "delPermission", "data": {"type": 0, "code": ""}},
@@ -776,7 +793,12 @@ SAFE_BATCH_PRESETS = [
 
 DANGEROUS_PRESETS = {
     "control.reboot",
+    "control.open",
+    "control.close",
     "control.reset",
+    "delPermission.byType",
+    "delPermission.clearAll",
+    "delPermission.missingCode",
     "upgradeFirmware",
     "upgradeFirmware.subDevice1",
     "upgradeFirmware.wifi",
@@ -790,15 +812,12 @@ DANGEROUS_PRESETS = {
     "upgradeFirmware.urlEmpty",
     "upgradeFirmware.md5Empty",
     "upgradeFirmware.dataNull",
-    "insertPermission.password.physical",
-    "setConfig.openTimeout.physical",
-    "setConfig.keyboard.physical",
-    "setConfig.keyboardOff.physical",
-    "delPermission.password.physical",
-    "control.open.physical",
 }
 DANGEROUS_PRESETS.update(
     key for key, preset in COMMAND_PRESETS.items() if (preset.get("cmd") or key) == "upgradeFirmware"
+)
+DANGEROUS_PRESETS.update(
+    key for key, preset in COMMAND_PRESETS.items() if preset.get("physicalScenario")
 )
 
 MQTT_SUITE_PROTOCOL = "protocol"
@@ -808,6 +827,13 @@ MQTT_FULL_FLOW_REPLACEMENTS: dict[str, set[str]] = {
     "setConfig.keyboard.physical": {"setConfig.keyboard"},
     "setConfig.keyboardOff.physical": {"setConfig.keyboardOff"},
     "insertPermission.password.physical": {"insertPermission.password"},
+    "insertPermission.password.effectiveTime.physical": {"insertPermission.password.effectiveTime"},
+    "insertPermission.password.count.physical": {"insertPermission.password.count"},
+    "insertPermission.password.period.physical": {"insertPermission.password.period"},
+    "insertPermission.password.period2.physical": {"insertPermission.password.period2"},
+    "insertPermission.password.period3.physical": {"insertPermission.password.period3"},
+    "insertPermission.password.week.physical": {"insertPermission.password.week"},
+    "insertPermission.password.combined.physical": {"insertPermission.password.combined"},
     "delPermission.password.physical": {"delPermission"},
     "control.open.physical": {"control.open", "control.close"},
 }
@@ -835,12 +861,19 @@ CASE_RUN_ORDER = {
     "insertPermission.password.duplicate": 305,
     "insertPermission.password.physical": 307,
     "insertPermission.password.effectiveTime": 310,
+    "insertPermission.password.effectiveTime.physical": 317,
     "insertPermission.password.count": 320,
+    "insertPermission.password.count.physical": 327,
     "insertPermission.password.period": 330,
+    "insertPermission.password.period.physical": 337,
     "insertPermission.password.period2": 340,
+    "insertPermission.password.period2.physical": 347,
     "insertPermission.password.period3": 350,
+    "insertPermission.password.period3.physical": 357,
     "insertPermission.password.week": 360,
+    "insertPermission.password.week.physical": 367,
     "insertPermission.password.combined": 370,
+    "insertPermission.password.combined.physical": 377,
     "insertPermission.empty": 390,
     "insertPermission.missingType": 400,
     "insertPermission.missingCode": 410,
@@ -920,7 +953,7 @@ CASE_META = {
     "setConfig.unlockOff": ("配置设置", "关闭开锁开关"),
     "setConfig.lockOff": ("配置设置", "关闭关锁开关"),
     "setConfig.keyboardOff": ("配置设置", "关闭键盘开关"),
-    "setConfig.keyboardOff.physical": ("配置设置", "关闭键盘并机械臂验证无上报"),
+    "setConfig.keyboardOff.physical": ("配置设置", "关闭键盘并机械臂验证完全无上报闭环"),
     "setConfig.multiSwitch": ("配置设置", "批量开启开关"),
     "setConfig.multiSwitchOff": ("配置设置", "批量关闭开关"),
     "setConfig.emptyData": ("配置设置", "空配置设置"),
@@ -958,12 +991,19 @@ CASE_META = {
     "insertPermission.password.duplicate": ("权限", "重复新增密码权限"),
     "insertPermission.password.physical": ("权限", "新增双密码并机械臂全键盘开关门闭环"),
     "insertPermission.password.effectiveTime": ("权限", "新增生效时间密码权限"),
+    "insertPermission.password.effectiveTime.physical": ("权限", "新增生效时间密码并机械臂开关门闭环"),
     "insertPermission.password.count": ("权限", "新增次数生效密码权限"),
+    "insertPermission.password.count.physical": ("权限", "新增次数生效密码并机械臂开关门闭环"),
     "insertPermission.password.period": ("权限", "新增时段1生效密码权限"),
+    "insertPermission.password.period.physical": ("权限", "新增时段1生效密码并机械臂开关门闭环"),
     "insertPermission.password.period2": ("权限", "新增时段2生效密码权限"),
+    "insertPermission.password.period2.physical": ("权限", "新增时段2生效密码并机械臂开关门闭环"),
     "insertPermission.password.period3": ("权限", "新增时段3生效密码权限"),
+    "insertPermission.password.period3.physical": ("权限", "新增时段3生效密码并机械臂开关门闭环"),
     "insertPermission.password.week": ("权限", "新增周重复密码权限"),
+    "insertPermission.password.week.physical": ("权限", "新增周重复密码并机械臂开关门闭环"),
     "insertPermission.password.combined": ("权限", "新增全部周期组合密码权限"),
+    "insertPermission.password.combined.physical": ("权限", "新增全部周期组合密码并机械臂开关门闭环"),
     "insertPermission.empty": ("权限", "新增空密码权限"),
     "insertPermission.missingType": ("权限", "新增权限缺少 type"),
     "insertPermission.missingCode": ("权限", "新增权限缺少 code"),
