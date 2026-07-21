@@ -3807,6 +3807,10 @@ function compactRobotAction(action) {
   };
   if (action?.elapsedSinceUnlockMs != null) detail.elapsedSinceUnlockMs = Number(action.elapsedSinceUnlockMs);
   if (action?.elapsedSinceDoorCloseMs != null) detail.elapsedSinceDoorCloseMs = Number(action.elapsedSinceDoorCloseMs);
+  if (action?.receivedElapsedSinceDoorCloseMs != null) {
+    detail.receivedElapsedSinceDoorCloseMs = Number(action.receivedElapsedSinceDoorCloseMs);
+  }
+  if (action?.timingSource) detail.timingSource = String(action.timingSource);
   if (action?.autoLockEnabled != null) detail.autoLockEnabled = Number(action.autoLockEnabled);
   return detail;
 }

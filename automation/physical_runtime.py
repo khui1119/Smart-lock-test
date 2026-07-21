@@ -30,6 +30,7 @@ SCENARIO_PASSWORD_SILENT = "mqttPasswordSilent"
 SCENARIO_PASSWORD_REJECTED = "mqttPasswordRejected"
 SCENARIO_REMOTE_DOOR = "mqttRemoteDoor"
 SCENARIO_AUTO_LOCK = "mqttAutoLock"
+AUTO_LOCK_MQTT_DELIVERY_GRACE_SECONDS = 1.0
 SUPPORTED_SCENARIOS = {
     SCENARIO_PASSWORD_DOOR,
     SCENARIO_OPEN_TIMEOUT,
@@ -91,6 +92,14 @@ def validate_auto_lock_timing(
     expectation_label: str = "",
 ) -> float:
     """Validate an automatic lock report against the relevant physical event."""
+    reference_payload = reference_event.get("payload") if isinstance(reference_event, dict) else None
+    lock_payload = lock_event.get("payload") if isinstance(lock_event, dict) else None
+    try:
+        reference_reported_at = float(reference_payload["time"]) if isinstance(reference_payload, dict) else None
+        lock_reported_at = float(lock_payload["time"]) if isinstance(lock_payload, dict) else None
+    except (KeyError, TypeError, ValueError):
+        reference_reported_at = None
+        lock_reported_at = None
     try:
         reference_received_at = float(reference_event["receivedAt"])
         lock_received_at = float(lock_event["receivedAt"])
@@ -100,7 +109,11 @@ def validate_auto_lock_timing(
             f"{reference_label}或自动关锁上报缺少有效接收时间，无法校验自动关锁时序",
             "auto_lock_report",
         ) from exc
-    elapsed = lock_received_at - reference_received_at
+    elapsed = (
+        lock_reported_at - reference_reported_at
+        if reference_reported_at is not None and lock_reported_at is not None
+        else lock_received_at - reference_received_at
+    )
     earliest = max(0.0, float(expected_seconds) - float(tolerance_seconds))
     latest = float(expected_seconds) + float(tolerance_seconds)
     expectation = expectation_label or f"{expected_seconds:g}±{tolerance_seconds:g} 秒"
@@ -1214,9 +1227,16 @@ class MqttPasswordDoorSession:
                     reference_label = "关门上报"
                     expected_seconds = 0.5
                     tolerance_seconds = 0.5
-                    timing_expectation = "关门后 1 秒内"
-                    deadline = float(door_close_event["receivedAt"]) + 1.0
-                    self._set_phase("auto_lock_report", "不点击锁定键，等待关门后 1 秒内自动关锁")
+                    timing_expectation = "关门后 1 秒内发生（另预留 1 秒 MQTT 到达时间）"
+                    deadline = (
+                        float(door_close_event["receivedAt"])
+                        + 1.0
+                        + AUTO_LOCK_MQTT_DELIVERY_GRACE_SECONDS
+                    )
+                    self._set_phase(
+                        "auto_lock_report",
+                        "不点击锁定键，等待关门后 1 秒内自动关锁，并预留 1 秒 MQTT 到达时间",
+                    )
                     lock_close_event = self._wait_alarm_event(
                         client,
                         alarm_type=LOCK_STATE_ALARM_TYPE,
@@ -1235,6 +1255,20 @@ class MqttPasswordDoorSession:
                         reference_label=reference_label,
                         expectation_label="1 秒内",
                     )
+                    received_elapsed = max(
+                        0.0,
+                        float(lock_close_event["receivedAt"]) - float(door_close_event["receivedAt"]),
+                    )
+                    timing_source = (
+                        "deviceEventTime"
+                        if isinstance(door_close_event.get("payload"), dict)
+                        and isinstance(lock_close_event.get("payload"), dict)
+                        and isinstance(door_close_event["payload"].get("time"), (int, float))
+                        and not isinstance(door_close_event["payload"].get("time"), bool)
+                        and isinstance(lock_close_event["payload"].get("time"), (int, float))
+                        and not isinstance(lock_close_event["payload"].get("time"), bool)
+                        else "localReceivedAt"
+                    )
                     self.actions.append(
                         {
                             "name": "MQTT 自动关锁上报",
@@ -1243,6 +1277,8 @@ class MqttPasswordDoorSession:
                             "payload": lock_close_event.get("payload"),
                             "autoLockEnabled": self.auto_lock_enabled,
                             "elapsedSinceDoorCloseMs": int(elapsed * 1000),
+                            "receivedElapsedSinceDoorCloseMs": int(received_elapsed * 1000),
+                            "timingSource": timing_source,
                         }
                     )
                     self.safe_recovery_required = False

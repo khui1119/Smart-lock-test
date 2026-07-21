@@ -387,6 +387,15 @@ def test_auto_lock_enabled_closes_without_pressing_lock_key_and_reports_within_o
         auto_lock_enabled=1,
         automatic_lock_report=True,
     )
+    original_wait_alarm_event = session._wait_alarm_event
+    captured_wait = {}
+
+    def tracked_wait_alarm_event(client, **kwargs):
+        if kwargs.get("error_code") == "AUTO_LOCK_REPORT_TIMEOUT":
+            captured_wait.update(kwargs)
+        return original_wait_alarm_event(client, **kwargs)
+
+    session._wait_alarm_event = tracked_wait_alarm_event
 
     session.run()
     status = session.status()
@@ -397,6 +406,17 @@ def test_auto_lock_enabled_closes_without_pressing_lock_key_and_reports_within_o
     action = next(item for item in status["actions"] if item["name"] == "MQTT 自动关锁上报")
     assert action["autoLockEnabled"] == 1
     assert 0 <= action["elapsedSinceDoorCloseMs"] <= 1000
+    assert action["timingSource"] == "deviceEventTime"
+    assert action["receivedElapsedSinceDoorCloseMs"] <= 2000
+    door_close_received_at = next(
+        event["receivedAt"]
+        for event in status["events"]
+        if event.get("type") == "message"
+        and event.get("payload", {}).get("cmd") == "alarm"
+        and event.get("payload", {}).get("data") == {"type": 0, "value": "0"}
+    )
+    assert captured_wait["deadline"] == pytest.approx(door_close_received_at + 2)
+    assert "预留 1 秒 MQTT 到达时间" in captured_wait["timing_expectation"]
     assert "关门后约" in status["message"]
 
 
@@ -462,6 +482,33 @@ def test_auto_lock_timing_accepts_required_windows(reference, locked, expected, 
     )
 
     assert elapsed == locked - reference
+
+
+def test_auto_lock_timing_uses_device_event_time_when_mqtt_delivery_is_late():
+    elapsed = validate_auto_lock_timing(
+        {"receivedAt": 100.0, "payload": {"time": 1000}},
+        {"receivedAt": 101.8, "payload": {"time": 1001}},
+        0.5,
+        tolerance_seconds=0.5,
+        reference_label="关门上报",
+        expectation_label="1 秒内",
+    )
+
+    assert elapsed == 1.0
+
+
+def test_auto_lock_timing_rejects_late_device_event_even_if_mqtt_delivery_is_fast():
+    with pytest.raises(PhysicalScenarioError) as captured:
+        validate_auto_lock_timing(
+            {"receivedAt": 100.0, "payload": {"time": 1000}},
+            {"receivedAt": 100.2, "payload": {"time": 1002}},
+            0.5,
+            tolerance_seconds=0.5,
+            reference_label="关门上报",
+            expectation_label="1 秒内",
+        )
+
+    assert captured.value.code == "AUTO_LOCK_REPORTED_TOO_LATE"
 
 
 def test_open_timeout_report_arriving_before_lock_open_is_kept_for_next_phase():
