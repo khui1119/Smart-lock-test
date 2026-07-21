@@ -5,6 +5,7 @@
 - `mqtt_visual_runner.py`：HTTP 路由、MQTT 执行和 MQTT 监听会话，只负责服务入口与模块组装。
 - `automation/cases.py`：MQTT/BLE 用例目录、分类、标题、危险标记和执行顺序。新增或调整测试项只改这里。
 - `automation/ble_runtime.py`：BLE 扫描、连接、认证、Notify、资源传输和 BLE 会话状态。
+- `automation/physical_runtime.py`：机械臂本地 HTTP 适配、MQTT 通行监听和 MQTT 密码开关门物理闭环会话。只允许访问 loopback 地址，不承载 BLE 流程。
 - `automation/reporting.py`：MQTT/BLE 的 JSON、Markdown、HTML 报告保存与渲染。
 - `mqtt_protocol.py`：MQTT 消息构造与协议校验，不包含 UI 或网络会话状态。
 - `ble_protocol.py`：BLE 帧、TLV、BCC 和纯协议解析，不包含页面状态。
@@ -23,3 +24,9 @@
 3. BLE 连接或资源流程只修改 `automation/ble_runtime.py`；帧格式只修改 `ble_protocol.py`。
 4. 报告格式只修改 `automation/reporting.py`，不要在接口处理器里拼接 Markdown 或 HTML。
 5. `mqtt_visual_runner.py` 不重新承载用例目录、BLE 会话类或报告模板。
+6. 机械臂保持独立服务和独立标定数据；协议自动化只通过 `automation/physical_runtime.py` 调用公开 HTTP 接口，不复制机械臂运动控制代码。
+7. MQTT 与 BLE 的物理用例分别编排，不在一条用例中混用两种协议。物理动作开始前必须完成协议写入回查和事件订阅确认，结束后必须执行测试数据清理回查。
+
+## MQTT 密码物理闭环边界
+
+`web/app.js` 负责用例级生命周期：执行前清理、MQTT 新增、查询验证、启动物理会话、结束后清理和报告合并。`automation/physical_runtime.py` 只负责物理阶段：机械臂预检、MQTT 通行事件监听、动态按键、开门、关门、负载失败分类和取消。机械臂项目继续负责坐标、键盘标定、轨迹执行和底层负载保护。

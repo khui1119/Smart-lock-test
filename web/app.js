@@ -20,6 +20,7 @@ const state = {
   plannedTotal: 0,
   stopRequested: false,
   currentController: null,
+  physicalRunId: "",
   liveListenSessionId: "",
   liveListenItems: [],
   liveListenTimer: null,
@@ -80,6 +81,12 @@ const fields = {
   firmwareType2Url: el("firmwareType2Url"),
   firmwareType2Md5: el("firmwareType2Md5"),
   uuid: el("uuid"),
+  robotBaseUrl: el("robotBaseUrl"),
+  robotOpenWorkflow: el("robotOpenWorkflow"),
+  robotCloseWorkflow: el("robotCloseWorkflow"),
+  robotEventTimeout: el("robotEventTimeout"),
+  robotStepTimeout: el("robotStepTimeout"),
+  robotWorkflowTimeout: el("robotWorkflowTimeout"),
   bleSearchSn: el("bleSearchSn"),
   bleDeviceSelect: el("bleDeviceSelect"),
   bleAuthKey: el("bleAuthKey"),
@@ -679,6 +686,9 @@ async function runSelectedCases() {
         const execution = await runCaseWithClosure(id, item);
         addRecord(item, execution.request, execution.built, execution.result);
       } catch (error) {
+        if (item?.physicalScenario === "mqttPasswordDoor") {
+          await runMqttPhysicalCleanup(buildRequest(id));
+        }
         if (error.name === "AbortError" || state.stopRequested) {
           break;
         }
@@ -741,11 +751,14 @@ function caseRunOrder(id) {
   return Number.isFinite(item?.runOrder) ? item.runOrder : 99999;
 }
 
-function stopRun() {
+async function stopRun() {
   if (!state.running) return;
   state.stopRequested = true;
   if (state.currentController) {
     state.currentController.abort();
+  }
+  if (state.physicalRunId) {
+    await postJson("/api/physical/stop", { runId: state.physicalRunId });
   }
   setStatus("正在终止当前测试...", "warn");
 }
@@ -782,11 +795,15 @@ function buildRequest(caseId) {
     allowInvalid: Boolean(preset.allowInvalid),
     expectedCode: String(preset.expectedCode),
     waitForEvent: preset.waitForEvent ? cloneWithUuid(preset.waitForEvent) : null,
-    eventTimeout: firmware ? Number(fields.firmwareReconnectTimeout.value || preset.eventTimeout || 300) : Number(preset.eventTimeout || 0),
+    eventTimeout: firmware
+      ? Number(fields.firmwareReconnectTimeout.value || preset.eventTimeout || 300)
+      : preset.physicalScenario ? Number(fields.robotEventTimeout.value || 30) : Number(preset.eventTimeout || 0),
     expectedUpgradeVersion: firmware ? firmwareVersionFromUrl(firmware.url.value) : "",
     upgradeVersionKey: firmware?.versionKey || "",
     duringUpgrade: preset.duringUpgrade ? cloneWithUuid(preset.duringUpgrade) : null,
     expectedConfigKey: preset.expectedConfigKey || "",
+    physicalScenario: preset.physicalScenario || "",
+    robot: preset.physicalScenario ? buildRobotConfig() : null,
     expectPermissionData: ["getPermission", "getPermission.byType"].includes(caseId),
     timeout: Number(fields.timeout.value || 15),
     broker: {
@@ -795,6 +812,16 @@ function buildRequest(caseId) {
       username: fields.username.value.trim(),
       password: fields.password.value,
     },
+  };
+}
+
+function buildRobotConfig() {
+  return {
+    baseUrl: fields.robotBaseUrl.value.trim(),
+    openWorkflow: fields.robotOpenWorkflow.value.trim(),
+    closeWorkflow: fields.robotCloseWorkflow.value.trim(),
+    stepTimeout: Number(fields.robotStepTimeout.value || 45),
+    workflowTimeout: Number(fields.robotWorkflowTimeout.value || 180),
   };
 }
 
@@ -853,6 +880,13 @@ async function runCaseWithClosure(caseId, item) {
     preparations.push({ ...preparation, built: prepareBuilt, result: prepareResult, confirmation });
     if (state.stopRequested) break;
   }
+  if (request.physicalScenario === "mqttPasswordDoor") {
+    const preparationVerdict = judgePreparations(preparations);
+    if (!preparationVerdict.passed) {
+      throw new Error(`机械臂用例执行前清理失败，已取消新增密码和机械臂动作：${preparationVerdict.message}`);
+    }
+  }
+  if (state.stopRequested) throw new DOMException("用户终止测试", "AbortError");
   const configSnapshot = preparations.find((preparation) => preparation.kind === "actionConfigSnapshot");
   if (configSnapshot) {
     const snapshotPayload = configSnapshot.result?.published?.payload || configSnapshot.built?.payload;
@@ -934,7 +968,128 @@ async function runCaseWithClosure(caseId, item) {
     }
   }
 
+  if (request.physicalScenario === "mqttPasswordDoor") {
+    const preparationVerdict = judgePreparations(preparations);
+    const dataVerdict = primaryVerdict.passed ? judgeCaseData(item, request, result) : primaryVerdict;
+    const closureVerdict = dataVerdict.passed ? judgeClosure(result.verifications || []) : dataVerdict;
+    if (preparationVerdict.passed && closureVerdict.passed && !state.stopRequested) {
+      result.physical = await runMqttPasswordDoorScenario(request);
+    } else {
+      const prerequisite = preparationVerdict.passed ? closureVerdict : preparationVerdict;
+      result.physical = {
+        ok: false,
+        status: state.stopRequested ? "cancelled" : "skipped",
+        phase: "prerequisite",
+        errorCode: state.stopRequested ? "CANCELLED" : "PREREQUISITE_FAILED",
+        error: prerequisite.message || "MQTT 添加密码及回查未通过",
+        message: state.stopRequested ? "用户终止，未启动机械臂" : `未启动机械臂：${prerequisite.message || "MQTT 前置闭环失败"}`,
+        actions: [],
+        events: [],
+      };
+    }
+    result.restorations.push(await runMqttPhysicalCleanup(request));
+  }
+
   return { request, built, result };
+}
+
+async function runMqttPasswordDoorScenario(request) {
+  const start = await postJson("/api/physical/mqtt/password-door/start", {
+    uuid: request.uuid,
+    password: String(request.data?.code || ""),
+    eventTimeout: request.eventTimeout,
+    broker: request.broker,
+    robot: request.robot,
+  });
+  if (!start.runId) {
+    return {
+      ok: false,
+      status: "failed",
+      phase: "preflight",
+      errorCode: "PHYSICAL_START_FAILED",
+      error: start.error || "机械臂物理闭环启动失败",
+      message: start.error || "机械臂物理闭环启动失败",
+      actions: [],
+      events: [],
+    };
+  }
+  state.physicalRunId = start.runId;
+  let current = start;
+  try {
+    while (!["passed", "failed", "cancelled", "missing"].includes(current.status)) {
+      if (state.stopRequested) {
+        await postJson("/api/physical/stop", { runId: start.runId });
+      }
+      setStatus(`机械臂闭环：${current.message || current.phase || "执行中"}`, "warn");
+      await sleep(250);
+      current = await postJson("/api/physical/status", { runId: start.runId });
+    }
+    if (current.status === "missing") {
+      return {
+        ...current,
+        status: "failed",
+        phase: "poll",
+        errorCode: "PHYSICAL_SESSION_MISSING",
+        message: current.error || "机械臂物理闭环会话丢失",
+      };
+    }
+    return current;
+  } catch (error) {
+    await postJson("/api/physical/stop", { runId: start.runId });
+    return {
+      ok: false,
+      runId: start.runId,
+      status: state.stopRequested ? "cancelled" : "failed",
+      phase: "poll",
+      errorCode: state.stopRequested ? "CANCELLED" : "PHYSICAL_POLL_FAILED",
+      error: error?.message || String(error),
+      message: error?.message || String(error),
+      actions: current.actions || [],
+      events: current.events || [],
+    };
+  } finally {
+    state.physicalRunId = "";
+  }
+}
+
+async function runMqttPhysicalCleanup(request) {
+  const code = String(request.data?.code || "");
+  const type = Number(request.data?.type ?? 0);
+  const restoration = {
+    label: `用例结束清理测试密码 code=${code}`,
+    acceptableCodes: ["000000"],
+    request: buildAdHocRequest("delPermission", { type, code }),
+    confirmation: {
+      label: `查询确认测试密码 code=${code} 已删除`,
+      kind: "permissionNotContains",
+      expected: { codes: [code] },
+      request: buildAdHocRequest("getPermission", { page: 0, size: 5, type, code }),
+    },
+  };
+  setStatus(restoration.label, "warn");
+  try {
+    const built = await postJson("/api/build", restoration.request);
+    const cleanupResult = built.ok
+      ? await postJson("/api/run", restoration.request)
+      : { ok: false, error: built.error || "构造清理消息失败", received: [] };
+    const confirmBuilt = await postJson("/api/build", restoration.confirmation.request);
+    const confirmResult = confirmBuilt.ok
+      ? await postJson("/api/run", restoration.confirmation.request)
+      : { ok: false, error: confirmBuilt.error || "构造清理确认消息失败", received: [] };
+    return {
+      ...restoration,
+      built,
+      result: cleanupResult,
+      confirmation: { ...restoration.confirmation, built: confirmBuilt, result: confirmResult },
+    };
+  } catch (error) {
+    return {
+      ...restoration,
+      built: { ok: false },
+      result: { ok: false, error: error?.message || String(error), received: [] },
+      confirmation: null,
+    };
+  }
 }
 
 function buildPreparationRequests(item, request) {
@@ -952,6 +1107,20 @@ function buildPreparationRequests(item, request) {
     }];
   }
   const id = item?.id || "";
+  if (request.physicalScenario === "mqttPasswordDoor") {
+    const code = String(request.data?.code || "");
+    return [{
+      label: `执行前清理测试密码 code=${code}`,
+      acceptableCodes: ["000000"],
+      request: buildAdHocRequest("delPermission", { type: Number(request.data?.type ?? 0), code }),
+      confirmation: {
+        label: `查询确认测试密码 code=${code} 不存在`,
+        kind: "permissionNotContains",
+        expected: { codes: [code] },
+        request: buildAdHocRequest("getPermission", { page: 0, size: 5, type: Number(request.data?.type ?? 0), code }),
+      },
+    }];
+  }
   let permission = null;
 
   if (id === "insertPermission.password.duplicate") {
@@ -1279,6 +1448,27 @@ function replacePlaceholders(value) {
 }
 
 function validateFirmwareInputs(item) {
+  if (item?.physicalScenario === "mqttPasswordDoor") {
+    let robotUrl;
+    try {
+      robotUrl = new URL(fields.robotBaseUrl.value.trim());
+    } catch (_error) {
+      return { ok: false, message: "机械臂服务地址格式无效" };
+    }
+    if (robotUrl.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(robotUrl.hostname)) {
+      return { ok: false, message: "机械臂服务必须使用本机 HTTP 地址" };
+    }
+    if (!fields.robotOpenWorkflow.value.trim() || !fields.robotCloseWorkflow.value.trim()) {
+      return { ok: false, message: "请填写机械臂开门和关门流程名称" };
+    }
+    const limits = [
+      [Number(fields.robotEventTimeout.value), 1, 180, "通行上报超时"],
+      [Number(fields.robotStepTimeout.value), 5, 180, "单键动作超时"],
+      [Number(fields.robotWorkflowTimeout.value), 10, 600, "开关门动作超时"],
+    ];
+    const invalid = limits.find(([value, min, max]) => !Number.isFinite(value) || value < min || value > max);
+    if (invalid) return { ok: false, message: `${invalid[3]}必须在 ${invalid[1]}~${invalid[2]} 秒之间` };
+  }
   if (state.protocol === "ble" && item?.id?.startsWith("resource.")) {
     const resource = buildBleResourcePayload(item.id);
     if (!state.bleResources[String(resource.fileType)]) {
@@ -1331,14 +1521,15 @@ function addRecord(item, request, built, result) {
   }
   const preparations = result.preparations || [];
   const restorations = result.restorations || [];
-  const sent = buildSentSummary(primarySent, preparations, result.verifications || [], result.retryAttempts || [], restorations);
-  const mergedReceived = buildReceivedSummary(received, preparations, result.verifications || [], result.retryAttempts || [], restorations);
+  const sent = buildSentSummary(primarySent, preparations, result.verifications || [], result.retryAttempts || [], restorations, result.physical);
+  const mergedReceived = buildReceivedSummary(received, preparations, result.verifications || [], result.retryAttempts || [], restorations, result.physical);
   const preparationVerdict = judgePreparations(preparations);
   const verdict = preparationVerdict.passed ? judgeResult(result, primarySent.payload, request.expectedCode) : preparationVerdict;
   const dataVerdict = verdict.passed && isSuccessExpectedCode(request.expectedCode) ? judgeCaseData(item, request, result) : verdict;
   const closedVerdict = dataVerdict.passed && (result.verifications || []).length ? judgeClosure(result.verifications || []) : dataVerdict;
+  const physicalVerdict = closedVerdict.passed ? judgePhysicalScenario(request, result.physical) : closedVerdict;
   const restorationVerdict = judgeRestorations(restorations);
-  const finalVerdict = restorationVerdict.passed ? closedVerdict : restorationVerdict;
+  const finalVerdict = restorationVerdict.passed ? physicalVerdict : restorationVerdict;
   const record = {
     id: `${Date.now()}-${state.records.length + 1}`,
     caseId: item?.id || "",
@@ -1352,12 +1543,12 @@ function addRecord(item, request, built, result) {
     message: finalVerdict.message,
     replyCode: finalVerdict.code,
     expectedCode: request.expectedCode || "000000",
-    elapsedMs: result.elapsedMs || 0,
+    elapsedMs: Number(result.elapsedMs || 0) + Number(result.physical?.elapsedMs || 0),
     broker: state.protocol === "ble" ? maskBroker(request.ble || {}) : maskBroker(request.broker),
     sent,
     replyTopic: result.replyTopic || expectedReplyTopic(request),
     received: mergedReceived,
-    error: result.error || "",
+    error: result.physical?.error || result.error || "",
   };
   state.records.push(record);
   state.selectedRecordId = record.id;
@@ -1402,8 +1593,8 @@ function addErrorRecord(item, error) {
   renderDetail(record);
 }
 
-function buildSentSummary(primarySent, preparations, verifications, retryAttempts = [], restorations = []) {
-  if (!preparations.length && !verifications.length && !retryAttempts.length && !restorations.length) return primarySent;
+function buildSentSummary(primarySent, preparations, verifications, retryAttempts = [], restorations = [], physical = null) {
+  if (!preparations.length && !verifications.length && !retryAttempts.length && !restorations.length && !physical) return primarySent;
   if (state.protocol === "ble") {
     return {
       topic: primarySent.topic,
@@ -1452,6 +1643,11 @@ function buildSentSummary(primarySent, preparations, verifications, retryAttempt
         topic: verification.result?.published?.topic || verification.built?.topic || "",
         payload: verification.result?.published?.payload || verification.built?.payload || {},
       })),
+      机械臂物理闭环: physical ? {
+        runId: physical.runId || "",
+        status: physical.status,
+        phase: physical.phase,
+      } : null,
       恢复请求: restorations.map((restoration) => ({
         说明: restoration.label,
         topic: restoration.result?.published?.topic || restoration.built?.topic || "",
@@ -1461,8 +1657,8 @@ function buildSentSummary(primarySent, preparations, verifications, retryAttempt
   };
 }
 
-function buildReceivedSummary(primaryReceived, preparations, verifications, retryAttempts = [], restorations = []) {
-  if (!preparations.length && !verifications.length && !retryAttempts.length && !restorations.length) return primaryReceived;
+function buildReceivedSummary(primaryReceived, preparations, verifications, retryAttempts = [], restorations = [], physical = null) {
+  if (!preparations.length && !verifications.length && !retryAttempts.length && !restorations.length && !physical) return primaryReceived;
   return [
     ...preparations.flatMap((preparation) => [
       {
@@ -1483,6 +1679,16 @@ function buildReceivedSummary(primaryReceived, preparations, verifications, retr
       expected: verification.expected,
       messages: verification.result?.received || [],
     })),
+    ...(physical ? [{
+      阶段: "机械臂物理闭环",
+      status: physical.status,
+      phase: physical.phase,
+      message: physical.message,
+      errorCode: physical.errorCode,
+      peakLoad: physical.peakLoad,
+      actions: physical.actions || [],
+      events: physical.events || [],
+    }] : []),
     ...restorations.flatMap((restoration) => [
       {
         阶段: restoration.label,
@@ -1498,12 +1704,37 @@ function buildReceivedSummary(primaryReceived, preparations, verifications, retr
   ];
 }
 
+function judgePhysicalScenario(request, physical) {
+  if (!request.physicalScenario) return { passed: true };
+  if (physical?.status === "passed" && physical.ok) {
+    const peak = Number(physical.peakLoad || 0);
+    return {
+      passed: true,
+      code: "000000",
+      message: `密码已新增并回查存在，真实密码通行和机械臂开关门成功，测试密码已清理，峰值负载 ${peak}`,
+    };
+  }
+  return {
+    passed: false,
+    code: physical?.errorCode || "",
+    message: physical?.message || physical?.error || "机械臂物理闭环未完成",
+  };
+}
+
 function judgePreparations(preparations) {
   for (const preparation of preparations) {
     const sentPayload = preparation.result?.published?.payload || preparation.built?.payload;
     const codes = preparation.acceptableCodes || ["000000"];
     const verdicts = codes.map((code) => judgeResult(preparation.result || {}, sentPayload, code));
     const replyPassed = verdicts.some((verdict) => verdict.passed);
+    if (!replyPassed) {
+      const actual = verdicts[0]?.code || "无回复";
+      return {
+        passed: false,
+        code: actual === "无回复" ? "" : actual,
+        message: `${preparation.label}失败：期望 ${state.protocol === "ble" ? "status" : "code"}=${codes.join("/")}，实际 ${actual}`,
+      };
+    }
     if (preparation.confirmation) {
       const confirmation = preparation.confirmation;
       const confirmPayload = confirmation.result?.published?.payload || confirmation.built?.payload;
@@ -1520,14 +1751,6 @@ function judgePreparations(preparations) {
       }
       continue;
     }
-    if (!replyPassed) {
-      const actual = verdicts[0]?.code || "无回复";
-      return {
-        passed: false,
-        code: actual === "无回复" ? "" : actual,
-        message: `${preparation.label}失败：期望 ${state.protocol === "ble" ? "status" : "code"}=${codes.join("/")}，实际 ${actual}`,
-      };
-    }
   }
   return { passed: true };
 }
@@ -1535,7 +1758,7 @@ function judgePreparations(preparations) {
 function judgeRestorations(restorations) {
   for (const restoration of restorations) {
     const sentPayload = restoration.result?.published?.payload || restoration.built?.payload;
-    const codes = restoration.acceptableCodes || ["0x00"];
+    const codes = restoration.acceptableCodes || [state.protocol === "ble" ? "0x00" : "000000"];
     const verdicts = codes.map((code) => judgeResult(restoration.result || {}, sentPayload, code));
     const replyPassed = verdicts.some((verdict) => verdict.passed);
     if (!replyPassed) {
@@ -1543,14 +1766,20 @@ function judgeRestorations(restorations) {
       return {
         passed: false,
         code: actual === "无回复" ? "" : actual,
-        message: `${restoration.label}失败：期望 status=${codes.join("/")}，实际 ${actual}`,
+        message: `${restoration.label}失败：期望 ${state.protocol === "ble" ? "status" : "code"}=${codes.join("/")}，实际 ${actual}`,
       };
     }
     if (restoration.confirmation) {
       const confirmation = restoration.confirmation;
       const confirmPayload = confirmation.result?.published?.payload || confirmation.built?.payload;
-      const confirmReply = judgeResult(confirmation.result || {}, confirmPayload, "0x00");
-      const confirmData = confirmReply.passed ? judgeBleVerificationData(confirmation) : confirmReply;
+      const confirmReply = judgeResult(
+        confirmation.result || {},
+        confirmPayload,
+        state.protocol === "ble" ? "0x00" : "000000",
+      );
+      const confirmData = confirmReply.passed
+        ? state.protocol === "ble" ? judgeBleVerificationData(confirmation) : judgeVerificationData(confirmation)
+        : confirmReply;
       if (!confirmReply.passed || !confirmData.passed) {
         return {
           passed: false,

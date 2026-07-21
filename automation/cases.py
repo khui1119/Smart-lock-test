@@ -436,6 +436,12 @@ COMMAND_PRESETS: dict[str, dict[str, Any]] = {
         "allowInvalid": True,
         "expectedCode": "300007",
     },
+    "insertPermission.password.physical": {
+        "direction": "command",
+        "cmd": "insertPermission",
+        "data": permission_data("111444", 0),
+        "physicalScenario": "mqttPasswordDoor",
+    },
     "insertPermission.password.effectiveTime": {
         "direction": "command",
         "cmd": "insertPermission",
@@ -740,6 +746,7 @@ DANGEROUS_PRESETS = {
     "upgradeFirmware.urlEmpty",
     "upgradeFirmware.md5Empty",
     "upgradeFirmware.dataNull",
+    "insertPermission.password.physical",
 }
 DANGEROUS_PRESETS.update(
     key for key, preset in COMMAND_PRESETS.items() if (preset.get("cmd") or key) == "upgradeFirmware"
@@ -750,6 +757,7 @@ CASE_DEPENDENCIES = {}
 CASE_RUN_ORDER = {
     "insertPermission.password": 300,
     "insertPermission.password.duplicate": 305,
+    "insertPermission.password.physical": 307,
     "insertPermission.password.effectiveTime": 310,
     "insertPermission.password.count": 320,
     "insertPermission.password.period": 330,
@@ -867,6 +875,7 @@ CASE_META = {
     "getPermission.typeInvalid": ("权限", "type 异常查询权限"),
     "insertPermission.password": ("权限", "新增密码权限"),
     "insertPermission.password.duplicate": ("权限", "重复新增密码权限"),
+    "insertPermission.password.physical": ("权限", "新增密码并机械臂开关门闭环"),
     "insertPermission.password.effectiveTime": ("权限", "新增生效时间密码权限"),
     "insertPermission.password.count": ("权限", "新增次数生效密码权限"),
     "insertPermission.password.period": ("权限", "新增时段1生效密码权限"),
@@ -977,6 +986,7 @@ def list_cases() -> list[dict[str, Any]]:
                 "direction": preset.get("direction", "command"),
                 "cmd": preset.get("cmd", key),
                 "matchData": preset.get("data"),
+                "physicalScenario": preset.get("physicalScenario"),
                 "allowInvalid": bool(preset.get("allowInvalid") or preset.get("caseVariant") == "abnormal"),
             }
         )

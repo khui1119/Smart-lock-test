@@ -57,6 +57,20 @@
             </div>
           </div>
         </div>
+        <div class="config-group physical-group">
+          <div class="physical-heading">
+            <h2>机械臂物理闭环（仅危险物理用例使用）</h2>
+            <p>密码按用例数据动态输入；负载阈值使用机械臂服务当前安全配置。</p>
+          </div>
+          <div class="connection-fields physical-fields">
+            <label>机械臂服务地址<input id="robotBaseUrl" value="http://127.0.0.1:8877" autocomplete="off" /></label>
+            <label>开门流程<input id="robotOpenWorkflow" value="开门轨迹" autocomplete="off" /></label>
+            <label>关门流程<input id="robotCloseWorkflow" value="关门轨迹" autocomplete="off" /></label>
+            <label>通行上报超时秒数<input id="robotEventTimeout" type="number" min="1" max="180" value="30" /></label>
+            <label>单键动作超时秒数<input id="robotStepTimeout" type="number" min="5" max="180" value="45" /></label>
+            <label>开关门动作超时秒数<input id="robotWorkflowTimeout" type="number" min="10" max="600" value="180" /></label>
+          </div>
+        </div>
       </section>
 
       <section class="config panel hidden" id="bleConfig">
