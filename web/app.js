@@ -16,6 +16,8 @@ import { md5Bytes } from "./crypto.mjs";
 
 const state = {
   protocol: "mqtt",
+  mqttSuite: "protocol",
+  reportSuite: "",
   presets: {},
   cases: [],
   records: [],
@@ -65,11 +67,17 @@ const CONFIG_REQUIRED_FIELDS = Object.freeze({
 const fields = {
   mqttTab: el("mqttTab"),
   bleTab: el("bleTab"),
+  mqttSuiteSwitch: el("mqttSuiteSwitch"),
+  mqttProtocolSuite: el("mqttProtocolSuite"),
+  mqttFullSuite: el("mqttFullSuite"),
+  mqttSuiteDescription: el("mqttSuiteDescription"),
   subtitle: el("subtitle"),
   mqttConfig: el("mqttConfig"),
   bleConfig: el("bleConfig"),
   pageTitle: el("pageTitle"),
   commandPanel: el("commandPanel"),
+  commandPanelTitle: el("commandPanelTitle"),
+  commandPanelDescription: el("commandPanelDescription"),
   reportPanel: el("reportPanel"),
   host: el("host"),
   port: el("port"),
@@ -87,6 +95,7 @@ const fields = {
   firmwareType2Md5: el("firmwareType2Md5"),
   uuid: el("uuid"),
   robotBaseUrl: el("robotBaseUrl"),
+  robotConfigGroup: el("robotConfigGroup"),
   robotOpenWorkflow: el("robotOpenWorkflow"),
   robotCloseWorkflow: el("robotCloseWorkflow"),
   robotEventTimeout: el("robotEventTimeout"),
@@ -139,6 +148,7 @@ init();
 async function init() {
   bindActions();
   await loadCases();
+  updateAutomationModeUi();
   renderCases();
   renderSummary();
   renderDetail(null);
@@ -149,6 +159,8 @@ async function init() {
 function bindActions() {
   fields.mqttTab.addEventListener("click", () => switchProtocol("mqtt"));
   fields.bleTab.addEventListener("click", () => switchProtocol("ble"));
+  fields.mqttProtocolSuite.addEventListener("click", () => switchMqttSuite("protocol"));
+  fields.mqttFullSuite.addEventListener("click", () => switchMqttSuite("full"));
   fields.selectAll.addEventListener("click", () => setCaseSelection(() => true));
   fields.selectNormal.addEventListener("click", () => setCaseSelection((item) => !item.allowInvalid && !item.dangerous));
   fields.selectAbnormal.addEventListener("click", () => setCaseSelection((item) => item.allowInvalid && !item.dangerous));
@@ -192,6 +204,7 @@ async function switchProtocol(protocol) {
   state.records = [];
   state.plannedTotal = 0;
   state.selectedRecordId = "";
+  state.reportSuite = "";
   state.presets = {};
   state.cases = [];
   resetExecutionLog();
@@ -203,14 +216,66 @@ async function switchProtocol(protocol) {
   fields.reportPanel.classList.toggle("hidden", false);
   fields.startLiveListen.classList.toggle("hidden", false);
   fields.stopLiveListen.classList.toggle("hidden", false);
-  fields.pageTitle.textContent = protocol === "ble" ? "BLE 协议测试面板" : "MQTT 协议测试面板";
-  fields.subtitle.textContent = protocol === "ble" ? "BLE 指令组包、收发和应答校验" : "选择测试项，一次执行，简洁看结果";
   await loadCases();
+  updateAutomationModeUi();
   renderCases();
   renderSummary();
   renderDetail(null);
   setStatus(protocol === "ble" ? "已切换到 BLE 自动化" : "已切换到 MQTT 自动化", "ok");
   updateBleConnectionUi();
+}
+
+function switchMqttSuite(suite) {
+  if (state.protocol !== "mqtt") return;
+  if (state.running || state.liveListenSessionId) {
+    setStatus("请先停止当前任务再切换 MQTT 测试方案", "warn");
+    return;
+  }
+  if (!['protocol', 'full'].includes(suite) || state.mqttSuite === suite) return;
+  state.mqttSuite = suite;
+  resetExecutionLog();
+  updateAutomationModeUi();
+  renderCases();
+  setStatus(`已切换到${mqttSuiteLabel(suite)}`, "ok");
+}
+
+function mqttSuiteLabel(suite = state.mqttSuite) {
+  return suite === "full" ? "MQTT 全流程自动化" : "MQTT 纯协议自动化";
+}
+
+function mqttSuiteDescription(suite = state.mqttSuite) {
+  if (suite === "full") {
+    return "执行全部非重复 MQTT 协议测试；普通成功用例由对应的机械臂物理闭环替代。";
+  }
+  return "执行添加机械臂之前的 MQTT 协议测试，不调用机械臂。";
+}
+
+function updateAutomationModeUi() {
+  const mqttMode = state.protocol === "mqtt";
+  fields.mqttSuiteSwitch.classList.toggle("hidden", !mqttMode);
+  fields.mqttProtocolSuite.classList.toggle("active", mqttMode && state.mqttSuite === "protocol");
+  fields.mqttFullSuite.classList.toggle("active", mqttMode && state.mqttSuite === "full");
+  fields.robotConfigGroup.classList.toggle("hidden", !mqttMode || state.mqttSuite !== "full");
+  if (!mqttMode) {
+    fields.pageTitle.textContent = "BLE 协议测试面板";
+    fields.subtitle.textContent = "BLE 指令组包、收发和应答校验";
+    fields.commandPanelTitle.textContent = "BLE 自动化测试";
+    fields.commandPanelDescription.textContent = "BLE 指令组包、收发和闭环验证。";
+    fields.runSelected.textContent = "执行选中测试";
+    return;
+  }
+  const label = mqttSuiteLabel();
+  const description = mqttSuiteDescription();
+  const visibleCases = state.cases.filter((item) => !isMonitorCase(item) && caseSupportsActiveMqttSuite(item));
+  const physicalCount = visibleCases.filter((item) => item.physicalScenario).length;
+  fields.pageTitle.textContent = label;
+  fields.subtitle.textContent = description;
+  fields.commandPanelTitle.textContent = label;
+  fields.commandPanelDescription.textContent = state.mqttSuite === "full"
+    ? `共 ${visibleCases.length} 项，其中 ${physicalCount} 项调用机械臂；被闭环替代的普通成功用例不会重复执行。`
+    : `共 ${visibleCases.length} 项，全部不调用机械臂。`;
+  fields.mqttSuiteDescription.textContent = fields.commandPanelDescription.textContent;
+  fields.runSelected.textContent = state.mqttSuite === "full" ? "执行选中全流程测试" : "执行选中纯协议测试";
 }
 
 async function connectBleDevice() {
@@ -415,7 +480,10 @@ function bytesToHex(bytes) {
 
 
 function renderCases() {
-  renderCommandCaseGroups(fields.caseList, state.cases.filter((item) => !isMonitorCase(item)));
+  const commandCases = state.cases.filter(
+    (item) => !isMonitorCase(item) && (state.protocol !== "mqtt" || caseSupportsActiveMqttSuite(item)),
+  );
+  renderCommandCaseGroups(fields.caseList, commandCases);
   if (state.protocol === "ble") {
     renderCaseGroups(
       fields.reportCaseList,
@@ -429,6 +497,13 @@ function renderCases() {
     state.cases.filter((item) => isMonitorCase(item)),
     "report",
   );
+}
+
+function caseSupportsActiveMqttSuite(item) {
+  const suites = Array.isArray(item?.suites) && item.suites.length
+    ? item.suites
+    : ["protocol", "full"];
+  return suites.includes(state.mqttSuite);
 }
 
 function renderCommandCaseGroups(container, cases) {
@@ -481,13 +556,17 @@ function appendCaseGroups(container, cases, kind, variant) {
       const row = document.createElement("label");
       row.className = `case-row ${item.dangerous ? "danger" : ""}`;
       const dependencyText = dependencyLabel(item);
+      const tags = [
+        item.physicalScenario ? '<em class="physical">机械臂</em>' : "",
+        item.dangerous ? '<em class="danger-tag">危险</em>' : "",
+      ].filter(Boolean).join("");
       row.innerHTML = `
         <input type="checkbox" ${caseIdAttribute(kind)}="${escapeHtml(item.id)}" ${kind === "case" && item.defaultSelected ? "checked" : ""} />
         <span>
           <strong>${escapeHtml(item.title)}</strong>
           <small>${escapeHtml(item.cmd)} · ${item.direction === "command" ? "平台->设备" : "设备->平台"}${dependencyText}</small>
         </span>
-        ${item.dangerous ? '<em>危险</em>' : ""}
+        <span class="case-tags">${tags}</span>
       `;
       section.appendChild(row);
     });
@@ -563,6 +642,7 @@ async function startLiveListen() {
   state.records = [];
   state.plannedTotal = items.length;
   state.selectedRecordId = "";
+  state.reportSuite = state.protocol === "mqtt" ? `${mqttSuiteLabel()} · 设备主动上报` : "BLE 设备主动上报";
   state.liveListenItems = items;
   state.seenLiveMessages = new Set();
   resetExecutionLog("开始 MQTT 主动上报监听");
@@ -666,7 +746,8 @@ async function runSelectedCases() {
   state.plannedTotal = 0;
   state.selectedRecordId = "";
   state.stopRequested = false;
-  resetExecutionLog(`开始执行 ${ids.length} 条已选测试`);
+  state.reportSuite = state.protocol === "mqtt" ? mqttSuiteLabel() : "BLE 自动化";
+  resetExecutionLog(`开始执行${state.reportSuite}：${ids.length} 条已选测试`);
   renderSummary();
   setBusy(true);
 
@@ -3001,7 +3082,12 @@ async function exportReport() {
     previewWindow.document.title = "正在生成测试报告";
     previewWindow.document.body.textContent = "正在生成测试报告...";
   }
-  const response = await postJson("/api/report", { protocol: state.protocol, summary: reportSummary(), records: state.records });
+  const response = await postJson("/api/report", {
+    protocol: state.protocol,
+    suite: state.reportSuite || (state.protocol === "mqtt" ? mqttSuiteLabel() : "BLE 自动化"),
+    summary: reportSummary(),
+    records: state.records,
+  });
   if (response.ok) {
     if (previewWindow && response.viewUrl) previewWindow.location.replace(response.viewUrl);
     setStatus(`只读报告已导出：${response.html}`, "ok");
@@ -3015,6 +3101,7 @@ function clearReport() {
   state.records = [];
   state.plannedTotal = 0;
   state.selectedRecordId = "";
+  state.reportSuite = "";
   resetExecutionLog();
   renderSummary();
   renderDetail(null);
@@ -3557,6 +3644,8 @@ function setBusy(busy) {
   [fields.runSelected, fields.exportReport, fields.clearReport, fields.selectAll, fields.selectNormal, fields.selectAbnormal, fields.selectAllSafe, fields.selectNone].forEach((button) => {
     button.disabled = busy;
   });
+  fields.mqttProtocolSuite.disabled = busy;
+  fields.mqttFullSuite.disabled = busy;
   fields.startLiveListen.disabled = busy || Boolean(state.liveListenSessionId);
   updateBleConnectionUi();
   document.querySelectorAll("[data-select-category], [data-clear-category], [data-case-id], [data-report-case-id]").forEach((element) => {

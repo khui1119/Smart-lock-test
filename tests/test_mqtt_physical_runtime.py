@@ -6,7 +6,14 @@ from types import SimpleNamespace
 import pytest
 
 import mqtt_protocol as protocol
-from automation.cases import COMMAND_PRESETS, DANGEROUS_PRESETS, list_cases
+from automation.cases import (
+    COMMAND_PRESETS,
+    DANGEROUS_PRESETS,
+    MQTT_FULL_FLOW_REPLACEMENTS,
+    MQTT_SUITE_FULL,
+    MQTT_SUITE_PROTOCOL,
+    list_cases,
+)
 from automation.physical_runtime import (
     MqttPasswordDoorSession,
     PhysicalScenarioError,
@@ -588,6 +595,25 @@ def test_additional_mqtt_physical_closures_are_explicit_and_dangerous():
     assert COMMAND_PRESETS["control.open.physical"]["data"] == {"command": 1}
 
 
+def test_mqtt_protocol_and_full_flow_suites_replace_duplicate_happy_paths():
+    listed = {item["id"]: item for item in list_cases()}
+    physical_ids = set(MQTT_FULL_FLOW_REPLACEMENTS)
+
+    for case_id in physical_ids:
+        assert listed[case_id]["suites"] == [MQTT_SUITE_FULL]
+        assert set(listed[case_id]["replaces"]) == MQTT_FULL_FLOW_REPLACEMENTS[case_id]
+
+    for replaced_ids in MQTT_FULL_FLOW_REPLACEMENTS.values():
+        for case_id in replaced_ids:
+            assert listed[case_id]["suites"] == [MQTT_SUITE_PROTOCOL]
+
+    assert listed["getConfig"]["suites"] == [MQTT_SUITE_PROTOCOL, MQTT_SUITE_FULL]
+    assert listed["control.invalidCommand"]["suites"] == [MQTT_SUITE_PROTOCOL, MQTT_SUITE_FULL]
+    assert listed["control.open"]["suites"] == [MQTT_SUITE_PROTOCOL]
+    assert listed["control.close"]["suites"] == [MQTT_SUITE_PROTOCOL]
+    assert listed["control.open.physical"]["suites"] == [MQTT_SUITE_FULL]
+
+
 def test_physical_runtime_stays_out_of_http_entrypoint():
     runner = (ROOT / "mqtt_visual_runner.py").read_text(encoding="utf-8")
 
@@ -626,3 +652,25 @@ def test_frontend_orchestrates_physical_stage_and_password_cleanup():
     assert "if (!deletions.length)" in app
     assert 'kind: "permissionNotContains"' in app
     assert 'await postJson("/api/physical/stop"' in app
+
+
+def test_frontend_exposes_separate_mqtt_protocol_and_full_flow_suites():
+    app = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+    index = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+
+    for field_id in {
+        "mqttSuiteSwitch",
+        "mqttProtocolSuite",
+        "mqttFullSuite",
+        "mqttSuiteDescription",
+        "robotConfigGroup",
+        "commandPanelTitle",
+        "commandPanelDescription",
+    }:
+        assert f'id="{field_id}"' in index
+    assert "MQTT 纯协议自动化" in index
+    assert "MQTT 全流程自动化" in index
+    assert "function switchMqttSuite(suite)" in app
+    assert "function caseSupportsActiveMqttSuite(item)" in app
+    assert 'state.mqttSuite === "full"' in app
+    assert 'fields.robotConfigGroup.classList.toggle("hidden"' in app

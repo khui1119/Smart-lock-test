@@ -20,6 +20,14 @@
         <div class="status" id="status">就绪</div>
       </header>
 
+      <section class="mqtt-suite-switch panel" id="mqttSuiteSwitch" aria-label="MQTT 测试方案">
+        <div class="mqtt-suite-buttons">
+          <button type="button" id="mqttProtocolSuite" class="active">MQTT 纯协议自动化</button>
+          <button type="button" id="mqttFullSuite">MQTT 全流程自动化</button>
+        </div>
+        <p id="mqttSuiteDescription">只执行原有 MQTT 协议用例，不调用机械臂。</p>
+      </section>
+
       <section class="config mqtt-config panel" id="mqttConfig">
         <div class="config-group">
           <h2>MQTT 连接</h2>
@@ -57,7 +65,7 @@
             </div>
           </div>
         </div>
-        <div class="config-group physical-group">
+        <div class="config-group physical-group hidden" id="robotConfigGroup">
           <div class="physical-heading">
             <h2>机械臂物理闭环（仅危险物理用例使用）</h2>
             <p>密码按用例数据动态输入；负载阈值使用机械臂服务当前安全配置。</p>
@@ -105,7 +113,10 @@
         <aside class="sidebar split-sidebar">
           <section class="panel case-panel" id="commandPanel">
             <div class="side-head">
-              <h2>自动化测试</h2>
+              <div>
+                <h2 id="commandPanelTitle">MQTT 纯协议自动化</h2>
+                <p id="commandPanelDescription">原有 MQTT 协议测试，不调用机械臂。</p>
+              </div>
               <div class="side-actions">
                 <button type="button" id="selectAll">全选</button>
                 <button type="button" id="selectNormal">仅正常</button>

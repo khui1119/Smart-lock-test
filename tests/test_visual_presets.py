@@ -31,6 +31,23 @@ def flatten_config_data(data):
     return items
 
 
+def test_mqtt_report_names_the_selected_automation_suite():
+    report = {
+        "protocol": "mqtt",
+        "suite": "MQTT 全流程自动化",
+        "summary": {"total": 0, "passed": 0, "failed": 0, "noReply": 0},
+        "records": [],
+    }
+
+    markdown = render_markdown_report(report)
+    html = render_html_report(report)
+
+    assert "# MQTT 全流程自动化测试报告" in markdown
+    assert "测试方案：MQTT 全流程自动化" in markdown
+    assert "<h1>MQTT 全流程自动化测试报告</h1>" in html
+    assert "测试方案：MQTT 全流程自动化" in html
+
+
 def test_set_config_presets_only_use_writable_keys():
     set_config_presets = {
         key: preset

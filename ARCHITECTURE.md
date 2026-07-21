@@ -26,6 +26,7 @@
 5. `mqtt_visual_runner.py` 不重新承载用例目录、BLE 会话类或报告模板。
 6. 机械臂保持独立服务和独立标定数据；协议自动化只通过 `automation/physical_runtime.py` 调用公开 HTTP 接口，不复制机械臂运动控制代码。
 7. MQTT 与 BLE 的物理用例分别编排，不在一条用例中混用两种协议。物理动作开始前必须完成协议写入回查和事件订阅确认，结束后必须执行测试数据清理回查。
+8. MQTT 用例归属由 `automation/cases.py` 的 `suites` 元数据和 `MQTT_FULL_FLOW_REPLACEMENTS` 统一生成：纯协议方案不含物理用例；全流程方案保留共享协议用例，并用物理闭环替代重复的普通成功项。前端只按元数据筛选，不维护第二份用例清单。
 
 ## MQTT 密码物理闭环边界
 

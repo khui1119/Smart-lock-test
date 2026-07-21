@@ -15,6 +15,7 @@ def save_report(body: dict[str, Any]) -> dict[str, Any]:
     records = body.get("records") or []
     summary = body.get("summary") or {}
     report_protocol = body.get("protocol") or "mqtt"
+    report_suite = str(body.get("suite") or "").strip()
     if not isinstance(records, list):
         raise protocol.ProtocolError("报告 records 必须是数组")
 
@@ -27,6 +28,7 @@ def save_report(body: dict[str, Any]) -> dict[str, Any]:
     payload = {
         "generatedAt": datetime.now().isoformat(timespec="seconds"),
         "protocol": report_protocol,
+        "suite": report_suite,
         "summary": summary,
         "records": records,
     }
@@ -50,11 +52,13 @@ def render_markdown_report(report: dict[str, Any]) -> str:
     records = report.get("records") or []
     if report.get("protocol") == "ble":
         return render_ble_markdown_report(report)
-    title = "BLE 协议自动化测试报告" if report.get("protocol") == "ble" else "MQTT 协议自动化测试报告"
+    report_suite = str(report.get("suite") or "").strip()
+    title = f"{report_suite}测试报告" if report_suite else "MQTT 协议自动化测试报告"
     lines = [
         f"# {title}",
         "",
         f"- 生成时间：{report.get('generatedAt', '')}",
+        f"- 测试方案：{report_suite or 'MQTT 协议自动化'}",
         f"- 总用例数：{summary.get('total', len(records))}",
         f"- 成功：{summary.get('passed', 0)}",
         f"- 失败：{summary.get('failed', 0)}",
@@ -231,6 +235,8 @@ def render_html_report(report: dict[str, Any]) -> str:
     summary = report.get("summary") or {}
     records = report.get("records") or []
     protocol_name = "BLE" if report.get("protocol") == "ble" else "MQTT"
+    report_suite = str(report.get("suite") or "").strip()
+    report_title = f"{report_suite}测试报告" if report_suite else f"{protocol_name} 协议自动化测试报告"
     sections = []
     for group_index, (category, group_records) in enumerate(group_report_records(records), start=1):
         passed_count = sum(1 for _, record in group_records if record.get("status") == "成功")
@@ -264,7 +270,7 @@ def render_html_report(report: dict[str, Any]) -> str:
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{protocol_name} 协议自动化测试报告</title>
+  <title>{html_text(report_title)}</title>
   <style>
     * {{ box-sizing: border-box; }}
     body {{ margin: 0; color: #20262e; background: #f5f7f8; font: 14px/1.55 "Microsoft YaHei", sans-serif; }}
@@ -296,9 +302,10 @@ def render_html_report(report: dict[str, Any]) -> str:
 </head>
 <body>
   <main>
-    <h1>{protocol_name} 协议自动化测试报告</h1>
+    <h1>{html_text(report_title)}</h1>
     <section class="summary">
       <span>生成时间：{html_text(report.get('generatedAt', ''))}</span>
+      <span>测试方案：{html_text(report_suite or 'MQTT 协议自动化')}</span>
       <span>总用例数：{html_text(summary.get('total', len(records)))}</span>
       <span>成功：{html_text(summary.get('passed', 0))}</span>
       <span>失败：{html_text(summary.get('failed', 0))}</span>

@@ -801,6 +801,30 @@ DANGEROUS_PRESETS.update(
     key for key, preset in COMMAND_PRESETS.items() if (preset.get("cmd") or key) == "upgradeFirmware"
 )
 
+MQTT_SUITE_PROTOCOL = "protocol"
+MQTT_SUITE_FULL = "full"
+MQTT_FULL_FLOW_REPLACEMENTS: dict[str, set[str]] = {
+    "setConfig.openTimeout.physical": {"setConfig.openTimeout"},
+    "setConfig.keyboard.physical": {"setConfig.keyboard"},
+    "setConfig.keyboardOff.physical": {"setConfig.keyboardOff"},
+    "insertPermission.password.physical": {"insertPermission.password"},
+    "delPermission.password.physical": {"delPermission"},
+    "control.open.physical": {"control.open", "control.close"},
+}
+MQTT_FULL_FLOW_SUPERSEDED_PRESETS = frozenset(
+    case_id
+    for replaced_ids in MQTT_FULL_FLOW_REPLACEMENTS.values()
+    for case_id in replaced_ids
+)
+
+
+def mqtt_case_suites(key: str, preset: dict[str, Any]) -> list[str]:
+    if preset.get("physicalScenario"):
+        return [MQTT_SUITE_FULL]
+    if key in MQTT_FULL_FLOW_SUPERSEDED_PRESETS:
+        return [MQTT_SUITE_PROTOCOL]
+    return [MQTT_SUITE_PROTOCOL, MQTT_SUITE_FULL]
+
 CASE_DEPENDENCIES = {}
 
 CASE_RUN_ORDER = {
@@ -1048,6 +1072,8 @@ def list_cases() -> list[dict[str, Any]]:
                 "matchData": preset.get("data"),
                 "physicalScenario": preset.get("physicalScenario"),
                 "physicalPasswords": preset.get("physicalPasswords"),
+                "suites": mqtt_case_suites(key, preset),
+                "replaces": sorted(MQTT_FULL_FLOW_REPLACEMENTS.get(key, set())),
                 "allowInvalid": bool(preset.get("allowInvalid") or preset.get("caseVariant") == "abnormal"),
             }
         )
