@@ -77,19 +77,35 @@ def test_permission_and_serial_helpers_cover_device_reply_shapes():
     assert values == [True, False, True, False]
 
 
-def test_physical_password_preflight_deletes_each_code_then_queries_all_once():
+def test_physical_password_preflight_queries_all_without_optional_filters():
     plan = run_domain("domain.physicalPasswordPreflightPlan(['123456','789000','123456'], 0)")
 
     assert plan == {
-        "deletions": [
-            {"type": 0, "code": "123456"},
-            {"type": 0, "code": "789000"},
-        ],
-        "verification": {
-            "expectedCodes": ["123456", "789000"],
-            "query": {"page": 0, "size": 20, "type": 0},
-        },
+        "targetCodes": ["123456", "789000"],
+        "permissionType": 0,
+        "query": {"page": 0, "size": 5},
     }
+
+
+def test_physical_password_preflight_only_deletes_matching_existing_passwords():
+    deletions = run_domain(
+        "domain.physicalPasswordDeletions("
+        "[{code:'111111',type:0},{code:'123456',type:0},{code:'123456',type:0},"
+        "{code:'789000',type:1}],['123456','789000'],0)"
+    )
+
+    assert deletions == [{"type": 0, "code": "123456"}]
+
+
+def test_permission_inventory_page_completion_uses_total_or_short_page():
+    values = run_domain("["
+        "domain.permissionInventoryPageComplete({total:8},5,0,5),"
+        "domain.permissionInventoryPageComplete({total:8},3,1,5),"
+        "domain.permissionInventoryPageComplete({},5,0,5),"
+        "domain.permissionInventoryPageComplete({},2,1,5)"
+        "]")
+
+    assert values == [False, True, False, True]
 
 
 def test_resource_md5_uses_a_known_binary_vector():

@@ -101,12 +101,36 @@ export function physicalPasswordPreflightPlan(passwords, type = 0) {
   const codes = [...new Set((passwords || []).map((code) => String(code || "").trim()).filter(Boolean))];
   const permissionType = Number(type);
   return {
-    deletions: codes.map((code) => ({ type: permissionType, code })),
-    verification: {
-      expectedCodes: codes,
-      query: { page: 0, size: 20, type: permissionType },
-    },
+    targetCodes: codes,
+    permissionType: Number.isFinite(permissionType) ? permissionType : 0,
+    query: { page: 0, size: 5 },
   };
+}
+
+export function physicalPasswordDeletions(entries, targetCodes, type = 0) {
+  const targets = new Set((targetCodes || []).map((code) => String(code ?? "").trim()).filter(Boolean));
+  const permissionType = Number(type);
+  const seen = new Set();
+  const deletions = [];
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    const code = String(entry?.code ?? "").trim();
+    if (!targets.has(code)) continue;
+    const actualType = entry?.type === undefined || entry?.type === null ? permissionType : Number(entry.type);
+    if (!Number.isFinite(actualType) || actualType !== permissionType) continue;
+    const key = `${actualType}:${code}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    deletions.push({ type: actualType, code });
+  }
+  return deletions;
+}
+
+export function permissionInventoryPageComplete(data, entryCount, page, size) {
+  const total = Number(data?.total);
+  if (Number.isFinite(total) && total >= 0) {
+    return Number(page) * Number(size) + Number(entryCount) >= total;
+  }
+  return Number(entryCount) < Number(size);
 }
 
 export function serialMatches(requestSerial, replySerial) {
