@@ -22,6 +22,7 @@ const state = {
   stopRequested: false,
   currentController: null,
   physicalRunId: "",
+  activePhysicalRequest: null,
   liveListenSessionId: "",
   liveListenItems: [],
   liveListenTimer: null,
@@ -693,12 +694,19 @@ async function runSelectedCases() {
         break;
       }
       try {
+        state.activePhysicalRequest = null;
         const execution = await runCaseWithClosure(id, item);
         addRecord(item, execution.request, execution.built, execution.result);
+        state.activePhysicalRequest = null;
       } catch (error) {
-        if (item?.physicalScenario === "mqttPasswordDoor") {
-          await runMqttPhysicalCleanup(buildRequest(id));
+        if (item?.physicalScenario && item.physicalScenario !== "mqttRemoteDoor") {
+          const cleanupRequest = state.activePhysicalRequest || buildRequest(id);
+          if (cleanupRequest.physicalConfigKeys?.length && cleanupRequest.configBeforeAction) {
+            await runMqttPhysicalConfigRestoration(cleanupRequest);
+          }
+          await runMqttPhysicalCleanup(cleanupRequest);
         }
+        state.activePhysicalRequest = null;
         if (error.name === "AbortError" || state.stopRequested) {
           break;
         }
@@ -814,6 +822,9 @@ function buildRequest(caseId) {
     expectedConfigKey: preset.expectedConfigKey || "",
     physicalScenario: preset.physicalScenario || "",
     physicalPasswords: preset.physicalPasswords ? [...preset.physicalPasswords] : [],
+    physicalConfigKeys: preset.physicalConfigKeys ? [...preset.physicalConfigKeys] : [],
+    silencePolicy: preset.silencePolicy || "success",
+    silenceTimeout: Number(preset.silenceTimeout || 5),
     robot: preset.physicalScenario ? buildRobotConfig() : null,
     expectPermissionData: ["getPermission", "getPermission.byType"].includes(caseId),
     timeout: Number(fields.timeout.value || 15),
@@ -889,6 +900,9 @@ function bleExpectedCodeForCase(caseId) {
 
 async function runCaseWithClosure(caseId, item) {
   const request = buildRequest(caseId);
+  if (request.physicalScenario && request.physicalScenario !== "mqttRemoteDoor") {
+    state.activePhysicalRequest = request;
+  }
   const buildUrl = state.protocol === "ble" ? "/api/ble/build" : "/api/build";
   const runUrl = state.protocol === "ble" ? "/api/ble/run" : "/api/run";
   const built = await postJson(buildUrl, request);
@@ -912,14 +926,14 @@ async function runCaseWithClosure(caseId, item) {
     preparations.push({ ...preparation, built: prepareBuilt, result: prepareResult, confirmation });
     if (state.stopRequested) break;
   }
-  if (request.physicalScenario === "mqttPasswordDoor") {
+  if (request.physicalScenario && request.physicalScenario !== "mqttRemoteDoor") {
     const preparationVerdict = judgePreparations(preparations);
     if (!preparationVerdict.passed) {
-      throw new Error(`机械臂用例执行前清理失败，已取消新增密码和机械臂动作：${preparationVerdict.message}`);
+      throw new Error(`机械臂用例执行前准备失败，已取消主请求和机械臂动作：${preparationVerdict.message}`);
     }
   }
   if (state.stopRequested) throw new DOMException("用户终止测试", "AbortError");
-  const configSnapshot = preparations.find((preparation) => preparation.kind === "actionConfigSnapshot");
+  const configSnapshot = preparations.find((preparation) => ["actionConfigSnapshot", "physicalConfigSnapshot"].includes(preparation.kind));
   if (configSnapshot) {
     const snapshotPayload = configSnapshot.result?.published?.payload || configSnapshot.built?.payload;
     const snapshotReply = judgeResult(configSnapshot.result || {}, snapshotPayload, "000000");
@@ -934,6 +948,28 @@ async function runCaseWithClosure(caseId, item) {
       throw new Error(`${configSnapshot.actionName}前配置快照失败，已取消${configSnapshot.actionName}：${snapshotReply.passed ? snapshotDataVerdict.message : snapshotReply.message}`);
     }
     request.configBeforeAction = snapshotData;
+  }
+  if (request.physicalScenario === "mqttRemoteDoor") {
+    setStatus("远程开关门物理闭环：先订阅，再发送远程开门", "warn");
+    const physical = await runMqttPhysicalScenario(request);
+    const openSend = (physical.actions || []).find((action) => action.kind === "mqttSend" && action.payload?.data?.command === 1);
+    const received = (physical.actions || [])
+      .filter((action) => action.topic && action.kind !== "mqttSend")
+      .map((action) => ({ topic: action.topic, payload: action.payload || {} }));
+    const result = {
+      ok: physical.status === "passed",
+      elapsedMs: Number(physical.elapsedMs || 0),
+      published: openSend ? { topic: openSend.topic, payload: openSend.payload } : { topic: "", payload: {} },
+      replyTopic: "access_device/v1/cmd/reply",
+      received,
+      events: physical.events || [],
+      preparations,
+      verifications: [],
+      restorations: [],
+      physical,
+      error: physical.status === "passed" ? "" : physical.error || physical.message || "远程开关门物理闭环失败",
+    };
+    return { request, built, result };
   }
   if (request.waitForEvent && (request.cmd === "upgradeFirmware" || (request.cmd === "control" && request.data?.command === 0))) {
     const actionName = request.cmd === "upgradeFirmware" ? "升级" : "重启";
@@ -1008,12 +1044,14 @@ async function runCaseWithClosure(caseId, item) {
     }
   }
 
-  if (request.physicalScenario === "mqttPasswordDoor") {
+  if (request.physicalScenario && request.physicalScenario !== "mqttRemoteDoor") {
     const preparationVerdict = judgePreparations(preparations);
     const dataVerdict = primaryVerdict.passed ? judgeCaseData(item, request, result) : primaryVerdict;
     const closureVerdict = dataVerdict.passed ? judgeClosure(result.verifications || []) : dataVerdict;
     if (preparationVerdict.passed && closureVerdict.passed && !state.stopRequested) {
-      result.physical = await runMqttPasswordDoorCoverage(request);
+      result.physical = request.physicalScenario === "mqttPasswordDoor"
+        ? await runMqttPasswordDoorCoverage(request)
+        : await runSingleMqttPhysicalCoverage(request);
     } else {
       const prerequisite = preparationVerdict.passed ? closureVerdict : preparationVerdict;
       result.physical = {
@@ -1026,6 +1064,9 @@ async function runCaseWithClosure(caseId, item) {
         actions: [],
         events: [],
       };
+    }
+    if (request.physicalConfigKeys?.length) {
+      result.restorations.push(...await runMqttPhysicalConfigRestoration(request));
     }
     result.restorations.push(...await runMqttPhysicalCleanup(request));
   }
@@ -1042,8 +1083,10 @@ async function runMqttPasswordDoorCoverage(request) {
   const events = [];
 
   for (const [index, password] of passwords.entries()) {
-    let mqttSetup = { passed: true, source: "primary", message: "主请求已新增并回查存在" };
-    if (index > 0) {
+    let mqttSetup = request.cmd === "insertPermission"
+      ? { passed: true, source: "primary", message: "主请求已新增并回查存在" }
+      : { passed: true, source: "preparation", message: "执行前已新增并回查存在" };
+    if (index > 0 && request.cmd === "insertPermission") {
       setStatus(`新增补充测试密码 ${password} 并回查`, "warn");
       mqttSetup = await insertAndVerifyPhysicalPassword(request, password);
     }
@@ -1095,12 +1138,36 @@ async function runMqttPasswordDoorCoverage(request) {
     ok: true,
     status: "passed",
     phase: "completed",
-    message: `密码 ${passwords.join("、")} 均完成真实通行、开门、关门和锁定，数字 0~9、OK、锁定键已覆盖`,
+    message: setContainsAllDigits(passwords.join(""))
+      ? `密码 ${passwords.join("、")} 均完成真实通行、开门、关门和锁定，数字 0~9、OK、锁定键已覆盖`
+      : `密码 ${passwords.join("、")} 完成真实通行、开锁、开门、关门和关锁闭环`,
     elapsedMs,
     peakLoad,
     actions,
     events,
     credentials,
+  };
+}
+
+function setContainsAllDigits(value) {
+  const digits = new Set(String(value || "").split(""));
+  return [..."0123456789"].every((digit) => digits.has(digit));
+}
+
+async function runSingleMqttPhysicalCoverage(request) {
+  const password = physicalPasswordsForRequest(request)[0] || String(request.data?.code || "");
+  const physicalRequest = {
+    ...request,
+    data: { ...(request.data || {}), code: password },
+  };
+  const session = await runMqttPhysicalScenario(physicalRequest);
+  return {
+    ...session,
+    credentials: password ? [{
+      password,
+      mqtt: { source: "preparation", passed: true, message: "执行前已新增并回查测试密码" },
+      physical: session,
+    }] : [],
   };
 }
 
@@ -1163,10 +1230,18 @@ async function insertAndVerifyPhysicalPassword(request, password) {
 }
 
 async function runMqttPasswordDoorScenario(request) {
-  const start = await postJson("/api/physical/mqtt/password-door/start", {
+  return runMqttPhysicalScenario({ ...request, physicalScenario: "mqttPasswordDoor" });
+}
+
+async function runMqttPhysicalScenario(request) {
+  const start = await postJson("/api/physical/mqtt/start", {
+    scenario: request.physicalScenario || "mqttPasswordDoor",
     uuid: request.uuid,
     password: String(request.data?.code || ""),
     eventTimeout: request.eventTimeout,
+    silenceTimeout: request.silenceTimeout,
+    silencePolicy: request.silencePolicy,
+    openTimeoutSeconds: Number(request.data?.doorInfo?.openTimeout || 5),
     broker: request.broker,
     robot: request.robot,
   });
@@ -1233,6 +1308,75 @@ async function runMqttPhysicalCleanup(request) {
   return restorations;
 }
 
+async function runMqttPhysicalConfigRestoration(request) {
+  const keys = request.physicalConfigKeys || [];
+  if (!keys.length) return [];
+  const values = {};
+  for (const key of keys) {
+    const value = valueAtPath(request.configBeforeAction, key);
+    if (value === undefined) {
+      return [{
+        label: `恢复原配置 ${key}`,
+        acceptableCodes: ["000000"],
+        built: { ok: false },
+        result: { ok: false, error: `执行前配置快照缺少 ${key}`, received: [] },
+        confirmation: null,
+      }];
+    }
+    values[key] = value;
+  }
+  const data = {};
+  Object.entries(values).forEach(([key, value]) => {
+    const [section, child] = key.split(".");
+    if (!data[section]) data[section] = {};
+    data[section][child] = value;
+  });
+  const sections = [...new Set(keys.map((key) => key.split(".")[0]))];
+  const restoration = {
+    label: `恢复用例执行前配置：${keys.join("、")}`,
+    acceptableCodes: ["000000"],
+    request: buildPhysicalMqttRequest(request, "setConfig", data),
+    confirmation: {
+      label: `查询确认配置已恢复：${keys.join("、")}`,
+      kind: keys.length === 1 ? "configEquals" : "configSubsetEquals",
+      expected: keys.length === 1
+        ? { key: keys[0], value: values[keys[0]] }
+        : { values },
+      request: buildPhysicalMqttRequest(request, "getConfig", sections.length === 1 ? sections[0] : null),
+    },
+  };
+  setStatus(restoration.label, "warn");
+  try {
+    const built = await postJson("/api/build", restoration.request);
+    const restoreResult = built.ok
+      ? await postJson("/api/run", restoration.request)
+      : { ok: false, error: built.error || "构造配置恢复消息失败", received: [] };
+    logProtocolStepResult(restoration.label, restoreResult);
+    const confirmBuilt = await postJson("/api/build", restoration.confirmation.request);
+    const confirmResult = confirmBuilt.ok
+      ? await postJson("/api/run", restoration.confirmation.request)
+      : { ok: false, error: confirmBuilt.error || "构造配置恢复确认消息失败", received: [] };
+    logProtocolStepResult(restoration.confirmation.label, confirmResult);
+    return [{
+      ...restoration,
+      built,
+      result: restoreResult,
+      confirmation: { ...restoration.confirmation, built: confirmBuilt, result: confirmResult },
+    }];
+  } catch (error) {
+    return [{
+      ...restoration,
+      built: { ok: false },
+      result: { ok: false, error: error?.message || String(error), received: [] },
+      confirmation: null,
+    }];
+  }
+}
+
+function valueAtPath(source, path) {
+  return String(path || "").split(".").reduce((value, key) => value?.[key], source);
+}
+
 async function runMqttPhysicalCredentialCleanup(request, code) {
   const type = Number(request.data?.type ?? 0);
   const restoration = {
@@ -1289,12 +1433,22 @@ function buildPreparationRequests(item, request) {
     }];
   }
   const id = item?.id || "";
-  if (request.physicalScenario === "mqttPasswordDoor") {
+  if (request.physicalScenario && request.physicalScenario !== "mqttRemoteDoor") {
+    const preparations = [];
+    if (request.physicalConfigKeys?.length) {
+      preparations.push({
+        label: "物理闭环前查询门锁配置快照",
+        kind: "physicalConfigSnapshot",
+        actionName: item?.title || "物理闭环配置",
+        acceptableCodes: ["000000"],
+        request: buildPhysicalMqttRequest(request, "getConfig", "doorInfo"),
+      });
+    }
     const plan = physicalPasswordPreflightPlan(
       physicalPasswordsForRequest(request),
       Number(request.data?.type ?? 0),
     );
-    return plan.deletions.map((data, index) => ({
+    preparations.push(...plan.deletions.map((data, index) => ({
       label: `执行前清理测试密码 code=${data.code}`,
       acceptableCodes: ["000000"],
       request: buildPhysicalMqttRequest(request, "delPermission", data),
@@ -1304,7 +1458,26 @@ function buildPreparationRequests(item, request) {
         expected: { codes: plan.verification.expectedCodes },
         request: buildPhysicalMqttRequest(request, "getPermission", plan.verification.query),
       } : null,
-    }));
+    })));
+    const mainRequestCreatesPassword = request.cmd === "insertPermission";
+    if (!mainRequestCreatesPassword) {
+      for (const password of physicalPasswordsForRequest(request)) {
+        const type = Number(request.data?.type ?? 0);
+        const permission = { type, code: password, repeat: 0 };
+        preparations.push({
+          label: `准备物理闭环测试密码 code=${password}`,
+          acceptableCodes: ["000000"],
+          request: buildPhysicalMqttRequest(request, "insertPermission", permission),
+          confirmation: {
+            label: `查询确认物理闭环测试密码 code=${password} 已新增`,
+            kind: "permissionContains",
+            expected: { codes: [password] },
+            request: buildPhysicalMqttRequest(request, "getPermission", { page: 0, size: 5, type, code: password }),
+          },
+        });
+      }
+    }
+    return preparations;
   }
   let permission = null;
 
@@ -1633,13 +1806,14 @@ function replacePlaceholders(value) {
 }
 
 function validateFirmwareInputs(item) {
-  if (item?.physicalScenario === "mqttPasswordDoor") {
+  if (item?.physicalScenario) {
     const passwords = state.presets[item.id]?.physicalPasswords || [];
-    if (!passwords.length || passwords.some((password) => !/^\d{6}$/.test(String(password)))) {
+    const passwordScenario = item.physicalScenario !== "mqttRemoteDoor";
+    if (passwordScenario && (!passwords.length || passwords.some((password) => !/^\d{6}$/.test(String(password))))) {
       return { ok: false, message: "机械臂按键覆盖密码必须全部是 6 位数字" };
     }
     const coveredDigits = new Set(passwords.join("").split(""));
-    if ([..."0123456789"].some((digit) => !coveredDigits.has(digit))) {
+    if (item.id === "insertPermission.password.physical" && [..."0123456789"].some((digit) => !coveredDigits.has(digit))) {
       return { ok: false, message: "机械臂按键覆盖密码必须包含数字 0~9" };
     }
     let robotUrl;
@@ -1651,13 +1825,16 @@ function validateFirmwareInputs(item) {
     if (robotUrl.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(robotUrl.hostname)) {
       return { ok: false, message: "机械臂服务必须使用本机 HTTP 地址" };
     }
-    if (!fields.robotOpenWorkflow.value.trim() || !fields.robotCloseWorkflow.value.trim()) {
+    if (["mqttPasswordDoor", "mqttRemoteDoor"].includes(item.physicalScenario)
+      && (!fields.robotOpenWorkflow.value.trim() || !fields.robotCloseWorkflow.value.trim())) {
       return { ok: false, message: "请填写机械臂开门和关门流程名称" };
     }
     const limits = [
       [Number(fields.robotEventTimeout.value), 1, 180, "通行上报超时"],
-      [Number(fields.robotStepTimeout.value), 5, 180, "单键动作超时"],
-      [Number(fields.robotWorkflowTimeout.value), 10, 600, "开关门动作超时"],
+      ...(passwordScenario ? [[Number(fields.robotStepTimeout.value), 5, 180, "单键动作超时"]] : []),
+      ...(["mqttPasswordDoor", "mqttRemoteDoor"].includes(item.physicalScenario)
+        ? [[Number(fields.robotWorkflowTimeout.value), 10, 600, "开关门动作超时"]]
+        : []),
     ];
     const invalid = limits.find(([value, min, max]) => !Number.isFinite(value) || value < min || value > max);
     if (invalid) return { ok: false, message: `${invalid[3]}必须在 ${invalid[1]}~${invalid[2]} 秒之间` };
@@ -1937,13 +2114,15 @@ function buildMqttTimeline(item, request, built, result) {
     }
   });
 
-  const mainLabel = request.physicalScenario === "mqttPasswordDoor"
+  const mainLabel = request.physicalScenario === "mqttPasswordDoor" && request.cmd === "insertPermission"
     ? `新增测试密码 ${String(request.data?.code || "")}`
     : item?.title || request.cmd || "主请求";
   retryAttempts.forEach((attempt, index) => {
     steps.push(mqttExchangeStep(`${mainLabel}（第 ${index + 1} 次，未回复后重试）`, built, attempt));
   });
-  steps.push(mqttExchangeStep(retryAttempts.length ? `${mainLabel}（重试）` : mainLabel, built, result));
+  if (request.physicalScenario !== "mqttRemoteDoor") {
+    steps.push(mqttExchangeStep(retryAttempts.length ? `${mainLabel}（重试）` : mainLabel, built, result));
+  }
 
   verifications.forEach((verification) => {
     steps.push(mqttExchangeStep(verification.label, verification.built, verification.result));
@@ -1970,12 +2149,16 @@ function buildMqttTimeline(item, request, built, result) {
       steps.push(...physicalTimelineSteps(credential.password, credential.physical));
     });
     if (!(result.physical.credentials || []).length) {
-      steps.push({
-        kind: "result",
-        label: "机械臂物理闭环",
-        status: result.physical.status || "skipped",
-        detail: result.physical.message || result.physical.error || "机械臂未执行",
-      });
+      if ((result.physical.actions || []).length) {
+        steps.push(...physicalTimelineSteps("", result.physical));
+      } else {
+        steps.push({
+          kind: "result",
+          label: "机械臂物理闭环",
+          status: result.physical.status || "skipped",
+          detail: result.physical.message || result.physical.error || "机械臂未执行",
+        });
+      }
     }
   }
 
@@ -2009,8 +2192,9 @@ function mqttExchangeStep(label, built, result) {
 }
 
 function physicalTimelineSteps(password, physical) {
+  const prefix = password ? `密码 ${password}：` : "";
   if (!physical) {
-    return [{ kind: "result", label: `密码 ${password} 机械臂闭环`, status: "skipped", detail: "机械臂未执行" }];
+    return [{ kind: "result", label: `${prefix}机械臂闭环`, status: "skipped", detail: "机械臂未执行" }];
   }
   const actions = [...(physical.actions || [])];
   const steps = [];
@@ -2023,8 +2207,8 @@ function physicalTimelineSteps(password, physical) {
       steps.push({
         kind: "event",
         label: event.type === "connect"
-          ? `密码 ${password}：连接 MQTT 物理闭环上报通道`
-          : `密码 ${password}：通行、开锁、开门、关门、关锁上报订阅已确认`,
+          ? `${prefix}连接 MQTT 物理闭环通道`
+          : `${prefix}MQTT 命令回复及物理上报订阅已确认`,
         detail: event,
       });
     });
@@ -2032,7 +2216,7 @@ function physicalTimelineSteps(password, physical) {
   if (physical.status !== "passed") {
     steps.push({
       kind: "result",
-      label: `密码 ${password} 机械臂闭环失败`,
+      label: `${prefix}机械臂闭环失败`,
       status: physical.status || "failed",
       detail: physical.message || physical.error || "未知错误",
       errorCode: physical.errorCode || "",
@@ -2043,17 +2227,29 @@ function physicalTimelineSteps(password, physical) {
 }
 
 function robotTimelineStep(password, action) {
+  const prefix = password ? `密码 ${password}：` : "";
+  if (action?.kind === "mqttSend") {
+    return {
+      kind: "mqtt",
+      label: `${prefix}${action?.name || "MQTT 指令"}`,
+      sent: { topic: action.topic || "", payload: action.payload || {} },
+      replyTopic: "access_device/v1/cmd/reply",
+      received: [],
+      elapsedMs: 0,
+      error: "",
+    };
+  }
   if (action?.topic || action?.name === "MQTT 密码通行上报") {
     return {
       kind: "event",
-      label: `密码 ${password}：${action?.name || "收到通行上报"}`,
+      label: `${prefix}${action?.name || "收到上报"}`,
       received: action?.topic || action?.payload ? [{ topic: action.topic || "", payload: action.payload || {} }] : [],
       detail: compactRobotAction(action),
     };
   }
   return {
     kind: "robot",
-    label: `密码 ${password}：${action?.name || "机械臂动作"}`,
+    label: `${prefix}${action?.name || "机械臂动作"}`,
     detail: compactRobotAction(action),
   };
 }

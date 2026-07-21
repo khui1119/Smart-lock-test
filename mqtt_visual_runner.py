@@ -31,6 +31,7 @@ from automation.cases import (
 )
 from automation.physical_runtime import (
     physical_session_status,
+    start_mqtt_physical_session,
     start_mqtt_password_door_session,
     stop_physical_session,
 )
@@ -452,6 +453,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.path == "/api/physical/mqtt/password-door/start":
                 self.write_json(start_mqtt_password_door_session(body))
+                return
+            if self.path == "/api/physical/mqtt/start":
+                self.write_json(start_mqtt_physical_session(body))
                 return
             if self.path == "/api/physical/status":
                 self.write_json(physical_session_status(body))

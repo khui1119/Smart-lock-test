@@ -27,8 +27,10 @@ class PublishInfo:
 
 
 class FakeMqttClient:
-    def __init__(self, order):
+    def __init__(self, order, *, auto_control=False, omitted_reports=None):
         self.order = order
+        self.auto_control = auto_control
+        self.omitted_reports = set(omitted_reports or [])
         self.on_connect = None
         self.on_subscribe = None
         self.on_message = None
@@ -51,18 +53,31 @@ class FakeMqttClient:
         self.order.append(("suback", topic))
         return 0, 1
 
-    def emit(self, payload):
+    def emit(self, payload, topic=protocol.EVENT_TOPIC):
         data = payload.get("data") or {}
         self.order.append(("event", payload.get("cmd"), data.get("type"), data.get("value"), data.get("result")))
         message = SimpleNamespace(
-            topic=protocol.EVENT_TOPIC,
+            topic=topic,
             payload=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
         )
         self.on_message(self, None, message)
 
     def publish(self, topic, payload, qos=0):
         info = PublishInfo()
-        self.published.append((topic, json.loads(payload), info))
+        parsed = json.loads(payload)
+        self.published.append((topic, parsed, info))
+        if self.auto_control and topic == protocol.command_topic("114C27") and parsed.get("cmd") == "control":
+            command = parsed.get("data", {}).get("command")
+            reply_name = "remote_open_reply" if command == 1 else "remote_close_reply"
+            alarm_name = "lock_open" if command == 1 else "lock_close"
+            if reply_name not in self.omitted_reports:
+                self.emit(
+                    protocol.cmd_reply("control", "114C27", parsed["serialNo"]).payload,
+                    protocol.CMD_REPLY_TOPIC,
+                )
+            if alarm_name not in self.omitted_reports:
+                value = "1" if command == 1 else "0"
+                self.emit(protocol.event_report("alarm", "114C27", {"type": 1, "value": value}).payload)
         return info
 
     def loop_stop(self):
@@ -119,6 +134,8 @@ class FakeRobot:
                     self.client.emit(event.payload)
                 elif report_name == "lock_open":
                     self.client.emit(protocol.event_report("alarm", "114C27", {"type": 1, "value": "1"}).payload)
+                elif report_name == "open_timeout":
+                    self.client.emit(protocol.event_report("alarm", "114C27", {"type": 3}).payload)
         if keys == ["锁定"] and "lock_close" not in self.omitted_reports:
             self.client.emit(protocol.event_report("alarm", "114C27", {"type": 1, "value": "0"}).payload)
         return RobotActionResult("动态密码输入", 20, 11, {"message": "完成"})
@@ -158,9 +175,12 @@ def build_session(
     lock_error=None,
     omitted_reports=None,
     password_report_order=("access", "lock_open"),
+    scenario="mqttPasswordDoor",
+    auto_control=False,
+    silence_policy="success",
 ):
     order = []
-    mqtt = FakeMqttClient(order)
+    mqtt = FakeMqttClient(order, auto_control=auto_control, omitted_reports=omitted_reports)
     robot = FakeRobot(
         order,
         mqtt,
@@ -171,7 +191,12 @@ def build_session(
         password_report_order=password_report_order,
     )
     session = MqttPasswordDoorSession(
-        physical_request(password=password),
+        physical_request(
+            password=password,
+            scenario=scenario,
+            silencePolicy=silence_policy,
+            silenceTimeout=1,
+        ),
         mqtt_factory=lambda: mqtt,
         robot=robot,
         auto_start=False,
@@ -241,6 +266,151 @@ def test_password_access_and_lock_open_reports_can_arrive_in_either_order():
 
     assert session.status()["status"] == "passed"
     assert report_names[:2] == ["MQTT 开锁上报", "MQTT 密码通行上报"]
+
+
+def test_open_timeout_scenario_never_moves_door_and_requires_timeout_report():
+    session, mqtt, robot, _order = build_session(
+        scenario="mqttOpenTimeout",
+        password_report_order=("access", "lock_open", "open_timeout"),
+    )
+    session.open_timeout_seconds = 0
+
+    session.run()
+    status = session.status()
+
+    assert status["status"] == "passed"
+    assert robot.workflows == []
+    assert robot.key_sequences == [["1", "2", "3", "4", "5", "6", "OK"]]
+    assert [action["name"] for action in status["actions"] if action.get("topic")] == [
+        "MQTT 密码通行上报",
+        "MQTT 开锁上报",
+        "MQTT 开门超时上报",
+    ]
+    assert [published[1]["cmd"] for published in mqtt.published] == ["access", "alarm", "alarm"]
+
+
+def test_open_timeout_scenario_fails_when_timeout_alarm_is_missing():
+    session, _mqtt, robot, _order = build_session(scenario="mqttOpenTimeout")
+    session.event_timeout = 0.01
+
+    session.run()
+
+    assert session.status()["status"] == "failed"
+    assert session.status()["errorCode"] == "OPEN_TIMEOUT_REPORT_TIMEOUT"
+    assert robot.workflows == []
+
+
+def test_keyboard_disabled_scenario_passes_only_when_no_device_report_arrives():
+    session, _mqtt, robot, _order = build_session(
+        scenario="mqttPasswordSilent",
+        omitted_reports={"access", "lock_open"},
+        silence_policy="all",
+    )
+    session.silence_timeout = 0.01
+
+    session.run()
+
+    assert session.status()["status"] == "passed"
+    assert robot.workflows == []
+    assert "未产生任何通行或告警上报" in session.status()["message"]
+
+
+def test_keyboard_disabled_scenario_fails_if_any_access_report_arrives():
+    session, _mqtt, robot, _order = build_session(
+        scenario="mqttPasswordSilent",
+        omitted_reports={"lock_open"},
+        silence_policy="all",
+    )
+    session.silence_timeout = 0.01
+
+    session.run()
+
+    assert session.status()["status"] == "failed"
+    assert session.status()["errorCode"] == "KEYBOARD_DISABLED_REPORT_RECEIVED"
+    assert robot.workflows == []
+
+
+def test_deleted_password_scenario_rejects_success_and_unlock_reports():
+    session, _mqtt, robot, _order = build_session(
+        scenario="mqttPasswordSilent",
+        omitted_reports={"access", "lock_open"},
+        silence_policy="success",
+    )
+    session.silence_timeout = 0.01
+
+    session.run()
+
+    assert session.status()["status"] == "passed"
+    assert "未产生通行成功或开锁上报" in session.status()["message"]
+    assert robot.workflows == []
+
+
+def test_remote_door_scenario_owns_both_commands_and_full_physical_sequence():
+    session, mqtt, robot, order = build_session(
+        scenario="mqttRemoteDoor",
+        auto_control=True,
+    )
+
+    session.run()
+    status = session.status()
+
+    assert status["status"] == "passed"
+    assert robot.key_sequences == []
+    assert robot.workflows == ["开门轨迹", "关门轨迹"]
+    assert ("subscribe", protocol.CMD_REPLY_TOPIC) in order
+    commands = [
+        item[1]["data"]["command"]
+        for item in mqtt.published
+        if item[0] == protocol.command_topic("114C27")
+    ]
+    assert commands == [1, 2]
+    assert [action["name"] for action in status["actions"]] == [
+        "机械臂预检",
+        "发送远程开门",
+        "发送远程开门成功回复",
+        "MQTT 开锁上报",
+        "开门轨迹",
+        "MQTT 开门上报",
+        "关门轨迹",
+        "MQTT 关门上报",
+        "发送远程关门",
+        "发送远程关门成功回复",
+        "MQTT 关锁上报",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("omitted_report", "error_code", "expected_workflows", "expected_commands"),
+    [
+        ("lock_open", "REMOTE_LOCK_REPORT_TIMEOUT", [], [1]),
+        ("door_open", "DOOR_OPEN_REPORT_TIMEOUT", ["开门轨迹"], [1]),
+        ("door_close", "DOOR_CLOSE_REPORT_TIMEOUT", ["开门轨迹", "关门轨迹"], [1]),
+        ("lock_close", "REMOTE_LOCK_REPORT_TIMEOUT", ["开门轨迹", "关门轨迹"], [1, 2]),
+    ],
+)
+def test_remote_door_missing_report_stops_at_corresponding_stage(
+    omitted_report,
+    error_code,
+    expected_workflows,
+    expected_commands,
+):
+    session, mqtt, robot, _order = build_session(
+        scenario="mqttRemoteDoor",
+        auto_control=True,
+        omitted_reports={omitted_report},
+    )
+    session.event_timeout = 0.01
+
+    session.run()
+
+    assert session.status()["status"] == "failed"
+    assert session.status()["errorCode"] == error_code
+    assert robot.workflows == expected_workflows
+    assert [
+        item[1]["data"]["command"]
+        for item in mqtt.published
+        if item[0] == protocol.command_topic("114C27")
+    ] == expected_commands
 
 
 def test_alarm_state_matching_requires_same_uuid_type_and_value():
@@ -395,6 +565,29 @@ def test_physical_case_is_dangerous_and_not_selected_by_default():
     assert listed[case_id]["physicalPasswords"] == ["123456", "789000"]
 
 
+def test_additional_mqtt_physical_closures_are_explicit_and_dangerous():
+    listed = {item["id"]: item for item in list_cases()}
+    expected = {
+        "setConfig.openTimeout.physical": "mqttOpenTimeout",
+        "setConfig.keyboard.physical": "mqttPasswordDoor",
+        "setConfig.keyboardOff.physical": "mqttPasswordSilent",
+        "delPermission.password.physical": "mqttPasswordSilent",
+        "control.open.physical": "mqttRemoteDoor",
+    }
+
+    for case_id, scenario in expected.items():
+        assert COMMAND_PRESETS[case_id]["physicalScenario"] == scenario
+        assert case_id in DANGEROUS_PRESETS
+        assert listed[case_id]["dangerous"] is True
+        assert listed[case_id]["defaultSelected"] is False
+
+    assert COMMAND_PRESETS["setConfig.openTimeout.physical"]["data"] == {"doorInfo": {"openTimeout": 5}}
+    assert COMMAND_PRESETS["setConfig.keyboard.physical"]["data"] == {"doorInfo": {"keyboard": 1}}
+    assert COMMAND_PRESETS["setConfig.keyboardOff.physical"]["silencePolicy"] == "all"
+    assert COMMAND_PRESETS["delPermission.password.physical"]["silencePolicy"] == "success"
+    assert COMMAND_PRESETS["control.open.physical"]["data"] == {"command": 1}
+
+
 def test_physical_runtime_stays_out_of_http_entrypoint():
     runner = (ROOT / "mqtt_visual_runner.py").read_text(encoding="utf-8")
 
@@ -402,6 +595,7 @@ def test_physical_runtime_stays_out_of_http_entrypoint():
     assert "class RobotHttpClient" not in runner
     assert "class MqttPasswordDoorSession" not in runner
     assert "/api/physical/mqtt/password-door/start" in runner
+    assert "/api/physical/mqtt/start" in runner
 
 
 def test_frontend_orchestrates_physical_stage_and_password_cleanup():
@@ -417,9 +611,12 @@ def test_frontend_orchestrates_physical_stage_and_password_cleanup():
         "robotWorkflowTimeout",
     }:
         assert f'id="{field_id}"' in index
-    assert 'result.physical = await runMqttPasswordDoorCoverage(request)' in app
+    assert 'await runMqttPasswordDoorCoverage(request)' in app
+    assert 'await runSingleMqttPhysicalCoverage(request)' in app
     assert 'result.restorations.push(...await runMqttPhysicalCleanup(request))' in app
     assert 'runMqttPasswordDoorScenario(physicalRequest)' in app
+    assert 'postJson("/api/physical/mqtt/start"' in app
+    assert 'runMqttPhysicalConfigRestoration(request)' in app
     assert 'insertAndVerifyPhysicalPassword(request, password)' in app
     assert 'buildPhysicalMqttRequest(request, "delPermission", { type, code })' in app
     assert "physicalPasswordPreflightPlan(" in app
