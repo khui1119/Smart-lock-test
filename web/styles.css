@@ -491,6 +491,83 @@ button:disabled {
   color: var(--warn);
 }
 
+.execution-log {
+  margin: 0 12px 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.execution-log-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  background: #f7f9fb;
+  border-bottom: 1px solid var(--line);
+}
+
+.execution-log-head h2 {
+  font-size: 15px;
+}
+
+.execution-log-head p {
+  margin-top: 3px;
+  font-size: 12px;
+}
+
+.execution-log-head button {
+  min-height: 30px;
+  flex: 0 0 auto;
+}
+
+.event-log {
+  height: 170px;
+  overflow: auto;
+  padding: 8px 12px;
+  background: #101820;
+  color: #eef6ff;
+  font: 13px/1.55 Consolas, "Microsoft YaHei", monospace;
+}
+
+.event-log-empty {
+  color: #91a0af;
+}
+
+.event-log-entry {
+  display: grid;
+  grid-template-columns: 76px 52px minmax(0, 1fr);
+  gap: 8px;
+  padding: 3px 0;
+}
+
+.event-log-entry time {
+  color: #91a0af;
+}
+
+.event-log-entry strong {
+  color: #76c7f0;
+  font-weight: 600;
+}
+
+.event-log-entry.ok strong {
+  color: #5dd394;
+}
+
+.event-log-entry.bad strong {
+  color: #ff7f75;
+}
+
+.event-log-entry.warn strong {
+  color: #f0bd62;
+}
+
+.event-log-entry span {
+  color: #eef6ff;
+  overflow-wrap: anywhere;
+}
+
 .result-layout {
   display: grid;
   grid-template-columns: minmax(300px, 360px) minmax(0, 1fr);
@@ -616,5 +693,18 @@ pre {
   .firmware-column {
     width: 100%;
     grid-template-columns: 1fr;
+  }
+
+  .execution-log-head {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .event-log-entry {
+    grid-template-columns: 68px minmax(0, 1fr);
+  }
+
+  .event-log-entry span {
+    grid-column: 1 / -1;
   }
 }

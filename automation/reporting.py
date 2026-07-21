@@ -104,19 +104,13 @@ def render_markdown_report(report: dict[str, Any]) -> str:
                     f"- CMD：{record.get('cmd', '')}",
                     f"- UUID：{record.get('uuid', '')}",
                     f"- 耗时：{record.get('elapsedMs', '')} ms",
-                    f"- 接收条数：{len(record.get('received') or [])}",
+                    f"- 接收条数：{mqtt_timeline_received_count(record)}",
                     f"- MQTT 地址：{record.get('broker', {}).get('host', '')}:{record.get('broker', {}).get('port', '')}",
                     "",
-                    "**发送数据**",
+                    "**完整执行流程（按实际顺序）**",
                     "",
-                    "```json",
-                    json.dumps(record.get("sent", {}).get("payload", {}), ensure_ascii=False, indent=2),
-                    "```",
-                    "",
-                    "**接收数据**",
-                    "",
-                    "```json",
-                    json.dumps(record.get("received") or [], ensure_ascii=False, indent=2),
+                    "```text",
+                    render_mqtt_timeline_text(record),
                     "```",
                 ]
             )
@@ -153,6 +147,80 @@ def report_reason(record: dict[str, Any]) -> str:
     return "符合用例预期" if record.get("status") == "成功" else "未提供判定说明"
 
 
+def mqtt_timeline_steps(record: dict[str, Any]) -> list[dict[str, Any]]:
+    timeline = record.get("timeline")
+    if isinstance(timeline, list) and timeline:
+        return [step for step in timeline if isinstance(step, dict)]
+    return [
+        {
+            "kind": "mqtt",
+            "label": record.get("name") or record.get("cmd") or "MQTT 请求",
+            "sent": record.get("sent") or {},
+            "replyTopic": record.get("replyTopic") or "",
+            "received": record.get("received") or [],
+            "elapsedMs": record.get("elapsedMs") or 0,
+            "error": record.get("error") or "",
+        }
+    ]
+
+
+def mqtt_timeline_received_count(record: dict[str, Any]) -> int:
+    return sum(
+        len(step.get("received") or [])
+        for step in mqtt_timeline_steps(record)
+        if isinstance(step.get("received"), list)
+    )
+
+
+def render_mqtt_timeline_text(record: dict[str, Any]) -> str:
+    blocks: list[str] = []
+    for index, step in enumerate(mqtt_timeline_steps(record), start=1):
+        label = str(step.get("label") or "未命名步骤")
+        kind = str(step.get("kind") or "result")
+        lines = [f"步骤 {index}｜{label}"]
+        if kind == "mqtt":
+            sent = step.get("sent") if isinstance(step.get("sent"), dict) else {}
+            received = step.get("received") if isinstance(step.get("received"), list) else []
+            lines.extend(
+                [
+                    "类型：MQTT 请求/回复",
+                    f"发送 Topic：{sent.get('topic') or '-'}",
+                    "发送数据：",
+                    json.dumps(sent.get("payload") or {}, ensure_ascii=False, indent=2),
+                    f"接收 Topic：{step.get('replyTopic') or '-'}",
+                    f"接收数据（{len(received)} 条，{step.get('elapsedMs') or 0} ms）：",
+                    json.dumps(received, ensure_ascii=False, indent=2),
+                ]
+            )
+            if step.get("error"):
+                lines.append(f"错误：{step['error']}")
+        elif kind == "robot":
+            lines.extend(
+                [
+                    "类型：机械臂动作",
+                    json.dumps(step.get("detail") or {}, ensure_ascii=False, indent=2),
+                ]
+            )
+        elif kind == "event":
+            lines.append("类型：MQTT 通行上报/监听事件")
+            received = step.get("received") if isinstance(step.get("received"), list) else []
+            if received:
+                lines.extend(["上报数据：", json.dumps(received, ensure_ascii=False, indent=2)])
+            else:
+                lines.append(json.dumps(step.get("detail") or {}, ensure_ascii=False, indent=2))
+        else:
+            lines.append(f"类型：流程判定（{step.get('status') or '-'}）")
+            detail = step.get("detail") or {}
+            lines.append(detail if isinstance(detail, str) else json.dumps(detail, ensure_ascii=False, indent=2))
+            if step.get("errorCode"):
+                lines.append(f"错误码：{step['errorCode']}")
+            peak_load = step.get("peakLoad")
+            if isinstance(peak_load, (int, float)) and peak_load > 0:
+                lines.append(f"峰值负载：{peak_load}")
+        blocks.append("\n".join(lines))
+    return "\n\n----------------------------------------\n\n".join(blocks)
+
+
 def markdown_table_text(value: Any) -> str:
     return str(value or "").replace("|", "\\|").replace("\r", " ").replace("\n", "<br>")
 
@@ -171,18 +239,15 @@ def render_html_report(report: dict[str, Any]) -> str:
         for index, record in group_records:
             status = str(record.get("status") or "")
             status_class = "passed" if status == "成功" else "failed" if status == "失败" else "other"
-            sent_json = json.dumps(record.get("sent", {}).get("payload", {}), ensure_ascii=False, indent=2)
-            received_json = json.dumps(record.get("received") or [], ensure_ascii=False, indent=2)
+            timeline_text = render_mqtt_timeline_text(record)
             details.append(
                 f"<details class=\"case-detail\" id=\"case-{index}\">"
                 f"<summary><span><b>用例 {index}</b>{html_text(record.get('name', ''))}<small>{html_text(record.get('cmd', ''))}</small></span>"
                 f"<span class=\"result {status_class}\">{html_text(status)}</span></summary>"
                 f"<p><strong>判定说明：</strong>{html_text(report_reason(record))}</p>"
                 f"<p><strong>MQTT 地址：</strong>{html_text(record.get('broker', {}).get('host', ''))}:{html_text(record.get('broker', {}).get('port', ''))}</p>"
-                "<h3>发送数据</h3>"
-                f"<pre>{html_text(sent_json)}</pre>"
-                "<h3>接收数据</h3>"
-                f"<pre>{html_text(received_json)}</pre>"
+                "<h3>完整执行流程（按实际顺序）</h3>"
+                f"<pre>{html_text(timeline_text)}</pre>"
                 "</details>"
             )
         sections.append(

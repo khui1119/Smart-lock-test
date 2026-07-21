@@ -618,7 +618,7 @@ def test_markdown_report_marks_failed_cases_red():
     assert "### 用例 1：异常用例" in markdown
     assert "| 序号 | 时间 | 用例 |" not in markdown
     assert "期望 code=200000，实际 code=000000" in markdown
-    assert "发送 Topic" not in markdown
+    assert "发送 Topic：access_device/v1/cmd/114C27" in markdown
     assert "期望回复 Topic" not in markdown
 
 
@@ -649,6 +649,90 @@ def test_markdown_report_shows_success_reason_and_html_safe_case_name():
     assert "查询|应用版本" in markdown
     assert 'white-space:nowrap;color:#12844a;font-weight:700">成功</span>' in markdown
     assert "成功/失败原因：code=000000，且已返回应用版本" in markdown
+
+
+def test_mqtt_report_renders_send_and_receive_as_one_ordered_timeline():
+    report = {
+        "generatedAt": "2026-07-21T12:00:00",
+        "protocol": "mqtt",
+        "summary": {"total": 1, "passed": 1, "failed": 0, "noReply": 0},
+        "records": [{
+            "category": "权限",
+            "name": "新增密码闭环",
+            "cmd": "insertPermission",
+            "uuid": "114C27",
+            "status": "成功",
+            "message": "新增并回查成功",
+            "sent": {},
+            "received": [],
+            "broker": {},
+            "timeline": [
+                {
+                    "kind": "mqtt",
+                    "label": "新增密码 123456",
+                    "sent": {"topic": "access_device/v1/cmd/114C27", "payload": {"cmd": "insertPermission"}},
+                    "replyTopic": "access_device/v1/cmd/reply",
+                    "received": [{"payload": {"code": "000000"}}],
+                    "elapsedMs": 12,
+                },
+                {
+                    "kind": "mqtt",
+                    "label": "查询确认密码 123456",
+                    "sent": {"topic": "access_device/v1/cmd/114C27", "payload": {"cmd": "getPermission"}},
+                    "replyTopic": "access_device/v1/cmd/reply",
+                    "received": [{"payload": {"data": [{"code": "123456"}]}}],
+                    "elapsedMs": 9,
+                },
+                {
+                    "kind": "robot",
+                    "label": "密码 123456：动态密码输入",
+                    "detail": {"status": "passed", "peakLoad": 2.1},
+                },
+                {
+                    "kind": "event",
+                    "label": "密码 123456：MQTT 密码通行上报",
+                    "received": [{"topic": "access_device/v1/event", "payload": {"cmd": "access"}}],
+                },
+            ],
+        }],
+    }
+
+    markdown = render_markdown_report(report)
+    rendered = render_html_report(report)
+
+    assert "完整执行流程（按实际顺序）" in markdown
+    assert "完整执行流程（按实际顺序）" in rendered
+    assert markdown.index("步骤 1｜新增密码 123456") < markdown.index("步骤 2｜查询确认密码 123456")
+    assert markdown.index("步骤 2｜查询确认密码 123456") < markdown.index("步骤 3｜密码 123456：动态密码输入")
+    assert markdown.index("步骤 3｜密码 123456：动态密码输入") < markdown.index("步骤 4｜密码 123456：MQTT 密码通行上报")
+    assert "发送数据（1 条" not in markdown
+    assert "<h3>发送数据</h3>" not in rendered
+    assert "<h3>接收数据</h3>" not in rendered
+
+
+def test_wifi_credentials_are_in_upgrade_settings_not_mqtt_connection():
+    index_html = (Path(__file__).resolve().parents[1] / "web" / "index.html").read_text(encoding="utf-8")
+    connection = index_html.split('<h2>MQTT 连接</h2>', 1)[1].split('<div class="config-group upgrade-group">', 1)[0]
+    upgrade = index_html.split('<div class="config-group upgrade-group">', 1)[1].split('<div class="config-group physical-group">', 1)[0]
+
+    assert 'id="wifiSsid"' not in connection
+    assert 'id="wifiPassword"' not in connection
+    assert 'id="wifiSsid"' in upgrade
+    assert 'id="wifiPassword"' in upgrade
+
+
+def test_frontend_has_realtime_log_and_ordered_mqtt_timeline():
+    root = Path(__file__).resolve().parents[1]
+    index_html = (root / "web" / "index.html").read_text(encoding="utf-8")
+    app_js = (root / "web" / "app.js").read_text(encoding="utf-8")
+
+    assert 'id="eventLog"' in index_html
+    assert 'aria-live="polite"' in index_html
+    assert 'id="clearEventLog"' in index_html
+    assert "function buildMqttTimeline(" in app_js
+    assert "function formatMqttTimeline(" in app_js
+    assert "logProtocolStepResult(preparation.label, prepareResult)" in app_js
+    assert "机械臂闭环：${current.message" in app_js
 
 
 def test_html_report_is_read_only_static_preview():

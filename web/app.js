@@ -29,6 +29,7 @@ const state = {
   bleSessionId: "",
   bleDevices: [],
   bleResources: {},
+  executionLog: [],
 };
 
 const el = (id) => document.getElementById(id);
@@ -114,6 +115,7 @@ const fields = {
   exportReport: el("exportReport"),
   clearReport: el("clearReport"),
   summaryText: el("summaryText"),
+  clearEventLog: el("clearEventLog"),
   resultRows: el("resultRows"),
   detailTitle: el("detailTitle"),
   sentTopic: el("sentTopic"),
@@ -135,6 +137,8 @@ async function init() {
   await loadCases();
   renderCases();
   renderSummary();
+  renderDetail(null);
+  renderExecutionLog();
   updateBleConnectionUi();
 }
 
@@ -154,6 +158,7 @@ function bindActions() {
   fields.stopRun.addEventListener("click", stopRun);
   fields.exportReport.addEventListener("click", exportReport);
   fields.clearReport.addEventListener("click", clearReport);
+  fields.clearEventLog.addEventListener("click", () => resetExecutionLog());
   fields.bleScan.addEventListener("click", scanBleDevices);
   fields.bleSearchConnect.addEventListener("click", searchAndConnectBleDevice);
   fields.bleConnect.addEventListener("click", connectBleDevice);
@@ -185,6 +190,7 @@ async function switchProtocol(protocol) {
   state.selectedRecordId = "";
   state.presets = {};
   state.cases = [];
+  resetExecutionLog();
   fields.mqttTab.classList.toggle("active", protocol === "mqtt");
   fields.bleTab.classList.toggle("active", protocol === "ble");
   fields.mqttConfig.classList.toggle("hidden", protocol !== "mqtt");
@@ -555,6 +561,7 @@ async function startLiveListen() {
   state.selectedRecordId = "";
   state.liveListenItems = items;
   state.seenLiveMessages = new Set();
+  resetExecutionLog("开始 MQTT 主动上报监听");
   renderSummary();
   renderDetail(null);
   setStatus("正在启动上报监听...", "warn");
@@ -589,6 +596,7 @@ async function startBleLiveListen() {
   state.selectedRecordId = "";
   state.liveListenItems = items;
   state.seenLiveMessages = new Set();
+  resetExecutionLog("开始 BLE 主动上报监听");
   renderSummary();
   renderDetail(null);
   state.liveListenSessionId = `ble:${state.bleSessionId}`;
@@ -654,6 +662,7 @@ async function runSelectedCases() {
   state.plannedTotal = 0;
   state.selectedRecordId = "";
   state.stopRequested = false;
+  resetExecutionLog(`开始执行 ${ids.length} 条已选测试`);
   renderSummary();
   setBusy(true);
 
@@ -885,14 +894,18 @@ async function runCaseWithClosure(caseId, item) {
   if (!built.ok) throw new Error(built.error || "构造消息失败");
   const preparations = [];
   for (const preparation of buildPreparationRequests(item, request)) {
+    setStatus(`准备步骤：${preparation.label}`, "warn");
     const prepareBuilt = await postJson(buildUrl, preparation.request);
     if (!prepareBuilt.ok) throw new Error(`${preparation.label}构造失败：${prepareBuilt.error || "未知错误"}`);
     const prepareResult = await postJson(runUrl, preparation.request, { abortable: true });
+    logProtocolStepResult(preparation.label, prepareResult);
     let confirmation = null;
     if (preparation.confirmation && !state.stopRequested) {
+      setStatus(`确认步骤：${preparation.confirmation.label}`, "warn");
       const confirmBuilt = await postJson(buildUrl, preparation.confirmation.request);
       if (!confirmBuilt.ok) throw new Error(`${preparation.confirmation.label}构造失败：${confirmBuilt.error || "未知错误"}`);
       const confirmResult = await postJson(runUrl, preparation.confirmation.request, { abortable: true });
+      logProtocolStepResult(preparation.confirmation.label, confirmResult);
       confirmation = { ...preparation.confirmation, built: confirmBuilt, result: confirmResult };
     }
     preparations.push({ ...preparation, built: prepareBuilt, result: prepareResult, confirmation });
@@ -925,10 +938,14 @@ async function runCaseWithClosure(caseId, item) {
     const actionName = request.cmd === "upgradeFirmware" ? "升级" : "重启";
     setStatus(`${actionName}指令执行中：回复成功后最多等待 ${request.eventTimeout} 秒连接上报`, "warn");
   }
+  setStatus(`主步骤：发送${item?.title || request.cmd}`, "warn");
   let result = await postJson(runUrl, request, { abortable: true });
+  logProtocolStepResult(`${item?.title || request.cmd}主请求`, result);
   if (request.cmd === "getPermission" && !(result.received || []).length && !state.stopRequested) {
     const firstAttempt = result;
+    setStatus(`${item?.title || request.cmd}首次未回复，正在重试`, "warn");
     result = await postJson(runUrl, request, { abortable: true });
+    logProtocolStepResult(`${item?.title || request.cmd}重试`, result);
     result.retryAttempts = [firstAttempt];
   }
   result.preparations = preparations;
@@ -954,9 +971,11 @@ async function runCaseWithClosure(caseId, item) {
         await sleep(verificationDelayMs);
       }
       for (const verification of verificationRequests) {
+        setStatus(`验证步骤：${verification.label}`, "warn");
         const verifyBuilt = await postJson(state.protocol === "ble" ? "/api/ble/build" : "/api/build", verification.request);
         if (!verifyBuilt.ok) throw new Error(verifyBuilt.error || "构造验证消息失败");
         const verifyResult = await runVerificationRequestWithPolling(verification);
+        logProtocolStepResult(verification.label, verifyResult);
         result.verifications.push({
           label: verification.label,
           kind: verification.kind,
@@ -973,6 +992,7 @@ async function runCaseWithClosure(caseId, item) {
       if (!restoreBuilt.ok) throw new Error(restoreBuilt.error || "构造恢复消息失败");
       setStatus(restoration.label, "warn");
       const restoreResult = await postJson("/api/ble/run", restoration.request);
+      logProtocolStepResult(restoration.label, restoreResult);
       let confirmation = null;
       if (restoration.confirmation) {
         const delayMs = Number(restoration.confirmationDelayMs || 0);
@@ -980,6 +1000,7 @@ async function runCaseWithClosure(caseId, item) {
         const confirmBuilt = await postJson("/api/ble/build", restoration.confirmation.request);
         if (!confirmBuilt.ok) throw new Error(confirmBuilt.error || "构造恢复确认消息失败");
         const confirmResult = await postJson("/api/ble/run", restoration.confirmation.request);
+        logProtocolStepResult(restoration.confirmation.label, confirmResult);
         confirmation = { ...restoration.confirmation, built: confirmBuilt, result: confirmResult };
       }
       result.restorations.push({ ...restoration, built: restoreBuilt, result: restoreResult, confirmation });
@@ -1093,7 +1114,9 @@ async function insertAndVerifyPhysicalPassword(request, password) {
   if (!insertBuilt.ok) {
     return { passed: false, message: insertBuilt.error || "构造新增密码消息失败", insert: { request: insertRequest, built: insertBuilt } };
   }
+  setStatus(`新增测试密码 ${password}`, "warn");
   const insertResult = await postJson("/api/run", insertRequest, { abortable: true });
+  logProtocolStepResult(`新增测试密码 ${password}`, insertResult);
   const insertVerdict = judgeResult(insertResult, insertResult.published?.payload || insertBuilt.payload, "000000");
   if (!insertVerdict.passed) {
     return {
@@ -1117,7 +1140,9 @@ async function insertAndVerifyPhysicalPassword(request, password) {
       verification: { request: queryRequest, built: queryBuilt },
     };
   }
+  setStatus(`查询确认测试密码 ${password} 已新增`, "warn");
   const queryResult = await postJson("/api/run", queryRequest, { abortable: true });
+  logProtocolStepResult(`查询确认测试密码 ${password} 已新增`, queryResult);
   const verification = {
     label: `查询确认补充测试密码 ${password} 已新增`,
     kind: "permissionContains",
@@ -1167,6 +1192,10 @@ async function runMqttPasswordDoorScenario(request) {
       await sleep(250);
       current = await postJson("/api/physical/status", { runId: start.runId });
     }
+    appendExecutionLog(
+      `机械臂闭环：${current.message || current.phase || current.status}`,
+      current.status === "passed" ? "ok" : current.status === "cancelled" ? "warn" : "bad",
+    );
     if (current.status === "missing") {
       return {
         ...current,
@@ -1222,10 +1251,12 @@ async function runMqttPhysicalCredentialCleanup(request, code) {
     const cleanupResult = built.ok
       ? await postJson("/api/run", restoration.request)
       : { ok: false, error: built.error || "构造清理消息失败", received: [] };
+    logProtocolStepResult(restoration.label, cleanupResult);
     const confirmBuilt = await postJson("/api/build", restoration.confirmation.request);
     const confirmResult = confirmBuilt.ok
       ? await postJson("/api/run", restoration.confirmation.request)
       : { ok: false, error: confirmBuilt.error || "构造清理确认消息失败", received: [] };
+    logProtocolStepResult(restoration.confirmation.label, confirmResult);
     return {
       ...restoration,
       built,
@@ -1684,6 +1715,7 @@ function addRecord(item, request, built, result) {
   const restorations = result.restorations || [];
   const sent = buildSentSummary(primarySent, preparations, result.verifications || [], result.retryAttempts || [], restorations, result.physical);
   const mergedReceived = buildReceivedSummary(received, preparations, result.verifications || [], result.retryAttempts || [], restorations, result.physical);
+  const timeline = state.protocol === "ble" ? [] : buildMqttTimeline(item, request, built, result);
   const preparationVerdict = judgePreparations(preparations);
   const verdict = preparationVerdict.passed ? judgeResult(result, primarySent.payload, request.expectedCode) : preparationVerdict;
   const dataVerdict = verdict.passed && isSuccessExpectedCode(request.expectedCode) ? judgeCaseData(item, request, result) : verdict;
@@ -1709,6 +1741,7 @@ function addRecord(item, request, built, result) {
     sent,
     replyTopic: result.replyTopic || expectedReplyTopic(request),
     received: mergedReceived,
+    timeline,
     error: result.physical?.error || result.error || "",
   };
   state.records.push(record);
@@ -1883,6 +1916,152 @@ function buildReceivedSummary(primaryReceived, preparations, verifications, retr
       }] : []),
     ]),
   ];
+}
+
+function buildMqttTimeline(item, request, built, result) {
+  const steps = [];
+  const preparations = result.preparations || [];
+  const verifications = result.verifications || [];
+  const retryAttempts = result.retryAttempts || [];
+  const restorations = result.restorations || [];
+
+  preparations.forEach((preparation) => {
+    steps.push(mqttExchangeStep(preparation.label, preparation.built, preparation.result));
+    if (preparation.confirmation) {
+      steps.push(mqttExchangeStep(
+        preparation.confirmation.label,
+        preparation.confirmation.built,
+        preparation.confirmation.result,
+      ));
+    }
+  });
+
+  const mainLabel = request.physicalScenario === "mqttPasswordDoor"
+    ? `新增测试密码 ${String(request.data?.code || "")}`
+    : item?.title || request.cmd || "主请求";
+  retryAttempts.forEach((attempt, index) => {
+    steps.push(mqttExchangeStep(`${mainLabel}（第 ${index + 1} 次，未回复后重试）`, built, attempt));
+  });
+  steps.push(mqttExchangeStep(retryAttempts.length ? `${mainLabel}（重试）` : mainLabel, built, result));
+
+  verifications.forEach((verification) => {
+    steps.push(mqttExchangeStep(verification.label, verification.built, verification.result));
+  });
+
+  if (result.physical) {
+    (result.physical.credentials || []).forEach((credential) => {
+      if (credential.mqtt?.source !== "primary") {
+        if (credential.mqtt?.insert) {
+          steps.push(mqttExchangeStep(
+            `新增测试密码 ${credential.password}`,
+            credential.mqtt.insert.built,
+            credential.mqtt.insert.result,
+          ));
+        }
+        if (credential.mqtt?.verification) {
+          steps.push(mqttExchangeStep(
+            credential.mqtt.verification.label || `查询确认测试密码 ${credential.password} 已新增`,
+            credential.mqtt.verification.built,
+            credential.mqtt.verification.result,
+          ));
+        }
+      }
+      steps.push(...physicalTimelineSteps(credential.password, credential.physical));
+    });
+    if (!(result.physical.credentials || []).length) {
+      steps.push({
+        kind: "result",
+        label: "机械臂物理闭环",
+        status: result.physical.status || "skipped",
+        detail: result.physical.message || result.physical.error || "机械臂未执行",
+      });
+    }
+  }
+
+  restorations.forEach((restoration) => {
+    steps.push(mqttExchangeStep(restoration.label, restoration.built, restoration.result));
+    if (restoration.confirmation) {
+      steps.push(mqttExchangeStep(
+        restoration.confirmation.label,
+        restoration.confirmation.built,
+        restoration.confirmation.result,
+      ));
+    }
+  });
+  return steps.filter(Boolean);
+}
+
+function mqttExchangeStep(label, built, result) {
+  const published = result?.published || {};
+  return {
+    kind: "mqtt",
+    label: label || "MQTT 请求",
+    sent: {
+      topic: published.topic || built?.topic || "",
+      payload: published.payload || built?.payload || {},
+    },
+    replyTopic: result?.replyTopic || "access_device/v1/cmd/reply",
+    received: result?.received || [],
+    elapsedMs: Number(result?.elapsedMs || 0),
+    error: result?.error || "",
+  };
+}
+
+function physicalTimelineSteps(password, physical) {
+  if (!physical) {
+    return [{ kind: "result", label: `密码 ${password} 机械臂闭环`, status: "skipped", detail: "机械臂未执行" }];
+  }
+  const actions = [...(physical.actions || [])];
+  const steps = [];
+  if (actions.length) {
+    steps.push(robotTimelineStep(password, actions.shift()));
+  }
+  (physical.events || [])
+    .filter((event) => event?.type === "connect" || event?.type === "subscribe")
+    .forEach((event) => {
+      steps.push({
+        kind: "event",
+        label: event.type === "connect" ? `密码 ${password}：连接 MQTT 通行上报通道` : `密码 ${password}：订阅通行上报已确认`,
+        detail: event,
+      });
+    });
+  actions.forEach((action) => steps.push(robotTimelineStep(password, action)));
+  if (physical.status !== "passed") {
+    steps.push({
+      kind: "result",
+      label: `密码 ${password} 机械臂闭环失败`,
+      status: physical.status || "failed",
+      detail: physical.message || physical.error || "未知错误",
+      errorCode: physical.errorCode || "",
+      peakLoad: Number(physical.peakLoad || 0),
+    });
+  }
+  return steps;
+}
+
+function robotTimelineStep(password, action) {
+  if (action?.topic || action?.name === "MQTT 密码通行上报") {
+    return {
+      kind: "event",
+      label: `密码 ${password}：${action?.name || "收到通行上报"}`,
+      received: action?.topic || action?.payload ? [{ topic: action.topic || "", payload: action.payload || {} }] : [],
+      detail: compactRobotAction(action),
+    };
+  }
+  return {
+    kind: "robot",
+    label: `密码 ${password}：${action?.name || "机械臂动作"}`,
+    detail: compactRobotAction(action),
+  };
+}
+
+function compactRobotAction(action) {
+  return {
+    status: action?.status || "",
+    elapsedMs: Number(action?.elapsedMs || 0),
+    peakLoad: Number(action?.peakLoad || 0),
+    loadLimit: action?.loadLimit ?? null,
+  };
 }
 
 function judgePhysicalScenario(request, physical) {
@@ -2179,8 +2358,54 @@ function isBleRecord(record) {
 function setDetailMode(ble) {
   fields.sentTargetLabel.textContent = ble ? "发送帧" : "发送/监听 Topic";
   fields.replyTargetLabel.textContent = ble ? "返回帧" : "期望回复/判断方式";
-  fields.sentPayloadLabel.textContent = ble ? "发送帧" : "发送/期望数据";
+  fields.sentPayloadLabel.textContent = ble ? "发送帧" : "完整执行流程";
   fields.receivedPayloadLabel.textContent = ble ? "接收帧" : "接收数据";
+  fields.receivedPayloadLabel.classList.toggle("hidden", !ble);
+  fields.receivedPayload.classList.toggle("hidden", !ble);
+}
+
+function formatMqttTimeline(record) {
+  const timeline = Array.isArray(record?.timeline) && record.timeline.length
+    ? record.timeline
+    : [{
+        kind: "mqtt",
+        label: record?.name || record?.cmd || "MQTT 请求",
+        sent: record?.sent || {},
+        replyTopic: record?.replyTopic || "",
+        received: record?.received || [],
+        elapsedMs: Number(record?.elapsedMs || 0),
+        error: record?.error || "",
+      }];
+  return timeline.map((step, index) => {
+    const lines = [`步骤 ${index + 1}｜${step.label || "未命名步骤"}`];
+    if (step.kind === "mqtt") {
+      lines.push(`类型：MQTT 请求/回复`);
+      lines.push(`发送 Topic：${step.sent?.topic || "-"}`);
+      lines.push("发送数据：");
+      lines.push(JSON.stringify(step.sent?.payload || {}, null, 2));
+      lines.push(`接收 Topic：${step.replyTopic || "-"}`);
+      lines.push(`接收数据（${(step.received || []).length} 条，${Number(step.elapsedMs || 0)} ms）：`);
+      lines.push(JSON.stringify(step.received || [], null, 2));
+      if (step.error) lines.push(`错误：${step.error}`);
+    } else if (step.kind === "robot") {
+      lines.push("类型：机械臂动作");
+      lines.push(JSON.stringify(step.detail || {}, null, 2));
+    } else if (step.kind === "event") {
+      lines.push("类型：MQTT 通行上报/监听事件");
+      if (Array.isArray(step.received) && step.received.length) {
+        lines.push("上报数据：");
+        lines.push(JSON.stringify(step.received, null, 2));
+      } else {
+        lines.push(JSON.stringify(step.detail || {}, null, 2));
+      }
+    } else {
+      lines.push(`类型：流程判定（${step.status || "-"}）`);
+      lines.push(typeof step.detail === "string" ? step.detail : JSON.stringify(step.detail || {}, null, 2));
+      if (step.errorCode) lines.push(`错误码：${step.errorCode}`);
+      if (Number(step.peakLoad || 0) > 0) lines.push(`峰值负载：${Number(step.peakLoad)}`);
+    }
+    return lines.join("\n");
+  }).join("\n\n────────────────────────────────────────\n\n");
 }
 
 function formatBleSent(record) {
@@ -2374,10 +2599,11 @@ function renderDetail(record) {
     fields.receivedPayload.textContent = formatBleReceived(record.received);
     return;
   }
-  fields.sentTopic.textContent = record.sent.topic || "-";
-  fields.replyTopic.textContent = record.replyTopic || "-";
-  fields.sentPayload.textContent = JSON.stringify(record.sent.payload || {}, null, 2);
-  fields.receivedPayload.textContent = JSON.stringify(record.received || [], null, 2);
+  const stepCount = Array.isArray(record.timeline) && record.timeline.length ? record.timeline.length : 1;
+  fields.sentTopic.textContent = `共 ${stepCount} 步，Topic 在每一步中显示`;
+  fields.replyTopic.textContent = "每一步发送后紧跟实际接收数据";
+  fields.sentPayload.textContent = formatMqttTimeline(record);
+  fields.receivedPayload.textContent = "";
 }
 
 function firstBleOuterFrame(received) {
@@ -2410,6 +2636,7 @@ function clearReport() {
   state.records = [];
   state.plannedTotal = 0;
   state.selectedRecordId = "";
+  resetExecutionLog();
   renderSummary();
   renderDetail(null);
   setStatus("结果已清空", "ok");
@@ -2961,6 +3188,61 @@ function setBusy(busy) {
 function setStatus(text, kind) {
   fields.status.textContent = text;
   fields.status.className = `status ${kind || ""}`.trim();
+  appendExecutionLog(text, kind || "info");
+}
+
+function logProtocolStepResult(label, result) {
+  const receivedCount = Array.isArray(result?.received) ? result.received.length : 0;
+  const elapsed = Number(result?.elapsedMs || 0);
+  const failed = result?.ok === false || Boolean(result?.error);
+  appendExecutionLog(
+    `${label}：${receivedCount ? `收到 ${receivedCount} 条数据` : "未收到数据"}${elapsed ? `，耗时 ${elapsed} ms` : ""}${result?.error ? `，${result.error}` : ""}`,
+    failed ? "bad" : receivedCount ? "ok" : "warn",
+  );
+}
+
+function resetExecutionLog(initialMessage = "") {
+  state.executionLog = [];
+  if (initialMessage) {
+    state.executionLog.push({ time: new Date(), kind: "info", message: initialMessage });
+  }
+  renderExecutionLog();
+}
+
+function appendExecutionLog(message, kind = "info") {
+  const text = String(message || "").trim();
+  if (!text || !fields.eventLog) return;
+  const previous = state.executionLog[state.executionLog.length - 1];
+  if (previous?.message === text && previous?.kind === kind) return;
+  state.executionLog.push({ time: new Date(), kind, message: text });
+  if (state.executionLog.length > 400) state.executionLog.splice(0, state.executionLog.length - 400);
+  renderExecutionLog();
+}
+
+function renderExecutionLog() {
+  if (!fields.eventLog) return;
+  fields.eventLog.replaceChildren();
+  if (!state.executionLog.length) {
+    const empty = document.createElement("p");
+    empty.className = "event-log-empty";
+    empty.textContent = "等待执行测试";
+    fields.eventLog.appendChild(empty);
+    return;
+  }
+  const kindLabels = { ok: "完成", bad: "失败", warn: "进行中", info: "信息" };
+  state.executionLog.forEach((entry) => {
+    const row = document.createElement("div");
+    row.className = `event-log-entry ${entry.kind || "info"}`;
+    const time = document.createElement("time");
+    time.textContent = entry.time.toLocaleTimeString([], { hour12: false });
+    const level = document.createElement("strong");
+    level.textContent = kindLabels[entry.kind] || "信息";
+    const message = document.createElement("span");
+    message.textContent = entry.message;
+    row.append(time, level, message);
+    fields.eventLog.appendChild(row);
+  });
+  fields.eventLog.scrollTop = fields.eventLog.scrollHeight;
 }
 
 function escapeHtml(value) {

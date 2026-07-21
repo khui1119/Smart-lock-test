@@ -28,8 +28,6 @@
             <label>端口<input id="port" type="number" value="1883" /></label>
             <label>用户名<input id="username" autocomplete="off" /></label>
             <label>密码<input id="password" type="password" autocomplete="off" /></label>
-            <label>WiFi SSID<input id="wifiSsid" autocomplete="off" /></label>
-            <label>WiFi 密码<input id="wifiPassword" type="password" autocomplete="off" /></label>
             <label>设备 UUID<input id="uuid" value="1" autocomplete="off" /></label>
             <label>等待回复秒数<input id="timeout" type="number" min="1" max="60" value="15" /></label>
           </div>
@@ -54,6 +52,8 @@
               <h3>WiFi（type=2）</h3>
               <label>升级 URL<input id="firmwareType2Url" placeholder="文件名需包含版本号" autocomplete="off" /></label>
               <label>升级 MD5<input id="firmwareType2Md5" placeholder="32 位 MD5" autocomplete="off" /></label>
+              <label>WiFi SSID<input id="wifiSsid" autocomplete="off" /></label>
+              <label>WiFi 密码<input id="wifiPassword" type="password" autocomplete="off" /></label>
             </div>
           </div>
         </div>
@@ -140,6 +140,19 @@
 
           <div id="summaryText" class="summary-grid"></div>
 
+          <section class="execution-log" aria-labelledby="executionLogTitle">
+            <div class="execution-log-head">
+              <div>
+                <h2 id="executionLogTitle">实时执行日志</h2>
+                <p>按实际执行顺序显示当前步骤，最新日志自动滚动到底部。</p>
+              </div>
+              <button type="button" id="clearEventLog">清空日志</button>
+            </div>
+            <div id="eventLog" class="event-log" role="log" aria-live="polite">
+              <p class="event-log-empty">等待执行测试</p>
+            </div>
+          </section>
+
           <div class="result-layout">
             <div id="resultRows" class="result-list"></div>
             <article class="detail">
@@ -154,7 +167,7 @@
                   <code id="replyTopic">-</code>
                 </div>
               </div>
-              <h3 id="sentPayloadLabel">发送/期望数据</h3>
+              <h3 id="sentPayloadLabel">完整执行流程</h3>
               <pre id="sentPayload">{}</pre>
               <h3 id="receivedPayloadLabel">接收数据</h3>
               <pre id="receivedPayload">[]</pre>
