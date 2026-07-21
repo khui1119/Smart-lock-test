@@ -97,6 +97,18 @@ export function permissionDataIsEmpty(data) {
   return Object.keys(data).length === 0;
 }
 
+export function physicalPasswordPreflightPlan(passwords, type = 0) {
+  const codes = [...new Set((passwords || []).map((code) => String(code || "").trim()).filter(Boolean))];
+  const permissionType = Number(type);
+  return {
+    deletions: codes.map((code) => ({ type: permissionType, code })),
+    verification: {
+      expectedCodes: codes,
+      query: { page: 0, size: 20, type: permissionType },
+    },
+  };
+}
+
 export function serialMatches(requestSerial, replySerial) {
   if (!requestSerial || !replySerial) return false;
   const requestText = String(requestSerial);

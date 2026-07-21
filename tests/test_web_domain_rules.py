@@ -77,6 +77,21 @@ def test_permission_and_serial_helpers_cover_device_reply_shapes():
     assert values == [True, False, True, False]
 
 
+def test_physical_password_preflight_deletes_each_code_then_queries_all_once():
+    plan = run_domain("domain.physicalPasswordPreflightPlan(['123456','789000','123456'], 0)")
+
+    assert plan == {
+        "deletions": [
+            {"type": 0, "code": "123456"},
+            {"type": 0, "code": "789000"},
+        ],
+        "verification": {
+            "expectedCodes": ["123456", "789000"],
+            "query": {"page": 0, "size": 20, "type": 0},
+        },
+    }
+
+
 def test_resource_md5_uses_a_known_binary_vector():
     digest = run_crypto("crypto.md5Bytes(new TextEncoder().encode('abc'))")
 

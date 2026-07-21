@@ -4,6 +4,7 @@ import {
   firmwareVersionFromUrl,
   hasOwn,
   permissionDataIsEmpty,
+  physicalPasswordPreflightPlan,
   serialMatches,
   upgradeConfigChanges,
   valuesEqual,
@@ -1289,20 +1290,20 @@ function buildPreparationRequests(item, request) {
   }
   const id = item?.id || "";
   if (request.physicalScenario === "mqttPasswordDoor") {
-    return physicalPasswordsForRequest(request).map((code) => ({
-      label: `执行前清理测试密码 code=${code}`,
+    const plan = physicalPasswordPreflightPlan(
+      physicalPasswordsForRequest(request),
+      Number(request.data?.type ?? 0),
+    );
+    return plan.deletions.map((data, index) => ({
+      label: `执行前清理测试密码 code=${data.code}`,
       acceptableCodes: ["000000"],
-      request: buildPhysicalMqttRequest(request, "delPermission", { type: Number(request.data?.type ?? 0), code }),
-      confirmation: {
-        label: `查询确认测试密码 code=${code} 不存在`,
+      request: buildPhysicalMqttRequest(request, "delPermission", data),
+      confirmation: index === plan.deletions.length - 1 ? {
+        label: `查询全部密码权限，确认测试密码 ${plan.verification.expectedCodes.join("、")} 均不存在`,
         kind: "permissionNotContains",
-        expected: { codes: [code] },
-        request: buildPhysicalMqttRequest(
-          request,
-          "getPermission",
-          { page: 0, size: 5, type: Number(request.data?.type ?? 0), code },
-        ),
-      },
+        expected: { codes: plan.verification.expectedCodes },
+        request: buildPhysicalMqttRequest(request, "getPermission", plan.verification.query),
+      } : null,
     }));
   }
   let permission = null;
