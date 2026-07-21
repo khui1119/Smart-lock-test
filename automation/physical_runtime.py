@@ -233,6 +233,7 @@ class MqttPasswordDoorSession:
         self.scenario = str(request.get("scenario") or SCENARIO_PASSWORD_DOOR).strip()
         self.device_uuid = str(request.get("uuid") or "").strip()
         self.password = str(request.get("password") or "").strip()
+        self.rejection_reason = str(request.get("rejectionReason") or "").strip()
         self.open_workflow = str((request.get("robot") or {}).get("openWorkflow") or "开门轨迹").strip()
         self.close_workflow = str((request.get("robot") or {}).get("closeWorkflow") or "关门轨迹").strip()
         self.event_timeout = max(1.0, min(180.0, float(request.get("eventTimeout") or 30)))
@@ -536,16 +537,18 @@ class MqttPasswordDoorSession:
             if self._access_matches(item) or self._alarm_matches(item, LOCK_STATE_ALARM_TYPE, STATE_OPEN):
                 payload = item.get("payload") or {}
                 data = payload.get("data") or {}
+                context = self.rejection_reason or "密码已删除"
                 raise PhysicalScenarioError(
-                    "DELETED_PASSWORD_STILL_VALID",
-                    f"已删除密码仍产生有效通行或开锁上报：cmd={payload.get('cmd')}, data={json.dumps(data, ensure_ascii=False)}",
+                    "PERMISSION_RESTRICTION_BYPASSED" if self.rejection_reason else "DELETED_PASSWORD_STILL_VALID",
+                    f"{context}，但密码仍产生有效通行或开锁上报：cmd={payload.get('cmd')}, data={json.dumps(data, ensure_ascii=False)}",
                     "password_rejected_report",
                 )
             if self._access_failure_matches(item):
                 return item
+        context = self.rejection_reason or "输入已删除密码"
         raise PhysicalScenarioError(
-            "DELETED_PASSWORD_FAILURE_REPORT_TIMEOUT",
-            f"输入已删除密码后 {self.event_timeout:g} 秒内未收到匹配的通行失败上报 access(type=0,result=1,code={self.password})",
+            "PERMISSION_REJECTION_REPORT_TIMEOUT" if self.rejection_reason else "DELETED_PASSWORD_FAILURE_REPORT_TIMEOUT",
+            f"{context}后 {self.event_timeout:g} 秒内未收到匹配的通行失败上报 access(type=0,result=1,code={self.password})",
             "password_rejected_report",
         )
 
@@ -748,11 +751,13 @@ class MqttPasswordDoorSession:
             self.actions.append({"status": "passed", **password_result.as_dict()})
 
             if self.scenario == SCENARIO_PASSWORD_REJECTED:
-                self._set_phase("password_rejected_report", "等待已删除密码对应的 MQTT 通行失败上报")
+                context = self.rejection_reason or "密码已删除并回查不存在"
+                self._set_phase("password_rejected_report", f"等待权限拒绝对应的 MQTT 通行失败上报：{context}")
                 rejected_event = self._wait_password_rejected(client)
-                self._record_report_action("MQTT 已删除密码通行失败上报", rejected_event)
+                report_name = "MQTT 权限限制通行失败上报" if self.rejection_reason else "MQTT 已删除密码通行失败上报"
+                self._record_report_action(report_name, rejected_event)
                 self.status_name = "passed"
-                self._set_phase("completed", "密码删除并回查不存在后，机械臂输入相同密码并收到匹配的通行失败上报")
+                self._set_phase("completed", f"{context}，机械臂输入密码并收到匹配的通行失败上报")
                 return
 
             if self.scenario == SCENARIO_PASSWORD_SILENT:

@@ -97,27 +97,176 @@ export function permissionDataIsEmpty(data) {
   return Object.keys(data).length === 0;
 }
 
-export function activatePhysicalPermissionData(data, nowSeconds = Math.floor(Date.now() / 1000)) {
-  const active = data && typeof data === "object" && !Array.isArray(data) ? { ...data } : data;
-  if (!active || typeof active !== "object") return active;
-  if (hasOwn(active, "beginTime") || hasOwn(active, "endTime")) {
-    active.beginTime = nowSeconds - 86400;
-    active.endTime = nowSeconds + 86400;
+const PHYSICAL_PERMISSION_KINDS = new Set([
+  "effectiveTime",
+  "count",
+  "period1",
+  "period2",
+  "period3",
+  "week",
+  "combined",
+]);
+
+export function physicalPermissionValidationPlan(
+  data,
+  kind,
+  nowSeconds = Math.floor(Date.now() / 1000),
+  timezoneOffsetMinutes = new Date(nowSeconds * 1000).getTimezoneOffset(),
+) {
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    throw new TypeError("周期权限必须是对象");
   }
-  const repeat = Number(active.repeat || 0);
-  if (repeat & 1) active.weekRepeat = 127;
-  [
-    [2, "timePeriodBegin1", "timePeriodEnd1"],
-    [4, "timePeriodBegin2", "timePeriodEnd2"],
-    [8, "timePeriodBegin3", "timePeriodEnd3"],
-  ].forEach(([bit, beginKey, endKey]) => {
-    if (repeat & bit) {
-      active[beginKey] = 0;
-      active[endKey] = 86400;
+  if (!PHYSICAL_PERMISSION_KINDS.has(kind)) {
+    throw new TypeError(`不支持的周期权限类型：${kind}`);
+  }
+  const deviceNow = Math.trunc(Number(nowSeconds));
+  if (!Number.isFinite(deviceNow) || deviceNow <= 0) {
+    throw new TypeError("设备 sysTime 必须是有效秒级时间戳");
+  }
+  const offsetMinutes = Number.isFinite(Number(timezoneOffsetMinutes))
+    ? Number(timezoneOffsetMinutes)
+    : 0;
+  const localTime = new Date((deviceNow - offsetMinutes * 60) * 1000);
+  const weekdayIndex = localTime.getUTCDay();
+  const weekdayBit = 1 << weekdayIndex;
+  const secondsOfDay = localTime.getUTCHours() * 3600
+    + localTime.getUTCMinutes() * 60
+    + localTime.getUTCSeconds();
+  const activePeriod = periodContaining(secondsOfDay);
+  const inactivePeriod = periodExcluding(secondsOfDay);
+  const base = { ...data };
+
+  const activate = (source = base) => {
+    const active = { ...source };
+    if (hasOwn(active, "beginTime") || hasOwn(active, "endTime")) {
+      active.beginTime = deviceNow - 60;
+      active.endTime = deviceNow + 3600;
     }
+    const repeat = Number(active.repeat || 0);
+    if (repeat & 1) active.weekRepeat = weekdayBit;
+    [
+      [2, "timePeriodBegin1", "timePeriodEnd1"],
+      [4, "timePeriodBegin2", "timePeriodEnd2"],
+      [8, "timePeriodBegin3", "timePeriodEnd3"],
+    ].forEach(([bit, beginKey, endKey]) => {
+      if (repeat & bit) {
+        active[beginKey] = activePeriod.begin;
+        active[endKey] = activePeriod.end;
+      }
+    });
+    if (repeat & 16) active.times = 3;
+    return active;
+  };
+  const successfulAttempt = (number = 1) => ({
+    id: `success-${number}`,
+    label: number > 1 ? `第 ${number} 次：规则满足，应允许通行` : "规则满足，应允许通行",
+    outcome: "success",
   });
-  if ((repeat & 16) && Number(active.times) < 1) active.times = 3;
-  return active;
+  const rejectedAttempt = (id, label, reason) => ({ id, label, outcome: "rejected", reason });
+  const configuration = (id, label, permission, attempts) => ({ id, label, data: permission, attempts });
+  const active = activate();
+  let configurations = [];
+
+  if (kind === "effectiveTime") {
+    configurations = [
+      configuration("effective-active", "生效时间内", active, [successfulAttempt()]),
+      configuration(
+        "effective-inactive",
+        "生效时间外",
+        { ...active, beginTime: deviceNow + 3600, endTime: deviceNow + 7200 },
+        [rejectedAttempt("effective-rejected", "生效时间外，应拒绝通行", "当前时间不在生效时间内")],
+      ),
+    ];
+  } else if (kind === "count") {
+    configurations = [configuration(
+      "count-three",
+      "次数限制为 3 次",
+      { ...active, times: 3 },
+      [
+        successfulAttempt(1),
+        successfulAttempt(2),
+        successfulAttempt(3),
+        rejectedAttempt("count-fourth-rejected", "第 4 次：次数已耗尽，应拒绝通行", "三次可用次数已经耗尽"),
+      ],
+    )];
+  } else if (["period1", "period2", "period3"].includes(kind)) {
+    const periodNumber = Number(kind.slice(-1));
+    const invalid = { ...active };
+    invalid[`timePeriodBegin${periodNumber}`] = inactivePeriod.begin;
+    invalid[`timePeriodEnd${periodNumber}`] = inactivePeriod.end;
+    configurations = [
+      configuration(`${kind}-active`, `时段 ${periodNumber} 内`, active, [successfulAttempt()]),
+      configuration(
+        `${kind}-inactive`,
+        `时段 ${periodNumber} 外`,
+        invalid,
+        [rejectedAttempt(`${kind}-rejected`, `时段 ${periodNumber} 外，应拒绝通行`, `当前时间不在时段 ${periodNumber} 内`)],
+      ),
+    ];
+  } else if (kind === "week") {
+    configurations = [
+      configuration("week-active", "周重复包含当天", active, [successfulAttempt()]),
+      configuration(
+        "week-inactive",
+        "周重复排除当天",
+        { ...active, weekRepeat: 127 ^ weekdayBit },
+        [rejectedAttempt("week-rejected", "当天不在周重复范围，应拒绝通行", "周重复未包含设备当前星期")],
+      ),
+    ];
+  } else {
+    const effectiveInvalid = {
+      ...active,
+      beginTime: deviceNow + 3600,
+      endTime: deviceNow + 7200,
+      times: 3,
+    };
+    const periodsInvalid = { ...active, times: 3 };
+    for (const number of [1, 2, 3]) {
+      periodsInvalid[`timePeriodBegin${number}`] = inactivePeriod.begin;
+      periodsInvalid[`timePeriodEnd${number}`] = inactivePeriod.end;
+    }
+    const weekInvalid = { ...active, weekRepeat: 127 ^ weekdayBit, times: 3 };
+    configurations = [
+      configuration("combined-active", "组合条件全部满足，次数限制为 3 次", { ...active, times: 3 }, [
+        successfulAttempt(1),
+        successfulAttempt(2),
+        successfulAttempt(3),
+        rejectedAttempt("combined-fourth-rejected", "第 4 次：组合权限次数已耗尽，应拒绝通行", "组合权限三次可用次数已经耗尽"),
+      ]),
+      configuration("combined-effective-invalid", "组合权限生效时间不满足", effectiveInvalid, [
+        rejectedAttempt("combined-effective-rejected", "生效时间不满足，应拒绝通行", "组合权限当前不在生效时间内"),
+      ]),
+      configuration("combined-period-invalid", "组合权限三个时段均不满足", periodsInvalid, [
+        rejectedAttempt("combined-period-rejected", "三个时段均不满足，应拒绝通行", "组合权限当前不在任一启用时段内"),
+      ]),
+      configuration("combined-week-invalid", "组合权限星期条件不满足", weekInvalid, [
+        rejectedAttempt("combined-week-rejected", "星期条件不满足，应拒绝通行", "组合权限周重复未包含设备当前星期"),
+      ]),
+    ];
+  }
+
+  return {
+    kind,
+    deviceNow,
+    timezoneOffsetMinutes: offsetMinutes,
+    weekdayIndex,
+    weekdayBit,
+    secondsOfDay,
+    configurations,
+  };
+}
+
+function periodContaining(secondsOfDay) {
+  const begin = Math.max(0, secondsOfDay - 60);
+  const end = Math.min(86400, Math.max(begin + 1, secondsOfDay + 600));
+  return { begin, end };
+}
+
+function periodExcluding(secondsOfDay) {
+  if (secondsOfDay >= 600) {
+    return { begin: Math.max(0, secondsOfDay - 600), end: secondsOfDay - 60 };
+  }
+  return { begin: secondsOfDay + 60, end: Math.min(86400, secondsOfDay + 660) };
 }
 
 export function physicalPasswordPreflightPlan(passwords, type = 0) {

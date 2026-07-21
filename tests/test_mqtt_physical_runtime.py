@@ -192,6 +192,7 @@ def build_session(
     scenario="mqttPasswordDoor",
     auto_control=False,
     silence_policy="success",
+    rejection_reason="",
 ):
     order = []
     mqtt = FakeMqttClient(order, auto_control=auto_control, omitted_reports=omitted_reports)
@@ -210,6 +211,7 @@ def build_session(
             scenario=scenario,
             silencePolicy=silence_policy,
             silenceTimeout=1,
+            rejectionReason=rejection_reason,
         ),
         mqtt_factory=lambda: mqtt,
         robot=robot,
@@ -362,6 +364,36 @@ def test_deleted_password_scenario_requires_matching_failed_access_report():
         "result": 1,
     }
     assert mqtt.published[-1][1]["cmd"] == "access"
+    assert robot.workflows == []
+
+
+def test_permission_rule_rejection_uses_generic_boundary_report_labels():
+    session, _mqtt, robot, _order = build_session(
+        scenario="mqttPasswordRejected",
+        password_report_order=("access_failed",),
+        rejection_reason="三次可用次数已经耗尽",
+    )
+
+    session.run()
+
+    assert session.status()["status"] == "passed"
+    assert "三次可用次数已经耗尽" in session.status()["message"]
+    assert any(action["name"] == "MQTT 权限限制通行失败上报" for action in session.status()["actions"])
+    assert robot.workflows == []
+
+
+def test_permission_rule_rejection_fails_if_restricted_password_still_succeeds():
+    session, _mqtt, robot, _order = build_session(
+        scenario="mqttPasswordRejected",
+        password_report_order=("access", "lock_open"),
+        rejection_reason="当前时间不在生效时间内",
+    )
+
+    session.run()
+
+    assert session.status()["status"] == "failed"
+    assert session.status()["errorCode"] == "PERMISSION_RESTRICTION_BYPASSED"
+    assert "当前时间不在生效时间内" in session.status()["message"]
     assert robot.workflows == []
 
 
@@ -657,19 +689,20 @@ def test_additional_mqtt_physical_closures_are_explicit_and_dangerous():
     assert COMMAND_PRESETS["control.open.physical"]["data"] == {"command": 1}
 
     periodic_ids = {
-        "insertPermission.password.effectiveTime.physical",
-        "insertPermission.password.count.physical",
-        "insertPermission.password.period.physical",
-        "insertPermission.password.period2.physical",
-        "insertPermission.password.period3.physical",
-        "insertPermission.password.week.physical",
-        "insertPermission.password.combined.physical",
+        "insertPermission.password.effectiveTime.physical": "effectiveTime",
+        "insertPermission.password.count.physical": "count",
+        "insertPermission.password.period.physical": "period1",
+        "insertPermission.password.period2.physical": "period2",
+        "insertPermission.password.period3.physical": "period3",
+        "insertPermission.password.week.physical": "week",
+        "insertPermission.password.combined.physical": "combined",
     }
-    for case_id in periodic_ids:
+    for case_id, kind in periodic_ids.items():
         source_id = case_id.removesuffix(".physical")
-        assert COMMAND_PRESETS[case_id]["physicalPermissionActive"] is True
+        assert COMMAND_PRESETS[case_id]["physicalPermissionKind"] == kind
         assert COMMAND_PRESETS[case_id]["data"] == COMMAND_PRESETS[source_id]["data"]
         assert COMMAND_PRESETS[case_id]["physicalPasswords"] == [COMMAND_PRESETS[source_id]["data"]["code"]]
+        assert listed[case_id]["physicalPermissionKind"] == kind
 
 
 def test_mqtt_protocol_and_full_flow_suites_replace_duplicate_happy_paths():
@@ -726,8 +759,11 @@ def test_frontend_orchestrates_physical_stage_and_password_cleanup():
     assert 'result.restorations.push(...await runMqttPhysicalCleanup(request))' in app
     assert 'runMqttPasswordDoorScenario(physicalRequest)' in app
     assert 'postJson("/api/physical/mqtt/start"' in app
-    assert "activatePhysicalPermissionData," in app
-    assert "data = activatePhysicalPermissionData(data)" in app
+    assert "physicalPermissionValidationPlan," in app
+    assert "await prepareMqttPhysicalPermissionPlan(request, buildUrl, runUrl, preparations)" in app
+    assert "await runMqttPermissionRuleCoverage(request)" in app
+    assert 'kind: "permissionMatches"' in app
+    assert "runMqttPermissionReconfiguration(request, configuration)" in app
     assert 'runMqttPhysicalConfigRestoration(request)' in app
     assert 'insertAndVerifyPhysicalPassword(request, password)' in app
     assert 'buildPhysicalMqttRequest(request, "delPermission", { type, code })' in app

@@ -357,15 +357,15 @@ def cfg(section: str, key: str, value: Any) -> dict[str, Any]:
     return {section: {key: value}}
 
 
-def physical_permission_preset(data: dict[str, Any]) -> dict[str, Any]:
-    """Create a full-flow password case whose validity window is activated at run time."""
+def physical_permission_preset(data: dict[str, Any], kind: str) -> dict[str, Any]:
+    """Create a full-flow password case that validates every active rule boundary."""
     return {
         "direction": "command",
         "cmd": "insertPermission",
         "data": dict(data),
         "physicalScenario": "mqttPasswordDoor",
         "physicalPasswords": [str(data["code"])],
-        "physicalPermissionActive": True,
+        "physicalPermissionKind": kind,
     }
 
 
@@ -486,43 +486,43 @@ COMMAND_PRESETS: dict[str, dict[str, Any]] = {
         "cmd": "insertPermission",
         "data": PERMISSION_EFFECTIVE_TIME,
     },
-    "insertPermission.password.effectiveTime.physical": physical_permission_preset(PERMISSION_EFFECTIVE_TIME),
+    "insertPermission.password.effectiveTime.physical": physical_permission_preset(PERMISSION_EFFECTIVE_TIME, "effectiveTime"),
     "insertPermission.password.count": {
         "direction": "command",
         "cmd": "insertPermission",
         "data": PERMISSION_COUNT,
     },
-    "insertPermission.password.count.physical": physical_permission_preset(PERMISSION_COUNT),
+    "insertPermission.password.count.physical": physical_permission_preset(PERMISSION_COUNT, "count"),
     "insertPermission.password.period": {
         "direction": "command",
         "cmd": "insertPermission",
         "data": PERMISSION_PERIOD,
     },
-    "insertPermission.password.period.physical": physical_permission_preset(PERMISSION_PERIOD),
+    "insertPermission.password.period.physical": physical_permission_preset(PERMISSION_PERIOD, "period1"),
     "insertPermission.password.period2": {
         "direction": "command",
         "cmd": "insertPermission",
         "data": PERMISSION_PERIOD_2,
     },
-    "insertPermission.password.period2.physical": physical_permission_preset(PERMISSION_PERIOD_2),
+    "insertPermission.password.period2.physical": physical_permission_preset(PERMISSION_PERIOD_2, "period2"),
     "insertPermission.password.period3": {
         "direction": "command",
         "cmd": "insertPermission",
         "data": PERMISSION_PERIOD_3,
     },
-    "insertPermission.password.period3.physical": physical_permission_preset(PERMISSION_PERIOD_3),
+    "insertPermission.password.period3.physical": physical_permission_preset(PERMISSION_PERIOD_3, "period3"),
     "insertPermission.password.week": {
         "direction": "command",
         "cmd": "insertPermission",
         "data": PERMISSION_WEEK,
     },
-    "insertPermission.password.week.physical": physical_permission_preset(PERMISSION_WEEK),
+    "insertPermission.password.week.physical": physical_permission_preset(PERMISSION_WEEK, "week"),
     "insertPermission.password.combined": {
         "direction": "command",
         "cmd": "insertPermission",
         "data": PERMISSION_COMBINED,
     },
-    "insertPermission.password.combined.physical": physical_permission_preset(PERMISSION_COMBINED),
+    "insertPermission.password.combined.physical": physical_permission_preset(PERMISSION_COMBINED, "combined"),
     "insertPermission.empty": {"direction": "command", "cmd": "insertPermission", "data": {}, "allowInvalid": True},
     "insertPermission.missingType": {"direction": "command", "cmd": "insertPermission", "data": {"code": "777001", "repeat": 0}, "allowInvalid": True},
     "insertPermission.missingCode": {"direction": "command", "cmd": "insertPermission", "data": {"type": 0, "repeat": 0}, "allowInvalid": True},
@@ -991,19 +991,19 @@ CASE_META = {
     "insertPermission.password.duplicate": ("权限", "重复新增密码权限"),
     "insertPermission.password.physical": ("权限", "新增双密码并机械臂全键盘开关门闭环"),
     "insertPermission.password.effectiveTime": ("权限", "新增生效时间密码权限"),
-    "insertPermission.password.effectiveTime.physical": ("权限", "新增生效时间密码并机械臂开关门闭环"),
+    "insertPermission.password.effectiveTime.physical": ("权限", "生效时间密码内外边界机械臂闭环"),
     "insertPermission.password.count": ("权限", "新增次数生效密码权限"),
-    "insertPermission.password.count.physical": ("权限", "新增次数生效密码并机械臂开关门闭环"),
+    "insertPermission.password.count.physical": ("权限", "次数密码前三次成功第四次失败机械臂闭环"),
     "insertPermission.password.period": ("权限", "新增时段1生效密码权限"),
-    "insertPermission.password.period.physical": ("权限", "新增时段1生效密码并机械臂开关门闭环"),
+    "insertPermission.password.period.physical": ("权限", "时段1密码时段内外机械臂闭环"),
     "insertPermission.password.period2": ("权限", "新增时段2生效密码权限"),
-    "insertPermission.password.period2.physical": ("权限", "新增时段2生效密码并机械臂开关门闭环"),
+    "insertPermission.password.period2.physical": ("权限", "时段2密码时段内外机械臂闭环"),
     "insertPermission.password.period3": ("权限", "新增时段3生效密码权限"),
-    "insertPermission.password.period3.physical": ("权限", "新增时段3生效密码并机械臂开关门闭环"),
+    "insertPermission.password.period3.physical": ("权限", "时段3密码时段内外机械臂闭环"),
     "insertPermission.password.week": ("权限", "新增周重复密码权限"),
-    "insertPermission.password.week.physical": ("权限", "新增周重复密码并机械臂开关门闭环"),
+    "insertPermission.password.week.physical": ("权限", "周重复密码当天包含与排除机械臂闭环"),
     "insertPermission.password.combined": ("权限", "新增全部周期组合密码权限"),
-    "insertPermission.password.combined.physical": ("权限", "新增全部周期组合密码并机械臂开关门闭环"),
+    "insertPermission.password.combined.physical": ("权限", "组合权限全部条件与失效边界机械臂闭环"),
     "insertPermission.empty": ("权限", "新增空密码权限"),
     "insertPermission.missingType": ("权限", "新增权限缺少 type"),
     "insertPermission.missingCode": ("权限", "新增权限缺少 code"),
@@ -1112,6 +1112,7 @@ def list_cases() -> list[dict[str, Any]]:
                 "matchData": preset.get("data"),
                 "physicalScenario": preset.get("physicalScenario"),
                 "physicalPasswords": preset.get("physicalPasswords"),
+                "physicalPermissionKind": preset.get("physicalPermissionKind"),
                 "suites": mqtt_case_suites(key, preset),
                 "replaces": sorted(MQTT_FULL_FLOW_REPLACEMENTS.get(key, set())),
                 "allowInvalid": bool(preset.get("allowInvalid") or preset.get("caseVariant") == "abnormal"),

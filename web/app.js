@@ -1,11 +1,11 @@
 import {
-  activatePhysicalPermissionData,
   configSectionData,
   extractConfigValue,
   firmwareVersionFromUrl,
   hasOwn,
   permissionDataIsEmpty,
   permissionInventoryPageComplete,
+  physicalPermissionValidationPlan,
   physicalPasswordDeletions,
   physicalPasswordPreflightPlan,
   serialMatches,
@@ -894,10 +894,7 @@ function buildRequest(caseId) {
   if (!preset.expectedCode) {
     throw new Error(`测试用例 ${caseId} 未定义预期结果码`);
   }
-  let data = cloneWithUuid(preset.data);
-  if (preset.physicalPermissionActive) {
-    data = activatePhysicalPermissionData(data);
-  }
+  const data = cloneWithUuid(preset.data);
   const firmware = cmd === "upgradeFirmware" && !preset.allowInvalid ? firmwareInputsForType(data?.type) : null;
   return {
     uuid: fields.uuid.value.trim(),
@@ -915,6 +912,7 @@ function buildRequest(caseId) {
     duringUpgrade: preset.duringUpgrade ? cloneWithUuid(preset.duringUpgrade) : null,
     expectedConfigKey: preset.expectedConfigKey || "",
     physicalScenario: preset.physicalScenario || "",
+    physicalPermissionKind: preset.physicalPermissionKind || "",
     physicalPasswords: preset.physicalPasswords ? [...preset.physicalPasswords] : [],
     physicalConfigKeys: preset.physicalConfigKeys ? [...preset.physicalConfigKeys] : [],
     silencePolicy: preset.silencePolicy || "success",
@@ -1035,14 +1033,17 @@ async function executeCaseWithClosure(caseId, item, context) {
   }
   const buildUrl = state.protocol === "ble" ? "/api/ble/build" : "/api/build";
   const runUrl = state.protocol === "ble" ? "/api/ble/run" : "/api/run";
-  const built = await postJson(buildUrl, request);
-  context.built = built;
-  if (!built.ok) throw new Error(built.error || "构造消息失败");
   const preparations = [];
   context.result.preparations = preparations;
   if (request.physicalScenario && request.physicalScenario !== "mqttRemoteDoor") {
     await runPhysicalPasswordPreflight(request, buildUrl, runUrl, preparations);
   }
+  if (request.physicalPermissionKind) {
+    await prepareMqttPhysicalPermissionPlan(request, buildUrl, runUrl, preparations);
+  }
+  const built = await postJson(buildUrl, request);
+  context.built = built;
+  if (!built.ok) throw new Error(built.error || "构造消息失败");
   for (const preparation of buildPreparationRequests(item, request)) {
     beginProtocolStep(preparation.label);
     const prepareBuilt = await postJson(buildUrl, preparation.request);
@@ -1200,9 +1201,11 @@ async function executeCaseWithClosure(caseId, item, context) {
     const dataVerdict = primaryVerdict.passed ? judgeCaseData(item, request, result) : primaryVerdict;
     const closureVerdict = dataVerdict.passed ? judgeClosure(result.verifications || []) : dataVerdict;
     if (preparationVerdict.passed && closureVerdict.passed && !state.stopRequested) {
-      result.physical = request.physicalScenario === "mqttPasswordDoor"
-        ? await runMqttPasswordDoorCoverage(request)
-        : await runSingleMqttPhysicalCoverage(request);
+      result.physical = request.physicalPermissionPlan
+        ? await runMqttPermissionRuleCoverage(request)
+        : request.physicalScenario === "mqttPasswordDoor"
+          ? await runMqttPasswordDoorCoverage(request)
+          : await runSingleMqttPhysicalCoverage(request);
     } else {
       const prerequisite = preparationVerdict.passed ? closureVerdict : preparationVerdict;
       result.physical = {
@@ -1223,6 +1226,196 @@ async function executeCaseWithClosure(caseId, item, context) {
   }
 
   return { request, built, result };
+}
+
+async function runMqttPermissionRuleCoverage(request) {
+  const plan = request.physicalPermissionPlan;
+  const password = String(request.data?.code || "");
+  const permissionStages = [];
+  const actions = [];
+  const events = [];
+  let elapsedMs = 0;
+  let peakLoad = 0;
+
+  for (const [configurationIndex, configuration] of (plan.configurations || []).entries()) {
+    const stage = {
+      id: configuration.id,
+      label: configuration.label,
+      data: { ...configuration.data },
+      reconfiguration: null,
+      attempts: [],
+    };
+    permissionStages.push(stage);
+    if (configurationIndex > 0) {
+      setStatus(`周期权限重配置：${configuration.label}`, "warn");
+      stage.reconfiguration = await runMqttPermissionReconfiguration(request, configuration);
+      if (!stage.reconfiguration.passed) {
+        return physicalPermissionCoverageResult({
+          ok: false,
+          status: "failed",
+          phase: "permission_reconfiguration",
+          errorCode: "PHYSICAL_PERMISSION_RECONFIGURATION_FAILED",
+          message: `${configuration.label}重配置失败：${stage.reconfiguration.message}`,
+          permissionStages,
+          actions,
+          events,
+          elapsedMs,
+          peakLoad,
+        });
+      }
+    }
+
+    for (const attempt of configuration.attempts || []) {
+      if (state.stopRequested) {
+        return physicalPermissionCoverageResult({
+          ok: false,
+          status: "cancelled",
+          phase: attempt.id,
+          errorCode: "CANCELLED",
+          message: "用户终止了周期权限机械臂闭环",
+          permissionStages,
+          actions,
+          events,
+          elapsedMs,
+          peakLoad,
+        });
+      }
+      setStatus(`${configuration.label}：${attempt.label}`, "warn");
+      const physical = await runMqttPhysicalScenario({
+        ...request,
+        physicalScenario: attempt.outcome === "success" ? "mqttPasswordDoor" : "mqttPasswordRejected",
+        rejectionReason: attempt.reason || "权限限制条件不满足",
+        data: { ...configuration.data },
+      });
+      stage.attempts.push({ ...attempt, physical });
+      elapsedMs += Number(physical.elapsedMs || 0);
+      peakLoad = Math.max(peakLoad, Number(physical.peakLoad || 0));
+      actions.push(...(physical.actions || []).map((action) => ({
+        permissionStageId: configuration.id,
+        attemptId: attempt.id,
+        attemptLabel: attempt.label,
+        password,
+        ...action,
+      })));
+      events.push(...(physical.events || []).map((event) => ({
+        permissionStageId: configuration.id,
+        attemptId: attempt.id,
+        attemptLabel: attempt.label,
+        password,
+        ...event,
+      })));
+      if (physical.status !== "passed" || !physical.ok) {
+        return physicalPermissionCoverageResult({
+          ok: false,
+          status: physical.status || "failed",
+          phase: attempt.id,
+          errorCode: physical.errorCode || "PHYSICAL_PERMISSION_ATTEMPT_FAILED",
+          message: `${configuration.label} / ${attempt.label}失败：${physical.message || physical.error || "未知错误"}`,
+          permissionStages,
+          actions,
+          events,
+          elapsedMs,
+          peakLoad,
+        });
+      }
+    }
+  }
+
+  return physicalPermissionCoverageResult({
+    ok: true,
+    status: "passed",
+    phase: "completed",
+    message: physicalPermissionSuccessMessage(plan.kind),
+    permissionStages,
+    actions,
+    events,
+    elapsedMs,
+    peakLoad,
+  });
+}
+
+function physicalPermissionCoverageResult(result) {
+  return {
+    credentials: [],
+    ...result,
+  };
+}
+
+function physicalPermissionSuccessMessage(kind) {
+  const messages = {
+    effectiveTime: "已验证生效时间内允许通行、生效时间外拒绝通行",
+    count: "已验证次数限制为 3：前三次允许通行，第 4 次拒绝通行",
+    period1: "已验证时段 1 内允许通行、时段 1 外拒绝通行",
+    period2: "已验证时段 2 内允许通行、时段 2 外拒绝通行",
+    period3: "已验证时段 3 内允许通行、时段 3 外拒绝通行",
+    week: "已验证周重复包含当天时允许通行、排除当天时拒绝通行",
+    combined: "已验证组合权限三次成功、第四次拒绝，以及生效时间、三个时段和星期条件不满足时均拒绝通行",
+  };
+  return messages[kind] || "周期权限允许与拒绝边界均验证通过";
+}
+
+async function runMqttPermissionReconfiguration(request, configuration) {
+  const type = Number(configuration.data?.type ?? request.data?.type ?? 0);
+  const code = String(configuration.data?.code || request.data?.code || "");
+  const exchanges = [];
+  const runExchange = async (label, cmd, data) => {
+    const exchangeRequest = buildPhysicalMqttRequest(request, cmd, data);
+    beginProtocolStep(label);
+    let built;
+    let result;
+    try {
+      built = await postJson("/api/build", exchangeRequest);
+      result = built.ok
+        ? await postJson("/api/run", exchangeRequest, { abortable: true })
+        : { ok: false, error: built.error || `${label}构造失败`, received: [] };
+    } catch (error) {
+      built = built || { ok: false };
+      result = { ok: false, error: error?.message || String(error), received: [] };
+    }
+    logProtocolStepResult(label, result);
+    const exchange = { label, request: exchangeRequest, built, result };
+    exchanges.push(exchange);
+    return exchange;
+  };
+
+  const deletion = await runExchange(`删除上一阶段权限 code=${code}`, "delPermission", { type, code });
+  let verdict = judgeResult(deletion.result, deletion.result?.published?.payload || deletion.built?.payload, "000000");
+  if (!verdict.passed) return { passed: false, message: verdict.message, exchanges };
+
+  const absent = await runExchange(
+    `查询确认上一阶段权限 code=${code} 已删除`,
+    "getPermission",
+    { page: 0, size: 5, type, code },
+  );
+  verdict = judgeResult(absent.result, absent.result?.published?.payload || absent.built?.payload, "000000");
+  if (verdict.passed) {
+    verdict = judgeVerificationData({
+      kind: "permissionNotContains",
+      expected: { codes: [code] },
+      result: absent.result,
+    });
+  }
+  if (!verdict.passed) return { passed: false, message: verdict.message, exchanges };
+
+  const insertion = await runExchange(`新增阶段权限：${configuration.label}`, "insertPermission", configuration.data);
+  verdict = judgeResult(insertion.result, insertion.result?.published?.payload || insertion.built?.payload, "000000");
+  if (!verdict.passed) return { passed: false, message: verdict.message, exchanges };
+  markPhysicalPasswordForCleanup(request, code);
+
+  const verification = await runExchange(
+    `查询确认阶段权限字段：${configuration.label}`,
+    "getPermission",
+    { page: 0, size: 5, type, code },
+  );
+  verdict = judgeResult(verification.result, verification.result?.published?.payload || verification.built?.payload, "000000");
+  if (verdict.passed) {
+    verdict = judgeVerificationData({
+      kind: "permissionMatches",
+      expected: { permission: configuration.data },
+      result: verification.result,
+    });
+  }
+  return { passed: verdict.passed, message: verdict.message || "阶段权限重配置并回查成功", exchanges };
 }
 
 async function runMqttPasswordDoorCoverage(request) {
@@ -1390,6 +1583,7 @@ async function runMqttPhysicalScenario(request) {
     scenario: request.physicalScenario || "mqttPasswordDoor",
     uuid: request.uuid,
     password: String(request.data?.code || ""),
+    rejectionReason: request.rejectionReason || "",
     eventTimeout: request.eventTimeout,
     silenceTimeout: request.silenceTimeout,
     silencePolicy: request.silencePolicy,
@@ -1578,6 +1772,52 @@ async function runMqttPhysicalCredentialCleanup(request, code) {
       confirmation: null,
     };
   }
+}
+
+async function prepareMqttPhysicalPermissionPlan(request, buildUrl, runUrl, preparations) {
+  const label = "查询设备 sysTime，生成周期权限边界阶段";
+  const step = {
+    label,
+    kind: "physicalPermissionDeviceTime",
+    acceptableCodes: ["000000"],
+    request: buildPhysicalMqttRequest(request, "getConfig", "sysInfo"),
+  };
+  beginProtocolStep(label);
+  const built = await postJson(buildUrl, step.request);
+  if (!built.ok) {
+    preparations.push({
+      ...step,
+      built,
+      result: { ok: false, error: built.error || "构造设备时间查询消息失败", received: [] },
+      confirmation: null,
+    });
+    throw new Error(`${label}构造失败：${built.error || "未知错误"}`);
+  }
+  const result = await postJson(runUrl, step.request, { abortable: true });
+  preparations.push({ ...step, built, result, confirmation: null });
+  logProtocolStepResult(label, result);
+  const replyVerdict = judgeResult(result, result.published?.payload || built.payload, "000000");
+  if (!replyVerdict.passed) throw new Error(`${label}失败：${replyVerdict.message}`);
+  const payload = firstReplyPayload(result.received || [], result.published?.payload?.serialNo);
+  const sysInfo = configSectionData(payload?.data, "sysInfo");
+  const deviceNow = Number(sysInfo?.sysTime);
+  if (!Number.isFinite(deviceNow) || deviceNow <= 0) {
+    throw new Error(`${label}失败：返回数据缺少有效 sysTime，实际 ${JSON.stringify(sysInfo?.sysTime)}`);
+  }
+  const timezoneOffsetMinutes = new Date(deviceNow * 1000).getTimezoneOffset();
+  const plan = physicalPermissionValidationPlan(
+    request.data,
+    request.physicalPermissionKind,
+    deviceNow,
+    timezoneOffsetMinutes,
+  );
+  if (!plan.configurations?.length) throw new Error(`${label}失败：未生成任何验证阶段`);
+  request.physicalPermissionPlan = plan;
+  request.data = { ...plan.configurations[0].data };
+  appendExecutionLog(
+    `周期权限按设备时间生成 ${plan.configurations.length} 组配置、${plan.configurations.reduce((total, item) => total + item.attempts.length, 0)} 次机械臂验证`,
+    "ok",
+  );
 }
 
 async function runPhysicalPasswordPreflight(request, buildUrl, runUrl, preparations) {
@@ -1931,9 +2171,9 @@ function buildVerificationRequests(item, request) {
   if (request.cmd === "insertPermission") {
     const codes = permissionCodesFromInsertData(request.data);
     return [{
-      label: "查询确认权限已新增",
-      kind: "permissionContains",
-      expected: { codes },
+      label: request.physicalPermissionPlan ? "查询确认首阶段权限及限制字段已生效" : "查询确认权限已新增",
+      kind: request.physicalPermissionPlan ? "permissionMatches" : "permissionContains",
+      expected: request.physicalPermissionPlan ? { permission: { ...request.data } } : { codes },
       request: buildAdHocRequest("getPermission", { page: 0, size: 5, type: 0, ...(codes[0] ? { code: codes[0] } : {}) }),
     }];
   }
@@ -2285,6 +2525,21 @@ function buildSentSummary(primarySent, preparations, verifications, retryAttempt
             payload: credential.mqtt.verification.result?.published?.payload || credential.mqtt.verification.built?.payload || {},
           } : credential.mqtt?.source === "primary" ? "主请求回查" : null,
         })),
+        permissionStages: (physical.permissionStages || []).map((stage) => ({
+          id: stage.id,
+          label: stage.label,
+          data: stage.data,
+          reconfiguration: (stage.reconfiguration?.exchanges || []).map((exchange) => ({
+            label: exchange.label,
+            topic: exchange.result?.published?.topic || exchange.built?.topic || "",
+            payload: exchange.result?.published?.payload || exchange.built?.payload || {},
+          })),
+          attempts: (stage.attempts || []).map((attempt) => ({
+            id: attempt.id,
+            label: attempt.label,
+            outcome: attempt.outcome,
+          })),
+        })),
       } : null,
       恢复请求: restorations.map((restoration) => ({
         说明: restoration.label,
@@ -2345,6 +2600,23 @@ function buildReceivedSummary(
         physicalStatus: credential.physical?.status || "",
         physicalMessage: credential.physical?.message || "",
       })),
+      permissionStages: (physical.permissionStages || []).map((stage) => ({
+        id: stage.id,
+        label: stage.label,
+        reconfiguration: (stage.reconfiguration?.exchanges || []).map((exchange) => ({
+          label: exchange.label,
+          messages: exchange.result?.received || [],
+        })),
+        attempts: (stage.attempts || []).map((attempt) => ({
+          id: attempt.id,
+          label: attempt.label,
+          outcome: attempt.outcome,
+          status: attempt.physical?.status || "",
+          message: attempt.physical?.message || "",
+          actions: attempt.physical?.actions || [],
+          events: attempt.physical?.events || [],
+        })),
+      })),
     }] : []),
     ...restorations.flatMap((restoration) => [
       {
@@ -2379,8 +2651,10 @@ function buildMqttTimeline(item, request, built, result) {
     }
   });
 
-  const mainLabel = request.physicalScenario === "mqttPasswordDoor" && request.cmd === "insertPermission"
-    ? `新增测试密码 ${String(request.data?.code || "")}`
+  const mainLabel = request.physicalPermissionPlan
+    ? `新增首阶段权限：${request.physicalPermissionPlan.configurations?.[0]?.label || String(request.data?.code || "")}`
+    : request.physicalScenario === "mqttPasswordDoor" && request.cmd === "insertPermission"
+      ? `新增测试密码 ${String(request.data?.code || "")}`
     : item?.title || request.cmd || "主请求";
   retryAttempts.forEach((attempt, index) => {
     steps.push(mqttExchangeStep(`${mainLabel}（第 ${index + 1} 次，未回复后重试）`, built, attempt));
@@ -2394,26 +2668,41 @@ function buildMqttTimeline(item, request, built, result) {
   });
 
   if (result.physical) {
-    (result.physical.credentials || []).forEach((credential) => {
-      if (credential.mqtt?.source !== "primary") {
-        if (credential.mqtt?.insert) {
-          steps.push(mqttExchangeStep(
-            `新增测试密码 ${credential.password}`,
-            credential.mqtt.insert.built,
-            credential.mqtt.insert.result,
+    if ((result.physical.permissionStages || []).length) {
+      result.physical.permissionStages.forEach((stage) => {
+        (stage.reconfiguration?.exchanges || []).forEach((exchange) => {
+          steps.push(mqttExchangeStep(exchange.label, exchange.built, exchange.result));
+        });
+        (stage.attempts || []).forEach((attempt) => {
+          steps.push(...physicalTimelineSteps(
+            String(stage.data?.code || request.data?.code || ""),
+            attempt.physical,
+            `${stage.label} / ${attempt.label}`,
           ));
+        });
+      });
+    } else {
+      (result.physical.credentials || []).forEach((credential) => {
+        if (credential.mqtt?.source !== "primary") {
+          if (credential.mqtt?.insert) {
+            steps.push(mqttExchangeStep(
+              `新增测试密码 ${credential.password}`,
+              credential.mqtt.insert.built,
+              credential.mqtt.insert.result,
+            ));
+          }
+          if (credential.mqtt?.verification) {
+            steps.push(mqttExchangeStep(
+              credential.mqtt.verification.label || `查询确认测试密码 ${credential.password} 已新增`,
+              credential.mqtt.verification.built,
+              credential.mqtt.verification.result,
+            ));
+          }
         }
-        if (credential.mqtt?.verification) {
-          steps.push(mqttExchangeStep(
-            credential.mqtt.verification.label || `查询确认测试密码 ${credential.password} 已新增`,
-            credential.mqtt.verification.built,
-            credential.mqtt.verification.result,
-          ));
-        }
-      }
-      steps.push(...physicalTimelineSteps(credential.password, credential.physical));
-    });
-    if (!(result.physical.credentials || []).length) {
+        steps.push(...physicalTimelineSteps(credential.password, credential.physical));
+      });
+    }
+    if (!(result.physical.permissionStages || []).length && !(result.physical.credentials || []).length) {
       if ((result.physical.actions || []).length) {
         steps.push(...physicalTimelineSteps("", result.physical));
       } else {
@@ -2456,15 +2745,15 @@ function mqttExchangeStep(label, built, result) {
   };
 }
 
-function physicalTimelineSteps(password, physical) {
-  const prefix = password ? `密码 ${password}：` : "";
+function physicalTimelineSteps(password, physical, labelPrefix = "") {
+  const prefix = labelPrefix ? `${labelPrefix}：` : password ? `密码 ${password}：` : "";
   if (!physical) {
     return [{ kind: "result", label: `${prefix}机械臂闭环`, status: "skipped", detail: "机械臂未执行" }];
   }
   const actions = [...(physical.actions || [])];
   const steps = [];
   if (actions.length) {
-    steps.push(robotTimelineStep(password, actions.shift()));
+    steps.push(robotTimelineStep(password, actions.shift(), labelPrefix));
   }
   (physical.events || [])
     .filter((event) => event?.type === "connect" || event?.type === "subscribe")
@@ -2477,7 +2766,7 @@ function physicalTimelineSteps(password, physical) {
         detail: event,
       });
     });
-  actions.forEach((action) => steps.push(robotTimelineStep(password, action)));
+  actions.forEach((action) => steps.push(robotTimelineStep(password, action, labelPrefix)));
   if (physical.status !== "passed") {
     steps.push({
       kind: "result",
@@ -2491,8 +2780,8 @@ function physicalTimelineSteps(password, physical) {
   return steps;
 }
 
-function robotTimelineStep(password, action) {
-  const prefix = password ? `密码 ${password}：` : "";
+function robotTimelineStep(password, action, labelPrefix = "") {
+  const prefix = labelPrefix ? `${labelPrefix}：` : password ? `密码 ${password}：` : "";
   if (action?.kind === "mqttSend") {
     return {
       kind: "mqtt",
@@ -3535,6 +3824,21 @@ function judgeVerificationData(verification) {
     const codes = (permissionEntries(data) || []).map((entry) => String(entry?.code ?? ""));
     const missing = (verification.expected.codes || []).filter((code) => !codes.includes(String(code)));
     return missing.length ? { passed: false, message: `未查询到权限 ${missing.join("、")}` } : { passed: true };
+  }
+  if (verification.kind === "permissionMatches") {
+    const expected = verification.expected?.permission || {};
+    const entries = permissionEntries(data) || [];
+    const entry = entries.find((item) => (
+      String(item?.code ?? "") === String(expected.code ?? "")
+      && valuesEqual(item?.type, expected.type)
+    ));
+    if (!entry) return { passed: false, message: `未查询到权限 type=${expected.type}, code=${expected.code}` };
+    const mismatches = Object.entries(expected)
+      .filter(([key, value]) => !valuesEqual(entry?.[key], value))
+      .map(([key, value]) => `${key} 期望 ${JSON.stringify(value)}，实际 ${JSON.stringify(entry?.[key])}`);
+    return mismatches.length
+      ? { passed: false, message: `权限限制字段不一致：${mismatches.join("；")}` }
+      : { passed: true };
   }
   if (verification.kind === "permissionNotContains") {
     const codes = (permissionEntries(data) || []).map((entry) => String(entry?.code ?? ""));

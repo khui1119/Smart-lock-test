@@ -87,29 +87,98 @@ def test_physical_password_preflight_queries_all_without_optional_filters():
     }
 
 
-def test_physical_permission_window_is_activated_without_losing_repeat_constraints():
-    active = run_domain(
-        "domain.activatePhysicalPermissionData("
+def test_physical_permission_plan_uses_device_time_and_validates_every_combined_boundary():
+    plan = run_domain(
+        "domain.physicalPermissionValidationPlan("
         "{type:0,code:'654329',repeat:31,beginTime:1,endTime:2,weekRepeat:1,"
         "timePeriodBegin1:1,timePeriodEnd1:2,timePeriodBegin2:3,timePeriodEnd2:4,"
-        "timePeriodBegin3:5,timePeriodEnd3:6,times:0},200000)"
+        "timePeriodBegin3:5,timePeriodEnd3:6,times:0},"
+        "'combined',1784523900,-480)"
     )
 
-    assert active == {
-        "type": 0,
-        "code": "654329",
-        "repeat": 31,
-        "beginTime": 113600,
-        "endTime": 286400,
-        "weekRepeat": 127,
-        "timePeriodBegin1": 0,
-        "timePeriodEnd1": 86400,
-        "timePeriodBegin2": 0,
-        "timePeriodEnd2": 86400,
-        "timePeriodBegin3": 0,
-        "timePeriodEnd3": 86400,
-        "times": 3,
-    }
+    assert plan["deviceNow"] == 1784523900
+    assert plan["weekdayIndex"] == 1
+    assert plan["weekdayBit"] == 2
+    assert plan["secondsOfDay"] == 13 * 3600 + 5 * 60
+    assert [stage["id"] for stage in plan["configurations"]] == [
+        "combined-active",
+        "combined-effective-invalid",
+        "combined-period-invalid",
+        "combined-week-invalid",
+    ]
+    active = plan["configurations"][0]
+    assert [attempt["outcome"] for attempt in active["attempts"]] == [
+        "success", "success", "success", "rejected",
+    ]
+    assert active["data"]["beginTime"] == 1784523840
+    assert active["data"]["endTime"] == 1784527500
+    assert active["data"]["weekRepeat"] == 2
+    assert active["data"]["times"] == 3
+    for number in (1, 2, 3):
+        assert active["data"][f"timePeriodBegin{number}"] <= plan["secondsOfDay"]
+        assert active["data"][f"timePeriodEnd{number}"] > plan["secondsOfDay"]
+
+    effective_invalid = plan["configurations"][1]["data"]
+    assert effective_invalid["beginTime"] > plan["deviceNow"]
+    periods_invalid = plan["configurations"][2]["data"]
+    for number in (1, 2, 3):
+        assert not (
+            periods_invalid[f"timePeriodBegin{number}"]
+            <= plan["secondsOfDay"]
+            < periods_invalid[f"timePeriodEnd{number}"]
+        )
+    assert plan["configurations"][3]["data"]["weekRepeat"] == 125
+
+
+def test_physical_count_and_individual_period_plans_cover_allowed_and_rejected_attempts():
+    count = run_domain(
+        "domain.physicalPermissionValidationPlan("
+        "{type:0,code:'654322',repeat:16,times:3},'count',1784523900,-480)"
+    )
+    assert [attempt["outcome"] for attempt in count["configurations"][0]["attempts"]] == [
+        "success", "success", "success", "rejected",
+    ]
+    assert count["configurations"][0]["data"]["times"] == 3
+
+    for kind, repeat, number in (("period1", 2, 1), ("period2", 4, 2), ("period3", 8, 3)):
+        plan = run_domain(
+            "domain.physicalPermissionValidationPlan("
+            f"{{type:0,code:'65432{number}',repeat:{repeat},"
+            f"timePeriodBegin{number}:1,timePeriodEnd{number}:2}},"
+            f"'{kind}',1784523900,-480)"
+        )
+        assert [stage["attempts"][0]["outcome"] for stage in plan["configurations"]] == [
+            "success", "rejected",
+        ]
+        invalid = plan["configurations"][1]["data"]
+        assert not (
+            invalid[f"timePeriodBegin{number}"]
+            <= plan["secondsOfDay"]
+            < invalid[f"timePeriodEnd{number}"]
+        )
+
+
+def test_physical_effective_time_and_week_plans_each_have_positive_and_negative_stages():
+    effective = run_domain(
+        "domain.physicalPermissionValidationPlan("
+        "{type:0,code:'654321',repeat:0,beginTime:1,endTime:2},"
+        "'effectiveTime',1784523900,-480)"
+    )
+    assert [stage["attempts"][0]["outcome"] for stage in effective["configurations"]] == [
+        "success", "rejected",
+    ]
+    assert effective["configurations"][0]["data"]["beginTime"] < effective["deviceNow"]
+    assert effective["configurations"][1]["data"]["beginTime"] > effective["deviceNow"]
+
+    week = run_domain(
+        "domain.physicalPermissionValidationPlan("
+        "{type:0,code:'654324',repeat:1,weekRepeat:127},'week',1784523900,-480)"
+    )
+    assert week["configurations"][0]["data"]["weekRepeat"] == 2
+    assert week["configurations"][1]["data"]["weekRepeat"] == 125
+    assert [stage["attempts"][0]["outcome"] for stage in week["configurations"]] == [
+        "success", "rejected",
+    ]
 
 
 def test_physical_password_preflight_only_deletes_matching_existing_passwords():
