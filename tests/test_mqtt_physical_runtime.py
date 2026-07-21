@@ -52,6 +52,8 @@ class FakeMqttClient:
         return 0, 1
 
     def emit(self, payload):
+        data = payload.get("data") or {}
+        self.order.append(("event", payload.get("cmd"), data.get("type"), data.get("value"), data.get("result")))
         message = SimpleNamespace(
             topic=protocol.EVENT_TOPIC,
             payload=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
@@ -71,12 +73,24 @@ class FakeMqttClient:
 
 
 class FakeRobot:
-    def __init__(self, order, client, *, emitted_password="123456", open_error=None, lock_error=None):
+    def __init__(
+        self,
+        order,
+        client,
+        *,
+        emitted_password="123456",
+        open_error=None,
+        lock_error=None,
+        omitted_reports=None,
+        password_report_order=("access", "lock_open"),
+    ):
         self.order = order
         self.client = client
         self.emitted_password = emitted_password
         self.open_error = open_error
         self.lock_error = lock_error
+        self.omitted_reports = set(omitted_reports or [])
+        self.password_report_order = tuple(password_report_order)
         self.key_sequences = []
         self.workflows = []
         self.stop_calls = 0
@@ -93,12 +107,20 @@ class FakeRobot:
         if keys == ["锁定"] and self.lock_error:
             raise self.lock_error
         if "OK" in keys:
-            event = protocol.event_report(
-                "access",
-                "114C27",
-                {"type": 0, "code": self.emitted_password, "time": 1780000000, "result": 0},
-            )
-            self.client.emit(event.payload)
+            for report_name in self.password_report_order:
+                if report_name in self.omitted_reports:
+                    continue
+                if report_name == "access":
+                    event = protocol.event_report(
+                        "access",
+                        "114C27",
+                        {"type": 0, "code": self.emitted_password, "time": 1780000000, "result": 0},
+                    )
+                    self.client.emit(event.payload)
+                elif report_name == "lock_open":
+                    self.client.emit(protocol.event_report("alarm", "114C27", {"type": 1, "value": "1"}).payload)
+        if keys == ["锁定"] and "lock_close" not in self.omitted_reports:
+            self.client.emit(protocol.event_report("alarm", "114C27", {"type": 1, "value": "0"}).payload)
         return RobotActionResult("动态密码输入", 20, 11, {"message": "完成"})
 
     def run_saved_workflow(self, name, cancel_event):
@@ -106,6 +128,10 @@ class FakeRobot:
         self.order.append(("workflow", name))
         if name == "开门轨迹" and self.open_error:
             raise self.open_error
+        if name == "开门轨迹" and "door_open" not in self.omitted_reports:
+            self.client.emit(protocol.event_report("alarm", "114C27", {"type": 0, "value": "1"}).payload)
+        if name == "关门轨迹" and "door_close" not in self.omitted_reports:
+            self.client.emit(protocol.event_report("alarm", "114C27", {"type": 0, "value": "0"}).payload)
         return RobotActionResult(name, 30, 22, {"message": "完成"})
 
     def stop_workflow(self):
@@ -124,7 +150,15 @@ def physical_request(**overrides):
     return request
 
 
-def build_session(*, password="123456", emitted_password=None, open_error=None, lock_error=None):
+def build_session(
+    *,
+    password="123456",
+    emitted_password=None,
+    open_error=None,
+    lock_error=None,
+    omitted_reports=None,
+    password_report_order=("access", "lock_open"),
+):
     order = []
     mqtt = FakeMqttClient(order)
     robot = FakeRobot(
@@ -133,6 +167,8 @@ def build_session(*, password="123456", emitted_password=None, open_error=None, 
         emitted_password=emitted_password or password,
         open_error=open_error,
         lock_error=lock_error,
+        omitted_reports=omitted_reports,
+        password_report_order=password_report_order,
     )
     session = MqttPasswordDoorSession(
         physical_request(password=password),
@@ -159,12 +195,32 @@ def test_dynamic_password_waits_for_suback_and_locks_after_door_close():
     preflight = next(item for item in order if item[0] == "preflight")
     assert "锁定" in preflight[1]
     assert order.index(("workflow", "关门轨迹")) < order.index(("keys", ["锁定"]))
-    assert status["actions"][-1]["name"] == "关门后按锁定键"
+    access_report = ("event", "access", 0, None, 0)
+    lock_open_report = ("event", "alarm", 1, "1", None)
+    door_open_report = ("event", "alarm", 0, "1", None)
+    door_close_report = ("event", "alarm", 0, "0", None)
+    lock_close_report = ("event", "alarm", 1, "0", None)
+    assert order.index(("keys", robot.key_sequences[0])) < order.index(access_report)
+    assert order.index(access_report) < order.index(lock_open_report)
+    assert order.index(lock_open_report) < order.index(("workflow", "开门轨迹"))
+    assert order.index(("workflow", "开门轨迹")) < order.index(door_open_report)
+    assert order.index(door_open_report) < order.index(("workflow", "关门轨迹"))
+    assert order.index(("workflow", "关门轨迹")) < order.index(door_close_report)
+    assert order.index(door_close_report) < order.index(("keys", ["锁定"]))
+    assert order.index(("keys", ["锁定"])) < order.index(lock_close_report)
+    assert any(action["name"] == "关门后按锁定键" for action in status["actions"])
+    assert [action["name"] for action in status["actions"] if action.get("topic")] == [
+        "MQTT 密码通行上报",
+        "MQTT 开锁上报",
+        "MQTT 开门上报",
+        "MQTT 关门上报",
+        "MQTT 关锁上报",
+    ]
     assert status["peakLoad"] == 22
-    assert mqtt.published[0][0] == protocol.event_reply_topic("114C27")
-    assert mqtt.published[0][1]["cmd"] == "access"
-    assert mqtt.published[0][1]["code"] == "000000"
-    assert mqtt.published[0][2].waited is True
+    assert [published[0] for published in mqtt.published] == [protocol.event_reply_topic("114C27")] * 5
+    assert [published[1]["cmd"] for published in mqtt.published] == ["access", "alarm", "alarm", "alarm", "alarm"]
+    assert all(published[1]["code"] == "000000" for published in mqtt.published)
+    assert all(published[2].waited for published in mqtt.published)
     assert mqtt.stopped is True
 
 
@@ -177,6 +233,32 @@ def test_second_password_covers_remaining_digits_and_locks():
     assert robot.key_sequences == [["7", "8", "9", "0", "0", "0", "OK"], ["锁定"]]
 
 
+def test_password_access_and_lock_open_reports_can_arrive_in_either_order():
+    session, _mqtt, _robot, _order = build_session(password_report_order=("lock_open", "access"))
+
+    session.run()
+    report_names = [action["name"] for action in session.status()["actions"] if action.get("topic")]
+
+    assert session.status()["status"] == "passed"
+    assert report_names[:2] == ["MQTT 开锁上报", "MQTT 密码通行上报"]
+
+
+def test_alarm_state_matching_requires_same_uuid_type_and_value():
+    session, _mqtt, _robot, _order = build_session()
+    matching = {
+        "topic": protocol.EVENT_TOPIC,
+        "payload": protocol.event_report("alarm", "114C27", {"type": 1, "value": "0"}).payload,
+    }
+    wrong_uuid = {
+        "topic": protocol.EVENT_TOPIC,
+        "payload": protocol.event_report("alarm", "OTHER", {"type": 1, "value": "0"}).payload,
+    }
+
+    assert session._alarm_matches(matching, 1, "0")
+    assert not session._alarm_matches(wrong_uuid, 1, "0")
+    assert not session._alarm_matches(matching, 1, "1")
+
+
 def test_wrong_password_access_event_does_not_pass():
     session, _mqtt, robot, _order = build_session(emitted_password="999999")
     session.event_timeout = 0.01
@@ -187,6 +269,35 @@ def test_wrong_password_access_event_does_not_pass():
     assert status["status"] == "failed"
     assert status["errorCode"] == "ACCESS_REPORT_TIMEOUT"
     assert robot.workflows == []
+
+
+@pytest.mark.parametrize(
+    ("omitted_report", "error_code", "phase", "expected_workflows", "expected_key_sequences"),
+    [
+        ("lock_open", "LOCK_OPEN_REPORT_TIMEOUT", "password_reports", [], 1),
+        ("door_open", "DOOR_OPEN_REPORT_TIMEOUT", "door_open_report", ["开门轨迹"], 1),
+        ("door_close", "DOOR_CLOSE_REPORT_TIMEOUT", "door_close_report", ["开门轨迹", "关门轨迹"], 1),
+        ("lock_close", "LOCK_CLOSE_REPORT_TIMEOUT", "door_lock_report", ["开门轨迹", "关门轨迹"], 2),
+    ],
+)
+def test_missing_state_report_stops_physical_closure(
+    omitted_report,
+    error_code,
+    phase,
+    expected_workflows,
+    expected_key_sequences,
+):
+    session, _mqtt, robot, _order = build_session(omitted_reports={omitted_report})
+    session.event_timeout = 0.01
+
+    session.run()
+    status = session.status()
+
+    assert status["status"] == "failed"
+    assert status["errorCode"] == error_code
+    assert status["phase"] == phase
+    assert robot.workflows == expected_workflows
+    assert len(robot.key_sequences) == expected_key_sequences
 
 
 def test_open_door_load_failure_is_classified_after_password_success():

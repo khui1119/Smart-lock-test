@@ -2022,7 +2022,9 @@ function physicalTimelineSteps(password, physical) {
     .forEach((event) => {
       steps.push({
         kind: "event",
-        label: event.type === "connect" ? `密码 ${password}：连接 MQTT 通行上报通道` : `密码 ${password}：订阅通行上报已确认`,
+        label: event.type === "connect"
+          ? `密码 ${password}：连接 MQTT 物理闭环上报通道`
+          : `密码 ${password}：通行、开锁、开门、关门、关锁上报订阅已确认`,
         detail: event,
       });
     });

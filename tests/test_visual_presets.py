@@ -67,6 +67,16 @@ def test_switch_config_presets_cover_on_and_off_values():
     assert actual == expected
 
 
+def test_mqtt_alarm_presets_cover_lock_open_and_lock_closed_reports():
+    listed = {item["id"]: item for item in list_cases()}
+
+    assert COMMAND_PRESETS["event.alarm.lockOpen"]["data"] == {"type": 1, "value": "1"}
+    assert COMMAND_PRESETS["event.alarm.lockClosed"]["data"] == {"type": 1, "value": "0"}
+    assert listed["event.alarm.lockOpen"]["title"] == "锁开"
+    assert listed["event.alarm.lockClosed"]["title"] == "关锁"
+    assert listed["event.alarm.lockClosed"]["direction"] == "event"
+
+
 def test_insert_permission_presets_use_permission_objects():
     insert_presets = {
         key: preset
