@@ -29,12 +29,14 @@ SCENARIO_OPEN_TIMEOUT = "mqttOpenTimeout"
 SCENARIO_PASSWORD_SILENT = "mqttPasswordSilent"
 SCENARIO_PASSWORD_REJECTED = "mqttPasswordRejected"
 SCENARIO_REMOTE_DOOR = "mqttRemoteDoor"
+SCENARIO_AUTO_LOCK = "mqttAutoLock"
 SUPPORTED_SCENARIOS = {
     SCENARIO_PASSWORD_DOOR,
     SCENARIO_OPEN_TIMEOUT,
     SCENARIO_PASSWORD_SILENT,
     SCENARIO_PASSWORD_REJECTED,
     SCENARIO_REMOTE_DOOR,
+    SCENARIO_AUTO_LOCK,
 }
 
 
@@ -75,6 +77,44 @@ def validate_open_timeout_timing(
             "OPEN_TIMEOUT_REPORTED_TOO_LATE",
             f"开门超时上报过晚：应在开锁后 {configured_seconds:g}±1 秒上报，实际约 {elapsed:.2f} 秒",
             "open_timeout_report",
+        )
+    return elapsed
+
+
+def validate_auto_lock_timing(
+    reference_event: dict[str, Any],
+    lock_event: dict[str, Any],
+    expected_seconds: float,
+    *,
+    tolerance_seconds: float,
+    reference_label: str,
+    expectation_label: str = "",
+) -> float:
+    """Validate an automatic lock report against the relevant physical event."""
+    try:
+        reference_received_at = float(reference_event["receivedAt"])
+        lock_received_at = float(lock_event["receivedAt"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise PhysicalScenarioError(
+            "AUTO_LOCK_TIMESTAMP_MISSING",
+            f"{reference_label}或自动关锁上报缺少有效接收时间，无法校验自动关锁时序",
+            "auto_lock_report",
+        ) from exc
+    elapsed = lock_received_at - reference_received_at
+    earliest = max(0.0, float(expected_seconds) - float(tolerance_seconds))
+    latest = float(expected_seconds) + float(tolerance_seconds)
+    expectation = expectation_label or f"{expected_seconds:g}±{tolerance_seconds:g} 秒"
+    if elapsed < earliest:
+        raise PhysicalScenarioError(
+            "AUTO_LOCK_REPORTED_TOO_EARLY",
+            f"自动关锁上报过早：应在{reference_label}后 {expectation}上报，实际约 {elapsed:.2f} 秒",
+            "auto_lock_report",
+        )
+    if elapsed > latest:
+        raise PhysicalScenarioError(
+            "AUTO_LOCK_REPORTED_TOO_LATE",
+            f"自动关锁上报过晚：应在{reference_label}后 {expectation}上报，实际约 {elapsed:.2f} 秒",
+            "auto_lock_report",
         )
     return elapsed
 
@@ -274,6 +314,10 @@ class MqttPasswordDoorSession:
         self.silence_timeout = max(1.0, min(30.0, float(request.get("silenceTimeout") or 5)))
         self.silence_policy = str(request.get("silencePolicy") or "success").strip()
         self.open_timeout_seconds = max(1.0, min(180.0, float(request.get("openTimeoutSeconds") or 5)))
+        try:
+            self.auto_lock_enabled = int(request.get("autoLockEnabled") or 0)
+        except (TypeError, ValueError) as exc:
+            raise PhysicalScenarioError("AUTO_LOCK_VALUE_INVALID", "自动关锁开关仅支持 0 或 1", "preflight") from exc
         self.cancel_event = threading.Event()
         self.subscribed = threading.Event()
         self.subscription_acks = 0
@@ -319,6 +363,8 @@ class MqttPasswordDoorSession:
             raise PhysicalScenarioError("PASSWORD_LENGTH_INVALID", "机械臂闭环密码必须是 6 位数字", "preflight")
         if self.silence_policy not in {"all", "success"}:
             raise PhysicalScenarioError("SILENCE_POLICY_INVALID", "无上报判定策略仅支持 all 或 success", "preflight")
+        if self.auto_lock_enabled not in {0, 1}:
+            raise PhysicalScenarioError("AUTO_LOCK_VALUE_INVALID", "自动关锁开关仅支持 0 或 1", "preflight")
         broker = self.request.get("broker") or {}
         if not str(broker.get("host") or "").strip():
             raise PhysicalScenarioError("MQTT_HOST_MISSING", "请填写 MQTT Host", "preflight")
@@ -352,7 +398,29 @@ class MqttPasswordDoorSession:
             payload = json.loads(raw)
         except json.JSONDecodeError:
             payload = raw
-        self.messages.put({"topic": mqtt_message.topic, "payload": payload, "raw": raw, "receivedAt": time.time()})
+        item = {"topic": mqtt_message.topic, "payload": payload, "raw": raw, "receivedAt": time.time()}
+        self.events.append(
+            {
+                "type": "message",
+                "topic": item["topic"],
+                "payload": item["payload"],
+                "receivedAt": item["receivedAt"],
+            }
+        )
+        self.messages.put(item)
+
+    @staticmethod
+    def _integer_field(value: Any) -> int | None:
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, int):
+            return value
+        if isinstance(value, str):
+            try:
+                return int(value.strip())
+            except ValueError:
+                return None
+        return None
 
     def _access_matches(self, item: dict[str, Any]) -> bool:
         payload = item.get("payload")
@@ -394,7 +462,7 @@ class MqttPasswordDoorSession:
             payload.get("uuid") == self.device_uuid
             and payload.get("cmd") == "alarm"
             and isinstance(data, dict)
-            and data.get("type") == alarm_type
+            and self._integer_field(data.get("type")) == alarm_type
             and str(data.get("value", "")) == value
         )
 
@@ -407,7 +475,7 @@ class MqttPasswordDoorSession:
             payload.get("uuid") == self.device_uuid
             and payload.get("cmd") == "alarm"
             and isinstance(data, dict)
-            and data.get("type") == alarm_type
+            and self._integer_field(data.get("type")) == alarm_type
         )
 
     def _same_device_event(self, item: dict[str, Any]) -> bool:
@@ -431,23 +499,29 @@ class MqttPasswordDoorSession:
         )
 
     def _next_event(self, deadline: float) -> dict[str, Any] | None:
-        while time.time() < deadline:
+        while True:
             if self.cancel_event.is_set():
                 raise PhysicalScenarioError("CANCELLED", "用户终止了机械臂物理闭环", "cancelled")
             if self.pending_messages:
                 return self.pending_messages.popleft()
             try:
-                item = self.messages.get(timeout=min(0.2, max(0.01, deadline - time.time())))
+                return self.messages.get_nowait()
+            except queue.Empty:
+                pass
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                return None
+            try:
+                return self.messages.get(timeout=min(0.2, max(0.01, remaining)))
             except queue.Empty:
                 continue
-            self.events.append({"type": "message", "topic": item.get("topic"), "payload": item.get("payload")})
-            return item
-        return None
 
     def _restore_deferred_events(self, deferred: list[dict[str, Any]]) -> None:
         self.pending_messages.extendleft(reversed(deferred))
 
     def _ack_event(self, client: Any, item: dict[str, Any]) -> None:
+        if item.get("_acknowledged"):
+            return
         payload = item.get("payload")
         if not isinstance(payload, dict):
             return
@@ -460,6 +534,7 @@ class MqttPasswordDoorSession:
         wait_for_publish = getattr(publish_info, "wait_for_publish", None)
         if callable(wait_for_publish):
             wait_for_publish(timeout=min(self.event_timeout, 5))
+        item["_acknowledged"] = True
 
     def _wait_password_success_events(self, client: Any) -> list[tuple[str, dict[str, Any]]]:
         deadline = time.time() + self.event_timeout
@@ -475,6 +550,8 @@ class MqttPasswordDoorSession:
                     "unlock" if self._alarm_matches(item, LOCK_STATE_ALARM_TYPE, STATE_OPEN) else ""
                 )
                 if not key:
+                    if self._same_device_event(item):
+                        self._ack_event(client, item)
                     deferred.append(item)
                     continue
                 self._ack_event(client, item)
@@ -507,16 +584,21 @@ class MqttPasswordDoorSession:
         phase: str,
         description: str,
         timeout: float | None = None,
+        deadline: float | None = None,
+        timing_expectation: str = "",
     ) -> dict[str, Any]:
+        started_at = time.time()
         wait_seconds = self.event_timeout if timeout is None else max(0.01, float(timeout))
-        deadline = time.time() + wait_seconds
+        effective_deadline = deadline if deadline is not None else started_at + wait_seconds
         deferred: list[dict[str, Any]] = []
         try:
-            while time.time() < deadline:
-                item = self._next_event(deadline)
+            while True:
+                item = self._next_event(effective_deadline)
                 if item is None:
                     break
                 if not self._alarm_matches(item, alarm_type, value):
+                    if self._same_device_event(item):
+                        self._ack_event(client, item)
                     deferred.append(item)
                     continue
                 self._ack_event(client, item)
@@ -525,7 +607,11 @@ class MqttPasswordDoorSession:
             self._restore_deferred_events(deferred)
         raise PhysicalScenarioError(
             error_code,
-            f"{description}后 {wait_seconds:g} 秒内未收到对应上报 alarm(type={alarm_type},value={value})",
+            (
+                f"{description}后未在{timing_expectation}收到对应上报 alarm(type={alarm_type},value={value})"
+                if timing_expectation
+                else f"{description}后 {wait_seconds:g} 秒内未收到对应上报 alarm(type={alarm_type},value={value})"
+            ),
             phase,
         )
 
@@ -538,16 +624,21 @@ class MqttPasswordDoorSession:
         phase: str,
         description: str,
         timeout: float | None = None,
+        deadline: float | None = None,
+        timing_expectation: str = "",
     ) -> dict[str, Any]:
+        started_at = time.time()
         wait_seconds = self.event_timeout if timeout is None else max(0.01, float(timeout))
-        deadline = time.time() + wait_seconds
+        effective_deadline = deadline if deadline is not None else started_at + wait_seconds
         deferred: list[dict[str, Any]] = []
         try:
-            while time.time() < deadline:
-                item = self._next_event(deadline)
+            while True:
+                item = self._next_event(effective_deadline)
                 if item is None:
                     break
                 if not self._alarm_type_matches(item, alarm_type):
+                    if self._same_device_event(item):
+                        self._ack_event(client, item)
                     deferred.append(item)
                     continue
                 self._ack_event(client, item)
@@ -556,7 +647,11 @@ class MqttPasswordDoorSession:
             self._restore_deferred_events(deferred)
         raise PhysicalScenarioError(
             error_code,
-            f"{description}后 {wait_seconds:g} 秒内未收到对应上报 alarm(type={alarm_type})",
+            (
+                f"{description}后未在{timing_expectation}收到对应上报 alarm(type={alarm_type})"
+                if timing_expectation
+                else f"{description}后 {wait_seconds:g} 秒内未收到对应上报 alarm(type={alarm_type})"
+            ),
             phase,
         )
 
@@ -677,6 +772,8 @@ class MqttPasswordDoorSession:
                     alarm_event = item
                     self._record_report_action(alarm_name, item)
                     continue
+                if self._same_device_event(item):
+                    self._ack_event(client, item)
                 deferred.append(item)
         finally:
             self._restore_deferred_events(deferred)
@@ -835,7 +932,7 @@ class MqttPasswordDoorSession:
             )
             required_workflows = (
                 [self.open_workflow, self.close_workflow]
-                if self.scenario in {SCENARIO_PASSWORD_DOOR, SCENARIO_REMOTE_DOOR}
+                if self.scenario in {SCENARIO_PASSWORD_DOOR, SCENARIO_REMOTE_DOOR, SCENARIO_AUTO_LOCK}
                 else []
             )
             self._set_phase("preflight", "检查机械臂连接、标定和当前场景所需流程")
@@ -965,6 +1062,7 @@ class MqttPasswordDoorSession:
 
             self._set_phase("password_reports", "等待 MQTT 密码通行成功和开锁上报")
             password_reports = self._wait_password_success_events(client)
+            unlock_event = next(event for report_type, event in password_reports if report_type == "unlock")
             for report_type, event in password_reports:
                 self._record_report_action(
                     "MQTT 密码通行上报" if report_type == "access" else "MQTT 开锁上报",
@@ -972,17 +1070,26 @@ class MqttPasswordDoorSession:
                 )
 
             if self.scenario == SCENARIO_OPEN_TIMEOUT:
-                unlock_event = next(event for report_type, event in password_reports if report_type == "unlock")
                 self._set_phase(
                     "open_timeout_report",
                     f"保持门关闭并等待开锁后 {self.open_timeout_seconds:g} 秒的 MQTT 开门超时上报",
                 )
+                try:
+                    timeout_deadline = float(unlock_event["receivedAt"]) + self.open_timeout_seconds + 1.0
+                except (KeyError, TypeError, ValueError) as exc:
+                    raise PhysicalScenarioError(
+                        "OPEN_TIMEOUT_TIMESTAMP_MISSING",
+                        f"开锁上报缺少有效接收时间，无法校验 {self.open_timeout_seconds:g} 秒时序",
+                        "open_timeout_report",
+                    ) from exc
                 timeout_event = self._wait_alarm_type_event(
                     client,
                     alarm_type=OPEN_TIMEOUT_ALARM_TYPE,
                     error_code="OPEN_TIMEOUT_REPORT_TIMEOUT",
                     phase="open_timeout_report",
                     description="已开锁且未开门",
+                    deadline=timeout_deadline,
+                    timing_expectation=f"开锁后 {self.open_timeout_seconds:g}±1 秒内",
                 )
                 elapsed = validate_open_timeout_timing(unlock_event, timeout_event, self.open_timeout_seconds)
                 self.actions.append(
@@ -1048,6 +1155,64 @@ class MqttPasswordDoorSession:
                 description="机械臂关门完成",
             )
             self._record_report_action("MQTT 关门上报", door_close_event)
+
+            if self.scenario == SCENARIO_AUTO_LOCK:
+                if self.auto_lock_enabled:
+                    reference_event = door_close_event
+                    reference_label = "关门上报"
+                    expected_seconds = 0.5
+                    tolerance_seconds = 0.5
+                    timing_expectation = "关门后 1 秒内"
+                    deadline = float(door_close_event["receivedAt"]) + 1.0
+                    self._set_phase("auto_lock_report", "不点击锁定键，等待关门后 1 秒内自动关锁")
+                else:
+                    reference_event = unlock_event
+                    reference_label = "开锁上报"
+                    expected_seconds = self.open_timeout_seconds
+                    tolerance_seconds = 1.0
+                    timing_expectation = f"开锁后 {self.open_timeout_seconds:g}±1 秒内"
+                    deadline = float(unlock_event["receivedAt"]) + self.open_timeout_seconds + 1.0
+                    self._set_phase(
+                        "auto_lock_report",
+                        f"不点击锁定键，等待开锁后达到 {self.open_timeout_seconds:g} 秒开门超时时间自动关锁",
+                    )
+                lock_close_event = self._wait_alarm_event(
+                    client,
+                    alarm_type=LOCK_STATE_ALARM_TYPE,
+                    value=STATE_CLOSED,
+                    error_code="AUTO_LOCK_REPORT_TIMEOUT",
+                    phase="auto_lock_report",
+                    description="机械臂关门完成且未点击锁定键",
+                    deadline=deadline,
+                    timing_expectation=timing_expectation,
+                )
+                elapsed = validate_auto_lock_timing(
+                    reference_event,
+                    lock_close_event,
+                    expected_seconds,
+                    tolerance_seconds=tolerance_seconds,
+                    reference_label=reference_label,
+                    expectation_label="1 秒内" if self.auto_lock_enabled else f"{self.open_timeout_seconds:g}±1 秒",
+                )
+                action = {
+                    "name": "MQTT 自动关锁上报",
+                    "status": "passed",
+                    "topic": lock_close_event.get("topic"),
+                    "payload": lock_close_event.get("payload"),
+                    "autoLockEnabled": self.auto_lock_enabled,
+                }
+                action["elapsedSinceDoorCloseMs" if self.auto_lock_enabled else "elapsedSinceUnlockMs"] = int(elapsed * 1000)
+                self.actions.append(action)
+                self.safe_recovery_required = False
+                self.status_name = "passed"
+                if self.auto_lock_enabled:
+                    self._set_phase("completed", f"自动关锁开启：关门后约 {elapsed:.2f} 秒自动关锁并上报，全程未点击锁定键")
+                else:
+                    self._set_phase(
+                        "completed",
+                        f"自动关锁关闭：开锁后约 {elapsed:.2f} 秒达到开门超时时间并自动关锁上报，全程未点击锁定键",
+                    )
+                return
 
             self._set_phase("door_lock", "机械臂正在按下锁定键")
             try:

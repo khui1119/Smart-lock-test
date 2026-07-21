@@ -19,6 +19,7 @@ from automation.physical_runtime import (
     PhysicalScenarioError,
     RobotActionResult,
     RobotHttpClient,
+    validate_auto_lock_timing,
     validate_open_timeout_timing,
 )
 
@@ -107,6 +108,7 @@ class FakeRobot:
         omitted_reports=None,
         password_report_order=("access", "lock_open"),
         failed_access_result=1,
+        automatic_lock_report=False,
     ):
         self.order = order
         self.client = client
@@ -116,6 +118,7 @@ class FakeRobot:
         self.omitted_reports = set(omitted_reports or [])
         self.password_report_order = tuple(password_report_order)
         self.failed_access_result = failed_access_result
+        self.automatic_lock_report = automatic_lock_report
         self.key_sequences = []
         self.workflows = []
         self.stop_calls = 0
@@ -173,6 +176,8 @@ class FakeRobot:
             self.client.emit(protocol.event_report("alarm", "114C27", {"type": 0, "value": "1"}).payload)
         if name == "关门轨迹" and "door_close" not in self.omitted_reports:
             self.client.emit(protocol.event_report("alarm", "114C27", {"type": 0, "value": "0"}).payload)
+        if name == "关门轨迹" and self.automatic_lock_report and "automatic_lock" not in self.omitted_reports:
+            self.client.emit(protocol.event_report("alarm", "114C27", {"type": 1, "value": "0"}).payload)
         return RobotActionResult(name, 30, 22, {"message": "完成"})
 
     def stop_workflow(self):
@@ -204,6 +209,8 @@ def build_session(
     silence_policy="success",
     rejection_reason="",
     failed_access_result=1,
+    auto_lock_enabled=0,
+    automatic_lock_report=False,
 ):
     order = []
     mqtt = FakeMqttClient(order, auto_control=auto_control, omitted_reports=omitted_reports)
@@ -216,6 +223,7 @@ def build_session(
         omitted_reports=omitted_reports,
         password_report_order=password_report_order,
         failed_access_result=failed_access_result,
+        automatic_lock_report=automatic_lock_report,
     )
     session = MqttPasswordDoorSession(
         physical_request(
@@ -224,6 +232,7 @@ def build_session(
             silencePolicy=silence_policy,
             silenceTimeout=1,
             rejectionReason=rejection_reason,
+            autoLockEnabled=auto_lock_enabled,
         ),
         mqtt_factory=lambda: mqtt,
         robot=robot,
@@ -320,6 +329,117 @@ def test_open_timeout_scenario_never_moves_door_and_requires_timeout_report():
     assert "elapsedSinceAccessMs" not in timeout_action
 
 
+def test_open_timeout_wait_uses_unlock_absolute_deadline_instead_of_generic_event_timeout():
+    session, _mqtt, _robot, _order = build_session(
+        scenario="mqttOpenTimeout",
+        password_report_order=("access", "lock_open"),
+    )
+    session.open_timeout_seconds = 5
+    session.event_timeout = 30
+    captured = {}
+
+    def wait_for_timeout(_client, **kwargs):
+        captured.update(kwargs)
+        received_at = max(
+            event["receivedAt"]
+            for event in session.events
+            if event.get("type") == "message" and event.get("payload", {}).get("cmd") == "alarm"
+        )
+        return {
+            "topic": protocol.EVENT_TOPIC,
+            "payload": protocol.event_report("alarm", "114C27", {"type": 3}).payload,
+            "receivedAt": received_at + 5,
+        }
+
+    session._wait_alarm_type_event = wait_for_timeout
+    session.run()
+
+    unlock_received_at = next(
+        event["receivedAt"]
+        for event in session.events
+        if event.get("type") == "message"
+        and event.get("payload", {}).get("cmd") == "alarm"
+        and event.get("payload", {}).get("data", {}).get("type") == 1
+    )
+    assert session.status()["status"] == "passed"
+    assert captured["deadline"] == pytest.approx(unlock_received_at + 6)
+    assert captured["timing_expectation"] == "开锁后 5±1 秒内"
+
+
+def test_alarm_matching_accepts_numeric_string_type_from_device():
+    session, _mqtt, _robot, _order = build_session()
+    item = {
+        "topic": protocol.EVENT_TOPIC,
+        "payload": {
+            "uuid": "114C27",
+            "cmd": "alarm",
+            "data": {"type": "0", "value": "1"},
+        },
+    }
+
+    assert session._alarm_matches(item, 0, "1")
+    assert session._alarm_type_matches(item, 0)
+
+
+def test_auto_lock_enabled_closes_without_pressing_lock_key_and_reports_within_one_second():
+    session, _mqtt, robot, _order = build_session(
+        scenario="mqttAutoLock",
+        auto_lock_enabled=1,
+        automatic_lock_report=True,
+    )
+
+    session.run()
+    status = session.status()
+
+    assert status["status"] == "passed"
+    assert robot.workflows == ["开门轨迹", "关门轨迹"]
+    assert robot.key_sequences == [["1", "2", "3", "4", "5", "6", "OK"]]
+    action = next(item for item in status["actions"] if item["name"] == "MQTT 自动关锁上报")
+    assert action["autoLockEnabled"] == 1
+    assert 0 <= action["elapsedSinceDoorCloseMs"] <= 1000
+    assert "关门后约" in status["message"]
+
+
+def test_auto_lock_disabled_waits_for_open_timeout_without_pressing_lock_key():
+    session, _mqtt, robot, _order = build_session(
+        scenario="mqttAutoLock",
+        auto_lock_enabled=0,
+        automatic_lock_report=True,
+    )
+    session.open_timeout_seconds = 0
+
+    session.run()
+    status = session.status()
+
+    assert status["status"] == "passed"
+    assert robot.key_sequences == [["1", "2", "3", "4", "5", "6", "OK"]]
+    action = next(item for item in status["actions"] if item["name"] == "MQTT 自动关锁上报")
+    assert action["autoLockEnabled"] == 0
+    assert action["elapsedSinceUnlockMs"] <= 1000
+    assert "全程未点击锁定键" in status["message"]
+
+
+@pytest.mark.parametrize(
+    ("reference", "locked", "expected", "tolerance", "label"),
+    [
+        (100.0, 101.0, 0.5, 0.5, "1 秒内"),
+        (100.0, 109.0, 10.0, 1.0, "10±1 秒"),
+        (100.0, 111.0, 10.0, 1.0, "10±1 秒"),
+    ],
+)
+def test_auto_lock_timing_accepts_required_windows(reference, locked, expected, tolerance, label):
+    elapsed = validate_auto_lock_timing(
+        {"receivedAt": reference},
+        {"receivedAt": locked},
+        expected,
+        tolerance_seconds=tolerance,
+        reference_label="参考上报",
+        expectation_label=label,
+    )
+
+    assert elapsed == locked - reference
+
+
 def test_open_timeout_report_arriving_before_lock_open_is_kept_for_next_phase():
     session, _mqtt, robot, _order = build_session(
         scenario="mqttOpenTimeout",
@@ -388,12 +508,52 @@ def test_open_timeout_timing_requires_unlock_timestamp():
 def test_open_timeout_scenario_fails_when_timeout_alarm_is_missing():
     session, _mqtt, robot, _order = build_session(scenario="mqttOpenTimeout")
     session.event_timeout = 0.01
+    session.open_timeout_seconds = 0
 
     session.run()
 
     assert session.status()["status"] == "failed"
     assert session.status()["errorCode"] == "OPEN_TIMEOUT_REPORT_TIMEOUT"
+    assert "开锁后 0±1 秒内" in session.status()["error"]
+    assert "30 秒" not in session.status()["error"]
     assert robot.workflows == []
+
+
+def test_auto_lock_scenario_fails_when_lock_report_is_missing():
+    session, _mqtt, robot, _order = build_session(
+        scenario="mqttAutoLock",
+        auto_lock_enabled=1,
+        omitted_reports={"automatic_lock"},
+    )
+    session.event_timeout = 0.01
+
+    session.run()
+
+    assert session.status()["status"] == "failed"
+    assert session.status()["errorCode"] == "AUTO_LOCK_REPORT_TIMEOUT"
+    assert "关门后 1 秒内" in session.status()["error"]
+    assert robot.key_sequences[0] == ["1", "2", "3", "4", "5", "6", "OK"]
+
+
+@pytest.mark.parametrize(
+    ("locked_at", "error_code"),
+    [
+        (108.999, "AUTO_LOCK_REPORTED_TOO_EARLY"),
+        (111.001, "AUTO_LOCK_REPORTED_TOO_LATE"),
+    ],
+)
+def test_auto_lock_timing_rejects_reports_outside_open_timeout_window(locked_at, error_code):
+    with pytest.raises(PhysicalScenarioError) as captured:
+        validate_auto_lock_timing(
+            {"receivedAt": 100.0},
+            {"receivedAt": locked_at},
+            10.0,
+            tolerance_seconds=1.0,
+            reference_label="开锁上报",
+            expectation_label="10±1 秒",
+        )
+
+    assert captured.value.code == error_code
 
 
 def test_keyboard_disabled_scenario_passes_only_when_no_device_report_arrives():
@@ -763,6 +923,8 @@ def test_physical_case_has_only_robot_label_and_is_not_selected_by_default():
 def test_additional_mqtt_physical_closures_have_only_robot_label_and_are_not_default_selected():
     listed = {item["id"]: item for item in list_cases()}
     expected = {
+        "setConfig.autoLockOn.physical": "mqttAutoLock",
+        "setConfig.autoLockOff.physical": "mqttAutoLock",
         "setConfig.openTimeout.physical": "mqttOpenTimeout",
         "setConfig.keyboard.physical": "mqttPasswordDoor",
         "setConfig.keyboardOff.physical": "mqttPasswordSilent",
@@ -784,6 +946,10 @@ def test_additional_mqtt_physical_closures_have_only_robot_label_and_are_not_def
         assert listed[case_id]["defaultSelected"] is False
 
     assert COMMAND_PRESETS["setConfig.openTimeout.physical"]["data"] == {"doorInfo": {"openTimeout": 5}}
+    assert COMMAND_PRESETS["setConfig.autoLockOn.physical"]["data"] == {"doorInfo": {"lock": 1, "openTimeout": 10}}
+    assert COMMAND_PRESETS["setConfig.autoLockOff.physical"]["data"] == {"doorInfo": {"lock": 0, "openTimeout": 10}}
+    assert "physicalConfigKeys" not in COMMAND_PRESETS["setConfig.autoLockOn.physical"]
+    assert "physicalConfigKeys" not in COMMAND_PRESETS["setConfig.autoLockOff.physical"]
     assert COMMAND_PRESETS["setConfig.keyboard.physical"]["data"] == {"doorInfo": {"keyboard": 1}}
     assert COMMAND_PRESETS["setConfig.keyboardOff.physical"]["silencePolicy"] == "all"
     assert "silencePolicy" not in COMMAND_PRESETS["delPermission.password.physical"]
@@ -827,9 +993,9 @@ def test_mqtt_protocol_and_full_flow_suites_replace_duplicate_happy_paths():
     command_cases = [item for item in listed.values() if item["direction"] == "command"]
     protocol_cases = [item for item in command_cases if MQTT_SUITE_PROTOCOL in item["suites"]]
     full_cases = [item for item in command_cases if MQTT_SUITE_FULL in item["suites"]]
-    assert len(protocol_cases) == 130
-    assert len(full_cases) == 129
-    assert sum(bool(item["physicalScenario"]) for item in full_cases) == 13
+    assert len(protocol_cases) == 129
+    assert len(full_cases) == 128
+    assert sum(bool(item["physicalScenario"]) for item in full_cases) == 15
 
 
 def test_physical_runtime_stays_out_of_http_entrypoint():
@@ -883,6 +1049,8 @@ def test_configuration_physical_cases_share_one_batch_credential_environment():
     app = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
 
     for case_id in {
+        "setConfig.autoLockOn.physical",
+        "setConfig.autoLockOff.physical",
         "setConfig.openTimeout.physical",
         "setConfig.keyboard.physical",
         "setConfig.keyboardOff.physical",
@@ -904,7 +1072,7 @@ def test_open_timeout_physical_case_uses_page_parameter_instead_of_fixed_five_se
 
     assert 'id="robotOpenTimeoutTestSeconds"' in index
     assert 'min="1" max="180" value="5"' in index
-    assert 'caseId === "setConfig.openTimeout.physical"' in app
+    assert '"setConfig.openTimeout.physical", "setConfig.autoLockOn.physical", "setConfig.autoLockOff.physical"' in app
     assert "openTimeout: physicalOpenTimeoutSeconds(true)" in app
     assert "physicalOpenTimeoutSeconds(true) + 2" in app
     assert "设置 ${physicalOpenTimeoutSeconds(false)} 秒开门超时并机械臂验证" in app

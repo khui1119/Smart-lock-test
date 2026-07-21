@@ -69,6 +69,8 @@ const RESULT_CODE_MESSAGES = Object.freeze({
   "300009": "数据存储失败",
 });
 const SHARED_PHYSICAL_CREDENTIAL_CASE_IDS = new Set([
+  "setConfig.autoLockOn.physical",
+  "setConfig.autoLockOff.physical",
   "setConfig.openTimeout.physical",
   "setConfig.keyboard.physical",
   "setConfig.keyboardOff.physical",
@@ -458,8 +460,13 @@ function applyMqttCaseCatalog() {
 }
 
 function decorateMqttCaseForCurrentParameters(item) {
-  if (item.id !== "setConfig.openTimeout.physical") return { ...item };
-  return { ...item, title: `设置 ${physicalOpenTimeoutSeconds(false)} 秒开门超时并机械臂验证` };
+  if (item.id === "setConfig.openTimeout.physical") {
+    return { ...item, title: `设置 ${physicalOpenTimeoutSeconds(false)} 秒开门超时并机械臂验证` };
+  }
+  if (item.id === "setConfig.autoLockOff.physical") {
+    return { ...item, title: `关闭自动关锁并机械臂验证开锁后 ${physicalOpenTimeoutSeconds(false)} 秒关锁` };
+  }
+  return { ...item };
 }
 
 function renderMqttCaseManager() {
@@ -645,7 +652,7 @@ function refreshPhysicalOpenTimeoutCase() {
       renderCases();
       updateAutomationModeUi();
     }
-    setStatus(`开门超时机械臂用例已调整为 ${seconds} 秒，允许误差 ±1 秒`, "ok");
+    setStatus(`开门超时及自动关锁机械臂用例已调整为 ${seconds} 秒，允许误差 ±1 秒`, "ok");
   } catch (error) {
     setStatus(error?.message || String(error), "bad");
   }
@@ -1402,7 +1409,7 @@ function buildRequest(caseId) {
     throw new Error(`测试用例 ${caseId} 未定义预期结果码`);
   }
   let data = cloneWithUuid(preset.data);
-  if (caseId === "setConfig.openTimeout.physical") {
+  if (["setConfig.openTimeout.physical", "setConfig.autoLockOn.physical", "setConfig.autoLockOff.physical"].includes(caseId)) {
     data = { ...(data || {}), doorInfo: { ...(data?.doorInfo || {}), openTimeout: physicalOpenTimeoutSeconds(true) } };
   }
   const firmware = cmd === "upgradeFirmware" && !preset.allowInvalid ? firmwareInputsForType(data?.type) : null;
@@ -1424,7 +1431,7 @@ function buildRequest(caseId) {
     eventTimeout: firmware
       ? Number(fields.firmwareReconnectTimeout.value || preset.eventTimeout || 300)
       : preset.physicalScenario
-        ? caseId === "setConfig.openTimeout.physical"
+        ? ["setConfig.openTimeout.physical", "setConfig.autoLockOff.physical"].includes(caseId)
           ? Math.max(Number(fields.robotEventTimeout.value || 30), physicalOpenTimeoutSeconds(true) + 2)
           : Number(fields.robotEventTimeout.value || 30)
         : Number(preset.eventTimeout || 0),
@@ -2256,6 +2263,7 @@ async function runMqttPhysicalScenario(request) {
     silenceTimeout: request.silenceTimeout,
     silencePolicy: request.silencePolicy,
     openTimeoutSeconds: Number(request.data?.doorInfo?.openTimeout || 5),
+    autoLockEnabled: Number(request.data?.doorInfo?.lock || 0),
     broker: request.broker,
     robot: request.robot,
   });
@@ -3198,11 +3206,11 @@ function validateFirmwareInputs(item) {
     if (robotUrl.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(robotUrl.hostname)) {
       return { ok: false, message: "机械臂服务必须使用本机 HTTP 地址" };
     }
-    if (["mqttPasswordDoor", "mqttRemoteDoor"].includes(item.physicalScenario)
+    if (["mqttPasswordDoor", "mqttRemoteDoor", "mqttAutoLock"].includes(item.physicalScenario)
       && (!fields.robotOpenWorkflow.value.trim() || !fields.robotCloseWorkflow.value.trim())) {
       return { ok: false, message: "请填写机械臂开门和关门流程名称" };
     }
-    if (item.id === "setConfig.openTimeout.physical") {
+    if (["setConfig.openTimeout.physical", "setConfig.autoLockOn.physical", "setConfig.autoLockOff.physical"].includes(item.id)) {
       const openTimeoutSeconds = Number(fields.robotOpenTimeoutTestSeconds.value);
       if (!Number.isInteger(openTimeoutSeconds) || openTimeoutSeconds < 1 || openTimeoutSeconds > 180) {
         return { ok: false, message: "开门超时测试秒数必须是 1~180 的整数" };
@@ -3211,7 +3219,7 @@ function validateFirmwareInputs(item) {
     const limits = [
       [Number(fields.robotEventTimeout.value), 1, 180, "通行上报超时"],
       ...(passwordScenario ? [[Number(fields.robotStepTimeout.value), 5, 180, "单键动作超时"]] : []),
-      ...(["mqttPasswordDoor", "mqttRemoteDoor"].includes(item.physicalScenario)
+      ...(["mqttPasswordDoor", "mqttRemoteDoor", "mqttAutoLock"].includes(item.physicalScenario)
         ? [[Number(fields.robotWorkflowTimeout.value), 10, 600, "开关门动作超时"]]
         : []),
     ];
@@ -3791,12 +3799,16 @@ function robotTimelineStep(password, action, labelPrefix = "") {
 }
 
 function compactRobotAction(action) {
-  return {
+  const detail = {
     status: action?.status || "",
     elapsedMs: Number(action?.elapsedMs || 0),
     peakLoad: Number(action?.peakLoad || 0),
     loadLimit: action?.loadLimit ?? null,
   };
+  if (action?.elapsedSinceUnlockMs != null) detail.elapsedSinceUnlockMs = Number(action.elapsedSinceUnlockMs);
+  if (action?.elapsedSinceDoorCloseMs != null) detail.elapsedSinceDoorCloseMs = Number(action.elapsedSinceDoorCloseMs);
+  if (action?.autoLockEnabled != null) detail.autoLockEnabled = Number(action.autoLockEnabled);
+  return detail;
 }
 
 function judgePhysicalScenario(request, physical) {

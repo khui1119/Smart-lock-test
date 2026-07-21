@@ -393,6 +393,20 @@ COMMAND_PRESETS: dict[str, dict[str, Any]] = {
         "physicalPasswords": ["123456"],
         "physicalConfigKeys": ["doorInfo.openTimeout"],
     },
+    "setConfig.autoLockOn.physical": {
+        "direction": "command",
+        "cmd": "setConfig",
+        "data": {"doorInfo": {"lock": 1, "openTimeout": 10}},
+        "physicalScenario": "mqttAutoLock",
+        "physicalPasswords": ["123456"],
+    },
+    "setConfig.autoLockOff.physical": {
+        "direction": "command",
+        "cmd": "setConfig",
+        "data": {"doorInfo": {"lock": 0, "openTimeout": 10}},
+        "physicalScenario": "mqttAutoLock",
+        "physicalPasswords": ["123456"],
+    },
     "setConfig.sysTime": {"direction": "command", "cmd": "setConfig", "data": cfg("sysInfo", "sysTime", "__NOW__")},
     "setConfig.sound": {"direction": "command", "cmd": "setConfig", "data": cfg("doorInfo", "sound", 1)},
     "setConfig.unlock": {"direction": "command", "cmd": "setConfig", "data": cfg("doorInfo", "unlock", 1)},
@@ -406,7 +420,6 @@ COMMAND_PRESETS: dict[str, dict[str, Any]] = {
         "physicalPasswords": ["123456"],
         "physicalConfigKeys": ["doorInfo.keyboard"],
     },
-    "setConfig.openTimeoutZero": {"direction": "command", "cmd": "setConfig", "data": cfg("doorInfo", "openTimeout", 0)},
     "setConfig.soundOff": {"direction": "command", "cmd": "setConfig", "data": cfg("doorInfo", "sound", 0)},
     "setConfig.unlockOff": {"direction": "command", "cmd": "setConfig", "data": cfg("doorInfo", "unlock", 0)},
     "setConfig.lockOff": {"direction": "command", "cmd": "setConfig", "data": cfg("doorInfo", "lock", 0)},
@@ -424,12 +437,12 @@ COMMAND_PRESETS: dict[str, dict[str, Any]] = {
     "setConfig.multiSwitch": {
         "direction": "command",
         "cmd": "setConfig",
-        "data": {"doorInfo": {"sound": 1, "unlock": 1, "lock": 1, "keyboard": 1}},
+        "data": {"doorInfo": {"sound": 1, "unlock": 1, "keyboard": 1}},
     },
     "setConfig.multiSwitchOff": {
         "direction": "command",
         "cmd": "setConfig",
-        "data": {"doorInfo": {"sound": 0, "unlock": 0, "lock": 0, "keyboard": 0}},
+        "data": {"doorInfo": {"sound": 0, "unlock": 0, "keyboard": 0}},
     },
     "setConfig.emptyData": {"direction": "command", "cmd": "setConfig", "data": {}, "allowInvalid": True},
     "setConfig.invalidType": {"direction": "command", "cmd": "setConfig", "data": "doorInfo.openTimeout", "allowInvalid": True},
@@ -821,6 +834,8 @@ DANGEROUS_PRESETS.update(
 MQTT_SUITE_PROTOCOL = "protocol"
 MQTT_SUITE_FULL = "full"
 MQTT_FULL_FLOW_REPLACEMENTS: dict[str, set[str]] = {
+    "setConfig.autoLockOn.physical": {"setConfig.lock"},
+    "setConfig.autoLockOff.physical": {"setConfig.lockOff"},
     "setConfig.openTimeout.physical": {"setConfig.openTimeout"},
     "setConfig.keyboard.physical": {"setConfig.keyboard"},
     "setConfig.keyboardOff.physical": {"setConfig.keyboardOff"},
@@ -852,7 +867,8 @@ def mqtt_case_suites(key: str, preset: dict[str, Any]) -> list[str]:
 CASE_DEPENDENCIES = {}
 
 CASE_RUN_ORDER = {
-    "setConfig.openTimeoutZero": 105,
+    "setConfig.autoLockOn.physical": 100,
+    "setConfig.autoLockOff.physical": 101,
     "setConfig.openTimeout": 110,
     "setConfig.openTimeout.physical": 115,
     "setConfig.soundOff": 130,
@@ -952,13 +968,14 @@ CASE_META = {
     "getConfig.invalidBool": ("配置查询", "配置项布尔类型异常"),
     "setConfig.openTimeout": ("配置设置", "设置开门超时"),
     "setConfig.openTimeout.physical": ("配置设置", "设置 5 秒开门超时并机械臂验证"),
+    "setConfig.autoLockOn.physical": ("配置设置", "开启自动关锁并机械臂验证关门后 1 秒内关锁"),
+    "setConfig.autoLockOff.physical": ("配置设置", "关闭自动关锁并机械臂验证按开门超时时间关锁"),
     "setConfig.sysTime": ("配置设置", "设置系统时间"),
     "setConfig.sound": ("配置设置", "开启锁声音"),
     "setConfig.unlock": ("配置设置", "开启开锁开关"),
     "setConfig.lock": ("配置设置", "开启关锁开关"),
     "setConfig.keyboard": ("配置设置", "开启键盘开关"),
     "setConfig.keyboard.physical": ("配置设置", "开启键盘并机械臂开关门闭环"),
-    "setConfig.openTimeoutZero": ("配置设置", "设置开门超时为 0"),
     "setConfig.soundOff": ("配置设置", "关闭锁声音"),
     "setConfig.unlockOff": ("配置设置", "关闭开锁开关"),
     "setConfig.lockOff": ("配置设置", "关闭关锁开关"),

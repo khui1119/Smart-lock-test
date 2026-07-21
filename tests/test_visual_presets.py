@@ -117,6 +117,8 @@ def test_switch_config_presets_cover_on_and_off_values():
 
 def test_switch_configuration_cases_run_off_before_on_and_finish_enabled():
     listed = {item["id"]: item for item in list_cases()}
+    assert "setConfig.openTimeoutZero" not in listed
+    assert "setConfig.openTimeoutZero" not in COMMAND_PRESETS
     pairs = [
         ("setConfig.soundOff", "setConfig.sound"),
         ("setConfig.unlockOff", "setConfig.unlock"),
@@ -124,11 +126,13 @@ def test_switch_configuration_cases_run_off_before_on_and_finish_enabled():
         ("setConfig.keyboardOff", "setConfig.keyboard"),
         ("setConfig.keyboardOff.physical", "setConfig.keyboard.physical"),
         ("setConfig.multiSwitchOff", "setConfig.multiSwitch"),
-        ("setConfig.openTimeoutZero", "setConfig.openTimeout"),
     ]
 
     for off_case, on_case in pairs:
         assert listed[off_case]["runOrder"] < listed[on_case]["runOrder"]
+
+    assert listed["setConfig.autoLockOn.physical"]["runOrder"] < listed["setConfig.autoLockOff.physical"]["runOrder"]
+    assert listed["setConfig.autoLockOff.physical"]["runOrder"] < listed["setConfig.openTimeout.physical"]["runOrder"]
 
 
 def test_mqtt_alarm_presets_cover_lock_open_and_lock_closed_reports():
@@ -378,7 +382,6 @@ def test_command_presets_cover_positive_and_negative_shapes():
         "getConfig.invalidType",
         "getConfig.invalidNumber",
         "getConfig.invalidBool",
-        "setConfig.openTimeoutZero",
         "setConfig.soundOff",
         "setConfig.unlockOff",
         "setConfig.lockOff",
@@ -515,8 +518,10 @@ def test_every_mqtt_command_case_defines_an_exact_expected_code():
         assert COMMAND_PRESETS[key]["expectedCode"] == "000000"
         assert not COMMAND_PRESETS[key].get("allowInvalid")
     assert not any("alerts" in str(preset.get("data")) for preset in COMMAND_PRESETS.values() if (preset.get("cmd") or "") == "setConfig")
-    assert COMMAND_PRESETS["setConfig.multiSwitch"]["data"] == {"doorInfo": {"sound": 1, "unlock": 1, "lock": 1, "keyboard": 1}}
-    assert COMMAND_PRESETS["setConfig.multiSwitchOff"]["data"] == {"doorInfo": {"sound": 0, "unlock": 0, "lock": 0, "keyboard": 0}}
+    assert COMMAND_PRESETS["setConfig.multiSwitch"]["data"] == {"doorInfo": {"sound": 1, "unlock": 1, "keyboard": 1}}
+    assert COMMAND_PRESETS["setConfig.multiSwitchOff"]["data"] == {"doorInfo": {"sound": 0, "unlock": 0, "keyboard": 0}}
+    assert "lock" not in COMMAND_PRESETS["setConfig.multiSwitch"]["data"]["doorInfo"]
+    assert "lock" not in COMMAND_PRESETS["setConfig.multiSwitchOff"]["data"]["doorInfo"]
     assert CASE_DEPENDENCIES == {}
     assert CASE_RUN_ORDER["insertPermission.password"] < CASE_RUN_ORDER["insertPermission.password.duplicate"]
 
