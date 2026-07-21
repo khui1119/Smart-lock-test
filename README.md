@@ -48,11 +48,13 @@ pytest -m integration
 python mqtt_visual_runner.py
 ```
 
-Windows 下也可以直接双击：
+Windows 下优先直接双击应用程序入口（不依赖 `.bat` 文件关联）：
 
 ```text
-启动协议自动化测试面板.bat
+启动协议自动化测试面板.exe
 ```
+
+如本机允许执行批处理，也可以使用 `启动协议自动化测试面板-兼容脚本.bat`。启动程序检测到服务已经运行时不会重复启动，只会打开测试页面。
 
 然后打开：
 
