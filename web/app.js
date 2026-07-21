@@ -1,4 +1,5 @@
 import {
+  accessResultMatchesRule,
   configSectionData,
   extractConfigValue,
   firmwareVersionFromUrl,
@@ -3881,7 +3882,9 @@ function bestMonitorMatch(message, items) {
   if (expectedUuid && payload.uuid !== expectedUuid) return null;
 
   return items
-    .filter((item) => payload.cmd === item.cmd && matchExpectedData(payload.data, item.matchData || {}))
+    .filter((item) => payload.cmd === item.cmd
+      && matchExpectedData(payload.data, item.matchData || {})
+      && accessResultMatchesRule(payload.data?.result, item.resultRule))
     .sort((a, b) => monitorMatchScore(b) - monitorMatchScore(a))[0] || null;
 }
 

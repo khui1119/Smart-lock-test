@@ -24,7 +24,6 @@ from automation.ble_runtime import (
 from automation.cases import (
     BLE_PRESETS,
     COMMAND_PRESETS,
-    DANGEROUS_PRESETS,
     is_dangerous_ble_preset,
     list_ble_cases,
     list_cases,
@@ -395,8 +394,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         if parsed.path == "/api/presets":
-            safe_batch = [key for key in COMMAND_PRESETS if key not in DANGEROUS_PRESETS]
-            self.write_json({"presets": COMMAND_PRESETS, "safeBatch": safe_batch, "cases": list_cases()})
+            cases = list_cases()
+            safe_batch = [item["id"] for item in cases if item["defaultSelected"]]
+            self.write_json({"presets": COMMAND_PRESETS, "safeBatch": safe_batch, "cases": cases})
             return
         if parsed.path == "/api/ble/presets":
             safe_batch = [key for key, value in BLE_PRESETS.items() if not is_dangerous_ble_preset(key, value) and not value.get("allowInvalid")]

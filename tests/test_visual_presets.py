@@ -225,6 +225,13 @@ def test_permission_clears_and_remote_door_commands_are_dangerous_by_default():
         assert listed[case_id]["defaultSelected"] is False
 
 
+def test_failed_access_report_uses_nonzero_result_rule():
+    listed = {item["id"]: item for item in list_cases()}
+
+    assert listed["event.access.failed"]["matchData"] == {}
+    assert listed["event.access.failed"]["resultRule"] == "nonzero"
+
+
 def test_get_permission_presets_cover_paging_filters_and_negative_shapes():
     expected = {
         "getPermission",

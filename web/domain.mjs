@@ -312,6 +312,12 @@ export function serialMatches(requestSerial, replySerial) {
   return requestText === replyText || requestText.startsWith(replyText) || replyText.startsWith(requestText);
 }
 
+export function accessResultMatchesRule(result, rule) {
+  if (!rule) return true;
+  if (rule === "nonzero") return Number.isInteger(result) && result !== 0;
+  return false;
+}
+
 export function extractConfigValue(data, dottedKey) {
   if (data === undefined || data === null) return undefined;
   if (typeof data !== "object") return data;

@@ -331,12 +331,15 @@ class MqttPasswordDoorSession:
         if item.get("topic") != protocol.EVENT_TOPIC or not isinstance(payload, dict):
             return False
         data = payload.get("data")
+        result = data.get("result") if isinstance(data, dict) else None
         return (
             payload.get("uuid") == self.device_uuid
             and payload.get("cmd") == "access"
             and isinstance(data, dict)
             and data.get("type") == 0
-            and data.get("result") == 1
+            and isinstance(result, int)
+            and not isinstance(result, bool)
+            and result != 0
             and str(data.get("code") or "") == self.password
         )
 
@@ -548,7 +551,7 @@ class MqttPasswordDoorSession:
         context = self.rejection_reason or "输入已删除密码"
         raise PhysicalScenarioError(
             "PERMISSION_REJECTION_REPORT_TIMEOUT" if self.rejection_reason else "DELETED_PASSWORD_FAILURE_REPORT_TIMEOUT",
-            f"{context}后 {self.event_timeout:g} 秒内未收到匹配的通行失败上报 access(type=0,result=1,code={self.password})",
+            f"{context}后 {self.event_timeout:g} 秒内未收到匹配的通行失败上报 access(type=0,result!=0,code={self.password})",
             "password_rejected_report",
         )
 

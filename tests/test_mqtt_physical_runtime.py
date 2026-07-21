@@ -105,6 +105,7 @@ class FakeRobot:
         lock_error=None,
         omitted_reports=None,
         password_report_order=("access", "lock_open"),
+        failed_access_result=1,
     ):
         self.order = order
         self.client = client
@@ -113,6 +114,7 @@ class FakeRobot:
         self.lock_error = lock_error
         self.omitted_reports = set(omitted_reports or [])
         self.password_report_order = tuple(password_report_order)
+        self.failed_access_result = failed_access_result
         self.key_sequences = []
         self.workflows = []
         self.stop_calls = 0
@@ -143,7 +145,12 @@ class FakeRobot:
                     event = protocol.event_report(
                         "access",
                         "114C27",
-                        {"type": 0, "code": self.emitted_password, "time": 1780000000, "result": 1},
+                        {
+                            "type": 0,
+                            "code": self.emitted_password,
+                            "time": 1780000000,
+                            "result": self.failed_access_result,
+                        },
                     )
                     self.client.emit(event.payload)
                 elif report_name == "lock_open":
@@ -193,6 +200,7 @@ def build_session(
     auto_control=False,
     silence_policy="success",
     rejection_reason="",
+    failed_access_result=1,
 ):
     order = []
     mqtt = FakeMqttClient(order, auto_control=auto_control, omitted_reports=omitted_reports)
@@ -204,6 +212,7 @@ def build_session(
         lock_error=lock_error,
         omitted_reports=omitted_reports,
         password_report_order=password_report_order,
+        failed_access_result=failed_access_result,
     )
     session = MqttPasswordDoorSession(
         physical_request(
@@ -346,10 +355,12 @@ def test_keyboard_disabled_scenario_fails_if_any_access_report_arrives():
     assert robot.workflows == []
 
 
-def test_deleted_password_scenario_requires_matching_failed_access_report():
+@pytest.mark.parametrize("failed_access_result", [1, 2, 7])
+def test_deleted_password_scenario_accepts_every_nonzero_access_result(failed_access_result):
     session, mqtt, robot, _order = build_session(
         scenario="mqttPasswordRejected",
         password_report_order=("access_failed",),
+        failed_access_result=failed_access_result,
     )
 
     session.run()
@@ -361,7 +372,7 @@ def test_deleted_password_scenario_requires_matching_failed_access_report():
         "type": 0,
         "code": "123456",
         "time": 1780000000,
-        "result": 1,
+        "result": failed_access_result,
     }
     assert mqtt.published[-1][1]["cmd"] == "access"
     assert robot.workflows == []
@@ -644,7 +655,7 @@ def test_robot_service_is_restricted_to_loopback():
         RobotHttpClient({"baseUrl": "http://192.168.1.20:8877"})
 
 
-def test_physical_case_is_dangerous_and_not_selected_by_default():
+def test_physical_case_has_only_robot_label_and_is_not_selected_by_default():
     case_id = "insertPermission.password.physical"
     listed = {item["id"]: item for item in list_cases()}
 
@@ -652,14 +663,14 @@ def test_physical_case_is_dangerous_and_not_selected_by_default():
     assert COMMAND_PRESETS[case_id]["physicalScenario"] == "mqttPasswordDoor"
     assert COMMAND_PRESETS[case_id]["physicalPasswords"] == ["123456", "789000"]
     assert set("".join(COMMAND_PRESETS[case_id]["physicalPasswords"])) == set("0123456789")
-    assert case_id in DANGEROUS_PRESETS
-    assert listed[case_id]["dangerous"] is True
+    assert case_id not in DANGEROUS_PRESETS
+    assert listed[case_id]["dangerous"] is False
     assert listed[case_id]["defaultSelected"] is False
     assert listed[case_id]["physicalScenario"] == "mqttPasswordDoor"
     assert listed[case_id]["physicalPasswords"] == ["123456", "789000"]
 
 
-def test_additional_mqtt_physical_closures_are_explicit_and_dangerous():
+def test_additional_mqtt_physical_closures_have_only_robot_label_and_are_not_default_selected():
     listed = {item["id"]: item for item in list_cases()}
     expected = {
         "setConfig.openTimeout.physical": "mqttOpenTimeout",
@@ -678,8 +689,8 @@ def test_additional_mqtt_physical_closures_are_explicit_and_dangerous():
 
     for case_id, scenario in expected.items():
         assert COMMAND_PRESETS[case_id]["physicalScenario"] == scenario
-        assert case_id in DANGEROUS_PRESETS
-        assert listed[case_id]["dangerous"] is True
+        assert case_id not in DANGEROUS_PRESETS
+        assert listed[case_id]["dangerous"] is False
         assert listed[case_id]["defaultSelected"] is False
 
     assert COMMAND_PRESETS["setConfig.openTimeout.physical"]["data"] == {"doorInfo": {"openTimeout": 5}}

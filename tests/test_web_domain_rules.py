@@ -77,6 +77,19 @@ def test_permission_and_serial_helpers_cover_device_reply_shapes():
     assert values == [True, False, True, False]
 
 
+def test_access_failure_rule_accepts_every_integer_except_zero():
+    values = run_domain("["
+        "domain.accessResultMatchesRule(0,'nonzero'),"
+        "domain.accessResultMatchesRule(1,'nonzero'),"
+        "domain.accessResultMatchesRule(2,'nonzero'),"
+        "domain.accessResultMatchesRule(7,'nonzero'),"
+        "domain.accessResultMatchesRule('2','nonzero'),"
+        "domain.accessResultMatchesRule(2,'')"
+        "]")
+
+    assert values == [False, True, True, True, False, True]
+
+
 def test_physical_password_preflight_queries_all_without_optional_filters():
     plan = run_domain("domain.physicalPasswordPreflightPlan(['123456','789000','123456'], 0)")
 

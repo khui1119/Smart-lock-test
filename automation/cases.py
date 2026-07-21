@@ -713,7 +713,8 @@ COMMAND_PRESETS: dict[str, dict[str, Any]] = {
     "event.access.failed": {
         "direction": "event",
         "cmd": "access",
-        "data": {"result": 1},
+        "data": {},
+        "resultRule": "nonzero",
     },
     "event.access.password": {
         "direction": "event",
@@ -815,9 +816,6 @@ DANGEROUS_PRESETS = {
 }
 DANGEROUS_PRESETS.update(
     key for key, preset in COMMAND_PRESETS.items() if (preset.get("cmd") or key) == "upgradeFirmware"
-)
-DANGEROUS_PRESETS.update(
-    key for key, preset in COMMAND_PRESETS.items() if preset.get("physicalScenario")
 )
 
 MQTT_SUITE_PROTOCOL = "protocol"
@@ -1098,18 +1096,21 @@ def list_cases() -> list[dict[str, Any]]:
     cases = []
     for key, preset in COMMAND_PRESETS.items():
         category, title = CASE_META.get(key, ("其他", key))
+        dangerous = key in DANGEROUS_PRESETS
+        physical = bool(preset.get("physicalScenario"))
         cases.append(
             {
                 "id": key,
                 "title": title,
                 "category": category,
-                "dangerous": key in DANGEROUS_PRESETS,
-                "defaultSelected": key not in DANGEROUS_PRESETS,
+                "dangerous": dangerous,
+                "defaultSelected": not dangerous and not physical,
                 "dependencies": CASE_DEPENDENCIES.get(key, []),
                 "runOrder": CASE_RUN_ORDER.get(key, len(cases) * 10),
                 "direction": preset.get("direction", "command"),
                 "cmd": preset.get("cmd", key),
                 "matchData": preset.get("data"),
+                "resultRule": preset.get("resultRule"),
                 "physicalScenario": preset.get("physicalScenario"),
                 "physicalPasswords": preset.get("physicalPasswords"),
                 "physicalPermissionKind": preset.get("physicalPermissionKind"),
