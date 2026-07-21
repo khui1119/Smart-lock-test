@@ -12,9 +12,11 @@ import {
   physicalPasswordDeletions,
   physicalPasswordPreflightPlan,
   physicalTimelineActions,
+  orderMqttFullFlowCaseIds,
   sharedPhysicalCredentialPlan,
   selectCaseBaseVerdict,
   serialMatches,
+  sharedPhysicalCredentialWindow,
   upgradeConfigChanges,
   valuesEqual,
   verificationConfigValue,
@@ -75,6 +77,13 @@ const SHARED_PHYSICAL_CREDENTIAL_CASE_IDS = new Set([
   "setConfig.keyboard.physical",
   "setConfig.keyboardOff.physical",
 ]);
+const MQTT_FULL_FLOW_CATEGORY_ORDER = Object.freeze({
+  配置查询: 0,
+  配置设置: 1,
+  权限: 2,
+  远程控制: 3,
+  远程升级: 4,
+});
 const CONFIG_REQUIRED_FIELDS = Object.freeze({
   sysInfo: ["sysTime", "version", "releaseTime", "deviceName", "battery", "mac", "subVersion1", "subVersion2", "subVersion3"],
   netInfo: ["type", "ssid", "pwd", "dhcp", "ip", "gateway", "subnetMask", "dns0", "dns1", "mac", "ntp", "ntpAddr"],
@@ -1251,7 +1260,7 @@ async function runSelectedCases() {
       try {
         state.activePhysicalRequest = null;
         const execution = await runCaseWithClosure(id, item, sharedPhysicalBatch);
-        if (isLastSharedPhysicalCredentialCase(id, sharedPhysicalBatch)) {
+        if (isSharedPhysicalCredentialCleanupBoundary(id, sharedPhysicalBatch)) {
           execution.result.restorations.push(...await cleanupSharedPhysicalCredentialBatch(sharedPhysicalBatch));
         }
         addRecord(item, execution.request, execution.built, execution.result);
@@ -1259,19 +1268,22 @@ async function runSelectedCases() {
       } catch (error) {
         const execution = error?.execution;
         const cleanupRequest = execution?.request || state.activePhysicalRequest;
+        const restorations = execution?.result?.restorations || [];
         if (item?.physicalScenario && item.physicalScenario !== "mqttRemoteDoor" && cleanupRequest) {
-          const restorations = execution?.result?.restorations || [];
           if (cleanupRequest.physicalConfigKeys?.length && cleanupRequest.configBeforeAction) {
             restorations.push(...await runMqttPhysicalConfigRestoration(cleanupRequest));
           }
           if (!cleanupRequest.usesSharedPhysicalCredential) {
             restorations.push(...await runMqttPhysicalCleanup(cleanupRequest));
           }
-          if (isLastSharedPhysicalCredentialCase(id, sharedPhysicalBatch) || error.name === "AbortError" || state.stopRequested) {
-            restorations.push(...await cleanupSharedPhysicalCredentialBatch(sharedPhysicalBatch));
-          }
-          if (execution?.result) execution.result.restorations = restorations;
         }
+        let sharedCleanup = [];
+        if (isSharedPhysicalCredentialCleanupBoundary(id, sharedPhysicalBatch) || error.name === "AbortError" || state.stopRequested) {
+          sharedCleanup = await cleanupSharedPhysicalCredentialBatch(sharedPhysicalBatch);
+          restorations.push(...sharedCleanup);
+        }
+        if (execution?.result) execution.result.restorations = restorations;
+        else if (sharedCleanup.length) addSharedPhysicalBatchCleanupRecord(sharedPhysicalBatch, sharedCleanup);
         state.activePhysicalRequest = null;
         if (error.name === "AbortError" || state.stopRequested) {
           if (execution?.request) {
@@ -1318,12 +1330,15 @@ async function runSelectedCases() {
 }
 
 function createSharedPhysicalCredentialBatch(commandIds) {
-  if (state.protocol !== "mqtt") return null;
-  const caseIds = (commandIds || []).filter((id) => SHARED_PHYSICAL_CREDENTIAL_CASE_IDS.has(id));
-  if (!caseIds.length) return null;
+  if (state.protocol !== "mqtt" || state.mqttSuite !== "full") return null;
+  const window = sharedPhysicalCredentialWindow(
+    commandIds,
+    state.cases,
+    [...SHARED_PHYSICAL_CREDENTIAL_CASE_IDS],
+  );
+  if (!window) return null;
   return {
-    caseIds,
-    lastCaseId: caseIds[caseIds.length - 1],
+    ...window,
     password: "123456",
     permissionType: 0,
     prepared: false,
@@ -1341,8 +1356,12 @@ function isSharedPhysicalCredentialCase(caseId, batch) {
   return Boolean(batch && SHARED_PHYSICAL_CREDENTIAL_CASE_IDS.has(caseId));
 }
 
-function isLastSharedPhysicalCredentialCase(caseId, batch) {
-  return Boolean(batch && batch.lastCaseId === caseId);
+function isFirstSharedPhysicalCredentialConfigurationCase(caseId, batch) {
+  return Boolean(batch && batch.firstConfigurationCaseId === caseId);
+}
+
+function isSharedPhysicalCredentialCleanupBoundary(caseId, batch) {
+  return Boolean(batch && batch.lastConfigurationCaseId === caseId);
 }
 
 function sleep(ms) {
@@ -1366,7 +1385,11 @@ function monitorGroupKey(item) {
 }
 
 function normalizeSelectedCaseIds(ids) {
-  return [...new Set(ids)].sort((a, b) => caseRunOrder(a) - caseRunOrder(b));
+  const uniqueIds = [...new Set(ids)];
+  if (state.protocol === "mqtt" && state.mqttSuite === "full") {
+    return orderMqttFullFlowCaseIds(uniqueIds, state.cases, MQTT_FULL_FLOW_CATEGORY_ORDER);
+  }
+  return uniqueIds.sort((a, b) => caseRunOrder(a) - caseRunOrder(b));
 }
 
 function caseRunOrder(id) {
@@ -1556,6 +1579,7 @@ async function executeCaseWithClosure(caseId, item, context, sharedPhysicalBatch
   const request = buildRequest(caseId);
   request.physicalCleanupCodes = [];
   request.usesSharedPhysicalCredential = isSharedPhysicalCredentialCase(caseId, sharedPhysicalBatch);
+  request.preparesSharedPhysicalCredential = isFirstSharedPhysicalCredentialConfigurationCase(caseId, sharedPhysicalBatch);
   context.request = request;
   if (request.physicalScenario && request.physicalScenario !== "mqttRemoteDoor") {
     state.activePhysicalRequest = request;
@@ -1567,7 +1591,7 @@ async function executeCaseWithClosure(caseId, item, context, sharedPhysicalBatch
   }
   const preparations = [];
   context.result.preparations = preparations;
-  if (request.usesSharedPhysicalCredential) {
+  if (request.preparesSharedPhysicalCredential || request.usesSharedPhysicalCredential) {
     await prepareSharedPhysicalCredentialBatch(request, buildUrl, runUrl, preparations, sharedPhysicalBatch);
   } else if (request.physicalScenario && request.physicalScenario !== "mqttRemoteDoor") {
     await runPhysicalPasswordPreflight(request, buildUrl, runUrl, preparations);
@@ -2350,8 +2374,8 @@ async function cleanupSharedPhysicalCredentialBatch(batch) {
   const restorations = [];
   if ((batch.fixtureInsertAttempted || batch.originalDeleted) && batch.request) {
     const cleanup = await runMqttPhysicalCredentialCleanup(batch.request, batch.password, {
-      label: `批次结束清理共享测试密码 code=${batch.password}`,
-      confirmationLabel: `批次结束确认共享测试密码 code=${batch.password} 已删除`,
+      label: `配置设置完成：删除共享测试密码 code=${batch.password}`,
+      confirmationLabel: `配置设置完成：查询确认共享测试密码 code=${batch.password} 已删除`,
     });
     restorations.push(cleanup);
   }
@@ -2360,8 +2384,8 @@ async function cleanupSharedPhysicalCredentialBatch(batch) {
   }
   appendExecutionLog(
     batch.originalPermissions?.length
-      ? `批次共享测试密码 ${batch.password} 已清理，并尝试恢复原受限权限`
-      : `批次共享测试密码 ${batch.password} 已清理`,
+      ? `配置设置共享测试密码 ${batch.password} 已清理，并尝试恢复原受限权限`
+      : `配置设置共享测试密码 ${batch.password} 已清理`,
     judgeRestorations(restorations).passed ? "ok" : "bad",
   );
   return restorations;
@@ -2371,7 +2395,7 @@ async function runMqttPhysicalPermissionRestore(request, permission) {
   const code = String(permission?.code || "");
   const type = Number(permission?.type ?? 0);
   const restoration = {
-    label: `恢复批次执行前原权限 code=${code}`,
+    label: `恢复配置设置执行前原权限 code=${code}`,
     acceptableCodes: ["000000"],
     request: buildPhysicalMqttRequest(request, "insertPermission", permission),
     confirmation: {
@@ -2418,7 +2442,7 @@ function addSharedPhysicalBatchCleanupRecord(batch, restorations) {
     physicalScenario: "",
   };
   addRecord(
-    { id: "batch.sharedPhysicalCredential.cleanup", title: "批次共享机械臂测试密码清理", category: "批次环境" },
+    { id: "batch.sharedPhysicalCredential.cleanup", title: "配置设置共享机械臂测试密码清理", category: "配置设置" },
     request,
     { ok: true, topic: "", payload: {} },
     {
@@ -2600,7 +2624,7 @@ async function prepareSharedPhysicalCredentialBatch(request, buildUrl, runUrl, p
   if (!batch) throw new Error("共享机械臂测试密码批次未初始化");
   if (batch.failed) throw new Error(batch.error || "共享机械臂测试密码准备失败");
   if (batch.prepared) {
-    appendExecutionLog(`复用批次共享测试密码 ${batch.password}，不重复查询或新增`, "ok");
+    appendExecutionLog(`复用配置设置共享测试密码 ${batch.password}，不重复查询或新增`, "ok");
     return;
   }
   batch.request = {
@@ -2616,18 +2640,18 @@ async function prepareSharedPhysicalCredentialBatch(request, buildUrl, runUrl, p
       runUrl,
       preparations,
       inventoryPlan,
-      { labelPrefix: "批次准备：", kind: "sharedPhysicalCredentialInventory" },
+      { labelPrefix: "配置设置前：", kind: "sharedPhysicalCredentialInventory" },
     );
     const plan = sharedPhysicalCredentialPlan(entries, batch.password, batch.permissionType);
     if (plan.action === "blocked") throw new Error(plan.reason || "共享测试密码无法安全准备");
     batch.originalPermissions = plan.originalPermissions || [];
     if (plan.action === "reuse") {
       batch.prepared = true;
-      appendExecutionLog(`批次共享测试密码 ${batch.password} 已是普通无限制密码，直接复用`, "ok");
+      appendExecutionLog(`配置设置共享测试密码 ${batch.password} 已是普通无限制密码，直接复用`, "ok");
       return;
     }
     for (const deletion of plan.deletions || []) {
-      const label = `批次准备：临时移除受限密码 code=${deletion.code}`;
+      const label = `配置设置前：临时移除受限密码 code=${deletion.code}`;
       const record = await executeMqttPreparationStep({
         label,
         kind: "sharedPhysicalCredentialReplace",
@@ -2641,12 +2665,12 @@ async function prepareSharedPhysicalCredentialBatch(request, buildUrl, runUrl, p
       if (!verdict.passed) throw new Error(verdict.message);
     }
     const setup = {
-      label: `批次准备：新增共享普通测试密码 code=${batch.password}`,
+      label: `配置设置前：新增共享普通测试密码 code=${batch.password}`,
       kind: "sharedPhysicalCredentialSetup",
       acceptableCodes: ["000000"],
       request: buildPhysicalMqttRequest(request, "insertPermission", plan.fixture),
       confirmation: {
-        label: `批次准备：查询确认共享测试密码 code=${batch.password}`,
+        label: `配置设置前：查询确认共享测试密码 code=${batch.password}`,
         kind: "permissionMatches",
         expected: { permission: plan.fixture },
         request: buildPhysicalMqttRequest(request, "getPermission", {
@@ -2670,10 +2694,10 @@ async function prepareSharedPhysicalCredentialBatch(request, buildUrl, runUrl, p
     const setupVerdict = judgePreparations([setupRecord]);
     if (!setupVerdict.passed) throw new Error(setupVerdict.message);
     batch.prepared = true;
-    appendExecutionLog(`批次共享测试密码 ${batch.password} 已准备，后续配置用例直接复用`, "ok");
+    appendExecutionLog(`配置设置共享测试密码 ${batch.password} 已准备，本分类后续机械臂用例直接复用`, "ok");
   } catch (error) {
     batch.failed = true;
-    batch.error = `批次共享测试密码准备失败：${error?.message || String(error)}`;
+    batch.error = `配置设置共享测试密码准备失败：${error?.message || String(error)}`;
     throw new Error(batch.error);
   }
 }
@@ -3822,7 +3846,7 @@ function judgePhysicalScenario(request, physical) {
     const successMessage = request.physicalScenario === "mqttRemoteDoor"
       ? `${physical.message || "远程开关门物理闭环通过"}，峰值负载 ${peak}`
       : request.usesSharedPhysicalCredential
-        ? `${physical.message || "配置物理闭环通过"}，复用批次共享测试密码，峰值负载 ${peak}`
+        ? `${physical.message || "配置物理闭环通过"}，复用配置设置共享测试密码，峰值负载 ${peak}`
         : `${physical.message || "全部密码物理闭环通过"}，测试密码已清理，峰值负载 ${peak}`;
     return {
       passed: true,

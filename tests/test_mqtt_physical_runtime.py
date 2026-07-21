@@ -1128,13 +1128,20 @@ def test_configuration_physical_cases_share_one_batch_credential_environment():
     }:
         assert f'"{case_id}"' in app
     assert "createSharedPhysicalCredentialBatch(commandIds)" in app
+    assert 'state.mqttSuite !== "full"' in app
+    assert "sharedPhysicalCredentialWindow(" in app
+    assert "orderMqttFullFlowCaseIds(uniqueIds, state.cases, MQTT_FULL_FLOW_CATEGORY_ORDER)" in app
+    assert "request.preparesSharedPhysicalCredential || request.usesSharedPhysicalCredential" in app
+    assert "isSharedPhysicalCredentialCleanupBoundary(id, sharedPhysicalBatch)" in app
     assert "prepareSharedPhysicalCredentialBatch(request, buildUrl, runUrl, preparations, sharedPhysicalBatch)" in app
-    assert "复用批次共享测试密码" in app
+    assert "复用配置设置共享测试密码" in app
     assert "!request.usesSharedPhysicalCredential" in app
     assert "cleanupSharedPhysicalCredentialBatch(sharedPhysicalBatch)" in app
     assert "batch.cleanupCompleted" in app
     assert "sharedPhysicalCredentialPlan(entries, batch.password, batch.permissionType)" in app
-    assert "恢复批次执行前原权限" in app
+    assert "配置设置完成：删除共享测试密码" in app
+    assert "配置设置完成：查询确认共享测试密码" in app
+    assert "恢复配置设置执行前原权限" in app
 
 
 def test_open_timeout_physical_case_uses_page_parameter_instead_of_fixed_five_seconds():

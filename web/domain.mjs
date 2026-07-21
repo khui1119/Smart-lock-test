@@ -310,6 +310,36 @@ export function physicalPasswordDeletions(entries, targetCodes, type = 0) {
   return deletions;
 }
 
+export function sharedPhysicalCredentialWindow(commandIds, cases, sharedCaseIds) {
+  const orderedIds = Array.isArray(commandIds) ? commandIds : [];
+  const catalog = new Map((Array.isArray(cases) ? cases : []).map((item) => [item?.id, item]));
+  const eligible = new Set(Array.isArray(sharedCaseIds) ? sharedCaseIds : []);
+  const caseIds = orderedIds.filter((id) => eligible.has(id));
+  if (!caseIds.length) return null;
+  const configurationCaseIds = orderedIds.filter((id) => catalog.get(id)?.category === "配置设置");
+  if (!configurationCaseIds.length) return null;
+  return {
+    caseIds,
+    firstConfigurationCaseId: configurationCaseIds[0],
+    lastConfigurationCaseId: configurationCaseIds[configurationCaseIds.length - 1],
+  };
+}
+
+export function orderMqttFullFlowCaseIds(caseIds, cases, categoryOrder) {
+  const catalog = new Map((Array.isArray(cases) ? cases : []).map((item) => [item?.id, item]));
+  const ranks = categoryOrder && typeof categoryOrder === "object" ? categoryOrder : {};
+  return [...new Set(Array.isArray(caseIds) ? caseIds : [])].sort((leftId, rightId) => {
+    const left = catalog.get(leftId);
+    const right = catalog.get(rightId);
+    const leftCategory = Number(ranks[left?.category] ?? 999);
+    const rightCategory = Number(ranks[right?.category] ?? 999);
+    if (leftCategory !== rightCategory) return leftCategory - rightCategory;
+    const leftOrder = Number.isFinite(Number(left?.runOrder)) ? Number(left.runOrder) : 99999;
+    const rightOrder = Number.isFinite(Number(right?.runOrder)) ? Number(right.runOrder) : 99999;
+    return leftOrder - rightOrder;
+  });
+}
+
 export function sharedPhysicalCredentialPlan(entries, code = "123456", type = 0) {
   const password = String(code || "").trim();
   const permissionType = Number(type);

@@ -265,6 +265,46 @@ def test_shared_physical_credential_is_created_once_or_reused_when_unrestricted(
     assert plans[1]["originalPermissions"] == []
 
 
+def test_shared_physical_credential_window_spans_the_full_configuration_category_only():
+    window = run_domain(
+        "domain.sharedPhysicalCredentialWindow("
+        "['config.auto','config.protocol','permission.physical'],"
+        "[{id:'config.auto',category:'配置设置'},"
+        "{id:'config.protocol',category:'配置设置'},"
+        "{id:'permission.physical',category:'权限'}],"
+        "['config.auto'])"
+    )
+
+    assert window == {
+        "caseIds": ["config.auto"],
+        "firstConfigurationCaseId": "config.auto",
+        "lastConfigurationCaseId": "config.protocol",
+    }
+
+
+def test_shared_physical_credential_window_is_absent_without_selected_shared_cases():
+    window = run_domain(
+        "domain.sharedPhysicalCredentialWindow("
+        "['config.protocol'],[{id:'config.protocol',category:'配置设置'}],['config.auto'])"
+    )
+
+    assert window is None
+
+
+def test_full_flow_order_keeps_all_configuration_cases_before_permissions():
+    ordered = run_domain(
+        "domain.orderMqttFullFlowCaseIds("
+        "['permission.early','config.late','config.early','remote'],"
+        "[{id:'permission.early',category:'权限',runOrder:300},"
+        "{id:'config.late',category:'配置设置',runOrder:380},"
+        "{id:'config.early',category:'配置设置',runOrder:100},"
+        "{id:'remote',category:'远程控制',runOrder:50}],"
+        "{'配置设置':1,'权限':2,'远程控制':3})"
+    )
+
+    assert ordered == ["config.early", "config.late", "permission.early", "remote"]
+
+
 def test_shared_physical_credential_preserves_restricted_permission_for_restoration():
     plan = run_domain(
         "domain.sharedPhysicalCredentialPlan(["
