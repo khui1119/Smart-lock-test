@@ -1464,6 +1464,7 @@ function buildRequest(caseId) {
     expectedConfigKey: preset.expectedConfigKey || "",
     physicalScenario: preset.physicalScenario || "",
     physicalPermissionKind: preset.physicalPermissionKind || "",
+    physicalPermissionBoundary: preset.physicalPermissionBoundary || "all",
     physicalPasswords: preset.physicalPasswords ? [...preset.physicalPasswords] : [],
     physicalConfigKeys: preset.physicalConfigKeys ? [...preset.physicalConfigKeys] : [],
     silencePolicy: preset.silencePolicy || "success",
@@ -2018,7 +2019,7 @@ async function runMqttPermissionRuleCoverage(request) {
     ok: true,
     status: "passed",
     phase: "completed",
-    message: physicalPermissionSuccessMessage(plan.kind),
+    message: physicalPermissionSuccessMessage(plan.kind, plan.boundary),
     permissionStages,
     actions,
     events,
@@ -2034,7 +2035,32 @@ function physicalPermissionCoverageResult(result) {
   };
 }
 
-function physicalPermissionSuccessMessage(kind) {
+function physicalPermissionSuccessMessage(kind, boundary = "all") {
+  const boundaryMessages = {
+    effectiveTime: {
+      valid: "已验证生效时间内允许通行",
+      invalid: "已验证生效时间外拒绝通行",
+    },
+    period1: {
+      valid: "已验证时段 1 内允许通行",
+      invalid: "已验证时段 1 外拒绝通行",
+    },
+    period2: {
+      valid: "已验证时段 2 内允许通行",
+      invalid: "已验证时段 2 外拒绝通行",
+    },
+    period3: {
+      valid: "已验证时段 3 内允许通行",
+      invalid: "已验证时段 3 外拒绝通行",
+    },
+    week: {
+      valid: "已验证周重复包含设备当天时允许通行",
+      invalid: "已验证周重复排除设备当天时拒绝通行",
+    },
+  };
+  if (boundary !== "all" && boundaryMessages[kind]?.[boundary]) {
+    return boundaryMessages[kind][boundary];
+  }
   const messages = {
     effectiveTime: "已验证生效时间内允许通行、生效时间外拒绝通行",
     count: "已验证次数限制为 3：前三次允许通行，第 4 次拒绝通行",
@@ -2610,6 +2636,7 @@ async function prepareMqttPhysicalPermissionPlan(request, buildUrl, runUrl, prep
     request.physicalPermissionKind,
     deviceNow,
     timezoneOffsetMinutes,
+    request.physicalPermissionBoundary || "all",
   );
   if (!plan.configurations?.length) throw new Error(`${label}失败：未生成任何验证阶段`);
   request.physicalPermissionPlan = plan;

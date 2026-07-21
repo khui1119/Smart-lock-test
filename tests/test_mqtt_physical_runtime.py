@@ -305,6 +305,22 @@ def test_password_access_and_lock_open_reports_can_arrive_in_either_order():
     assert report_names[:2] == ["MQTT 开锁上报", "MQTT 密码通行上报"]
 
 
+def test_password_success_scenario_fails_immediately_on_explicit_access_rejection():
+    session, mqtt, robot, _order = build_session(
+        password_report_order=("access_failed",),
+        failed_access_result=6,
+    )
+    session.event_timeout = 30
+
+    session.run()
+
+    assert session.status()["status"] == "failed"
+    assert session.status()["errorCode"] == "PASSWORD_ACCESS_REJECTED"
+    assert "result=6" in session.status()["error"]
+    assert robot.workflows == []
+    assert [published[1]["cmd"] for published in mqtt.published] == ["access"]
+
+
 def test_open_timeout_scenario_never_moves_door_and_requires_timeout_report():
     session, mqtt, robot, _order = build_session(
         scenario="mqttOpenTimeout",
@@ -317,13 +333,14 @@ def test_open_timeout_scenario_never_moves_door_and_requires_timeout_report():
 
     assert status["status"] == "passed"
     assert robot.workflows == []
-    assert robot.key_sequences == [["1", "2", "3", "4", "5", "6", "OK"]]
+    assert robot.key_sequences == [["1", "2", "3", "4", "5", "6", "OK"], ["锁定"]]
     assert [action["name"] for action in status["actions"] if action.get("topic")] == [
         "MQTT 密码通行上报",
         "MQTT 开锁上报",
         "MQTT 开门超时上报",
+        "MQTT 关锁上报",
     ]
-    assert [published[1]["cmd"] for published in mqtt.published] == ["access", "alarm", "alarm"]
+    assert [published[1]["cmd"] for published in mqtt.published] == ["access", "alarm", "alarm", "alarm"]
     timeout_action = next(action for action in status["actions"] if action["name"] == "MQTT 开门超时上报")
     assert "elapsedSinceUnlockMs" in timeout_action
     assert "elapsedSinceAccessMs" not in timeout_action
@@ -522,6 +539,23 @@ def test_open_timeout_report_arriving_before_lock_open_is_kept_for_next_phase():
 
     assert session.status()["status"] == "passed"
     assert robot.workflows == []
+    assert robot.key_sequences[-1] == ["锁定"]
+
+
+def test_open_timeout_scenario_requires_lock_closed_report_after_pressing_lock_key():
+    session, _mqtt, robot, _order = build_session(
+        scenario="mqttOpenTimeout",
+        password_report_order=("access", "lock_open", "open_timeout"),
+        omitted_reports={"lock_close"},
+    )
+    session.open_timeout_seconds = 0
+    session.event_timeout = 0.01
+
+    session.run()
+
+    assert session.status()["status"] == "failed"
+    assert session.status()["errorCode"] == "OPEN_TIMEOUT_LOCK_REPORT_TIMEOUT"
+    assert robot.key_sequences[-1] == ["锁定"]
 
 
 def test_early_door_open_report_is_not_discarded_while_waiting_for_password_reports():
@@ -1000,11 +1034,16 @@ def test_additional_mqtt_physical_closures_have_only_robot_label_and_are_not_def
         "setConfig.keyboard.physical": "mqttPasswordDoor",
         "setConfig.keyboardOff.physical": "mqttPasswordSilent",
         "insertPermission.password.effectiveTime.physical": "mqttPasswordDoor",
+        "insertPermission.password.effectiveTime.outside.physical": "mqttPasswordDoor",
         "insertPermission.password.count.physical": "mqttPasswordDoor",
         "insertPermission.password.period.physical": "mqttPasswordDoor",
+        "insertPermission.password.period.outside.physical": "mqttPasswordDoor",
         "insertPermission.password.period2.physical": "mqttPasswordDoor",
+        "insertPermission.password.period2.outside.physical": "mqttPasswordDoor",
         "insertPermission.password.period3.physical": "mqttPasswordDoor",
+        "insertPermission.password.period3.outside.physical": "mqttPasswordDoor",
         "insertPermission.password.week.physical": "mqttPasswordDoor",
+        "insertPermission.password.week.outside.physical": "mqttPasswordDoor",
         "insertPermission.password.combined.physical": "mqttPasswordDoor",
         "delPermission.password.physical": "mqttPasswordRejected",
         "control.open.physical": "mqttRemoteDoor",
@@ -1027,20 +1066,26 @@ def test_additional_mqtt_physical_closures_have_only_robot_label_and_are_not_def
     assert COMMAND_PRESETS["control.open.physical"]["data"] == {"command": 1}
 
     periodic_ids = {
-        "insertPermission.password.effectiveTime.physical": "effectiveTime",
-        "insertPermission.password.count.physical": "count",
-        "insertPermission.password.period.physical": "period1",
-        "insertPermission.password.period2.physical": "period2",
-        "insertPermission.password.period3.physical": "period3",
-        "insertPermission.password.week.physical": "week",
-        "insertPermission.password.combined.physical": "combined",
+        "insertPermission.password.effectiveTime.physical": ("effectiveTime", "valid", "insertPermission.password.effectiveTime"),
+        "insertPermission.password.effectiveTime.outside.physical": ("effectiveTime", "invalid", "insertPermission.password.effectiveTime"),
+        "insertPermission.password.count.physical": ("count", "all", "insertPermission.password.count"),
+        "insertPermission.password.period.physical": ("period1", "valid", "insertPermission.password.period"),
+        "insertPermission.password.period.outside.physical": ("period1", "invalid", "insertPermission.password.period"),
+        "insertPermission.password.period2.physical": ("period2", "valid", "insertPermission.password.period2"),
+        "insertPermission.password.period2.outside.physical": ("period2", "invalid", "insertPermission.password.period2"),
+        "insertPermission.password.period3.physical": ("period3", "valid", "insertPermission.password.period3"),
+        "insertPermission.password.period3.outside.physical": ("period3", "invalid", "insertPermission.password.period3"),
+        "insertPermission.password.week.physical": ("week", "valid", "insertPermission.password.week"),
+        "insertPermission.password.week.outside.physical": ("week", "invalid", "insertPermission.password.week"),
+        "insertPermission.password.combined.physical": ("combined", "all", "insertPermission.password.combined"),
     }
-    for case_id, kind in periodic_ids.items():
-        source_id = case_id.removesuffix(".physical")
+    for case_id, (kind, boundary, source_id) in periodic_ids.items():
         assert COMMAND_PRESETS[case_id]["physicalPermissionKind"] == kind
+        assert COMMAND_PRESETS[case_id]["physicalPermissionBoundary"] == boundary
         assert COMMAND_PRESETS[case_id]["data"] == COMMAND_PRESETS[source_id]["data"]
         assert COMMAND_PRESETS[case_id]["physicalPasswords"] == [COMMAND_PRESETS[source_id]["data"]["code"]]
         assert listed[case_id]["physicalPermissionKind"] == kind
+        assert listed[case_id]["physicalPermissionBoundary"] == boundary
 
 
 def test_mqtt_protocol_and_full_flow_suites_replace_duplicate_happy_paths():
@@ -1065,8 +1110,32 @@ def test_mqtt_protocol_and_full_flow_suites_replace_duplicate_happy_paths():
     protocol_cases = [item for item in command_cases if MQTT_SUITE_PROTOCOL in item["suites"]]
     full_cases = [item for item in command_cases if MQTT_SUITE_FULL in item["suites"]]
     assert len(protocol_cases) == 129
-    assert len(full_cases) == 128
-    assert sum(bool(item["physicalScenario"]) for item in full_cases) == 15
+    assert len(full_cases) == 133
+    assert sum(bool(item["physicalScenario"]) for item in full_cases) == 20
+
+
+def test_time_permission_cases_alternate_valid_and_invalid_keyboard_attempts():
+    listed = {item["id"]: item for item in list_cases()}
+    pairs = [
+        ("insertPermission.password.effectiveTime.physical", "insertPermission.password.effectiveTime.outside.physical"),
+        ("insertPermission.password.period.physical", "insertPermission.password.period.outside.physical"),
+        ("insertPermission.password.period2.physical", "insertPermission.password.period2.outside.physical"),
+        ("insertPermission.password.period3.physical", "insertPermission.password.period3.outside.physical"),
+        ("insertPermission.password.week.physical", "insertPermission.password.week.outside.physical"),
+    ]
+
+    for valid_id, invalid_id in pairs:
+        assert listed[valid_id]["physicalPermissionBoundary"] == "valid"
+        assert listed[invalid_id]["physicalPermissionBoundary"] == "invalid"
+        assert listed[valid_id]["runOrder"] < listed[invalid_id]["runOrder"]
+
+    ordered = sorted(
+        [case_id for pair in pairs for case_id in pair],
+        key=lambda case_id: listed[case_id]["runOrder"],
+    )
+    assert [listed[case_id]["physicalPermissionBoundary"] for case_id in ordered] == [
+        "valid", "invalid", "valid", "invalid", "valid", "invalid", "valid", "invalid", "valid", "invalid",
+    ]
 
 
 def test_physical_runtime_stays_out_of_http_entrypoint():

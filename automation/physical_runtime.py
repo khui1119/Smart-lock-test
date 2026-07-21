@@ -559,6 +559,15 @@ class MqttPasswordDoorSession:
                 item = self._next_event(deadline)
                 if item is None:
                     break
+                if self._access_failure_matches(item):
+                    self._ack_event(client, item)
+                    payload = item.get("payload") or {}
+                    data = payload.get("data") or {}
+                    raise PhysicalScenarioError(
+                        "PASSWORD_ACCESS_REJECTED",
+                        f"机械臂输入密码后收到明确的通行失败上报：result={data.get('result')}",
+                        "password_reports",
+                    )
                 key = "access" if self._access_matches(item) else (
                     "unlock" if self._alarm_matches(item, LOCK_STATE_ALARM_TYPE, STATE_OPEN) else ""
                 )
@@ -991,7 +1000,11 @@ class MqttPasswordDoorSession:
         try:
             self.status_name = "running"
             password_keys = list(self.password) + ["OK"] if self.scenario != SCENARIO_REMOTE_DOOR else []
-            requires_lock_key = self.scenario in {SCENARIO_PASSWORD_DOOR, SCENARIO_REMOTE_DOOR} or (
+            requires_lock_key = self.scenario in {
+                SCENARIO_PASSWORD_DOOR,
+                SCENARIO_OPEN_TIMEOUT,
+                SCENARIO_REMOTE_DOOR,
+            } or (
                 self.scenario == SCENARIO_AUTO_LOCK and not self.auto_lock_enabled
             )
             required_keys = password_keys + (["锁定"] if requires_lock_key else [])
@@ -1166,8 +1179,40 @@ class MqttPasswordDoorSession:
                         "elapsedSinceUnlockMs": int(elapsed * 1000),
                     }
                 )
+
+                self._set_phase("door_lock", "开门超时验证完成，机械臂正在按下锁定键")
+                try:
+                    lock_result = self.robot.run_key_sequence(["锁定"], self.cancel_event)
+                except PhysicalScenarioError as exc:
+                    if exc.code == "CANCELLED":
+                        raise
+                    code = "OPEN_TIMEOUT_LOCK_KEY_LOAD_EXCEEDED" if exc.code == "ROBOT_LOAD_EXCEEDED" else "OPEN_TIMEOUT_LOCK_KEY_FAILED"
+                    raise PhysicalScenarioError(
+                        code,
+                        f"已收到开门超时上报，但机械臂按锁定键失败：{exc}",
+                        "door_lock",
+                        peak_load=exc.peak_load,
+                    ) from exc
+                lock_action = {"status": "passed", **lock_result.as_dict()}
+                lock_action["name"] = "开门超时后按锁定键"
+                self.actions.append(lock_action)
+
+                self._set_phase("door_lock_report", "等待 MQTT 关锁上报")
+                lock_close_event = self._wait_alarm_event(
+                    client,
+                    alarm_type=LOCK_STATE_ALARM_TYPE,
+                    value=STATE_CLOSED,
+                    error_code="OPEN_TIMEOUT_LOCK_REPORT_TIMEOUT",
+                    phase="door_lock_report",
+                    description="开门超时后机械臂点击锁定键",
+                )
+                self._record_report_action("MQTT 关锁上报", lock_close_event)
                 self.status_name = "passed"
-                self._set_phase("completed", f"开锁后保持关门，约 {elapsed:.2f} 秒收到开门超时上报（允许误差 ±1 秒）")
+                self._set_phase(
+                    "completed",
+                    f"开锁后保持关门，约 {elapsed:.2f} 秒收到开门超时上报（允许误差 ±1 秒），"
+                    "随后机械臂点击锁定键并确认关锁上报",
+                )
                 return
 
             self.safe_recovery_required = True

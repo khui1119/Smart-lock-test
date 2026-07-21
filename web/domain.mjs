@@ -125,12 +125,16 @@ export function physicalPermissionValidationPlan(
   kind,
   nowSeconds = Math.floor(Date.now() / 1000),
   timezoneOffsetMinutes = new Date(nowSeconds * 1000).getTimezoneOffset(),
+  boundary = "all",
 ) {
   if (!data || typeof data !== "object" || Array.isArray(data)) {
     throw new TypeError("周期权限必须是对象");
   }
   if (!PHYSICAL_PERMISSION_KINDS.has(kind)) {
     throw new TypeError(`不支持的周期权限类型：${kind}`);
+  }
+  if (!["all", "valid", "invalid"].includes(boundary)) {
+    throw new TypeError(`不支持的周期权限边界：${boundary}`);
   }
   const deviceNow = Math.trunc(Number(nowSeconds));
   if (!Number.isFinite(deviceNow) || deviceNow <= 0) {
@@ -139,12 +143,12 @@ export function physicalPermissionValidationPlan(
   const offsetMinutes = Number.isFinite(Number(timezoneOffsetMinutes))
     ? Number(timezoneOffsetMinutes)
     : 0;
-  const localTime = new Date((deviceNow - offsetMinutes * 60) * 1000);
-  const weekdayIndex = localTime.getUTCDay();
+  // Firmware evaluates daily periods against its raw sysTime day boundary.
+  // Applying the browser timezone here shifts the period by eight hours in China.
+  const deviceTime = new Date(deviceNow * 1000);
+  const weekdayIndex = deviceTime.getUTCDay();
   const weekdayBit = 1 << weekdayIndex;
-  const secondsOfDay = localTime.getUTCHours() * 3600
-    + localTime.getUTCMinutes() * 60
-    + localTime.getUTCSeconds();
+  const secondsOfDay = ((deviceNow % 86400) + 86400) % 86400;
   const activePeriod = periodContaining(secondsOfDay);
   const inactivePeriod = periodExcluding(secondsOfDay);
   const base = { ...data };
@@ -246,21 +250,34 @@ export function physicalPermissionValidationPlan(
         successfulAttempt(3),
         rejectedAttempt("combined-fourth-rejected", "第 4 次：组合权限次数已耗尽，应拒绝通行", "组合权限三次可用次数已经耗尽"),
       ]),
+      configuration("combined-recovery-after-count", "恢复有效组合权限，清除连续错误计数", { ...active, times: 3 }, [successfulAttempt()]),
       configuration("combined-effective-invalid", "组合权限生效时间不满足", effectiveInvalid, [
         rejectedAttempt("combined-effective-rejected", "生效时间不满足，应拒绝通行", "组合权限当前不在生效时间内"),
       ]),
+      configuration("combined-recovery-after-effective", "恢复有效组合权限，清除连续错误计数", { ...active, times: 3 }, [successfulAttempt()]),
       configuration("combined-period-invalid", "组合权限三个时段均不满足", periodsInvalid, [
         rejectedAttempt("combined-period-rejected", "三个时段均不满足，应拒绝通行", "组合权限当前不在任一启用时段内"),
       ]),
+      configuration("combined-recovery-after-period", "恢复有效组合权限，清除连续错误计数", { ...active, times: 3 }, [successfulAttempt()]),
       configuration("combined-week-invalid", "组合权限星期条件不满足", weekInvalid, [
         rejectedAttempt("combined-week-rejected", "星期条件不满足，应拒绝通行", "组合权限周重复未包含设备当前星期"),
       ]),
     ];
   }
 
+  if (boundary !== "all") {
+    if (kind === "combined" || kind === "count") {
+      throw new TypeError(`${kind} 不支持拆分有效/无效边界`);
+    }
+    const targetSuffix = boundary === "valid" ? "-active" : "-inactive";
+    configurations = configurations.filter((item) => item.id.endsWith(targetSuffix));
+  }
+
   return {
     kind,
+    boundary,
     deviceNow,
+    timeBasis: "deviceSysTimeModuloDay",
     timezoneOffsetMinutes: offsetMinutes,
     weekdayIndex,
     weekdayBit,
