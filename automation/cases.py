@@ -969,7 +969,7 @@ CASE_META = {
     "setConfig.openTimeout": ("配置设置", "设置开门超时"),
     "setConfig.openTimeout.physical": ("配置设置", "设置 5 秒开门超时并机械臂验证"),
     "setConfig.autoLockOn.physical": ("配置设置", "开启自动关锁并机械臂验证关门后 1 秒内关锁"),
-    "setConfig.autoLockOff.physical": ("配置设置", "关闭自动关锁并机械臂验证按开门超时时间关锁"),
+    "setConfig.autoLockOff.physical": ("配置设置", "关闭自动关锁并机械臂验证超时期间不关锁"),
     "setConfig.sysTime": ("配置设置", "设置系统时间"),
     "setConfig.sound": ("配置设置", "开启锁声音"),
     "setConfig.unlock": ("配置设置", "开启开锁开关"),

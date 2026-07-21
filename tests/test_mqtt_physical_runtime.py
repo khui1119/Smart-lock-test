@@ -400,7 +400,30 @@ def test_auto_lock_enabled_closes_without_pressing_lock_key_and_reports_within_o
     assert "关门后约" in status["message"]
 
 
-def test_auto_lock_disabled_waits_for_open_timeout_without_pressing_lock_key():
+def test_auto_lock_disabled_observes_no_lock_then_presses_lock_key():
+    session, _mqtt, robot, _order = build_session(
+        scenario="mqttAutoLock",
+        auto_lock_enabled=0,
+        automatic_lock_report=False,
+    )
+    session.open_timeout_seconds = 0
+
+    session.run()
+    status = session.status()
+
+    assert status["status"] == "passed"
+    assert robot.key_sequences == [["1", "2", "3", "4", "5", "6", "OK"], ["锁定"]]
+    preflight = next(item for item in _order if item[0] == "preflight")
+    assert "锁定" in preflight[1]
+    action = next(item for item in status["actions"] if item["name"] == "观察开锁后 1 秒未发生自动关锁")
+    assert action["autoLockEnabled"] == 0
+    assert action["observationMs"] == 1000
+    assert any(item["name"] == "关门后按锁定键" for item in status["actions"])
+    assert any(item["name"] == "MQTT 关锁上报" for item in status["actions"])
+    assert "随后机械臂点击锁定键并收到关锁上报" in status["message"]
+
+
+def test_auto_lock_disabled_fails_if_lock_report_arrives_during_observation():
     session, _mqtt, robot, _order = build_session(
         scenario="mqttAutoLock",
         auto_lock_enabled=0,
@@ -411,12 +434,13 @@ def test_auto_lock_disabled_waits_for_open_timeout_without_pressing_lock_key():
     session.run()
     status = session.status()
 
-    assert status["status"] == "passed"
-    assert robot.key_sequences == [["1", "2", "3", "4", "5", "6", "OK"]]
-    action = next(item for item in status["actions"] if item["name"] == "MQTT 自动关锁上报")
-    assert action["autoLockEnabled"] == 0
-    assert action["elapsedSinceUnlockMs"] <= 1000
-    assert "全程未点击锁定键" in status["message"]
+    assert status["status"] == "failed"
+    assert status["errorCode"] == "AUTO_LOCK_DISABLED_UNEXPECTED_REPORT"
+    unexpected = next(item for item in status["actions"] if item["name"] == "MQTT 非预期自动关锁上报")
+    assert unexpected["status"] == "failed"
+    assert unexpected["payload"]["data"] == {"type": 1, "value": "0"}
+    assert robot.key_sequences[-1] == ["锁定"]
+    assert status["safetyRecovery"]["attempted"] is True
 
 
 @pytest.mark.parametrize(
@@ -1076,6 +1100,7 @@ def test_open_timeout_physical_case_uses_page_parameter_instead_of_fixed_five_se
     assert "openTimeout: physicalOpenTimeoutSeconds(true)" in app
     assert "physicalOpenTimeoutSeconds(true) + 2" in app
     assert "设置 ${physicalOpenTimeoutSeconds(false)} 秒开门超时并机械臂验证" in app
+    assert "关闭自动关锁并机械臂验证开锁后 ${physicalOpenTimeoutSeconds(false) + 1} 秒内不关锁" in app
 
 
 def test_frontend_exposes_separate_mqtt_protocol_and_full_flow_suites():

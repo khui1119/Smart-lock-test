@@ -464,7 +464,7 @@ function decorateMqttCaseForCurrentParameters(item) {
     return { ...item, title: `设置 ${physicalOpenTimeoutSeconds(false)} 秒开门超时并机械臂验证` };
   }
   if (item.id === "setConfig.autoLockOff.physical") {
-    return { ...item, title: `关闭自动关锁并机械臂验证开锁后 ${physicalOpenTimeoutSeconds(false)} 秒关锁` };
+    return { ...item, title: `关闭自动关锁并机械臂验证开锁后 ${physicalOpenTimeoutSeconds(false) + 1} 秒内不关锁` };
   }
   return { ...item };
 }
@@ -652,7 +652,7 @@ function refreshPhysicalOpenTimeoutCase() {
       renderCases();
       updateAutomationModeUi();
     }
-    setStatus(`开门超时及自动关锁机械臂用例已调整为 ${seconds} 秒，允许误差 ±1 秒`, "ok");
+    setStatus(`开门超时机械臂用例已调整为 ${seconds} 秒（允许误差 ±1 秒）；关闭自动关锁用例将观察 ${seconds + 1} 秒内不关锁`, "ok");
   } catch (error) {
     setStatus(error?.message || String(error), "bad");
   }
