@@ -318,6 +318,21 @@ export function accessResultMatchesRule(result, rule) {
   return false;
 }
 
+export function physicalTimelineActions(actions) {
+  const source = Array.isArray(actions) ? actions.filter((action) => action && typeof action === "object") : [];
+  const preflight = source.find((action) => action.name === "机械臂预检");
+  return source
+    .filter((action) => action.name !== "机械臂预检")
+    .map((action) => {
+      if (action.name !== "动态密码输入") return { ...action };
+      return {
+        ...action,
+        reportLabel: "启动机械臂输入 ****** 密码",
+        loadLimit: action.loadLimit ?? preflight?.loadLimit ?? null,
+      };
+    });
+}
+
 export function extractConfigValue(data, dottedKey) {
   if (data === undefined || data === null) return undefined;
   if (typeof data !== "object") return data;

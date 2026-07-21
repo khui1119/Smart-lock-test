@@ -77,14 +77,14 @@ class FakeMqttClient:
             command = parsed.get("data", {}).get("command")
             reply_name = "remote_open_reply" if command == 1 else "remote_close_reply"
             alarm_name = "lock_open" if command == 1 else "lock_close"
-            if reply_name not in self.omitted_reports:
-                self.emit(
-                    protocol.cmd_reply("control", "114C27", parsed["serialNo"]).payload,
-                    protocol.CMD_REPLY_TOPIC,
-                )
             if alarm_name not in self.omitted_reports:
                 value = "1" if command == 1 else "0"
                 self.emit(protocol.event_report("alarm", "114C27", {"type": 1, "value": value}).payload)
+            if reply_name not in self.omitted_reports:
+                self.emit(
+                    protocol.cmd_reply("control", "114C27", parsed["serialNo"][:10]).payload,
+                    protocol.CMD_REPLY_TOPIC,
+                )
         return info
 
     def loop_stop(self):
@@ -472,24 +472,34 @@ def test_remote_door_scenario_owns_both_commands_and_full_physical_sequence():
     assert [action["name"] for action in status["actions"]] == [
         "机械臂预检",
         "发送远程开门",
-        "发送远程开门成功回复",
         "MQTT 开锁上报",
         "开门轨迹",
         "MQTT 开门上报",
         "关门轨迹",
         "MQTT 关门上报",
         "发送远程关门",
-        "发送远程关门成功回复",
         "MQTT 关锁上报",
     ]
+    control_actions = [action for action in status["actions"] if action.get("kind") == "mqttSend"]
+    assert len(control_actions) == 2
+    for action in control_actions:
+        assert action["status"] == "passed"
+        assert len(action["received"]) == 1
+        request_serial = action["payload"]["serialNo"]
+        reply_serial = action["received"][0]["payload"]["serialNo"]
+        assert len(request_serial) == 16
+        assert len(reply_serial) == 10
+        assert request_serial.startswith(reply_serial)
 
 
 @pytest.mark.parametrize(
     ("omitted_report", "error_code", "expected_workflows", "expected_commands"),
     [
+        ("remote_open_reply", "REMOTE_CONTROL_REPLY_TIMEOUT", [], [1]),
         ("lock_open", "REMOTE_LOCK_REPORT_TIMEOUT", [], [1]),
         ("door_open", "DOOR_OPEN_REPORT_TIMEOUT", ["开门轨迹"], [1]),
         ("door_close", "DOOR_CLOSE_REPORT_TIMEOUT", ["开门轨迹", "关门轨迹"], [1]),
+        ("remote_close_reply", "REMOTE_CONTROL_REPLY_TIMEOUT", ["开门轨迹", "关门轨迹"], [1, 2]),
         ("lock_close", "REMOTE_LOCK_REPORT_TIMEOUT", ["开门轨迹", "关门轨迹"], [1, 2]),
     ],
 )

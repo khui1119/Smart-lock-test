@@ -69,6 +69,18 @@ def serial_no() -> str:
     return uuid_lib.uuid4().hex[:16]
 
 
+def serial_matches(request_serial: Any, reply_serial: Any) -> bool:
+    if not isinstance(request_serial, str) or not request_serial:
+        return False
+    if not isinstance(reply_serial, str) or not reply_serial:
+        return False
+    return (
+        request_serial == reply_serial
+        or request_serial.startswith(reply_serial)
+        or reply_serial.startswith(request_serial)
+    )
+
+
 def command_topic(device_uuid: str) -> str:
     require_uuid(device_uuid)
     return CMD_TOPIC.format(uuid=device_uuid)

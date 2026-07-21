@@ -9,6 +9,7 @@ import {
   physicalPermissionValidationPlan,
   physicalPasswordDeletions,
   physicalPasswordPreflightPlan,
+  physicalTimelineActions,
   serialMatches,
   upgradeConfigChanges,
   valuesEqual,
@@ -2751,22 +2752,8 @@ function physicalTimelineSteps(password, physical, labelPrefix = "") {
   if (!physical) {
     return [{ kind: "result", label: `${prefix}机械臂闭环`, status: "skipped", detail: "机械臂未执行" }];
   }
-  const actions = [...(physical.actions || [])];
+  const actions = physicalTimelineActions(physical.actions || []);
   const steps = [];
-  if (actions.length) {
-    steps.push(robotTimelineStep(password, actions.shift(), labelPrefix));
-  }
-  (physical.events || [])
-    .filter((event) => event?.type === "connect" || event?.type === "subscribe")
-    .forEach((event) => {
-      steps.push({
-        kind: "event",
-        label: event.type === "connect"
-          ? `${prefix}连接 MQTT 物理闭环通道`
-          : `${prefix}MQTT 命令回复及物理上报订阅已确认`,
-        detail: event,
-      });
-    });
   actions.forEach((action) => steps.push(robotTimelineStep(password, action, labelPrefix)));
   if (physical.status !== "passed") {
     steps.push({
@@ -2783,28 +2770,31 @@ function physicalTimelineSteps(password, physical, labelPrefix = "") {
 
 function robotTimelineStep(password, action, labelPrefix = "") {
   const prefix = labelPrefix ? `${labelPrefix}：` : password ? `密码 ${password}：` : "";
+  const label = action?.reportLabel
+    ? `${labelPrefix ? `${labelPrefix}：` : ""}${action.reportLabel}`
+    : `${prefix}${action?.name || "机械臂动作"}`;
   if (action?.kind === "mqttSend") {
     return {
       kind: "mqtt",
-      label: `${prefix}${action?.name || "MQTT 指令"}`,
+      label,
       sent: { topic: action.topic || "", payload: action.payload || {} },
       replyTopic: "access_device/v1/cmd/reply",
-      received: [],
-      elapsedMs: 0,
+      received: action.received || [],
+      elapsedMs: Number(action.elapsedMs || 0),
       error: "",
     };
   }
   if (action?.topic || action?.name === "MQTT 密码通行上报") {
     return {
       kind: "event",
-      label: `${prefix}${action?.name || "收到上报"}`,
+      label,
       received: action?.topic || action?.payload ? [{ topic: action.topic || "", payload: action.payload || {} }] : [],
       detail: compactRobotAction(action),
     };
   }
   return {
     kind: "robot",
-    label: `${prefix}${action?.name || "机械臂动作"}`,
+    label,
     detail: compactRobotAction(action),
   };
 }

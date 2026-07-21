@@ -384,7 +384,7 @@ class MqttPasswordDoorSession:
             and isinstance(payload, dict)
             and payload.get("uuid") == self.device_uuid
             and payload.get("cmd") == "control"
-            and payload.get("serialNo") == serial_no
+            and protocol.serial_matches(serial_no, payload.get("serialNo"))
             and isinstance(payload.get("code"), str)
         )
 
@@ -567,12 +567,15 @@ class MqttPasswordDoorSession:
         payload = protocol.build_message("control", self.device_uuid, {"command": command})
         protocol.validate_cmd_request(payload)
         message = protocol.MqttMessage(protocol.command_topic(self.device_uuid), payload)
+        started_at = time.time()
         send_action = {
             "kind": "mqttSend",
             "name": action_name,
             "status": "running",
             "topic": message.topic,
             "payload": message.payload,
+            "received": [],
+            "elapsedMs": 0,
         }
         self.actions.append(send_action)
         publish_info = client.publish(message.topic, message.json(), qos=0)
@@ -589,14 +592,17 @@ class MqttPasswordDoorSession:
                 break
             if self._command_reply_matches(item, message.payload["serialNo"]):
                 reply_payload = item.get("payload") or {}
+                send_action["received"].append(item)
+                send_action["elapsedMs"] = int((time.time() - started_at) * 1000)
                 if reply_payload.get("code") != protocol.SUCCESS_CODE:
+                    send_action["status"] = "failed"
                     raise PhysicalScenarioError(
                         "REMOTE_CONTROL_REJECTED",
                         f"{action_name}返回失败 code={reply_payload.get('code')}",
                         "remote_control",
                     )
                 command_reply = item
-                self._record_report_action(f"{action_name}成功回复", item)
+                send_action["status"] = "passed"
                 continue
             if self._alarm_matches(item, LOCK_STATE_ALARM_TYPE, alarm_value):
                 self._ack_event(client, item)
@@ -604,6 +610,8 @@ class MqttPasswordDoorSession:
                 self._record_report_action(alarm_name, item)
 
         if command_reply is None:
+            send_action["status"] = "failed"
+            send_action["elapsedMs"] = int((time.time() - started_at) * 1000)
             raise PhysicalScenarioError(
                 "REMOTE_CONTROL_REPLY_TIMEOUT",
                 f"{action_name}后 {self.event_timeout:g} 秒内未收到成功回复",

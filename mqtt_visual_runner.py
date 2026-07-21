@@ -375,9 +375,7 @@ def collect_expected_event(messages: queue.Queue[dict[str, Any]], timeout: float
 
 
 def serial_matches(request_serial: str | None, reply_serial: Any) -> bool:
-    if not request_serial or not isinstance(reply_serial, str) or not reply_serial:
-        return False
-    return request_serial == reply_serial or request_serial.startswith(reply_serial) or reply_serial.startswith(request_serial)
+    return protocol.serial_matches(request_serial, reply_serial)
 
 
 def import_paho():

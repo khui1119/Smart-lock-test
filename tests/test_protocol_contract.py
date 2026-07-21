@@ -11,6 +11,7 @@ from mqtt_protocol import (
     cmd_request,
     event_reply,
     event_report,
+    serial_matches,
     validate_cmd_request,
     validate_event_report,
     validate_reply,
@@ -82,6 +83,15 @@ def test_command_reply_uses_fixed_reply_topic_and_original_serial():
     assert reply.payload["code"] == "000000"
     validate_reply(reply.payload)
     validate_topic(reply.topic, reply.payload)
+
+
+def test_serial_matching_accepts_device_truncated_reply_serial():
+    request_serial = "0000bd57c5054145"
+
+    assert serial_matches(request_serial, "0000bd57c5")
+    assert serial_matches(request_serial, request_serial)
+    assert not serial_matches(request_serial, "0000bd57c6")
+    assert not serial_matches(request_serial, "")
 
 
 def test_uuid_can_be_any_non_empty_length():

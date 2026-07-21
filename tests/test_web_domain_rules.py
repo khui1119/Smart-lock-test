@@ -90,6 +90,20 @@ def test_access_failure_rule_accepts_every_integer_except_zero():
     assert values == [False, True, True, True, False, True]
 
 
+def test_physical_timeline_hides_setup_and_combines_it_with_masked_password_input():
+    actions = run_domain(
+        "domain.physicalTimelineActions(["
+        "{name:'机械臂预检',status:'passed',loadLimit:500},"
+        "{name:'动态密码输入',status:'passed',elapsedMs:11514,peakLoad:336,loadLimit:null},"
+        "{name:'MQTT 密码通行上报',status:'passed'}"
+        "])"
+    )
+
+    assert [action["name"] for action in actions] == ["动态密码输入", "MQTT 密码通行上报"]
+    assert actions[0]["reportLabel"] == "启动机械臂输入 ****** 密码"
+    assert actions[0]["loadLimit"] == 500
+
+
 def test_physical_password_preflight_queries_all_without_optional_filters():
     plan = run_domain("domain.physicalPasswordPreflightPlan(['123456','789000','123456'], 0)")
 
