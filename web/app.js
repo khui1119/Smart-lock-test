@@ -87,9 +87,19 @@ const fields = {
   mqttFullSuite: el("mqttFullSuite"),
   mqttSuiteDescription: el("mqttSuiteDescription"),
   mqttCaseManager: el("mqttCaseManager"),
+  mqttOpenCustomCaseDialog: el("mqttOpenCustomCaseDialog"),
+  mqttCustomCaseDialog: el("mqttCustomCaseDialog"),
+  mqttCloseCustomCaseDialog: el("mqttCloseCustomCaseDialog"),
+  mqttCancelCustomCaseDialog: el("mqttCancelCustomCaseDialog"),
   mqttCustomCaseForm: el("mqttCustomCaseForm"),
   mqttCustomTitle: el("mqttCustomTitle"),
   mqttCustomCategory: el("mqttCustomCategory"),
+  mqttCustomCaseType: el("mqttCustomCaseType"),
+  mqttSingleCaseFields: el("mqttSingleCaseFields"),
+  mqttWorkflowCaseFields: el("mqttWorkflowCaseFields"),
+  mqttWorkflowSteps: el("mqttWorkflowSteps"),
+  mqttAddWorkflowMainStep: el("mqttAddWorkflowMainStep"),
+  mqttAddWorkflowCleanupStep: el("mqttAddWorkflowCleanupStep"),
   mqttCustomCmd: el("mqttCustomCmd"),
   mqttCustomExpectedCode: el("mqttCustomExpectedCode"),
   mqttCustomData: el("mqttCustomData"),
@@ -211,6 +221,13 @@ function bindActions() {
   fields.bleSearchConnect.addEventListener("click", searchAndConnectBleDevice);
   fields.bleConnect.addEventListener("click", connectBleDevice);
   fields.bleDisconnect.addEventListener("click", disconnectBleDevice);
+  fields.mqttOpenCustomCaseDialog.addEventListener("click", openCustomMqttCaseDialog);
+  fields.mqttCloseCustomCaseDialog.addEventListener("click", closeCustomMqttCaseDialog);
+  fields.mqttCancelCustomCaseDialog.addEventListener("click", closeCustomMqttCaseDialog);
+  fields.mqttCustomCaseType.addEventListener("change", updateCustomMqttCaseTypeUi);
+  fields.mqttAddWorkflowMainStep.addEventListener("click", () => appendCustomMqttWorkflowStep("main"));
+  fields.mqttAddWorkflowCleanupStep.addEventListener("click", () => appendCustomMqttWorkflowStep("cleanup"));
+  fields.mqttCustomCaseDialog.addEventListener("click", closeCustomMqttDialogFromBackdrop);
   fields.mqttCustomCaseForm.addEventListener("submit", addCustomMqttCase);
   fields.mqttDeleteCase.addEventListener("click", deleteSelectedMqttCase);
   fields.mqttRestoreCase.addEventListener("click", restoreSelectedMqttCase);
@@ -239,13 +256,7 @@ function readMqttCaseCatalog() {
   try {
     const parsed = JSON.parse(window.localStorage.getItem(MQTT_CASE_CATALOG_STORAGE_KEY) || "{}");
     return {
-      cases: Array.isArray(parsed.cases) ? parsed.cases.filter((item) => (
-        item && typeof item === "object"
-        && String(item.id || "").startsWith("custom.mqtt.")
-        && String(item.title || "").trim()
-        && String(item.cmd || "").trim()
-        && /^\d{6}$/.test(String(item.expectedCode || ""))
-      )) : [],
+      cases: Array.isArray(parsed.cases) ? parsed.cases.filter(validStoredCustomMqttCase) : [],
       hiddenCaseIds: Array.isArray(parsed.hiddenCaseIds)
         ? [...new Set(parsed.hiddenCaseIds.map((id) => String(id || "")).filter(Boolean))]
         : [],
@@ -255,11 +266,24 @@ function readMqttCaseCatalog() {
   }
 }
 
+function validStoredCustomMqttCase(item) {
+  if (!item || typeof item !== "object"
+    || !String(item.id || "").startsWith("custom.mqtt.")
+    || !String(item.title || "").trim()) return false;
+  if (item.caseType === "workflow") {
+    const steps = Array.isArray(item.workflowSteps) ? item.workflowSteps : [];
+    return steps.filter((step) => step?.phase === "main").length >= 2
+      && steps.every((step) => String(step?.cmd || "").trim() && /^\d{6}$/.test(String(step?.expectedCode || "")));
+  }
+  return Boolean(String(item.cmd || "").trim() && /^\d{6}$/.test(String(item.expectedCode || "")));
+}
+
 function writeMqttCaseCatalog(catalog) {
   window.localStorage.setItem(MQTT_CASE_CATALOG_STORAGE_KEY, JSON.stringify(catalog));
 }
 
 function customMqttCaseMetadata(record) {
+  const workflow = record.caseType === "workflow";
   return {
     id: String(record.id),
     title: String(record.title),
@@ -269,16 +293,30 @@ function customMqttCaseMetadata(record) {
     dependencies: [],
     runOrder: Number(record.runOrder || 90000),
     direction: "command",
-    cmd: String(record.cmd),
+    cmd: workflow ? `闭环 ${record.workflowSteps.length} 步` : String(record.cmd),
     allowInvalid: Boolean(record.allowInvalid),
     physicalScenario: "",
     suites: Array.isArray(record.suites) ? record.suites : ["protocol", "full"],
     replaces: [],
     custom: true,
+    caseType: workflow ? "workflow" : "single",
   };
 }
 
 function customMqttPreset(record) {
+  if (record.caseType === "workflow") {
+    const firstStep = record.workflowSteps.find((step) => step.phase === "main") || record.workflowSteps[0];
+    return {
+      direction: "command",
+      cmd: String(firstStep.cmd),
+      data: firstStep.data === undefined ? null : firstStep.data,
+      expectedCode: String(firstStep.expectedCode || "000000"),
+      allowInvalid: Boolean(record.allowInvalid),
+      customCommand: true,
+      customWorkflow: true,
+      customWorkflowSteps: record.workflowSteps,
+    };
+  }
   return {
     direction: "command",
     cmd: String(record.cmd),
@@ -289,6 +327,123 @@ function customMqttPreset(record) {
     customExpectedDataConfigured: Boolean(record.customExpectedDataConfigured),
     customExpectedData: record.customExpectedData,
   };
+}
+
+function openCustomMqttCaseDialog() {
+  if (state.running || state.liveListenSessionId) {
+    setStatus("请先停止当前任务再新增用例", "warn");
+    return;
+  }
+  resetCustomMqttCaseForm();
+  fields.mqttCustomCaseDialog.showModal();
+  fields.mqttCustomTitle.focus();
+}
+
+function closeCustomMqttCaseDialog() {
+  fields.mqttCustomCaseDialog.close();
+}
+
+function closeCustomMqttDialogFromBackdrop(event) {
+  if (event.target === fields.mqttCustomCaseDialog) closeCustomMqttCaseDialog();
+}
+
+function resetCustomMqttCaseForm() {
+  fields.mqttCustomCaseForm.reset();
+  fields.mqttCustomCategory.value = "自定义协议";
+  fields.mqttCustomExpectedCode.value = "000000";
+  fields.mqttCustomProtocolSuite.checked = true;
+  fields.mqttCustomFullSuite.checked = true;
+  fields.mqttCustomDangerous.checked = true;
+  fields.mqttCustomCaseType.value = "single";
+  fields.mqttWorkflowSteps.innerHTML = "";
+  appendCustomMqttWorkflowStep("main", { label: "主流程步骤 1" });
+  appendCustomMqttWorkflowStep("main", { label: "主流程步骤 2" });
+  updateCustomMqttCaseTypeUi();
+}
+
+function updateCustomMqttCaseTypeUi() {
+  const workflow = fields.mqttCustomCaseType.value === "workflow";
+  fields.mqttSingleCaseFields.classList.toggle("hidden", workflow);
+  fields.mqttWorkflowCaseFields.classList.toggle("hidden", !workflow);
+}
+
+function appendCustomMqttWorkflowStep(phase, initial = {}) {
+  const card = document.createElement("article");
+  card.className = "workflow-step";
+  card.dataset.stepId = initial.id || `step-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+  card.innerHTML = `
+    <div class="workflow-step-head">
+      <strong>${phase === "cleanup" ? "清理步骤" : "主流程步骤"}</strong>
+      <div>
+        <button type="button" data-workflow-move="up" title="上移">↑</button>
+        <button type="button" data-workflow-move="down" title="下移">↓</button>
+        <button type="button" data-workflow-remove class="danger">删除</button>
+      </div>
+    </div>
+    <div class="workflow-step-grid">
+      <label>步骤名称<input class="workflow-step-label" maxlength="80" autocomplete="off" /></label>
+      <label>阶段
+        <select class="workflow-step-phase">
+          <option value="main">主流程</option>
+          <option value="cleanup">清理</option>
+        </select>
+      </label>
+      <label>CMD<input class="workflow-step-cmd" maxlength="64" autocomplete="off" /></label>
+      <label>预期 code<input class="workflow-step-expected-code" maxlength="6" autocomplete="off" /></label>
+      <label class="json-field">发送 data（JSON；留空表示不发送 data）<textarea class="workflow-step-data" rows="4"></textarea></label>
+      <label class="json-field">预期回复 data 子集（JSON；可不填）<textarea class="workflow-step-expected-data" rows="4"></textarea></label>
+    </div>
+  `;
+  card.querySelector(".workflow-step-label").value = initial.label || "";
+  card.querySelector(".workflow-step-phase").value = phase;
+  card.querySelector(".workflow-step-cmd").value = initial.cmd || "";
+  card.querySelector(".workflow-step-expected-code").value = initial.expectedCode || "000000";
+  card.querySelector(".workflow-step-data").value = initial.data === undefined || initial.data === null
+    ? ""
+    : JSON.stringify(initial.data, null, 2);
+  card.querySelector(".workflow-step-expected-data").value = initial.customExpectedDataConfigured
+    ? JSON.stringify(initial.customExpectedData, null, 2)
+    : "";
+  card.querySelector("[data-workflow-remove]").addEventListener("click", () => card.remove());
+  card.querySelector('[data-workflow-move="up"]').addEventListener("click", () => {
+    const previous = card.previousElementSibling;
+    if (previous) fields.mqttWorkflowSteps.insertBefore(card, previous);
+  });
+  card.querySelector('[data-workflow-move="down"]').addEventListener("click", () => {
+    const next = card.nextElementSibling;
+    if (next) fields.mqttWorkflowSteps.insertBefore(next, card);
+  });
+  card.querySelector(".workflow-step-phase").addEventListener("change", updateWorkflowStepHeading);
+  fields.mqttWorkflowSteps.appendChild(card);
+  updateWorkflowStepHeading({ target: card.querySelector(".workflow-step-phase") });
+}
+
+function updateWorkflowStepHeading(event) {
+  const card = event.target.closest(".workflow-step");
+  card.querySelector(".workflow-step-head strong").textContent = event.target.value === "cleanup" ? "清理步骤" : "主流程步骤";
+}
+
+function readCustomMqttWorkflowSteps() {
+  return [...fields.mqttWorkflowSteps.querySelectorAll(".workflow-step")].map((card, index) => {
+    const label = card.querySelector(".workflow-step-label").value.trim() || `步骤 ${index + 1}`;
+    const phase = card.querySelector(".workflow-step-phase").value;
+    const cmd = card.querySelector(".workflow-step-cmd").value.trim();
+    const expectedCode = card.querySelector(".workflow-step-expected-code").value.trim();
+    if (!cmd || cmd.length > 64) throw new Error(`${label}：CMD 必须是 1~64 位非空字符串`);
+    if (!/^\d{6}$/.test(expectedCode)) throw new Error(`${label}：预期 code 必须是 6 位数字字符串`);
+    const data = parseCustomMqttJson(card.querySelector(".workflow-step-data").value, `${label}的发送 data`);
+    const expectedData = parseCustomMqttJson(card.querySelector(".workflow-step-expected-data").value, `${label}的预期回复 data`);
+    return {
+      id: card.dataset.stepId,
+      label,
+      phase,
+      cmd,
+      data: data.value,
+      expectedCode,
+      customExpectedDataConfigured: expectedData.configured,
+      customExpectedData: expectedData.value,
+    };
+  });
 }
 
 function applyMqttCaseCatalog() {
@@ -378,30 +533,48 @@ function addCustomMqttCase(event) {
   try {
     const title = fields.mqttCustomTitle.value.trim();
     const category = fields.mqttCustomCategory.value.trim() || "自定义协议";
-    const cmd = fields.mqttCustomCmd.value.trim();
-    const expectedCode = fields.mqttCustomExpectedCode.value.trim();
     if (!title) throw new Error("请填写用例名称");
-    if (!cmd || cmd.length > 64) throw new Error("CMD 必须是 1~64 位非空字符串");
-    if (!/^\d{6}$/.test(expectedCode)) throw new Error("预期 code 必须是 6 位数字字符串");
     const suites = [
       fields.mqttCustomProtocolSuite.checked ? "protocol" : "",
       fields.mqttCustomFullSuite.checked ? "full" : "",
     ].filter(Boolean);
     if (!suites.length) throw new Error("请至少选择一套 MQTT 自动化方案");
-    const data = parseCustomMqttJson(fields.mqttCustomData.value, "发送 data");
-    const expectedData = parseCustomMqttJson(fields.mqttCustomExpectedData.value, "预期回复 data");
+    const caseType = fields.mqttCustomCaseType.value === "workflow" ? "workflow" : "single";
+    let commandFields;
+    if (caseType === "workflow") {
+      const workflowSteps = readCustomMqttWorkflowSteps();
+      if (workflowSteps.filter((step) => step.phase === "main").length < 2) {
+        throw new Error("逻辑闭环至少需要两个主流程步骤");
+      }
+      commandFields = {
+        workflowSteps,
+        dangerous: workflowSteps.some((step) => customMqttCommandIsDangerous(step.cmd, step.data)),
+      };
+    } else {
+      const cmd = fields.mqttCustomCmd.value.trim();
+      const expectedCode = fields.mqttCustomExpectedCode.value.trim();
+      if (!cmd || cmd.length > 64) throw new Error("CMD 必须是 1~64 位非空字符串");
+      if (!/^\d{6}$/.test(expectedCode)) throw new Error("预期 code 必须是 6 位数字字符串");
+      const data = parseCustomMqttJson(fields.mqttCustomData.value, "发送 data");
+      const expectedData = parseCustomMqttJson(fields.mqttCustomExpectedData.value, "预期回复 data");
+      commandFields = {
+        cmd,
+        data: data.value,
+        expectedCode,
+        customExpectedDataConfigured: expectedData.configured,
+        customExpectedData: expectedData.value,
+        dangerous: customMqttCommandIsDangerous(cmd, data.value),
+      };
+    }
     const catalog = readMqttCaseCatalog();
     const id = `custom.mqtt.${Date.now().toString(36)}.${Math.random().toString(36).slice(2, 8)}`;
     catalog.cases.push({
       id,
       title,
       category,
-      cmd,
-      data: data.value,
-      expectedCode,
-      customExpectedDataConfigured: expectedData.configured,
-      customExpectedData: expectedData.value,
-      dangerous: fields.mqttCustomDangerous.checked || customMqttCommandIsDangerous(cmd, data.value),
+      caseType,
+      ...commandFields,
+      dangerous: fields.mqttCustomDangerous.checked || commandFields.dangerous,
       allowInvalid: fields.mqttCustomAllowInvalid.checked,
       suites,
       runOrder: 90000 + catalog.cases.length,
@@ -410,13 +583,8 @@ function addCustomMqttCase(event) {
     applyMqttCaseCatalog();
     renderCases();
     updateAutomationModeUi();
-    fields.mqttCustomCaseForm.reset();
-    fields.mqttCustomCategory.value = "自定义协议";
-    fields.mqttCustomExpectedCode.value = "000000";
-    fields.mqttCustomProtocolSuite.checked = true;
-    fields.mqttCustomFullSuite.checked = true;
-    fields.mqttCustomDangerous.checked = true;
-    setStatus(`已添加自定义 MQTT 用例：${title}`, "ok");
+    closeCustomMqttCaseDialog();
+    setStatus(`已添加自定义 MQTT ${caseType === "workflow" ? "逻辑闭环" : "用例"}：${title}`, "ok");
   } catch (error) {
     setStatus(error?.message || String(error), "bad");
   }
@@ -852,6 +1020,7 @@ function appendCaseGroups(container, cases, kind, variant) {
       const dependencyText = dependencyLabel(item);
       const tags = [
         item.custom ? '<em class="custom-tag">自定义</em>' : "",
+        item.caseType === "workflow" ? '<em class="workflow-tag">闭环</em>' : "",
         item.physicalScenario ? '<em class="physical">机械臂</em>' : "",
         item.dangerous ? '<em class="danger-tag">危险</em>' : "",
       ].filter(Boolean).join("");
@@ -1245,6 +1414,10 @@ function buildRequest(caseId) {
     data,
     allowInvalid: Boolean(preset.allowInvalid),
     customCommand: Boolean(preset.customCommand),
+    customWorkflow: Boolean(preset.customWorkflow),
+    customWorkflowSteps: Array.isArray(preset.customWorkflowSteps)
+      ? preset.customWorkflowSteps.map((step) => ({ ...step, data: cloneWithUuid(step.data), customExpectedData: cloneWithUuid(step.customExpectedData) }))
+      : [],
     customExpectedDataConfigured: Boolean(preset.customExpectedDataConfigured),
     customExpectedData: preset.customExpectedDataConfigured ? cloneWithUuid(preset.customExpectedData) : null,
     expectedCode: String(preset.expectedCode),
@@ -1383,6 +1556,9 @@ async function executeCaseWithClosure(caseId, item, context, sharedPhysicalBatch
   }
   const buildUrl = state.protocol === "ble" ? "/api/ble/build" : "/api/build";
   const runUrl = state.protocol === "ble" ? "/api/ble/run" : "/api/run";
+  if (request.customWorkflow) {
+    return runCustomMqttWorkflowCase(request, item, context, buildUrl, runUrl);
+  }
   const preparations = [];
   context.result.preparations = preparations;
   if (request.usesSharedPhysicalCredential) {
@@ -1581,6 +1757,138 @@ async function executeCaseWithClosure(caseId, item, context, sharedPhysicalBatch
   }
 
   return { request, built, result };
+}
+
+async function runCustomMqttWorkflowCase(request, item, context, buildUrl, runUrl) {
+  const mainSteps = request.customWorkflowSteps.filter((step) => step.phase === "main");
+  const cleanupSteps = request.customWorkflowSteps.filter((step) => step.phase === "cleanup");
+  const executions = [];
+  let mainFailed = false;
+
+  const updateContext = () => {
+    const actual = executions.filter((execution) => execution.status !== "skipped");
+    const first = actual[0];
+    const workflowVerdict = judgeCustomMqttWorkflow(executions);
+    context.built = first?.built || { ok: false };
+    context.result = {
+      ok: workflowVerdict.passed,
+      elapsedMs: actual.reduce((total, execution) => total + Number(execution.result?.elapsedMs || 0), 0),
+      published: first?.result?.published || (first?.built?.ok ? { topic: first.built.topic, payload: first.built.payload } : { topic: "", payload: {} }),
+      replyTopic: "access_device/v1/cmd/reply",
+      received: actual.flatMap((execution) => execution.result?.received || []),
+      preparations: [],
+      verifications: [],
+      restorations: [],
+      customWorkflowExecutions: executions,
+      mainRequestExecuted: actual.length > 0,
+      error: workflowVerdict.passed ? "" : workflowVerdict.message,
+    };
+  };
+
+  for (const step of mainSteps) {
+    if (mainFailed) {
+      executions.push({
+        label: step.label,
+        phase: "main",
+        status: "skipped",
+        request: customMqttWorkflowStepRequest(request, step),
+        built: { ok: false },
+        result: { ok: false, received: [], elapsedMs: 0 },
+        verdict: { passed: false, code: "", message: "前序主流程步骤失败，本步骤未发送" },
+      });
+      updateContext();
+      appendExecutionLog(`跳过：${step.label}｜前序主流程步骤失败`, "warn");
+      continue;
+    }
+    const execution = await executeCustomMqttWorkflowStep(request, step, buildUrl, runUrl);
+    executions.push(execution);
+    mainFailed = execution.status === "failed";
+    updateContext();
+  }
+
+  for (const step of cleanupSteps) {
+    if (state.stopRequested) throw new DOMException("用户终止测试", "AbortError");
+    const execution = await executeCustomMqttWorkflowStep(request, step, buildUrl, runUrl);
+    executions.push(execution);
+    updateContext();
+  }
+
+  updateContext();
+  return { request, built: context.built, result: context.result };
+}
+
+function customMqttWorkflowStepRequest(baseRequest, step) {
+  return {
+    uuid: baseRequest.uuid,
+    direction: "command",
+    cmd: step.cmd,
+    data: step.data,
+    expectedCode: String(step.expectedCode || "000000"),
+    allowInvalid: Boolean(baseRequest.allowInvalid),
+    customCommand: true,
+    customExpectedDataConfigured: Boolean(step.customExpectedDataConfigured),
+    customExpectedData: step.customExpectedDataConfigured ? step.customExpectedData : null,
+    timeout: baseRequest.timeout,
+    broker: baseRequest.broker,
+  };
+}
+
+async function executeCustomMqttWorkflowStep(baseRequest, step, buildUrl, runUrl) {
+  const stepRequest = customMqttWorkflowStepRequest(baseRequest, step);
+  const phaseLabel = step.phase === "cleanup" ? "清理" : "主流程";
+  beginProtocolStep(`${phaseLabel}｜${step.label}`);
+  let built = { ok: false };
+  let result = { ok: false, received: [], elapsedMs: 0 };
+  let verdict;
+  try {
+    built = await postJson(buildUrl, stepRequest);
+    if (!built.ok) {
+      verdict = { passed: false, code: "", message: built.error || "构造消息失败" };
+      result.error = verdict.message;
+    } else {
+      result = await postJson(runUrl, stepRequest, { abortable: true });
+      const replyVerdict = judgeResult(result, result.published?.payload || built.payload, stepRequest.expectedCode);
+      verdict = replyVerdict.passed && stepRequest.customExpectedDataConfigured
+        ? judgeCaseData(null, stepRequest, result)
+        : replyVerdict;
+    }
+  } catch (error) {
+    if (error?.name === "AbortError" || state.stopRequested) throw error;
+    verdict = { passed: false, code: "", message: error?.message || String(error || "执行失败") };
+    result = { ...result, ok: false, error: verdict.message, received: result.received || [] };
+  }
+  logProtocolStepResult(`${phaseLabel}｜${step.label}`, result);
+  appendExecutionLog(
+    `${phaseLabel}判定：${step.label}｜${verdict.message}`,
+    verdict.passed ? "ok" : "bad",
+  );
+  return {
+    label: step.label,
+    phase: step.phase,
+    status: verdict.passed ? "passed" : "failed",
+    request: stepRequest,
+    built,
+    result,
+    verdict,
+  };
+}
+
+function judgeCustomMqttWorkflow(executions) {
+  const failed = executions.find((execution) => execution.status === "failed");
+  if (failed) {
+    return {
+      passed: false,
+      code: failed.verdict?.code || "",
+      message: `${failed.phase === "cleanup" ? "清理步骤" : "主流程步骤"}“${failed.label}”失败：${failed.verdict?.message || "未知错误"}`,
+    };
+  }
+  const executed = executions.filter((execution) => execution.status === "passed");
+  if (!executed.length) return { passed: false, code: "", message: "逻辑闭环没有执行任何 MQTT 步骤" };
+  return {
+    passed: true,
+    code: executed.at(-1)?.verdict?.code || "000000",
+    message: `逻辑闭环通过：${executed.length} 个步骤均符合预期`,
+  };
 }
 
 async function runMqttPermissionRuleCoverage(request) {
@@ -2949,6 +3257,10 @@ function firmwareInputsForType(type) {
 }
 
 function addRecord(item, request, built, result) {
+  if (request.customWorkflow) {
+    addCustomMqttWorkflowRecord(item, request, result);
+    return;
+  }
   const received = result.received || [];
   const physicalOwnsPrimary = result.primaryReplyOwnedByPhysical === true;
   const primarySent = result.mainRequestExecuted === false
@@ -3019,6 +3331,84 @@ function addRecord(item, request, built, result) {
   renderSummary();
   renderRows(record.id, { scrollTop: true });
   renderDetail(record);
+}
+
+function addCustomMqttWorkflowRecord(item, request, result) {
+  const executions = result.customWorkflowExecutions || [];
+  const workflowVerdict = result.executionError
+    ? { passed: false, code: "", message: result.executionError }
+    : judgeCustomMqttWorkflow(executions);
+  const timeline = buildCustomMqttWorkflowTimeline(executions);
+  const sent = {
+    topic: "按闭环步骤分别发送",
+    payload: {
+      用例类型: "MQTT 逻辑闭环",
+      执行规则: "主流程失败后停止后续主流程；清理步骤仍执行",
+      步骤: executions.map((execution, index) => ({
+        序号: index + 1,
+        名称: execution.label,
+        阶段: execution.phase === "cleanup" ? "清理" : "主流程",
+        状态: execution.status,
+        topic: execution.result?.published?.topic || execution.built?.topic || "未发送",
+        payload: execution.result?.published?.payload || execution.built?.payload || null,
+      })),
+    },
+  };
+  const received = executions.map((execution, index) => ({
+    序号: index + 1,
+    阶段: execution.phase === "cleanup" ? "清理" : "主流程",
+    名称: execution.label,
+    状态: execution.status,
+    预期code: execution.request?.expectedCode || "",
+    判定: execution.verdict?.message || "",
+    messages: execution.result?.received || [],
+  }));
+  const record = {
+    id: `${Date.now()}-${state.records.length + 1}`,
+    caseId: item?.id || "",
+    protocol: "mqtt",
+    time: new Date().toLocaleString(),
+    name: item?.title || "MQTT 逻辑闭环",
+    category: item?.category || "",
+    cmd: "workflow",
+    uuid: request.uuid,
+    status: workflowVerdict.passed ? "成功" : "失败",
+    message: workflowVerdict.message,
+    replyCode: workflowVerdict.code,
+    expectedCode: "每步独立校验",
+    elapsedMs: executions.reduce((total, execution) => total + Number(execution.result?.elapsedMs || 0), 0),
+    broker: maskBroker(request.broker),
+    sent,
+    replyTopic: "access_device/v1/cmd/reply（按每步 serialNo 匹配）",
+    received,
+    timeline,
+    error: workflowVerdict.passed ? "" : workflowVerdict.message,
+  };
+  state.records.push(record);
+  state.selectedRecordId = record.id;
+  renderSummary();
+  renderRows(record.id, { scrollTop: true });
+  renderDetail(record);
+}
+
+function buildCustomMqttWorkflowTimeline(executions) {
+  return executions.map((execution) => {
+    if (execution.status === "skipped") {
+      return {
+        kind: "result",
+        label: `${execution.phase === "cleanup" ? "清理" : "主流程"}｜${execution.label}`,
+        status: "skipped",
+        detail: execution.verdict?.message || "步骤未发送",
+      };
+    }
+    const step = mqttExchangeStep(
+      `${execution.phase === "cleanup" ? "清理" : "主流程"}｜${execution.label}`,
+      execution.built,
+      execution.result,
+    );
+    if (!execution.verdict?.passed) step.error = execution.verdict?.message || step.error || "步骤判定失败";
+    return step;
+  });
 }
 
 function addErrorRecord(item, error) {
@@ -4557,6 +4947,9 @@ function setBusy(busy) {
   });
   fields.mqttProtocolSuite.disabled = busy;
   fields.mqttFullSuite.disabled = busy;
+  fields.mqttOpenCustomCaseDialog.disabled = busy;
+  fields.mqttDeleteCase.disabled = busy || !fields.mqttDeleteCaseSelect.value;
+  fields.mqttRestoreCase.disabled = busy || !fields.mqttRestoreCaseSelect.value;
   fields.startLiveListen.disabled = busy || Boolean(state.liveListenSessionId);
   updateBleConnectionUi();
   document.querySelectorAll("[data-select-category], [data-clear-category], [data-case-id], [data-report-case-id]").forEach((element) => {

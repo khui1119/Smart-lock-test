@@ -28,52 +28,80 @@
         <p id="mqttSuiteDescription">只执行原有 MQTT 协议用例，不调用机械臂。</p>
       </section>
 
-      <details class="mqtt-case-manager panel" id="mqttCaseManager">
-        <summary>MQTT 用例管理（新增 / 删除 / 恢复）</summary>
-        <div class="mqtt-case-manager-body">
-          <form id="mqttCustomCaseForm" class="mqtt-custom-case-form">
-            <div class="manager-heading">
-              <div>
-                <h2>新增自定义 MQTT 用例</h2>
-                <p>固定使用设备命令 Topic 和标准消息包络；填写新协议的 cmd、data、预期 code 和可选回复 data。</p>
-              </div>
+      <section class="mqtt-case-manager panel" id="mqttCaseManager">
+        <div class="mqtt-case-manager-intro">
+          <div>
+            <h2>MQTT 用例管理</h2>
+            <p>自定义用例保存在当前浏览器；内置用例只在本机隐藏。</p>
+          </div>
+          <button type="button" id="mqttOpenCustomCaseDialog" class="primary">新增 MQTT 用例</button>
+        </div>
+        <div class="mqtt-case-manager-actions">
+          <div class="manager-inline-action">
+            <select id="mqttDeleteCaseSelect" aria-label="选择要删除的 MQTT 用例"></select>
+            <button type="button" id="mqttDeleteCase" class="danger">删除选中用例</button>
+          </div>
+          <div class="manager-inline-action">
+            <select id="mqttRestoreCaseSelect" aria-label="选择要恢复的 MQTT 用例"></select>
+            <button type="button" id="mqttRestoreCase">恢复选中用例</button>
+          </div>
+        </div>
+      </section>
+
+      <dialog class="mqtt-case-dialog" id="mqttCustomCaseDialog" aria-labelledby="mqttCustomCaseDialogTitle">
+        <form id="mqttCustomCaseForm" class="mqtt-custom-case-form">
+          <header class="mqtt-case-dialog-head">
+            <div>
+              <h2 id="mqttCustomCaseDialogTitle">新增 MQTT 用例</h2>
+              <p>可添加单条请求，也可把多条 MQTT 请求组成一条逻辑闭环。</p>
             </div>
+            <button type="button" id="mqttCloseCustomCaseDialog" class="dialog-close" aria-label="关闭新增 MQTT 用例弹窗">×</button>
+          </header>
+          <div class="mqtt-case-common-fields">
+            <label>用例名称<input id="mqttCustomTitle" maxlength="80" placeholder="例如：新增并查询确认新功能" autocomplete="off" /></label>
+            <label>分类<input id="mqttCustomCategory" value="自定义协议" maxlength="40" autocomplete="off" /></label>
+            <label>用例类型
+              <select id="mqttCustomCaseType">
+                <option value="single">单条 MQTT 请求</option>
+                <option value="workflow">逻辑闭环流程</option>
+              </select>
+            </label>
+          </div>
+          <section id="mqttSingleCaseFields" class="mqtt-single-case-fields">
             <div class="mqtt-case-fields">
-              <label>用例名称<input id="mqttCustomTitle" maxlength="80" placeholder="例如：查询新功能状态" autocomplete="off" /></label>
-              <label>分类<input id="mqttCustomCategory" value="自定义协议" maxlength="40" autocomplete="off" /></label>
               <label>CMD<input id="mqttCustomCmd" maxlength="64" placeholder="例如 queryNewFeature" autocomplete="off" /></label>
               <label>预期 code<input id="mqttCustomExpectedCode" value="000000" maxlength="6" autocomplete="off" /></label>
               <label class="json-field">发送 data（JSON；留空表示不发送 data）<textarea id="mqttCustomData" rows="5" placeholder='例如：{"mode":15}'></textarea></label>
               <label class="json-field">预期回复 data 子集（JSON；可不填）<textarea id="mqttCustomExpectedData" rows="5" placeholder='例如：{"state":{"enabled":1}}'></textarea></label>
             </div>
+          </section>
+          <section id="mqttWorkflowCaseFields" class="mqtt-workflow-case-fields hidden">
+            <div class="workflow-builder-head">
+              <div>
+                <h3>逻辑闭环步骤</h3>
+                <p>主流程失败即停止后续主流程；清理步骤仍会执行，用于删除测试数据或恢复配置。</p>
+              </div>
+              <div class="workflow-builder-actions">
+                <button type="button" id="mqttAddWorkflowMainStep">添加主流程步骤</button>
+                <button type="button" id="mqttAddWorkflowCleanupStep">添加清理步骤</button>
+              </div>
+            </div>
+            <div id="mqttWorkflowSteps" class="mqtt-workflow-steps"></div>
+          </section>
+          <footer class="mqtt-case-dialog-foot">
             <div class="mqtt-case-options">
               <label class="checkline compact"><input id="mqttCustomProtocolSuite" type="checkbox" checked />加入纯协议自动化</label>
               <label class="checkline compact"><input id="mqttCustomFullSuite" type="checkbox" checked />加入全流程自动化</label>
               <label class="checkline compact"><input id="mqttCustomAllowInvalid" type="checkbox" />归入异常测试</label>
               <label class="checkline compact"><input id="mqttCustomDangerous" type="checkbox" checked />标记为危险（默认）</label>
+            </div>
+            <div class="dialog-actions">
+              <button type="button" id="mqttCancelCustomCaseDialog">取消</button>
               <button type="submit" id="mqttAddCustomCase" class="primary">添加用例</button>
             </div>
-          </form>
-          <section class="mqtt-case-delete-panel">
-            <div>
-              <h2>删除当前用例</h2>
-              <p>自定义用例会永久删除；内置用例采用本机隐藏，可随时恢复；不会修改源码。</p>
-              <div class="manager-inline-action">
-                <select id="mqttDeleteCaseSelect" aria-label="选择要删除的 MQTT 用例"></select>
-                <button type="button" id="mqttDeleteCase" class="danger">删除选中用例</button>
-              </div>
-            </div>
-            <div>
-              <h2>恢复已删除用例</h2>
-              <p>隐藏的内置用例可从这里恢复。</p>
-              <div class="manager-inline-action">
-                <select id="mqttRestoreCaseSelect" aria-label="选择要恢复的 MQTT 用例"></select>
-                <button type="button" id="mqttRestoreCase">恢复选中用例</button>
-              </div>
-            </div>
-          </section>
-        </div>
-      </details>
+          </footer>
+        </form>
+      </dialog>
 
       <section class="config mqtt-config panel" id="mqttConfig">
         <div class="config-group">

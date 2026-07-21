@@ -110,45 +110,117 @@ span {
 }
 
 .mqtt-case-manager {
+  display: grid;
+  grid-template-columns: minmax(260px, 1fr) minmax(420px, auto);
+  align-items: center;
+  gap: 16px;
   max-width: 1480px;
   margin: 0 auto 12px;
+  padding: 12px 14px;
 }
 
-.mqtt-case-manager > summary {
-  padding: 11px 14px;
-  color: var(--text);
-  cursor: pointer;
-  font-weight: 600;
+.mqtt-case-manager-intro {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
 }
 
-.mqtt-case-manager[open] > summary {
-  border-bottom: 1px solid var(--line);
-}
-
-.mqtt-case-manager-body {
-  display: grid;
-  grid-template-columns: minmax(0, 1.7fr) minmax(360px, 0.8fr);
-  gap: 18px;
-  padding: 14px;
-}
-
-.manager-heading {
-  margin-bottom: 10px;
-}
-
-.manager-heading p,
-.mqtt-case-delete-panel p {
+.mqtt-case-manager-intro p {
   margin-top: 4px;
   font-size: 12px;
 }
 
-.mqtt-case-fields {
+.mqtt-case-manager-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.manager-inline-action {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) auto;
+  gap: 8px;
+}
+
+.mqtt-case-dialog {
+  width: min(1080px, calc(100vw - 32px));
+  max-height: calc(100vh - 40px);
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 20px 70px rgba(20, 35, 50, 0.28);
+  color: var(--text);
+}
+
+.mqtt-case-dialog::backdrop {
+  background: rgba(24, 34, 46, 0.52);
+}
+
+.mqtt-custom-case-form {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 42px);
+}
+
+.mqtt-case-dialog-head,
+.mqtt-case-dialog-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px;
+}
+
+.mqtt-case-dialog-head {
+  border-bottom: 1px solid var(--line);
+}
+
+.mqtt-case-dialog-head p {
+  margin-top: 4px;
+  font-size: 12px;
+}
+
+.mqtt-case-dialog-foot {
+  border-top: 1px solid var(--line);
+}
+
+.dialog-close {
+  align-self: flex-start;
+  min-width: 36px;
+  font-size: 20px;
+  line-height: 1;
+}
+
+.mqtt-case-common-fields,
+.mqtt-single-case-fields,
+.mqtt-workflow-case-fields {
+  padding: 14px 16px 0;
+}
+
+.mqtt-case-common-fields {
+  display: grid;
+  grid-template-columns: minmax(260px, 1.5fr) minmax(180px, 0.8fr) minmax(190px, 0.8fr);
+  gap: 10px;
+}
+
+.mqtt-single-case-fields,
+.mqtt-workflow-case-fields {
+  overflow: auto;
+}
+
+.mqtt-case-fields,
+.workflow-step-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(140px, 1fr));
   gap: 10px;
 }
 
-.mqtt-case-fields .json-field {
+.mqtt-case-fields .json-field,
+.workflow-step-grid .json-field {
   grid-column: span 2;
 }
 
@@ -157,30 +229,48 @@ span {
   flex-wrap: wrap;
   align-items: center;
   gap: 10px 18px;
-  margin-top: 10px;
 }
 
 .mqtt-case-options .compact {
   min-height: 36px;
 }
 
-.mqtt-case-options button {
-  margin-left: auto;
-}
-
-.mqtt-case-delete-panel {
-  display: grid;
-  align-content: start;
-  gap: 18px;
-  padding-left: 18px;
-  border-left: 1px solid var(--line);
-}
-
-.manager-inline-action {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+.dialog-actions,
+.workflow-builder-actions,
+.workflow-step-head > div {
+  display: flex;
   gap: 8px;
-  margin-top: 9px;
+}
+
+.workflow-builder-head,
+.workflow-step-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.workflow-builder-head p {
+  margin-top: 3px;
+  font-size: 12px;
+}
+
+.workflow-steps,
+.mqtt-workflow-steps {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0 16px;
+}
+
+.workflow-step {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fafbfd;
+}
+
+.workflow-step-head {
+  margin-bottom: 10px;
 }
 
 .hidden {
@@ -579,6 +669,11 @@ button:disabled {
   color: var(--ok);
 }
 
+.case-row em.workflow-tag {
+  border-color: rgba(154, 97, 0, 0.32);
+  color: var(--warn);
+}
+
 .runbar {
   display: flex;
   flex-wrap: wrap;
@@ -789,20 +884,20 @@ pre {
   .split-sidebar,
   .result-layout,
   .topic-grid,
-  .mqtt-case-manager-body,
-  .mqtt-case-fields {
+  .mqtt-case-manager,
+  .mqtt-case-common-fields,
+  .mqtt-case-fields,
+  .workflow-step-grid {
     grid-template-columns: 1fr;
   }
 
-  .mqtt-case-fields .json-field {
+  .mqtt-case-fields .json-field,
+  .workflow-step-grid .json-field {
     grid-column: auto;
   }
 
-  .mqtt-case-delete-panel {
-    padding-top: 14px;
-    padding-left: 0;
-    border-top: 1px solid var(--line);
-    border-left: 0;
+  .mqtt-case-manager-actions {
+    justify-content: flex-start;
   }
 
   .summary-grid {
@@ -827,9 +922,21 @@ pre {
 
 @media (max-width: 620px) {
   .mqtt-suite-switch,
-  .mqtt-suite-buttons {
+  .mqtt-suite-buttons,
+  .mqtt-case-manager-intro,
+  .mqtt-case-dialog-head,
+  .mqtt-case-dialog-foot,
+  .workflow-builder-head {
     align-items: stretch;
     flex-direction: column;
+  }
+
+  .mqtt-case-manager-actions,
+  .manager-inline-action,
+  .dialog-actions,
+  .workflow-builder-actions {
+    display: grid;
+    grid-template-columns: 1fr;
   }
 
   .upgrade-heading {

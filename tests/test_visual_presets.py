@@ -920,16 +920,26 @@ def test_ble_report_uses_frames_and_plaintext_without_mqtt_fields():
     assert "MAC 11:22:33:44:55:66" in rendered
 
 
-def test_mqtt_case_manager_supports_no_code_add_delete_restore_and_custom_reply_rules():
+def test_mqtt_case_manager_uses_modal_and_supports_single_or_workflow_cases():
     root = Path(__file__).resolve().parents[1]
     app = (root / "web" / "app.js").read_text(encoding="utf-8")
     index = (root / "web" / "index.html").read_text(encoding="utf-8")
 
     for field_id in {
         "mqttCaseManager",
+        "mqttOpenCustomCaseDialog",
+        "mqttCustomCaseDialog",
+        "mqttCloseCustomCaseDialog",
+        "mqttCancelCustomCaseDialog",
         "mqttCustomCaseForm",
         "mqttCustomTitle",
         "mqttCustomCategory",
+        "mqttCustomCaseType",
+        "mqttSingleCaseFields",
+        "mqttWorkflowCaseFields",
+        "mqttWorkflowSteps",
+        "mqttAddWorkflowMainStep",
+        "mqttAddWorkflowCleanupStep",
         "mqttCustomCmd",
         "mqttCustomExpectedCode",
         "mqttCustomData",
@@ -944,8 +954,27 @@ def test_mqtt_case_manager_supports_no_code_add_delete_restore_and_custom_reply_
     assert "window.localStorage" in app
     assert "customCommand: true" in app
     assert "jsonSubsetMismatches(payload?.data, request.customExpectedData)" in app
+    assert "showModal()" in app
+    assert 'caseType === "workflow"' in app
+    assert "readCustomMqttWorkflowSteps" in app
     assert "deleteSelectedMqttCase" in app
     assert "restoreSelectedMqttCase" in app
     assert "catalog.cases = catalog.cases.filter((item) => item.id !== caseId)" in app
-    assert "自定义用例会永久删除" in index
     assert 'fields.robotOpenTimeoutTestSeconds.addEventListener("input"' in app
+
+
+def test_custom_mqtt_workflow_stops_main_flow_but_always_runs_cleanup_and_reports_every_step():
+    root = Path(__file__).resolve().parents[1]
+    app = (root / "web" / "app.js").read_text(encoding="utf-8")
+
+    assert 'const mainSteps = request.customWorkflowSteps.filter((step) => step.phase === "main")' in app
+    assert 'const cleanupSteps = request.customWorkflowSteps.filter((step) => step.phase === "cleanup")' in app
+    assert 'if (mainFailed)' in app
+    assert 'status: "skipped"' in app
+    assert 'for (const step of cleanupSteps)' in app
+    assert 'if (state.stopRequested) throw new DOMException("用户终止测试", "AbortError")' in app
+    assert "executeCustomMqttWorkflowStep" in app
+    assert "judgeCustomMqttWorkflow" in app
+    assert "buildCustomMqttWorkflowTimeline" in app
+    assert "customWorkflowExecutions: executions" in app
+    assert "按每步 serialNo 匹配" in app
