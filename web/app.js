@@ -1228,6 +1228,7 @@ async function runSelectedCases() {
   state.reportSuite = state.protocol === "mqtt" ? mqttSuiteLabel() : "BLE 自动化";
   resetExecutionLog(`开始执行${state.reportSuite}：${ids.length} 条已选测试`);
   renderSummary();
+  renderDetail(null);
   setBusy(true);
   let sharedPhysicalBatch = null;
 
@@ -1237,6 +1238,7 @@ async function runSelectedCases() {
       const item = state.cases.find((caseItem) => caseItem.id === id);
       return item && !isMonitorCase(item);
     });
+    await ensureSharedPhysicalMqttListener(commandIds);
     sharedPhysicalBatch = createSharedPhysicalCredentialBatch(commandIds);
     state.plannedTotal = commandIds.length;
     renderSummary();
@@ -1327,6 +1329,32 @@ async function runSelectedCases() {
     state.currentController = null;
     setBusy(false);
   }
+}
+
+async function ensureSharedPhysicalMqttListener(commandIds) {
+  if (state.protocol !== "mqtt" || state.mqttSuite !== "full") return;
+  const physicalSelected = commandIds.some((id) => (
+    state.cases.find((item) => item.id === id)?.physicalScenario
+  ));
+  if (!physicalSelected) return;
+  setStatus("正在启动批次级 MQTT 上报监听...", "warn");
+  const result = await postJson("/api/physical/mqtt/listener/start", {
+    broker: {
+      host: fields.host.value.trim(),
+      port: Number(fields.port.value || 1883),
+      username: fields.username.value.trim(),
+      password: fields.password.value,
+      keepalive: 30,
+    },
+    timeout: 10,
+  });
+  if (!result.ok || result.status !== "ready") {
+    throw new Error(result.error || "批次级 MQTT 上报监听启动失败");
+  }
+  appendExecutionLog(
+    `批次级 MQTT 监听已就绪：持续订阅 ${result.subscriptions?.join("、") || "命令回复和设备事件"}`,
+    "ok",
+  );
 }
 
 function createSharedPhysicalCredentialBatch(commandIds) {
@@ -3391,11 +3419,7 @@ function addRecord(item, request, built, result) {
     timeline,
     error: result.physical?.error || result.error || "",
   };
-  state.records.push(record);
-  state.selectedRecordId = record.id;
-  renderSummary();
-  renderRows(record.id, { scrollTop: true });
-  renderDetail(record);
+  appendResultRecord(record);
 }
 
 function addCustomMqttWorkflowRecord(item, request, result) {
@@ -3449,11 +3473,7 @@ function addCustomMqttWorkflowRecord(item, request, result) {
     timeline,
     error: workflowVerdict.passed ? "" : workflowVerdict.message,
   };
-  state.records.push(record);
-  state.selectedRecordId = record.id;
-  renderSummary();
-  renderRows(record.id, { scrollTop: true });
-  renderDetail(record);
+  appendResultRecord(record);
 }
 
 function buildCustomMqttWorkflowTimeline(executions) {
@@ -3505,11 +3525,7 @@ function addErrorRecord(item, error) {
     received: [],
     error: error?.message || String(error || ""),
   };
-  state.records.push(record);
-  state.selectedRecordId = record.id;
-  renderSummary();
-  renderRows(record.id, { scrollTop: true });
-  renderDetail(record);
+  appendResultRecord(record);
 }
 
 function buildSentSummary(primarySent, preparations, verifications, retryAttempts = [], restorations = [], physical = null) {
@@ -4040,11 +4056,7 @@ function addMonitorRecord(item, result, matchedMessage) {
     received: [matchedMessage],
     error: result.error || "",
   };
-  state.records.push(record);
-  state.selectedRecordId = record.id;
-  renderSummary();
-  renderRows(record.id, { scrollTop: true });
-  renderDetail(record);
+  appendResultRecord(record);
 }
 
 function addMonitorStatusRecord(items, result, message) {
@@ -4079,11 +4091,7 @@ function addMonitorStatusRecord(items, result, message) {
     received: result.received || [],
     error: result.error || "",
   };
-  state.records.push(record);
-  state.selectedRecordId = record.id;
-  renderSummary();
-  renderRows(record.id, { scrollTop: true });
-  renderDetail(record);
+  appendResultRecord(record);
 }
 
 function addSkippedRecord(item, message) {
@@ -4111,11 +4119,12 @@ function addSkippedRecord(item, message) {
     received: [],
     error: message,
   };
+  appendResultRecord(record);
+}
+
+function appendResultRecord(record) {
   state.records.push(record);
-  state.selectedRecordId = record.id;
   renderSummary();
-  renderRows(record.id, { scrollTop: true });
-  renderDetail(record);
 }
 
 function renderSummary() {

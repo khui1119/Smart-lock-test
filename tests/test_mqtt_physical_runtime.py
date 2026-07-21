@@ -19,6 +19,7 @@ from automation.physical_runtime import (
     PhysicalScenarioError,
     RobotActionResult,
     RobotHttpClient,
+    SharedPhysicalMqttHub,
     validate_auto_lock_timing,
     validate_open_timeout_timing,
 )
@@ -46,6 +47,7 @@ class FakeMqttClient:
         self.published = []
         self.connected = None
         self.stopped = False
+        self.loop_start_count = 0
 
     def username_pw_set(self, username, password):
         self.credentials = (username, password)
@@ -54,6 +56,7 @@ class FakeMqttClient:
         self.connected = (host, port, keepalive)
 
     def loop_start(self):
+        self.loop_start_count += 1
         self.on_connect(self, None, None, 0)
 
     def subscribe(self, topic, qos=0):
@@ -241,6 +244,47 @@ def build_session(
     return session, mqtt, robot, order
 
 
+def test_shared_mqtt_hub_keeps_one_subscription_across_physical_cases():
+    order = []
+    mqtt = FakeMqttClient(order)
+    hub = SharedPhysicalMqttHub(
+        {"host": "127.0.0.1", "port": 1883, "keepalive": 30},
+        mqtt_factory=lambda: mqtt,
+    )
+
+    first_robot = FakeRobot(order, mqtt)
+    first = MqttPasswordDoorSession(
+        physical_request(),
+        mqtt_hub=hub,
+        robot=first_robot,
+        auto_start=False,
+    )
+    first.run()
+
+    second_robot = FakeRobot(order, mqtt, emitted_password="789000")
+    second = MqttPasswordDoorSession(
+        physical_request(password="789000"),
+        mqtt_hub=hub,
+        robot=second_robot,
+        auto_start=False,
+    )
+    second.run()
+
+    assert first.status()["status"] == "passed"
+    assert second.status()["status"] == "passed"
+    assert mqtt.loop_start_count == 1
+    assert mqtt.stopped is False
+    assert [item[1] for item in order if item[0] == "subscribe"] == [
+        protocol.EVENT_TOPIC,
+        protocol.CMD_REPLY_TOPIC,
+    ]
+    assert any(event["type"] == "shared_mqtt_listener" for event in first.status()["events"])
+    assert any(event["type"] == "shared_mqtt_listener" for event in second.status()["events"])
+
+    hub.close()
+    assert mqtt.stopped is True
+
+
 def test_dynamic_password_waits_for_suback_and_locks_after_door_close():
     session, mqtt, robot, order = build_session()
 
@@ -396,6 +440,29 @@ def test_alarm_matching_accepts_numeric_string_type_from_device():
 
     assert session._alarm_matches(item, 0, "1")
     assert session._alarm_type_matches(item, 0)
+
+
+def test_access_matching_accepts_numeric_strings_and_case_insensitive_uuid():
+    session, _mqtt, _robot, _order = build_session()
+    success = {
+        "topic": protocol.EVENT_TOPIC,
+        "payload": {
+            "uuid": "114c27",
+            "cmd": "access",
+            "data": {"type": "0", "code": "123456", "result": "0"},
+        },
+    }
+    rejected = {
+        "topic": protocol.EVENT_TOPIC,
+        "payload": {
+            "uuid": "114c27",
+            "cmd": "access",
+            "data": {"type": "0", "code": "123456", "result": "6"},
+        },
+    }
+
+    assert session._access_matches(success)
+    assert session._access_failure_matches(rejected)
 
 
 def test_auto_lock_enabled_closes_without_pressing_lock_key_and_reports_within_one_second():
@@ -1146,6 +1213,7 @@ def test_physical_runtime_stays_out_of_http_entrypoint():
     assert "class MqttPasswordDoorSession" not in runner
     assert "/api/physical/mqtt/password-door/start" in runner
     assert "/api/physical/mqtt/start" in runner
+    assert "/api/physical/mqtt/listener/start" in runner
 
 
 def test_frontend_orchestrates_physical_stage_and_password_cleanup():
@@ -1166,6 +1234,8 @@ def test_frontend_orchestrates_physical_stage_and_password_cleanup():
     assert 'result.restorations.push(...await runMqttPhysicalCleanup(request))' in app
     assert 'runMqttPasswordDoorScenario(physicalRequest)' in app
     assert 'postJson("/api/physical/mqtt/start"' in app
+    assert 'postJson("/api/physical/mqtt/listener/start"' in app
+    assert "await ensureSharedPhysicalMqttListener(commandIds)" in app
     assert "physicalPermissionValidationPlan," in app
     assert "await prepareMqttPhysicalPermissionPlan(request, buildUrl, runUrl, preparations)" in app
     assert "await runMqttPermissionRuleCoverage(request)" in app
@@ -1183,6 +1253,15 @@ def test_frontend_orchestrates_physical_stage_and_password_cleanup():
     assert 'await postJson("/api/physical/stop"' in app
     assert 'current.safetyRecovery.status === "failed"' in app
     assert "机械臂安全恢复失败，已停止后续测试" in app
+
+
+def test_new_results_do_not_steal_manual_detail_selection_or_scroll_to_top():
+    app = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+
+    assert "function appendResultRecord(record)" in app
+    assert app.count("state.selectedRecordId = record.id;") == 1
+    assert "scrollTop: true" not in app
+    assert "appendResultRecord(record);" in app
 
 
 def test_configuration_physical_cases_share_one_batch_credential_environment():

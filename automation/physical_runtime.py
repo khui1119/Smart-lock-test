@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import queue
 import threading
@@ -18,6 +19,8 @@ import mqtt_protocol as protocol
 
 PHYSICAL_SESSIONS: dict[str, "MqttPasswordDoorSession"] = {}
 PHYSICAL_SESSIONS_LOCK = threading.Lock()
+SHARED_PHYSICAL_MQTT_HUBS: dict[str, "SharedPhysicalMqttHub"] = {}
+SHARED_PHYSICAL_MQTT_HUBS_LOCK = threading.Lock()
 TERMINAL_STATUSES = {"passed", "failed", "cancelled"}
 DOOR_STATE_ALARM_TYPE = 0
 LOCK_STATE_ALARM_TYPE = 1
@@ -306,12 +309,192 @@ class RobotHttpClient:
             pass
 
 
+class SharedPhysicalMqttHub:
+    """Keep one broker subscription alive and fan messages out to active physical cases."""
+
+    def __init__(
+        self,
+        broker: dict[str, Any],
+        *,
+        mqtt_factory: Callable[[], Any] | None = None,
+    ) -> None:
+        self.listener_id = uuid.uuid4().hex[:16]
+        self.broker = dict(broker or {})
+        self.mqtt_factory = mqtt_factory or import_paho_client
+        self.client: Any | None = None
+        self.ready = threading.Event()
+        self.lock = threading.RLock()
+        self.listeners: dict[str, Callable[[dict[str, Any]], None]] = {}
+        self.started = False
+        self.closed = False
+        self.subscription_acks = 0
+        self.last_error = ""
+        self.created_at = time.time()
+
+    def start(self) -> None:
+        with self.lock:
+            if self.started and not self.closed:
+                return
+            host = str(self.broker.get("host") or "").strip()
+            if not host:
+                raise PhysicalScenarioError("MQTT_HOST_MISSING", "请填写 MQTT Host", "mqtt_subscribe")
+            self.client = self.mqtt_factory()
+            username = self.broker.get("username") or None
+            if username:
+                self.client.username_pw_set(username, self.broker.get("password") or None)
+            self.client.on_connect = self._on_connect
+            self.client.on_disconnect = self._on_disconnect
+            self.client.on_subscribe = self._on_subscribe
+            self.client.on_message = self._on_message
+            self.closed = False
+            self.started = True
+            try:
+                self.client.connect(
+                    host,
+                    int(self.broker.get("port") or 1883),
+                    keepalive=int(self.broker.get("keepalive") or 30),
+                )
+                self.client.loop_start()
+            except Exception:
+                self.started = False
+                self.client = None
+                raise
+
+    def wait_ready(self, cancel_event: threading.Event | None = None, timeout: float = 10.0) -> None:
+        self.start()
+        deadline = time.time() + max(1.0, float(timeout))
+        while time.time() < deadline:
+            if cancel_event is not None and cancel_event.is_set():
+                raise PhysicalScenarioError("CANCELLED", "用户终止了机械臂物理闭环", "cancelled")
+            if self.ready.wait(timeout=min(0.1, max(0.0, deadline - time.time()))):
+                return
+        detail = f"：{self.last_error}" if self.last_error else ""
+        raise PhysicalScenarioError(
+            "MQTT_SUBSCRIBE_TIMEOUT",
+            f"批次级 MQTT 上报监听未就绪{detail}",
+            "mqtt_subscribe",
+        )
+
+    def add_listener(self, callback: Callable[[dict[str, Any]], None]) -> str:
+        token = uuid.uuid4().hex[:16]
+        with self.lock:
+            self.listeners[token] = callback
+        return token
+
+    def remove_listener(self, token: str) -> None:
+        with self.lock:
+            self.listeners.pop(token, None)
+
+    def publish(self, topic: str, payload: str, qos: int = 0) -> Any:
+        with self.lock:
+            client = self.client
+        if client is None or not self.ready.is_set():
+            raise PhysicalScenarioError("MQTT_LISTENER_NOT_READY", "批次级 MQTT 监听连接当前不可用", "mqtt_publish")
+        return client.publish(topic, payload, qos=qos)
+
+    def status(self) -> dict[str, Any]:
+        with self.lock:
+            listener_count = len(self.listeners)
+        return {
+            "ok": self.ready.is_set(),
+            "listenerId": self.listener_id,
+            "status": "ready" if self.ready.is_set() else "connecting",
+            "subscriptions": [protocol.EVENT_TOPIC, protocol.CMD_REPLY_TOPIC],
+            "activeCases": listener_count,
+            "error": self.last_error,
+        }
+
+    def close(self) -> None:
+        with self.lock:
+            client = self.client
+            self.client = None
+            self.started = False
+            self.closed = True
+            self.ready.clear()
+            self.listeners.clear()
+        if client is not None:
+            try:
+                client.loop_stop()
+                client.disconnect()
+            except Exception:
+                pass
+
+    def _on_connect(self, client, userdata, flags, reason_code, properties=None) -> None:
+        self.ready.clear()
+        self.subscription_acks = 0
+        if getattr(reason_code, "is_failure", False):
+            self.last_error = f"MQTT 连接失败：{reason_code}"
+            return
+        self.last_error = ""
+        client.subscribe(protocol.EVENT_TOPIC, qos=0)
+        client.subscribe(protocol.CMD_REPLY_TOPIC, qos=0)
+
+    def _on_disconnect(self, client, userdata, disconnect_flags=None, reason_code=None, properties=None) -> None:
+        self.ready.clear()
+        if not self.closed:
+            self.last_error = f"MQTT 连接已断开：{reason_code}"
+
+    def _on_subscribe(self, client, userdata, mid, reason_codes, properties=None) -> None:
+        failed = any(getattr(code, "is_failure", False) for code in (reason_codes or []))
+        if failed:
+            self.last_error = f"MQTT 订阅失败 mid={mid}"
+            return
+        self.subscription_acks += 1
+        if self.subscription_acks >= 2:
+            self.last_error = ""
+            self.ready.set()
+
+    def _on_message(self, client, userdata, mqtt_message) -> None:
+        raw = mqtt_message.payload.decode("utf-8", errors="replace")
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError:
+            payload = raw
+        item = {"topic": mqtt_message.topic, "payload": payload, "raw": raw, "receivedAt": time.time()}
+        with self.lock:
+            listeners = list(self.listeners.values())
+        for callback in listeners:
+            try:
+                callback(dict(item))
+            except Exception:
+                continue
+
+
+def _shared_physical_mqtt_hub_key(broker: dict[str, Any]) -> str:
+    identity = {
+        "host": str(broker.get("host") or "").strip().lower(),
+        "port": int(broker.get("port") or 1883),
+        "username": str(broker.get("username") or ""),
+        "password": str(broker.get("password") or ""),
+        "keepalive": int(broker.get("keepalive") or 30),
+    }
+    return hashlib.sha256(json.dumps(identity, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def get_shared_physical_mqtt_hub(broker: dict[str, Any]) -> SharedPhysicalMqttHub:
+    key = _shared_physical_mqtt_hub_key(broker)
+    with SHARED_PHYSICAL_MQTT_HUBS_LOCK:
+        hub = SHARED_PHYSICAL_MQTT_HUBS.get(key)
+        if hub is None:
+            hub = SharedPhysicalMqttHub(broker)
+            SHARED_PHYSICAL_MQTT_HUBS[key] = hub
+    return hub
+
+
+def start_shared_physical_mqtt_listener(request: dict[str, Any]) -> dict[str, Any]:
+    broker = request.get("broker") or {}
+    hub = get_shared_physical_mqtt_hub(broker)
+    hub.wait_ready(timeout=float(request.get("timeout") or 10))
+    return hub.status()
+
+
 class MqttPasswordDoorSession:
     def __init__(
         self,
         request: dict[str, Any],
         *,
         mqtt_factory: Callable[[], Any] | None = None,
+        mqtt_hub: SharedPhysicalMqttHub | None = None,
         robot: Any | None = None,
         auto_start: bool = True,
     ) -> None:
@@ -354,6 +537,8 @@ class MqttPasswordDoorSession:
         self.failure_peak_load = 0.0
         self.started_at = time.time()
         self.finished_at: float | None = None
+        self.use_shared_mqtt_hub = mqtt_hub is not None or mqtt_factory is None
+        self.mqtt_hub = mqtt_hub
         self.mqtt_factory = mqtt_factory or import_paho_client
         self.robot = robot or RobotHttpClient(request.get("robot") or {})
         self.thread = threading.Thread(target=self.run, daemon=True, name=f"mqtt-physical-{self.run_id}")
@@ -412,6 +597,9 @@ class MqttPasswordDoorSession:
         except json.JSONDecodeError:
             payload = raw
         item = {"topic": mqtt_message.topic, "payload": payload, "raw": raw, "receivedAt": time.time()}
+        self._accept_mqtt_item(item)
+
+    def _accept_mqtt_item(self, item: dict[str, Any]) -> None:
         self.events.append(
             {
                 "type": "message",
@@ -441,11 +629,11 @@ class MqttPasswordDoorSession:
             return False
         data = payload.get("data")
         return (
-            payload.get("uuid") == self.device_uuid
+            self._uuid_matches(payload)
             and payload.get("cmd") == "access"
             and isinstance(data, dict)
-            and data.get("type") == 0
-            and data.get("result") == 0
+            and self._integer_field(data.get("type")) == 0
+            and self._integer_field(data.get("result")) == 0
             and str(data.get("code") or "") == self.password
         )
 
@@ -454,17 +642,19 @@ class MqttPasswordDoorSession:
         if item.get("topic") != protocol.EVENT_TOPIC or not isinstance(payload, dict):
             return False
         data = payload.get("data")
-        result = data.get("result") if isinstance(data, dict) else None
+        result = self._integer_field(data.get("result")) if isinstance(data, dict) else None
         return (
-            payload.get("uuid") == self.device_uuid
+            self._uuid_matches(payload)
             and payload.get("cmd") == "access"
             and isinstance(data, dict)
-            and data.get("type") == 0
-            and isinstance(result, int)
-            and not isinstance(result, bool)
+            and self._integer_field(data.get("type")) == 0
+            and result is not None
             and result != 0
             and str(data.get("code") or "") == self.password
         )
+
+    def _uuid_matches(self, payload: dict[str, Any]) -> bool:
+        return str(payload.get("uuid") or "").strip().upper() == self.device_uuid.upper()
 
     def _alarm_matches(self, item: dict[str, Any], alarm_type: int, value: str) -> bool:
         payload = item.get("payload")
@@ -472,7 +662,7 @@ class MqttPasswordDoorSession:
             return False
         data = payload.get("data")
         return (
-            payload.get("uuid") == self.device_uuid
+            self._uuid_matches(payload)
             and payload.get("cmd") == "alarm"
             and isinstance(data, dict)
             and self._integer_field(data.get("type")) == alarm_type
@@ -485,7 +675,7 @@ class MqttPasswordDoorSession:
             return False
         data = payload.get("data")
         return (
-            payload.get("uuid") == self.device_uuid
+            self._uuid_matches(payload)
             and payload.get("cmd") == "alarm"
             and isinstance(data, dict)
             and self._integer_field(data.get("type")) == alarm_type
@@ -496,7 +686,7 @@ class MqttPasswordDoorSession:
         return (
             item.get("topic") == protocol.EVENT_TOPIC
             and isinstance(payload, dict)
-            and payload.get("uuid") == self.device_uuid
+            and self._uuid_matches(payload)
             and payload.get("cmd") in {"access", "alarm"}
         )
 
@@ -505,7 +695,7 @@ class MqttPasswordDoorSession:
         return (
             item.get("topic") == protocol.CMD_REPLY_TOPIC
             and isinstance(payload, dict)
-            and payload.get("uuid") == self.device_uuid
+            and self._uuid_matches(payload)
             and payload.get("cmd") == "control"
             and protocol.serial_matches(serial_no, payload.get("serialNo"))
             and isinstance(payload.get("code"), str)
@@ -997,6 +1187,9 @@ class MqttPasswordDoorSession:
 
     def run(self) -> None:
         client = None
+        shared_hub: SharedPhysicalMqttHub | None = None
+        shared_listener_token = ""
+        owns_client = False
         try:
             self.status_name = "running"
             password_keys = list(self.password) + ["OK"] if self.scenario != SCENARIO_REMOTE_DOOR else []
@@ -1025,20 +1218,34 @@ class MqttPasswordDoorSession:
 
             self._set_phase("mqtt_subscribe", "订阅 MQTT 命令回复及物理闭环上报")
             broker = self.request.get("broker") or {}
-            client = self.mqtt_factory()
-            username = broker.get("username") or None
-            if username:
-                client.username_pw_set(username, broker.get("password") or None)
-            client.on_connect = self._on_connect
-            client.on_subscribe = self._on_subscribe
-            client.on_message = self._on_message
-            client.connect(
-                str(broker.get("host")),
-                int(broker.get("port") or 1883),
-                keepalive=int(broker.get("keepalive") or 30),
-            )
-            client.loop_start()
-            self._wait_subscription()
+            if self.use_shared_mqtt_hub:
+                shared_hub = self.mqtt_hub or get_shared_physical_mqtt_hub(broker)
+                shared_listener_token = shared_hub.add_listener(self._accept_mqtt_item)
+                shared_hub.wait_ready(self.cancel_event, timeout=10)
+                self.events.append(
+                    {
+                        "type": "shared_mqtt_listener",
+                        "listenerId": shared_hub.listener_id,
+                        "subscriptions": [protocol.EVENT_TOPIC, protocol.CMD_REPLY_TOPIC],
+                    }
+                )
+                client = shared_hub
+            else:
+                owns_client = True
+                client = self.mqtt_factory()
+                username = broker.get("username") or None
+                if username:
+                    client.username_pw_set(username, broker.get("password") or None)
+                client.on_connect = self._on_connect
+                client.on_subscribe = self._on_subscribe
+                client.on_message = self._on_message
+                client.connect(
+                    str(broker.get("host")),
+                    int(broker.get("port") or 1883),
+                    keepalive=int(broker.get("keepalive") or 30),
+                )
+                client.loop_start()
+                self._wait_subscription()
 
             if self.scenario == SCENARIO_REMOTE_DOOR:
                 self._set_phase("remote_open", "发送远程开门并等待成功回复和开锁上报")
@@ -1414,7 +1621,9 @@ class MqttPasswordDoorSession:
             recovery_message = self.safety_recovery.get("message") if self.safety_recovery.get("attempted") else ""
             self.message = f"{exc}；{recovery_message}" if recovery_message else str(exc)
         finally:
-            if client is not None:
+            if shared_hub is not None and shared_listener_token:
+                shared_hub.remove_listener(shared_listener_token)
+            if owns_client and client is not None:
                 try:
                     client.loop_stop()
                     client.disconnect()
