@@ -59,6 +59,13 @@ def build_message(request: dict[str, Any]) -> protocol.MqttMessage:
     device_uuid = request["uuid"]
     cmd = request["cmd"]
     data = request.get("data")
+    if request.get("customCommand"):
+        if direction != "command":
+            raise protocol.ProtocolError("自定义 MQTT 用例目前只支持平台下发指令")
+        if not isinstance(cmd, str) or not cmd.strip() or len(cmd) > 64:
+            raise protocol.ProtocolError("自定义 MQTT cmd 必须是 1~64 位非空字符串")
+        payload = protocol.build_message(cmd.strip(), device_uuid, data)
+        return protocol.MqttMessage(protocol.command_topic(device_uuid), payload)
     if request.get("allowInvalid"):
         payload = protocol.build_message(cmd, device_uuid, data)
         if direction == "command":

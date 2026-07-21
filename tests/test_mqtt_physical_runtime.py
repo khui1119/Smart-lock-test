@@ -318,12 +318,15 @@ def test_open_timeout_scenario_never_moves_door_and_requires_timeout_report():
     assert "elapsedSinceAccessMs" not in timeout_action
 
 
-@pytest.mark.parametrize("elapsed", [4.0, 5.0, 6.0])
-def test_open_timeout_timing_accepts_one_second_tolerance_from_unlock(elapsed):
+@pytest.mark.parametrize(
+    ("configured", "elapsed"),
+    [(5.0, 4.0), (5.0, 5.0), (5.0, 6.0), (15.0, 14.0), (15.0, 15.0), (15.0, 16.0)],
+)
+def test_open_timeout_timing_accepts_one_second_tolerance_from_unlock(configured, elapsed):
     actual = validate_open_timeout_timing(
         {"receivedAt": 100.0},
         {"receivedAt": 100.0 + elapsed},
-        5.0,
+        configured,
     )
 
     assert actual == elapsed
@@ -855,6 +858,18 @@ def test_configuration_physical_cases_share_one_batch_credential_environment():
     assert "batch.cleanupCompleted" in app
     assert "sharedPhysicalCredentialPlan(entries, batch.password, batch.permissionType)" in app
     assert "恢复批次执行前原权限" in app
+
+
+def test_open_timeout_physical_case_uses_page_parameter_instead_of_fixed_five_seconds():
+    app = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+    index = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+
+    assert 'id="robotOpenTimeoutTestSeconds"' in index
+    assert 'min="1" max="180" value="5"' in index
+    assert 'caseId === "setConfig.openTimeout.physical"' in app
+    assert "openTimeout: physicalOpenTimeoutSeconds(true)" in app
+    assert "physicalOpenTimeoutSeconds(true) + 2" in app
+    assert "设置 ${physicalOpenTimeoutSeconds(false)} 秒开门超时并机械臂验证" in app
 
 
 def test_frontend_exposes_separate_mqtt_protocol_and_full_flow_suites():

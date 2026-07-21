@@ -31,6 +31,37 @@ def flatten_config_data(data):
     return items
 
 
+def test_custom_mqtt_command_uses_standard_envelope_without_source_code_registration():
+    message = visual_runner.build_message(
+        {
+            "uuid": "114C27",
+            "direction": "command",
+            "cmd": "queryNewFeature",
+            "data": {"mode": 15},
+            "customCommand": True,
+        }
+    )
+
+    assert message.topic == "access_device/v1/cmd/114C27"
+    assert message.payload["cmd"] == "queryNewFeature"
+    assert message.payload["data"] == {"mode": 15}
+    assert message.payload["uuid"] == "114C27"
+    assert len(message.payload["serialNo"]) == 16
+
+
+def test_custom_mqtt_command_rejects_empty_or_event_direction():
+    for request in [
+        {"uuid": "114C27", "direction": "command", "cmd": "", "customCommand": True},
+        {"uuid": "114C27", "direction": "event", "cmd": "custom", "customCommand": True},
+    ]:
+        try:
+            visual_runner.build_message(request)
+        except Exception as exc:
+            assert "自定义 MQTT" in str(exc)
+        else:
+            raise AssertionError("invalid custom MQTT command should be rejected")
+
+
 def test_mqtt_report_names_the_selected_automation_suite():
     report = {
         "protocol": "mqtt",
@@ -887,3 +918,34 @@ def test_ble_report_uses_frames_and_plaintext_without_mqtt_fields():
     assert "明文转换" in markdown
     assert "MAC 11:22:33:44:55:66" in markdown
     assert "MAC 11:22:33:44:55:66" in rendered
+
+
+def test_mqtt_case_manager_supports_no_code_add_delete_restore_and_custom_reply_rules():
+    root = Path(__file__).resolve().parents[1]
+    app = (root / "web" / "app.js").read_text(encoding="utf-8")
+    index = (root / "web" / "index.html").read_text(encoding="utf-8")
+
+    for field_id in {
+        "mqttCaseManager",
+        "mqttCustomCaseForm",
+        "mqttCustomTitle",
+        "mqttCustomCategory",
+        "mqttCustomCmd",
+        "mqttCustomExpectedCode",
+        "mqttCustomData",
+        "mqttCustomExpectedData",
+        "mqttDeleteCaseSelect",
+        "mqttDeleteCase",
+        "mqttRestoreCaseSelect",
+        "mqttRestoreCase",
+    }:
+        assert f'id="{field_id}"' in index
+    assert "mqttAutomationCustomCaseCatalogV1" in app
+    assert "window.localStorage" in app
+    assert "customCommand: true" in app
+    assert "jsonSubsetMismatches(payload?.data, request.customExpectedData)" in app
+    assert "deleteSelectedMqttCase" in app
+    assert "restoreSelectedMqttCase" in app
+    assert "catalog.cases = catalog.cases.filter((item) => item.id !== caseId)" in app
+    assert "自定义用例会永久删除" in index
+    assert 'fields.robotOpenTimeoutTestSeconds.addEventListener("input"' in app

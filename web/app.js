@@ -5,6 +5,7 @@ import {
   extractConfigValue,
   firmwareVersionFromUrl,
   hasOwn,
+  jsonSubsetMismatches,
   permissionDataIsEmpty,
   permissionInventoryPageComplete,
   physicalPermissionValidationPlan,
@@ -26,6 +27,8 @@ const state = {
   reportSuite: "",
   presets: {},
   cases: [],
+  mqttSourcePresets: {},
+  mqttSourceCases: [],
   records: [],
   running: false,
   plannedTotal: 0,
@@ -45,6 +48,7 @@ const state = {
 };
 
 const el = (id) => document.getElementById(id);
+const MQTT_CASE_CATALOG_STORAGE_KEY = "mqttAutomationCustomCaseCatalogV1";
 const RESULT_CODE_MESSAGES = Object.freeze({
   "000000": "成功执行指令",
   "100000": "未知错误",
@@ -82,6 +86,22 @@ const fields = {
   mqttProtocolSuite: el("mqttProtocolSuite"),
   mqttFullSuite: el("mqttFullSuite"),
   mqttSuiteDescription: el("mqttSuiteDescription"),
+  mqttCaseManager: el("mqttCaseManager"),
+  mqttCustomCaseForm: el("mqttCustomCaseForm"),
+  mqttCustomTitle: el("mqttCustomTitle"),
+  mqttCustomCategory: el("mqttCustomCategory"),
+  mqttCustomCmd: el("mqttCustomCmd"),
+  mqttCustomExpectedCode: el("mqttCustomExpectedCode"),
+  mqttCustomData: el("mqttCustomData"),
+  mqttCustomExpectedData: el("mqttCustomExpectedData"),
+  mqttCustomProtocolSuite: el("mqttCustomProtocolSuite"),
+  mqttCustomFullSuite: el("mqttCustomFullSuite"),
+  mqttCustomAllowInvalid: el("mqttCustomAllowInvalid"),
+  mqttCustomDangerous: el("mqttCustomDangerous"),
+  mqttDeleteCaseSelect: el("mqttDeleteCaseSelect"),
+  mqttDeleteCase: el("mqttDeleteCase"),
+  mqttRestoreCaseSelect: el("mqttRestoreCaseSelect"),
+  mqttRestoreCase: el("mqttRestoreCase"),
   subtitle: el("subtitle"),
   mqttConfig: el("mqttConfig"),
   bleConfig: el("bleConfig"),
@@ -109,6 +129,7 @@ const fields = {
   robotConfigGroup: el("robotConfigGroup"),
   robotOpenWorkflow: el("robotOpenWorkflow"),
   robotCloseWorkflow: el("robotCloseWorkflow"),
+  robotOpenTimeoutTestSeconds: el("robotOpenTimeoutTestSeconds"),
   robotEventTimeout: el("robotEventTimeout"),
   robotStepTimeout: el("robotStepTimeout"),
   robotWorkflowTimeout: el("robotWorkflowTimeout"),
@@ -190,6 +211,11 @@ function bindActions() {
   fields.bleSearchConnect.addEventListener("click", searchAndConnectBleDevice);
   fields.bleConnect.addEventListener("click", connectBleDevice);
   fields.bleDisconnect.addEventListener("click", disconnectBleDevice);
+  fields.mqttCustomCaseForm.addEventListener("submit", addCustomMqttCase);
+  fields.mqttDeleteCase.addEventListener("click", deleteSelectedMqttCase);
+  fields.mqttRestoreCase.addEventListener("click", restoreSelectedMqttCase);
+  fields.robotOpenTimeoutTestSeconds.addEventListener("input", refreshPhysicalOpenTimeoutCase);
+  fields.robotOpenTimeoutTestSeconds.addEventListener("change", refreshPhysicalOpenTimeoutCase);
   document.querySelectorAll("[data-ble-resource-file]").forEach((input) => {
     input.addEventListener("change", () => loadBleResourceFile(input));
   });
@@ -198,8 +224,264 @@ function bindActions() {
 async function loadCases() {
   const response = await fetch(state.protocol === "ble" ? "/api/ble/presets" : "/api/presets");
   const data = await response.json();
+  if (state.protocol === "mqtt") {
+    state.mqttSourcePresets = data.presets || {};
+    state.mqttSourceCases = data.cases || [];
+    applyMqttCaseCatalog();
+    return;
+  }
   state.presets = data.presets || {};
   state.cases = data.cases || [];
+  renderMqttCaseManager();
+}
+
+function readMqttCaseCatalog() {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(MQTT_CASE_CATALOG_STORAGE_KEY) || "{}");
+    return {
+      cases: Array.isArray(parsed.cases) ? parsed.cases.filter((item) => (
+        item && typeof item === "object"
+        && String(item.id || "").startsWith("custom.mqtt.")
+        && String(item.title || "").trim()
+        && String(item.cmd || "").trim()
+        && /^\d{6}$/.test(String(item.expectedCode || ""))
+      )) : [],
+      hiddenCaseIds: Array.isArray(parsed.hiddenCaseIds)
+        ? [...new Set(parsed.hiddenCaseIds.map((id) => String(id || "")).filter(Boolean))]
+        : [],
+    };
+  } catch (_error) {
+    return { cases: [], hiddenCaseIds: [] };
+  }
+}
+
+function writeMqttCaseCatalog(catalog) {
+  window.localStorage.setItem(MQTT_CASE_CATALOG_STORAGE_KEY, JSON.stringify(catalog));
+}
+
+function customMqttCaseMetadata(record) {
+  return {
+    id: String(record.id),
+    title: String(record.title),
+    category: String(record.category || "自定义协议"),
+    dangerous: Boolean(record.dangerous),
+    defaultSelected: false,
+    dependencies: [],
+    runOrder: Number(record.runOrder || 90000),
+    direction: "command",
+    cmd: String(record.cmd),
+    allowInvalid: Boolean(record.allowInvalid),
+    physicalScenario: "",
+    suites: Array.isArray(record.suites) ? record.suites : ["protocol", "full"],
+    replaces: [],
+    custom: true,
+  };
+}
+
+function customMqttPreset(record) {
+  return {
+    direction: "command",
+    cmd: String(record.cmd),
+    data: record.data === undefined ? null : record.data,
+    expectedCode: String(record.expectedCode || "000000"),
+    allowInvalid: Boolean(record.allowInvalid),
+    customCommand: true,
+    customExpectedDataConfigured: Boolean(record.customExpectedDataConfigured),
+    customExpectedData: record.customExpectedData,
+  };
+}
+
+function applyMqttCaseCatalog() {
+  const catalog = readMqttCaseCatalog();
+  const hidden = new Set(catalog.hiddenCaseIds);
+  const customCases = catalog.cases.map(customMqttCaseMetadata);
+  const customPresets = Object.fromEntries(catalog.cases.map((record) => [record.id, customMqttPreset(record)]));
+  state.presets = { ...state.mqttSourcePresets, ...customPresets };
+  state.cases = [...state.mqttSourceCases, ...customCases]
+    .filter((item) => !hidden.has(item.id))
+    .map(decorateMqttCaseForCurrentParameters);
+  renderMqttCaseManager();
+}
+
+function decorateMqttCaseForCurrentParameters(item) {
+  if (item.id !== "setConfig.openTimeout.physical") return { ...item };
+  return { ...item, title: `设置 ${physicalOpenTimeoutSeconds(false)} 秒开门超时并机械臂验证` };
+}
+
+function renderMqttCaseManager() {
+  if (!fields.mqttDeleteCaseSelect || !fields.mqttRestoreCaseSelect) return;
+  const catalog = readMqttCaseCatalog();
+  const hidden = new Set(catalog.hiddenCaseIds);
+  const allCases = [
+    ...state.mqttSourceCases,
+    ...catalog.cases.map(customMqttCaseMetadata),
+  ].map(decorateMqttCaseForCurrentParameters);
+  fillMqttCaseManagerSelect(
+    fields.mqttDeleteCaseSelect,
+    allCases.filter((item) => !hidden.has(item.id)),
+    "没有可删除的用例",
+  );
+  fillMqttCaseManagerSelect(
+    fields.mqttRestoreCaseSelect,
+    allCases.filter((item) => hidden.has(item.id)),
+    "没有已删除的用例",
+  );
+  fields.mqttDeleteCase.disabled = !fields.mqttDeleteCaseSelect.value;
+  fields.mqttRestoreCase.disabled = !fields.mqttRestoreCaseSelect.value;
+}
+
+function fillMqttCaseManagerSelect(select, cases, emptyLabel) {
+  const previous = select.value;
+  select.innerHTML = "";
+  if (!cases.length) {
+    const option = document.createElement("option");
+    option.value = "";
+    option.textContent = emptyLabel;
+    select.appendChild(option);
+    return;
+  }
+  [...cases]
+    .sort((left, right) => `${left.category}${left.title}`.localeCompare(`${right.category}${right.title}`, "zh-CN"))
+    .forEach((item) => {
+      const option = document.createElement("option");
+      option.value = item.id;
+      option.textContent = `${item.category}｜${item.title}${item.custom ? "（自定义）" : ""}`;
+      select.appendChild(option);
+    });
+  if ([...select.options].some((option) => option.value === previous)) select.value = previous;
+}
+
+function parseCustomMqttJson(text, label) {
+  const raw = String(text || "").trim();
+  if (!raw) return { configured: false, value: null };
+  try {
+    return { configured: true, value: JSON.parse(raw) };
+  } catch (error) {
+    throw new Error(`${label}不是合法 JSON：${error.message}`);
+  }
+}
+
+function customMqttCommandIsDangerous(cmd, data) {
+  if (["upgradeFirmware", "clearPermission"].includes(cmd)) return true;
+  if (cmd === "control") return true;
+  if (cmd === "delPermission" && (!data || typeof data !== "object" || Array.isArray(data)
+    || !String(data.code || "").trim())) return true;
+  return false;
+}
+
+function addCustomMqttCase(event) {
+  event.preventDefault();
+  if (state.running || state.liveListenSessionId) {
+    setStatus("请先停止当前任务再新增用例", "warn");
+    return;
+  }
+  try {
+    const title = fields.mqttCustomTitle.value.trim();
+    const category = fields.mqttCustomCategory.value.trim() || "自定义协议";
+    const cmd = fields.mqttCustomCmd.value.trim();
+    const expectedCode = fields.mqttCustomExpectedCode.value.trim();
+    if (!title) throw new Error("请填写用例名称");
+    if (!cmd || cmd.length > 64) throw new Error("CMD 必须是 1~64 位非空字符串");
+    if (!/^\d{6}$/.test(expectedCode)) throw new Error("预期 code 必须是 6 位数字字符串");
+    const suites = [
+      fields.mqttCustomProtocolSuite.checked ? "protocol" : "",
+      fields.mqttCustomFullSuite.checked ? "full" : "",
+    ].filter(Boolean);
+    if (!suites.length) throw new Error("请至少选择一套 MQTT 自动化方案");
+    const data = parseCustomMqttJson(fields.mqttCustomData.value, "发送 data");
+    const expectedData = parseCustomMqttJson(fields.mqttCustomExpectedData.value, "预期回复 data");
+    const catalog = readMqttCaseCatalog();
+    const id = `custom.mqtt.${Date.now().toString(36)}.${Math.random().toString(36).slice(2, 8)}`;
+    catalog.cases.push({
+      id,
+      title,
+      category,
+      cmd,
+      data: data.value,
+      expectedCode,
+      customExpectedDataConfigured: expectedData.configured,
+      customExpectedData: expectedData.value,
+      dangerous: fields.mqttCustomDangerous.checked || customMqttCommandIsDangerous(cmd, data.value),
+      allowInvalid: fields.mqttCustomAllowInvalid.checked,
+      suites,
+      runOrder: 90000 + catalog.cases.length,
+    });
+    writeMqttCaseCatalog(catalog);
+    applyMqttCaseCatalog();
+    renderCases();
+    updateAutomationModeUi();
+    fields.mqttCustomCaseForm.reset();
+    fields.mqttCustomCategory.value = "自定义协议";
+    fields.mqttCustomExpectedCode.value = "000000";
+    fields.mqttCustomProtocolSuite.checked = true;
+    fields.mqttCustomFullSuite.checked = true;
+    fields.mqttCustomDangerous.checked = true;
+    setStatus(`已添加自定义 MQTT 用例：${title}`, "ok");
+  } catch (error) {
+    setStatus(error?.message || String(error), "bad");
+  }
+}
+
+function deleteSelectedMqttCase() {
+  if (state.running || state.liveListenSessionId) {
+    setStatus("请先停止当前任务再删除用例", "warn");
+    return;
+  }
+  const caseId = fields.mqttDeleteCaseSelect.value;
+  if (!caseId) return;
+  const catalog = readMqttCaseCatalog();
+  const customCase = catalog.cases.find((item) => item.id === caseId);
+  if (customCase) {
+    catalog.cases = catalog.cases.filter((item) => item.id !== caseId);
+    catalog.hiddenCaseIds = catalog.hiddenCaseIds.filter((id) => id !== caseId);
+  } else if (!catalog.hiddenCaseIds.includes(caseId)) {
+    catalog.hiddenCaseIds.push(caseId);
+  }
+  writeMqttCaseCatalog(catalog);
+  applyMqttCaseCatalog();
+  renderCases();
+  updateAutomationModeUi();
+  setStatus(
+    customCase ? "自定义用例已从本机永久删除" : "内置用例已从本机测试列表隐藏，可在用例管理中恢复",
+    "ok",
+  );
+}
+
+function restoreSelectedMqttCase() {
+  if (state.running || state.liveListenSessionId) {
+    setStatus("请先停止当前任务再恢复用例", "warn");
+    return;
+  }
+  const caseId = fields.mqttRestoreCaseSelect.value;
+  if (!caseId) return;
+  const catalog = readMqttCaseCatalog();
+  catalog.hiddenCaseIds = catalog.hiddenCaseIds.filter((id) => id !== caseId);
+  writeMqttCaseCatalog(catalog);
+  applyMqttCaseCatalog();
+  renderCases();
+  updateAutomationModeUi();
+  setStatus("用例已恢复到测试列表", "ok");
+}
+
+function physicalOpenTimeoutSeconds(strict = true) {
+  const value = Number(fields.robotOpenTimeoutTestSeconds?.value || 5);
+  const valid = Number.isInteger(value) && value >= 1 && value <= 180;
+  if (!valid && strict) throw new Error("开门超时测试秒数必须是 1~180 的整数");
+  return valid ? value : 5;
+}
+
+function refreshPhysicalOpenTimeoutCase() {
+  try {
+    const seconds = physicalOpenTimeoutSeconds(true);
+    if (state.protocol === "mqtt") {
+      applyMqttCaseCatalog();
+      renderCases();
+      updateAutomationModeUi();
+    }
+    setStatus(`开门超时机械臂用例已调整为 ${seconds} 秒，允许误差 ±1 秒`, "ok");
+  } catch (error) {
+    setStatus(error?.message || String(error), "bad");
+  }
 }
 
 async function switchProtocol(protocol) {
@@ -264,6 +546,7 @@ function mqttSuiteDescription(suite = state.mqttSuite) {
 function updateAutomationModeUi() {
   const mqttMode = state.protocol === "mqtt";
   fields.mqttSuiteSwitch.classList.toggle("hidden", !mqttMode);
+  fields.mqttCaseManager.classList.toggle("hidden", !mqttMode);
   fields.mqttProtocolSuite.classList.toggle("active", mqttMode && state.mqttSuite === "protocol");
   fields.mqttFullSuite.classList.toggle("active", mqttMode && state.mqttSuite === "full");
   fields.robotConfigGroup.classList.toggle("hidden", !mqttMode || state.mqttSuite !== "full");
@@ -568,6 +851,7 @@ function appendCaseGroups(container, cases, kind, variant) {
       row.className = `case-row ${item.dangerous ? "danger" : ""}`;
       const dependencyText = dependencyLabel(item);
       const tags = [
+        item.custom ? '<em class="custom-tag">自定义</em>' : "",
         item.physicalScenario ? '<em class="physical">机械臂</em>' : "",
         item.dangerous ? '<em class="danger-tag">危险</em>' : "",
       ].filter(Boolean).join("");
@@ -949,7 +1233,10 @@ function buildRequest(caseId) {
   if (!preset.expectedCode) {
     throw new Error(`测试用例 ${caseId} 未定义预期结果码`);
   }
-  const data = cloneWithUuid(preset.data);
+  let data = cloneWithUuid(preset.data);
+  if (caseId === "setConfig.openTimeout.physical") {
+    data = { ...(data || {}), doorInfo: { ...(data?.doorInfo || {}), openTimeout: physicalOpenTimeoutSeconds(true) } };
+  }
   const firmware = cmd === "upgradeFirmware" && !preset.allowInvalid ? firmwareInputsForType(data?.type) : null;
   return {
     uuid: fields.uuid.value.trim(),
@@ -957,11 +1244,18 @@ function buildRequest(caseId) {
     cmd,
     data,
     allowInvalid: Boolean(preset.allowInvalid),
+    customCommand: Boolean(preset.customCommand),
+    customExpectedDataConfigured: Boolean(preset.customExpectedDataConfigured),
+    customExpectedData: preset.customExpectedDataConfigured ? cloneWithUuid(preset.customExpectedData) : null,
     expectedCode: String(preset.expectedCode),
     waitForEvent: preset.waitForEvent ? cloneWithUuid(preset.waitForEvent) : null,
     eventTimeout: firmware
       ? Number(fields.firmwareReconnectTimeout.value || preset.eventTimeout || 300)
-      : preset.physicalScenario ? Number(fields.robotEventTimeout.value || 30) : Number(preset.eventTimeout || 0),
+      : preset.physicalScenario
+        ? caseId === "setConfig.openTimeout.physical"
+          ? Math.max(Number(fields.robotEventTimeout.value || 30), physicalOpenTimeoutSeconds(true) + 2)
+          : Number(fields.robotEventTimeout.value || 30)
+        : Number(preset.eventTimeout || 0),
     expectedUpgradeVersion: firmware ? firmwareVersionFromUrl(firmware.url.value) : "",
     upgradeVersionKey: firmware?.versionKey || "",
     duringUpgrade: preset.duringUpgrade ? cloneWithUuid(preset.duringUpgrade) : null,
@@ -2594,6 +2888,12 @@ function validateFirmwareInputs(item) {
       && (!fields.robotOpenWorkflow.value.trim() || !fields.robotCloseWorkflow.value.trim())) {
       return { ok: false, message: "请填写机械臂开门和关门流程名称" };
     }
+    if (item.id === "setConfig.openTimeout.physical") {
+      const openTimeoutSeconds = Number(fields.robotOpenTimeoutTestSeconds.value);
+      if (!Number.isInteger(openTimeoutSeconds) || openTimeoutSeconds < 1 || openTimeoutSeconds > 180) {
+        return { ok: false, message: "开门超时测试秒数必须是 1~180 的整数" };
+      }
+    }
     const limits = [
       [Number(fields.robotEventTimeout.value), 1, 180, "通行上报超时"],
       ...(passwordScenario ? [[Number(fields.robotStepTimeout.value), 5, 180, "单键动作超时"]] : []),
@@ -2683,7 +2983,8 @@ function addRecord(item, request, built, result) {
     protocolVerdict,
     physicalOwnsPrimary,
   );
-  const dataVerdict = !physicalOwnsPrimary && verdict.passed && isSuccessExpectedCode(request.expectedCode)
+  const dataVerdict = !physicalOwnsPrimary && verdict.passed
+    && (isSuccessExpectedCode(request.expectedCode) || (request.customCommand && request.customExpectedDataConfigured))
     ? judgeCaseData(item, request, result)
     : verdict;
   const closedVerdict = !physicalOwnsPrimary && dataVerdict.passed && (result.verifications || []).length
@@ -3802,6 +4103,16 @@ function judgeClosure(verifications) {
 
 function judgeCaseData(item, request, result) {
   if (state.protocol === "ble") return judgeBleCaseData(item, request, result);
+  if (request.customCommand) {
+    const payload = firstReplyPayload(result.received || [], result.published?.payload?.serialNo);
+    if (!request.customExpectedDataConfigured) {
+      return { passed: true, code: payload?.code || request.expectedCode, message: `code=${payload?.code || request.expectedCode}，自定义协议回复成功` };
+    }
+    const mismatches = jsonSubsetMismatches(payload?.data, request.customExpectedData);
+    return mismatches.length
+      ? { passed: false, code: payload?.code || request.expectedCode, message: `自定义协议回复 data 不符合预期：${mismatches.join("；")}` }
+      : { passed: true, code: payload?.code || request.expectedCode, message: `code=${payload?.code || request.expectedCode}，回复 data 子集校验通过` };
+  }
   if (request.cmd === "getConfig" && request.allowInvalid) {
     return { passed: true, code: "000000", message: "code=000000，查询项不存在时返回空数据，符合预期" };
   }

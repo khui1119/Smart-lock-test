@@ -28,6 +28,53 @@
         <p id="mqttSuiteDescription">只执行原有 MQTT 协议用例，不调用机械臂。</p>
       </section>
 
+      <details class="mqtt-case-manager panel" id="mqttCaseManager">
+        <summary>MQTT 用例管理（新增 / 删除 / 恢复）</summary>
+        <div class="mqtt-case-manager-body">
+          <form id="mqttCustomCaseForm" class="mqtt-custom-case-form">
+            <div class="manager-heading">
+              <div>
+                <h2>新增自定义 MQTT 用例</h2>
+                <p>固定使用设备命令 Topic 和标准消息包络；填写新协议的 cmd、data、预期 code 和可选回复 data。</p>
+              </div>
+            </div>
+            <div class="mqtt-case-fields">
+              <label>用例名称<input id="mqttCustomTitle" maxlength="80" placeholder="例如：查询新功能状态" autocomplete="off" /></label>
+              <label>分类<input id="mqttCustomCategory" value="自定义协议" maxlength="40" autocomplete="off" /></label>
+              <label>CMD<input id="mqttCustomCmd" maxlength="64" placeholder="例如 queryNewFeature" autocomplete="off" /></label>
+              <label>预期 code<input id="mqttCustomExpectedCode" value="000000" maxlength="6" autocomplete="off" /></label>
+              <label class="json-field">发送 data（JSON；留空表示不发送 data）<textarea id="mqttCustomData" rows="5" placeholder='例如：{"mode":15}'></textarea></label>
+              <label class="json-field">预期回复 data 子集（JSON；可不填）<textarea id="mqttCustomExpectedData" rows="5" placeholder='例如：{"state":{"enabled":1}}'></textarea></label>
+            </div>
+            <div class="mqtt-case-options">
+              <label class="checkline compact"><input id="mqttCustomProtocolSuite" type="checkbox" checked />加入纯协议自动化</label>
+              <label class="checkline compact"><input id="mqttCustomFullSuite" type="checkbox" checked />加入全流程自动化</label>
+              <label class="checkline compact"><input id="mqttCustomAllowInvalid" type="checkbox" />归入异常测试</label>
+              <label class="checkline compact"><input id="mqttCustomDangerous" type="checkbox" checked />标记为危险（默认）</label>
+              <button type="submit" id="mqttAddCustomCase" class="primary">添加用例</button>
+            </div>
+          </form>
+          <section class="mqtt-case-delete-panel">
+            <div>
+              <h2>删除当前用例</h2>
+              <p>自定义用例会永久删除；内置用例采用本机隐藏，可随时恢复；不会修改源码。</p>
+              <div class="manager-inline-action">
+                <select id="mqttDeleteCaseSelect" aria-label="选择要删除的 MQTT 用例"></select>
+                <button type="button" id="mqttDeleteCase" class="danger">删除选中用例</button>
+              </div>
+            </div>
+            <div>
+              <h2>恢复已删除用例</h2>
+              <p>隐藏的内置用例可从这里恢复。</p>
+              <div class="manager-inline-action">
+                <select id="mqttRestoreCaseSelect" aria-label="选择要恢复的 MQTT 用例"></select>
+                <button type="button" id="mqttRestoreCase">恢复选中用例</button>
+              </div>
+            </div>
+          </section>
+        </div>
+      </details>
+
       <section class="config mqtt-config panel" id="mqttConfig">
         <div class="config-group">
           <h2>MQTT 连接</h2>
@@ -74,6 +121,7 @@
             <label>机械臂服务地址<input id="robotBaseUrl" value="http://127.0.0.1:8877" autocomplete="off" /></label>
             <label>开门流程<input id="robotOpenWorkflow" value="开门轨迹" autocomplete="off" /></label>
             <label>关门流程<input id="robotCloseWorkflow" value="关门轨迹" autocomplete="off" /></label>
+            <label>开门超时测试秒数<input id="robotOpenTimeoutTestSeconds" type="number" min="1" max="180" value="5" /></label>
             <label>通行上报超时秒数<input id="robotEventTimeout" type="number" min="1" max="180" value="30" /></label>
             <label>单键动作超时秒数<input id="robotStepTimeout" type="number" min="5" max="180" value="45" /></label>
             <label>开关门动作超时秒数<input id="robotWorkflowTimeout" type="number" min="10" max="600" value="180" /></label>

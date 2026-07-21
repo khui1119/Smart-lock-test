@@ -97,6 +97,19 @@ export function permissionDataIsEmpty(data) {
   return Object.keys(data).length === 0;
 }
 
+export function jsonSubsetMismatches(actual, expected, path = "data") {
+  if (expected && typeof expected === "object" && !Array.isArray(expected)) {
+    if (!actual || typeof actual !== "object" || Array.isArray(actual)) {
+      return [`${path} 期望对象，实际 ${JSON.stringify(actual)}`];
+    }
+    return Object.entries(expected).flatMap(([key, value]) => (
+      jsonSubsetMismatches(actual[key], value, `${path}.${key}`)
+    ));
+  }
+  if (valuesEqual(actual, expected)) return [];
+  return [`${path} 期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}`];
+}
+
 const PHYSICAL_PERMISSION_KINDS = new Set([
   "effectiveTime",
   "count",

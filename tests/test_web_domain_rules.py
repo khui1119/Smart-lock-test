@@ -77,6 +77,16 @@ def test_permission_and_serial_helpers_cover_device_reply_shapes():
     assert values == [True, False, True, False]
 
 
+def test_custom_mqtt_expected_data_uses_recursive_subset_matching():
+    values = run_domain("["
+        "domain.jsonSubsetMismatches({state:{enabled:1,count:3},version:'1.2'}, {state:{enabled:1}}),"
+        "domain.jsonSubsetMismatches({state:{enabled:0}}, {state:{enabled:1}})"
+        "]")
+
+    assert values[0] == []
+    assert values[1] == ["data.state.enabled 期望 1，实际 0"]
+
+
 def test_access_failure_rule_accepts_every_integer_except_zero():
     values = run_domain("["
         "domain.accessResultMatchesRule(0,'nonzero'),"

@@ -109,6 +109,80 @@ span {
   font-size: 13px;
 }
 
+.mqtt-case-manager {
+  max-width: 1480px;
+  margin: 0 auto 12px;
+}
+
+.mqtt-case-manager > summary {
+  padding: 11px 14px;
+  color: var(--text);
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.mqtt-case-manager[open] > summary {
+  border-bottom: 1px solid var(--line);
+}
+
+.mqtt-case-manager-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(360px, 0.8fr);
+  gap: 18px;
+  padding: 14px;
+}
+
+.manager-heading {
+  margin-bottom: 10px;
+}
+
+.manager-heading p,
+.mqtt-case-delete-panel p {
+  margin-top: 4px;
+  font-size: 12px;
+}
+
+.mqtt-case-fields {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(140px, 1fr));
+  gap: 10px;
+}
+
+.mqtt-case-fields .json-field {
+  grid-column: span 2;
+}
+
+.mqtt-case-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 18px;
+  margin-top: 10px;
+}
+
+.mqtt-case-options .compact {
+  min-height: 36px;
+}
+
+.mqtt-case-options button {
+  margin-left: auto;
+}
+
+.mqtt-case-delete-panel {
+  display: grid;
+  align-content: start;
+  gap: 18px;
+  padding-left: 18px;
+  border-left: 1px solid var(--line);
+}
+
+.manager-inline-action {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  margin-top: 9px;
+}
+
 .hidden {
   display: none !important;
 }
@@ -181,7 +255,7 @@ span {
 }
 
 .physical-fields {
-  grid-template-columns: minmax(260px, 1.4fr) repeat(2, minmax(150px, 0.8fr)) repeat(3, minmax(145px, 0.7fr));
+  grid-template-columns: minmax(260px, 1.4fr) repeat(2, minmax(150px, 0.8fr)) repeat(4, minmax(135px, 0.7fr));
 }
 
 .upgrade-heading {
@@ -253,7 +327,8 @@ label {
 }
 
 input,
-select {
+select,
+textarea {
   width: 100%;
   border: 1px solid var(--line);
   border-radius: 4px;
@@ -263,10 +338,16 @@ select {
 }
 
 input:focus,
-select:focus {
+select:focus,
+textarea:focus {
   border-color: var(--accent);
   outline: 0;
   box-shadow: 0 0 0 2px rgba(11, 116, 165, 0.12);
+}
+
+textarea {
+  resize: vertical;
+  min-height: 96px;
 }
 
 .checkline {
@@ -493,6 +574,11 @@ button:disabled {
   color: var(--accent);
 }
 
+.case-row em.custom-tag {
+  border-color: rgba(18, 132, 74, 0.3);
+  color: var(--ok);
+}
+
 .runbar {
   display: flex;
   flex-wrap: wrap;
@@ -702,8 +788,21 @@ pre {
   .layout,
   .split-sidebar,
   .result-layout,
-  .topic-grid {
+  .topic-grid,
+  .mqtt-case-manager-body,
+  .mqtt-case-fields {
     grid-template-columns: 1fr;
+  }
+
+  .mqtt-case-fields .json-field {
+    grid-column: auto;
+  }
+
+  .mqtt-case-delete-panel {
+    padding-top: 14px;
+    padding-left: 0;
+    border-top: 1px solid var(--line);
+    border-left: 0;
   }
 
   .summary-grid {
