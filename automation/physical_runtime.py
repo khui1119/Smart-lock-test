@@ -5,6 +5,7 @@ import queue
 import threading
 import time
 import uuid
+from collections import deque
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Callable
@@ -278,8 +279,16 @@ class MqttPasswordDoorSession:
         self.subscription_acks = 0
         self.required_subscription_acks = 2 if self.scenario == SCENARIO_REMOTE_DOOR else 1
         self.messages: queue.Queue[dict[str, Any]] = queue.Queue()
+        self.pending_messages: deque[dict[str, Any]] = deque()
         self.events: list[dict[str, Any]] = []
         self.actions: list[dict[str, Any]] = []
+        self.safe_recovery_required = False
+        self.safety_recovery: dict[str, Any] = {
+            "attempted": False,
+            "status": "not_required",
+            "message": "门未进入机械臂开门阶段，无需恢复",
+            "actions": [],
+        }
         self.status_name = "pending"
         self.phase = "pending"
         self.message = "等待启动"
@@ -425,6 +434,8 @@ class MqttPasswordDoorSession:
         while time.time() < deadline:
             if self.cancel_event.is_set():
                 raise PhysicalScenarioError("CANCELLED", "用户终止了机械臂物理闭环", "cancelled")
+            if self.pending_messages:
+                return self.pending_messages.popleft()
             try:
                 item = self.messages.get(timeout=min(0.2, max(0.01, deadline - time.time())))
             except queue.Empty:
@@ -432,6 +443,9 @@ class MqttPasswordDoorSession:
             self.events.append({"type": "message", "topic": item.get("topic"), "payload": item.get("payload")})
             return item
         return None
+
+    def _restore_deferred_events(self, deferred: list[dict[str, Any]]) -> None:
+        self.pending_messages.extendleft(reversed(deferred))
 
     def _ack_event(self, client: Any, item: dict[str, Any]) -> None:
         payload = item.get("payload")
@@ -451,19 +465,24 @@ class MqttPasswordDoorSession:
         deadline = time.time() + self.event_timeout
         matched: dict[str, dict[str, Any]] = {}
         ordered: list[tuple[str, dict[str, Any]]] = []
-        while time.time() < deadline and len(matched) < 2:
-            item = self._next_event(deadline)
-            if item is None:
-                break
-            key = "access" if self._access_matches(item) else (
-                "unlock" if self._alarm_matches(item, LOCK_STATE_ALARM_TYPE, STATE_OPEN) else ""
-            )
-            if not key:
-                continue
-            self._ack_event(client, item)
-            if key not in matched:
-                matched[key] = item
-                ordered.append((key, item))
+        deferred: list[dict[str, Any]] = []
+        try:
+            while time.time() < deadline and len(matched) < 2:
+                item = self._next_event(deadline)
+                if item is None:
+                    break
+                key = "access" if self._access_matches(item) else (
+                    "unlock" if self._alarm_matches(item, LOCK_STATE_ALARM_TYPE, STATE_OPEN) else ""
+                )
+                if not key:
+                    deferred.append(item)
+                    continue
+                self._ack_event(client, item)
+                if key not in matched:
+                    matched[key] = item
+                    ordered.append((key, item))
+        finally:
+            self._restore_deferred_events(deferred)
         if "access" not in matched:
             raise PhysicalScenarioError(
                 "ACCESS_REPORT_TIMEOUT",
@@ -487,19 +506,26 @@ class MqttPasswordDoorSession:
         error_code: str,
         phase: str,
         description: str,
+        timeout: float | None = None,
     ) -> dict[str, Any]:
-        deadline = time.time() + self.event_timeout
-        while time.time() < deadline:
-            item = self._next_event(deadline)
-            if item is None:
-                break
-            if not self._alarm_matches(item, alarm_type, value):
-                continue
-            self._ack_event(client, item)
-            return item
+        wait_seconds = self.event_timeout if timeout is None else max(0.01, float(timeout))
+        deadline = time.time() + wait_seconds
+        deferred: list[dict[str, Any]] = []
+        try:
+            while time.time() < deadline:
+                item = self._next_event(deadline)
+                if item is None:
+                    break
+                if not self._alarm_matches(item, alarm_type, value):
+                    deferred.append(item)
+                    continue
+                self._ack_event(client, item)
+                return item
+        finally:
+            self._restore_deferred_events(deferred)
         raise PhysicalScenarioError(
             error_code,
-            f"{description}后 {self.event_timeout:g} 秒内未收到对应上报 alarm(type={alarm_type},value={value})",
+            f"{description}后 {wait_seconds:g} 秒内未收到对应上报 alarm(type={alarm_type},value={value})",
             phase,
         )
 
@@ -511,19 +537,26 @@ class MqttPasswordDoorSession:
         error_code: str,
         phase: str,
         description: str,
+        timeout: float | None = None,
     ) -> dict[str, Any]:
-        deadline = time.time() + self.event_timeout
-        while time.time() < deadline:
-            item = self._next_event(deadline)
-            if item is None:
-                break
-            if not self._alarm_type_matches(item, alarm_type):
-                continue
-            self._ack_event(client, item)
-            return item
+        wait_seconds = self.event_timeout if timeout is None else max(0.01, float(timeout))
+        deadline = time.time() + wait_seconds
+        deferred: list[dict[str, Any]] = []
+        try:
+            while time.time() < deadline:
+                item = self._next_event(deadline)
+                if item is None:
+                    break
+                if not self._alarm_type_matches(item, alarm_type):
+                    deferred.append(item)
+                    continue
+                self._ack_event(client, item)
+                return item
+        finally:
+            self._restore_deferred_events(deferred)
         raise PhysicalScenarioError(
             error_code,
-            f"{description}后 {self.event_timeout:g} 秒内未收到对应上报 alarm(type={alarm_type})",
+            f"{description}后 {wait_seconds:g} 秒内未收到对应上报 alarm(type={alarm_type})",
             phase,
         )
 
@@ -619,28 +652,34 @@ class MqttPasswordDoorSession:
         deadline = time.time() + self.event_timeout
         command_reply: dict[str, Any] | None = None
         alarm_event: dict[str, Any] | None = None
-        while time.time() < deadline and (command_reply is None or alarm_event is None):
-            item = self._next_event(deadline)
-            if item is None:
-                break
-            if self._command_reply_matches(item, message.payload["serialNo"]):
-                reply_payload = item.get("payload") or {}
-                send_action["received"].append(item)
-                send_action["elapsedMs"] = int((time.time() - started_at) * 1000)
-                if reply_payload.get("code") != protocol.SUCCESS_CODE:
-                    send_action["status"] = "failed"
-                    raise PhysicalScenarioError(
-                        "REMOTE_CONTROL_REJECTED",
-                        f"{action_name}返回失败 code={reply_payload.get('code')}",
-                        "remote_control",
-                    )
-                command_reply = item
-                send_action["status"] = "passed"
-                continue
-            if self._alarm_matches(item, LOCK_STATE_ALARM_TYPE, alarm_value):
-                self._ack_event(client, item)
-                alarm_event = item
-                self._record_report_action(alarm_name, item)
+        deferred: list[dict[str, Any]] = []
+        try:
+            while time.time() < deadline and (command_reply is None or alarm_event is None):
+                item = self._next_event(deadline)
+                if item is None:
+                    break
+                if self._command_reply_matches(item, message.payload["serialNo"]):
+                    reply_payload = item.get("payload") or {}
+                    send_action["received"].append(item)
+                    send_action["elapsedMs"] = int((time.time() - started_at) * 1000)
+                    if reply_payload.get("code") != protocol.SUCCESS_CODE:
+                        send_action["status"] = "failed"
+                        raise PhysicalScenarioError(
+                            "REMOTE_CONTROL_REJECTED",
+                            f"{action_name}返回失败 code={reply_payload.get('code')}",
+                            "remote_control",
+                        )
+                    command_reply = item
+                    send_action["status"] = "passed"
+                    continue
+                if self._alarm_matches(item, LOCK_STATE_ALARM_TYPE, alarm_value):
+                    self._ack_event(client, item)
+                    alarm_event = item
+                    self._record_report_action(alarm_name, item)
+                    continue
+                deferred.append(item)
+        finally:
+            self._restore_deferred_events(deferred)
 
         if command_reply is None:
             send_action["status"] = "failed"
@@ -669,6 +708,110 @@ class MqttPasswordDoorSession:
             }
         )
 
+    def _append_safety_recovery_action(self, action: dict[str, Any]) -> None:
+        normalized = {"kind": "safetyRecovery", **action}
+        self.actions.append(normalized)
+        self.safety_recovery["actions"].append(normalized)
+
+    def _run_safety_recovery(self, client: Any) -> None:
+        self.safety_recovery = {
+            "attempted": True,
+            "status": "running",
+            "message": "机械臂开门阶段失败，正在自动关门并锁定",
+            "actions": [],
+        }
+        self._set_phase("safety_recovery", self.safety_recovery["message"])
+        recovery_cancel = threading.Event()
+        report_timeout = min(self.event_timeout, 5.0)
+        try:
+            self.robot.stop_workflow()
+        except Exception:
+            pass
+
+        try:
+            close_result = self.robot.run_saved_workflow(self.close_workflow, recovery_cancel)
+            close_action = {"status": "passed", **close_result.as_dict()}
+            close_action["name"] = "失败恢复：执行关门轨迹"
+            self._append_safety_recovery_action(close_action)
+        except Exception as exc:
+            self._append_safety_recovery_action(
+                {"name": "失败恢复：执行关门轨迹", "status": "failed", "error": str(exc)}
+            )
+            self.safety_recovery["status"] = "failed"
+            self.safety_recovery["message"] = f"失败后自动恢复未完成：关门轨迹失败：{exc}"
+            return
+
+        confirmations: list[str] = []
+        try:
+            door_close_event = self._wait_alarm_event(
+                client,
+                alarm_type=DOOR_STATE_ALARM_TYPE,
+                value=STATE_CLOSED,
+                error_code="RECOVERY_DOOR_CLOSE_REPORT_TIMEOUT",
+                phase="safety_recovery",
+                description="失败恢复关门完成",
+                timeout=report_timeout,
+            )
+            self._append_safety_recovery_action(
+                {
+                    "name": "失败恢复：MQTT 关门上报",
+                    "status": "passed",
+                    "topic": door_close_event.get("topic"),
+                    "payload": door_close_event.get("payload"),
+                }
+            )
+            confirmations.append("关门")
+        except PhysicalScenarioError as exc:
+            self._append_safety_recovery_action(
+                {"name": "失败恢复：MQTT 关门上报", "status": "warning", "error": str(exc)}
+            )
+
+        try:
+            lock_result = self.robot.run_key_sequence(["锁定"], recovery_cancel)
+            lock_action = {"status": "passed", **lock_result.as_dict()}
+            lock_action["name"] = "失败恢复：点击锁定键"
+            self._append_safety_recovery_action(lock_action)
+            self.safe_recovery_required = False
+        except Exception as exc:
+            self._append_safety_recovery_action(
+                {"name": "失败恢复：点击锁定键", "status": "failed", "error": str(exc)}
+            )
+            self.safety_recovery["status"] = "failed"
+            self.safety_recovery["message"] = f"失败后已执行关门轨迹，但点击锁定键失败：{exc}"
+            return
+
+        try:
+            lock_close_event = self._wait_alarm_event(
+                client,
+                alarm_type=LOCK_STATE_ALARM_TYPE,
+                value=STATE_CLOSED,
+                error_code="RECOVERY_LOCK_CLOSE_REPORT_TIMEOUT",
+                phase="safety_recovery",
+                description="失败恢复点击锁定键",
+                timeout=report_timeout,
+            )
+            self._append_safety_recovery_action(
+                {
+                    "name": "失败恢复：MQTT 关锁上报",
+                    "status": "passed",
+                    "topic": lock_close_event.get("topic"),
+                    "payload": lock_close_event.get("payload"),
+                }
+            )
+            confirmations.append("关锁")
+        except PhysicalScenarioError as exc:
+            self._append_safety_recovery_action(
+                {"name": "失败恢复：MQTT 关锁上报", "status": "warning", "error": str(exc)}
+            )
+
+        if len(confirmations) == 2:
+            self.safety_recovery["status"] = "passed"
+            self.safety_recovery["message"] = "失败后已自动执行关门轨迹、点击锁定键，并确认关门和关锁上报"
+        else:
+            missing = "、".join(item for item in ["关门", "关锁"] if item not in confirmations)
+            self.safety_recovery["status"] = "action_completed"
+            self.safety_recovery["message"] = f"失败后已执行关门轨迹并点击锁定键，但未确认{missing}上报"
+
     def _wait_subscription(self, timeout: float = 5.0) -> None:
         deadline = time.time() + timeout
         while time.time() < deadline:
@@ -687,7 +830,9 @@ class MqttPasswordDoorSession:
         try:
             self.status_name = "running"
             password_keys = list(self.password) + ["OK"] if self.scenario != SCENARIO_REMOTE_DOOR else []
-            required_keys = password_keys + (["锁定"] if self.scenario == SCENARIO_PASSWORD_DOOR else [])
+            required_keys = password_keys + (
+                ["锁定"] if self.scenario in {SCENARIO_PASSWORD_DOOR, SCENARIO_REMOTE_DOOR} else []
+            )
             required_workflows = (
                 [self.open_workflow, self.close_workflow]
                 if self.scenario in {SCENARIO_PASSWORD_DOOR, SCENARIO_REMOTE_DOOR}
@@ -730,6 +875,7 @@ class MqttPasswordDoorSession:
                     alarm_name="MQTT 开锁上报",
                 )
 
+                self.safe_recovery_required = True
                 self._set_phase("door_open", "机械臂正在执行开门轨迹并监控负载")
                 try:
                     open_result = self.robot.run_saved_workflow(self.open_workflow, self.cancel_event)
@@ -786,6 +932,7 @@ class MqttPasswordDoorSession:
                     action_name="发送远程关门",
                     alarm_name="MQTT 关锁上报",
                 )
+                self.safe_recovery_required = False
                 self.status_name = "passed"
                 self._set_phase("completed", "远程开门、机械臂开门关门和远程关门全部闭环成功")
                 return
@@ -851,6 +998,7 @@ class MqttPasswordDoorSession:
                 self._set_phase("completed", f"开锁后保持关门，约 {elapsed:.2f} 秒收到开门超时上报（允许误差 ±1 秒）")
                 return
 
+            self.safe_recovery_required = True
             self._set_phase("door_open", "机械臂正在执行开门轨迹并监控负载")
             try:
                 open_result = self.robot.run_saved_workflow(self.open_workflow, self.cancel_event)
@@ -929,20 +1077,27 @@ class MqttPasswordDoorSession:
             )
             self._record_report_action("MQTT 关锁上报", lock_close_event)
 
+            self.safe_recovery_required = False
             self.status_name = "passed"
             self._set_phase("completed", "密码真实通行，开锁、开门、关门、关锁上报与机械臂动作全部闭环成功")
         except PhysicalScenarioError as exc:
+            if self.safe_recovery_required and exc.code != "CANCELLED" and client is not None:
+                self._run_safety_recovery(client)
             self.status_name = "cancelled" if exc.code == "CANCELLED" else "failed"
             self.phase = exc.phase
             self.error_code = exc.code
             self.error = str(exc)
             self.failure_peak_load = exc.peak_load
-            self.message = str(exc)
+            recovery_message = self.safety_recovery.get("message") if self.safety_recovery.get("attempted") else ""
+            self.message = f"{exc}；{recovery_message}" if recovery_message else str(exc)
         except Exception as exc:
+            if self.safe_recovery_required and client is not None:
+                self._run_safety_recovery(client)
             self.status_name = "failed"
             self.error_code = "PHYSICAL_SCENARIO_ERROR"
             self.error = str(exc)
-            self.message = str(exc)
+            recovery_message = self.safety_recovery.get("message") if self.safety_recovery.get("attempted") else ""
+            self.message = f"{exc}；{recovery_message}" if recovery_message else str(exc)
         finally:
             if client is not None:
                 try:
@@ -979,6 +1134,7 @@ class MqttPasswordDoorSession:
             "peakLoad": peak_load,
             "actions": list(self.actions),
             "events": list(self.events),
+            "safetyRecovery": dict(self.safety_recovery),
         }
 
 

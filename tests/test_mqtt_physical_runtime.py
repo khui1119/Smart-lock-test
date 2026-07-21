@@ -158,6 +158,8 @@ class FakeRobot:
                     self.client.emit(protocol.event_report("alarm", "114C27", {"type": 1, "value": "1"}).payload)
                 elif report_name == "open_timeout":
                     self.client.emit(protocol.event_report("alarm", "114C27", {"type": 3}).payload)
+                elif report_name == "door_open_early":
+                    self.client.emit(protocol.event_report("alarm", "114C27", {"type": 0, "value": "1"}).payload)
         if keys == ["锁定"] and "lock_close" not in self.omitted_reports:
             self.client.emit(protocol.event_report("alarm", "114C27", {"type": 1, "value": "0"}).payload)
         return RobotActionResult("动态密码输入", 20, 11, {"message": "完成"})
@@ -316,6 +318,31 @@ def test_open_timeout_scenario_never_moves_door_and_requires_timeout_report():
     timeout_action = next(action for action in status["actions"] if action["name"] == "MQTT 开门超时上报")
     assert "elapsedSinceUnlockMs" in timeout_action
     assert "elapsedSinceAccessMs" not in timeout_action
+
+
+def test_open_timeout_report_arriving_before_lock_open_is_kept_for_next_phase():
+    session, _mqtt, robot, _order = build_session(
+        scenario="mqttOpenTimeout",
+        password_report_order=("access", "open_timeout", "lock_open"),
+    )
+    session.open_timeout_seconds = 0
+
+    session.run()
+
+    assert session.status()["status"] == "passed"
+    assert robot.workflows == []
+
+
+def test_early_door_open_report_is_not_discarded_while_waiting_for_password_reports():
+    session, _mqtt, robot, _order = build_session(
+        omitted_reports={"door_open"},
+        password_report_order=("access", "door_open_early", "lock_open"),
+    )
+
+    session.run()
+
+    assert session.status()["status"] == "passed"
+    assert robot.workflows == ["开门轨迹", "关门轨迹"]
 
 
 @pytest.mark.parametrize(
@@ -537,14 +564,14 @@ def test_remote_door_scenario_owns_both_commands_and_full_physical_sequence():
 
 
 @pytest.mark.parametrize(
-    ("omitted_report", "error_code", "expected_workflows", "expected_commands"),
+    ("omitted_report", "error_code", "expected_workflows", "expected_commands", "recovery_expected"),
     [
-        ("remote_open_reply", "REMOTE_CONTROL_REPLY_TIMEOUT", [], [1]),
-        ("lock_open", "REMOTE_LOCK_REPORT_TIMEOUT", [], [1]),
-        ("door_open", "DOOR_OPEN_REPORT_TIMEOUT", ["开门轨迹"], [1]),
-        ("door_close", "DOOR_CLOSE_REPORT_TIMEOUT", ["开门轨迹", "关门轨迹"], [1]),
-        ("remote_close_reply", "REMOTE_CONTROL_REPLY_TIMEOUT", ["开门轨迹", "关门轨迹"], [1, 2]),
-        ("lock_close", "REMOTE_LOCK_REPORT_TIMEOUT", ["开门轨迹", "关门轨迹"], [1, 2]),
+        ("remote_open_reply", "REMOTE_CONTROL_REPLY_TIMEOUT", [], [1], False),
+        ("lock_open", "REMOTE_LOCK_REPORT_TIMEOUT", [], [1], False),
+        ("door_open", "DOOR_OPEN_REPORT_TIMEOUT", ["开门轨迹", "关门轨迹"], [1], True),
+        ("door_close", "DOOR_CLOSE_REPORT_TIMEOUT", ["开门轨迹", "关门轨迹", "关门轨迹"], [1], True),
+        ("remote_close_reply", "REMOTE_CONTROL_REPLY_TIMEOUT", ["开门轨迹", "关门轨迹", "关门轨迹"], [1, 2], True),
+        ("lock_close", "REMOTE_LOCK_REPORT_TIMEOUT", ["开门轨迹", "关门轨迹", "关门轨迹"], [1, 2], True),
     ],
 )
 def test_remote_door_missing_report_stops_at_corresponding_stage(
@@ -552,6 +579,7 @@ def test_remote_door_missing_report_stops_at_corresponding_stage(
     error_code,
     expected_workflows,
     expected_commands,
+    recovery_expected,
 ):
     session, mqtt, robot, _order = build_session(
         scenario="mqttRemoteDoor",
@@ -565,6 +593,9 @@ def test_remote_door_missing_report_stops_at_corresponding_stage(
     assert session.status()["status"] == "failed"
     assert session.status()["errorCode"] == error_code
     assert robot.workflows == expected_workflows
+    assert session.status()["safetyRecovery"]["attempted"] is recovery_expected
+    if recovery_expected:
+        assert ["锁定"] in robot.key_sequences
     assert [
         item[1]["data"]["command"]
         for item in mqtt.published
@@ -604,9 +635,9 @@ def test_wrong_password_access_event_does_not_pass():
     ("omitted_report", "error_code", "phase", "expected_workflows", "expected_key_sequences"),
     [
         ("lock_open", "LOCK_OPEN_REPORT_TIMEOUT", "password_reports", [], 1),
-        ("door_open", "DOOR_OPEN_REPORT_TIMEOUT", "door_open_report", ["开门轨迹"], 1),
-        ("door_close", "DOOR_CLOSE_REPORT_TIMEOUT", "door_close_report", ["开门轨迹", "关门轨迹"], 1),
-        ("lock_close", "LOCK_CLOSE_REPORT_TIMEOUT", "door_lock_report", ["开门轨迹", "关门轨迹"], 2),
+        ("door_open", "DOOR_OPEN_REPORT_TIMEOUT", "door_open_report", ["开门轨迹", "关门轨迹"], 2),
+        ("door_close", "DOOR_CLOSE_REPORT_TIMEOUT", "door_close_report", ["开门轨迹", "关门轨迹", "关门轨迹"], 2),
+        ("lock_close", "LOCK_CLOSE_REPORT_TIMEOUT", "door_lock_report", ["开门轨迹", "关门轨迹", "关门轨迹"], 3),
     ],
 )
 def test_missing_state_report_stops_physical_closure(
@@ -627,6 +658,7 @@ def test_missing_state_report_stops_physical_closure(
     assert status["phase"] == phase
     assert robot.workflows == expected_workflows
     assert len(robot.key_sequences) == expected_key_sequences
+    assert status["safetyRecovery"]["attempted"] is (omitted_report != "lock_open")
 
 
 def test_open_door_load_failure_is_classified_after_password_success():
@@ -646,7 +678,9 @@ def test_open_door_load_failure_is_classified_after_password_success():
     assert status["errorCode"] == "DOOR_OPEN_LOAD_EXCEEDED"
     assert status["peakLoad"] == 310
     assert "密码通行成功" in status["message"]
-    assert robot.workflows == ["开门轨迹"]
+    assert robot.workflows == ["开门轨迹", "关门轨迹"]
+    assert robot.key_sequences[-1] == ["锁定"]
+    assert status["safetyRecovery"]["status"] == "passed"
 
 
 def test_lock_key_failure_is_classified_after_close():
@@ -659,7 +693,9 @@ def test_lock_key_failure_is_classified_after_close():
     assert status["status"] == "failed"
     assert status["phase"] == "door_lock"
     assert status["errorCode"] == "LOCK_KEY_FAILED"
-    assert robot.workflows == ["开门轨迹", "关门轨迹"]
+    assert robot.workflows == ["开门轨迹", "关门轨迹", "关门轨迹"]
+    assert robot.key_sequences[-2:] == [["锁定"], ["锁定"]]
+    assert status["safetyRecovery"]["status"] == "failed"
 
 
 def test_physical_password_must_have_exactly_six_digits():
@@ -839,6 +875,8 @@ def test_frontend_orchestrates_physical_stage_and_password_cleanup():
     assert "if (!deletions.length)" in app
     assert 'kind: "permissionNotContains"' in app
     assert 'await postJson("/api/physical/stop"' in app
+    assert 'current.safetyRecovery.status === "failed"' in app
+    assert "机械臂安全恢复失败，已停止后续测试" in app
 
 
 def test_configuration_physical_cases_share_one_batch_credential_environment():

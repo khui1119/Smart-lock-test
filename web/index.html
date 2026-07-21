@@ -26,26 +26,7 @@
           <button type="button" id="mqttFullSuite">MQTT 全流程自动化</button>
         </div>
         <p id="mqttSuiteDescription">只执行原有 MQTT 协议用例，不调用机械臂。</p>
-      </section>
-
-      <section class="mqtt-case-manager panel" id="mqttCaseManager">
-        <div class="mqtt-case-manager-intro">
-          <div>
-            <h2>MQTT 用例管理</h2>
-            <p>自定义用例保存在当前浏览器；内置用例只在本机隐藏。</p>
-          </div>
-          <button type="button" id="mqttOpenCustomCaseDialog" class="primary">新增 MQTT 用例</button>
-        </div>
-        <div class="mqtt-case-manager-actions">
-          <div class="manager-inline-action">
-            <select id="mqttDeleteCaseSelect" aria-label="选择要删除的 MQTT 用例"></select>
-            <button type="button" id="mqttDeleteCase" class="danger">删除选中用例</button>
-          </div>
-          <div class="manager-inline-action">
-            <select id="mqttRestoreCaseSelect" aria-label="选择要恢复的 MQTT 用例"></select>
-            <button type="button" id="mqttRestoreCase">恢复选中用例</button>
-          </div>
-        </div>
+        <button type="button" id="mqttOpenCustomCaseDialog" class="primary mqtt-case-entry">新增/管理 MQTT 用例</button>
       </section>
 
       <dialog class="mqtt-case-dialog" id="mqttCustomCaseDialog" aria-labelledby="mqttCustomCaseDialogTitle">
@@ -88,6 +69,20 @@
             </div>
             <div id="mqttWorkflowSteps" class="mqtt-workflow-steps"></div>
           </section>
+          <details class="mqtt-existing-case-manager">
+            <summary>删除或恢复 MQTT 用例</summary>
+            <p>自定义用例删除后会从当前浏览器永久移除；内置用例只在本机隐藏，可随时恢复。</p>
+            <div class="mqtt-case-manager-actions">
+              <div class="manager-inline-action">
+                <select id="mqttDeleteCaseSelect" aria-label="选择要删除的 MQTT 用例"></select>
+                <button type="button" id="mqttDeleteCase" class="danger">删除选中用例</button>
+              </div>
+              <div class="manager-inline-action">
+                <select id="mqttRestoreCaseSelect" aria-label="选择要恢复的 MQTT 用例"></select>
+                <button type="button" id="mqttRestoreCase">恢复选中用例</button>
+              </div>
+            </div>
+          </details>
           <footer class="mqtt-case-dialog-foot">
             <div class="mqtt-case-options">
               <label class="checkline compact"><input id="mqttCustomProtocolSuite" type="checkbox" checked />加入纯协议自动化</label>

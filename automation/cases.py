@@ -852,9 +852,21 @@ def mqtt_case_suites(key: str, preset: dict[str, Any]) -> list[str]:
 CASE_DEPENDENCIES = {}
 
 CASE_RUN_ORDER = {
+    "setConfig.openTimeoutZero": 105,
+    "setConfig.openTimeout": 110,
     "setConfig.openTimeout.physical": 115,
-    "setConfig.keyboard.physical": 155,
-    "setConfig.keyboardOff.physical": 195,
+    "setConfig.soundOff": 130,
+    "setConfig.sound": 131,
+    "setConfig.unlockOff": 140,
+    "setConfig.unlock": 141,
+    "setConfig.lockOff": 150,
+    "setConfig.lock": 151,
+    "setConfig.keyboardOff": 160,
+    "setConfig.keyboard": 161,
+    "setConfig.keyboardOff.physical": 165,
+    "setConfig.keyboard.physical": 166,
+    "setConfig.multiSwitchOff": 170,
+    "setConfig.multiSwitch": 171,
     "insertPermission.password": 300,
     "insertPermission.password.duplicate": 305,
     "insertPermission.password.physical": 307,

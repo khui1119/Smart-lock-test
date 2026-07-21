@@ -86,7 +86,6 @@ const fields = {
   mqttProtocolSuite: el("mqttProtocolSuite"),
   mqttFullSuite: el("mqttFullSuite"),
   mqttSuiteDescription: el("mqttSuiteDescription"),
-  mqttCaseManager: el("mqttCaseManager"),
   mqttOpenCustomCaseDialog: el("mqttOpenCustomCaseDialog"),
   mqttCustomCaseDialog: el("mqttCustomCaseDialog"),
   mqttCloseCustomCaseDialog: el("mqttCloseCustomCaseDialog"),
@@ -714,7 +713,6 @@ function mqttSuiteDescription(suite = state.mqttSuite) {
 function updateAutomationModeUi() {
   const mqttMode = state.protocol === "mqtt";
   fields.mqttSuiteSwitch.classList.toggle("hidden", !mqttMode);
-  fields.mqttCaseManager.classList.toggle("hidden", !mqttMode);
   fields.mqttProtocolSuite.classList.toggle("active", mqttMode && state.mqttSuite === "protocol");
   fields.mqttFullSuite.classList.toggle("active", mqttMode && state.mqttSuite === "full");
   fields.robotConfigGroup.classList.toggle("hidden", !mqttMode || state.mqttSuite !== "full");
@@ -970,8 +968,9 @@ function caseSupportsActiveMqttSuite(item) {
 
 function renderCommandCaseGroups(container, cases) {
   container.innerHTML = "";
-  appendCasePartition(container, "正常测试", cases.filter((item) => !item.allowInvalid), "normal");
-  appendCasePartition(container, "异常测试", cases.filter((item) => item.allowInvalid), "abnormal");
+  const ordered = [...cases].sort((left, right) => caseRunOrder(left.id) - caseRunOrder(right.id));
+  appendCasePartition(container, "正常测试", ordered.filter((item) => !item.allowInvalid), "normal");
+  appendCasePartition(container, "异常测试", ordered.filter((item) => item.allowInvalid), "abnormal");
   bindCaseGroupActions(container);
 }
 
@@ -2295,6 +2294,13 @@ async function runMqttPhysicalScenario(request) {
         errorCode: "PHYSICAL_SESSION_MISSING",
         message: current.error || "机械臂物理闭环会话丢失",
       };
+    }
+    if (current.safetyRecovery?.attempted && current.safetyRecovery.status === "failed") {
+      state.stopRequested = true;
+      appendExecutionLog(
+        `机械臂安全恢复失败，已停止后续测试：${current.safetyRecovery.message || "未能完成关门和锁定"}`,
+        "bad",
+      );
     }
     return current;
   } catch (error) {

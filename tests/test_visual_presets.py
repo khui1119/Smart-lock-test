@@ -115,6 +115,22 @@ def test_switch_config_presets_cover_on_and_off_values():
     assert actual == expected
 
 
+def test_switch_configuration_cases_run_off_before_on_and_finish_enabled():
+    listed = {item["id"]: item for item in list_cases()}
+    pairs = [
+        ("setConfig.soundOff", "setConfig.sound"),
+        ("setConfig.unlockOff", "setConfig.unlock"),
+        ("setConfig.lockOff", "setConfig.lock"),
+        ("setConfig.keyboardOff", "setConfig.keyboard"),
+        ("setConfig.keyboardOff.physical", "setConfig.keyboard.physical"),
+        ("setConfig.multiSwitchOff", "setConfig.multiSwitch"),
+        ("setConfig.openTimeoutZero", "setConfig.openTimeout"),
+    ]
+
+    for off_case, on_case in pairs:
+        assert listed[off_case]["runOrder"] < listed[on_case]["runOrder"]
+
+
 def test_mqtt_alarm_presets_cover_lock_open_and_lock_closed_reports():
     listed = {item["id"]: item for item in list_cases()}
 
@@ -926,7 +942,6 @@ def test_mqtt_case_manager_uses_modal_and_supports_single_or_workflow_cases():
     index = (root / "web" / "index.html").read_text(encoding="utf-8")
 
     for field_id in {
-        "mqttCaseManager",
         "mqttOpenCustomCaseDialog",
         "mqttCustomCaseDialog",
         "mqttCloseCustomCaseDialog",
@@ -950,6 +965,13 @@ def test_mqtt_case_manager_uses_modal_and_supports_single_or_workflow_cases():
         "mqttRestoreCase",
     }:
         assert f'id="{field_id}"' in index
+    assert 'id="mqttCaseManager"' not in index
+    suite_start = index.index('id="mqttSuiteSwitch"')
+    entry_button = index.index('id="mqttOpenCustomCaseDialog"')
+    dialog_start = index.index('id="mqttCustomCaseDialog"')
+    delete_select = index.index('id="mqttDeleteCaseSelect"')
+    assert suite_start < entry_button < dialog_start < delete_select
+    assert "删除或恢复 MQTT 用例" in index
     assert "mqttAutomationCustomCaseCatalogV1" in app
     assert "window.localStorage" in app
     assert "customCommand: true" in app

@@ -109,26 +109,9 @@ span {
   font-size: 13px;
 }
 
-.mqtt-case-manager {
-  display: grid;
-  grid-template-columns: minmax(260px, 1fr) minmax(420px, auto);
-  align-items: center;
-  gap: 16px;
-  max-width: 1480px;
-  margin: 0 auto 12px;
-  padding: 12px 14px;
-}
-
-.mqtt-case-manager-intro {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-}
-
-.mqtt-case-manager-intro p {
-  margin-top: 4px;
-  font-size: 12px;
+.mqtt-case-entry {
+  flex: 0 0 auto;
+  margin-left: auto;
 }
 
 .mqtt-case-manager-actions {
@@ -142,6 +125,30 @@ span {
   display: grid;
   grid-template-columns: minmax(180px, 1fr) auto;
   gap: 8px;
+}
+
+.mqtt-existing-case-manager {
+  margin: 14px 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fafbfd;
+}
+
+.mqtt-existing-case-manager summary {
+  color: var(--text);
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.mqtt-existing-case-manager p {
+  margin-top: 7px;
+  font-size: 12px;
+}
+
+.mqtt-existing-case-manager .mqtt-case-manager-actions {
+  justify-content: flex-start;
+  margin-top: 10px;
 }
 
 .mqtt-case-dialog {
@@ -884,7 +891,6 @@ pre {
   .split-sidebar,
   .result-layout,
   .topic-grid,
-  .mqtt-case-manager,
   .mqtt-case-common-fields,
   .mqtt-case-fields,
   .workflow-step-grid {
@@ -923,12 +929,16 @@ pre {
 @media (max-width: 620px) {
   .mqtt-suite-switch,
   .mqtt-suite-buttons,
-  .mqtt-case-manager-intro,
   .mqtt-case-dialog-head,
   .mqtt-case-dialog-foot,
   .workflow-builder-head {
     align-items: stretch;
     flex-direction: column;
+  }
+
+  .mqtt-case-entry {
+    width: 100%;
+    margin-left: 0;
   }
 
   .mqtt-case-manager-actions,
