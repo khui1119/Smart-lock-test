@@ -1,0 +1,602 @@
+from __future__ import annotations
+
+import html
+import json
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import mqtt_protocol as protocol
+
+
+REPORT_ROOT = Path(__file__).resolve().parents[1] / "reports"
+
+def save_report(body: dict[str, Any]) -> dict[str, Any]:
+    records = body.get("records") or []
+    summary = body.get("summary") or {}
+    report_protocol = body.get("protocol") or "mqtt"
+    if not isinstance(records, list):
+        raise protocol.ProtocolError("报告 records 必须是数组")
+
+    REPORT_ROOT.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    prefix = "ble" if report_protocol == "ble" else "mqtt"
+    json_path = REPORT_ROOT / f"{prefix}_report_{stamp}.json"
+    md_path = REPORT_ROOT / f"{prefix}_report_{stamp}.md"
+    html_path = REPORT_ROOT / f"{prefix}_report_{stamp}.html"
+    payload = {
+        "generatedAt": datetime.now().isoformat(timespec="seconds"),
+        "protocol": report_protocol,
+        "summary": summary,
+        "records": records,
+    }
+    json_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    md_path.write_text(render_markdown_report(payload), encoding="utf-8")
+    html_path.write_text(render_html_report(payload), encoding="utf-8")
+    md_path.chmod(0o444)
+    html_path.chmod(0o444)
+    return {
+        "ok": True,
+        "markdown": str(md_path),
+        "html": str(html_path),
+        "viewUrl": f"/reports/{html_path.name}",
+        "json": str(json_path),
+        "readOnly": True,
+    }
+
+
+def render_markdown_report(report: dict[str, Any]) -> str:
+    summary = report.get("summary") or {}
+    records = report.get("records") or []
+    if report.get("protocol") == "ble":
+        return render_ble_markdown_report(report)
+    title = "BLE 协议自动化测试报告" if report.get("protocol") == "ble" else "MQTT 协议自动化测试报告"
+    lines = [
+        f"# {title}",
+        "",
+        f"- 生成时间：{report.get('generatedAt', '')}",
+        f"- 总用例数：{summary.get('total', len(records))}",
+        f"- 成功：{summary.get('passed', 0)}",
+        f"- 失败：{summary.get('failed', 0)}",
+        f"- 未收到：{summary.get('noReply', 0)}",
+        "",
+        "## 目录",
+        "",
+    ]
+    grouped = group_report_records(records)
+    for group_index, (category, group_records) in enumerate(grouped, start=1):
+        passed_count = sum(1 for _, record in group_records if record.get("status") == "成功")
+        failed_count = sum(1 for _, record in group_records if record.get("status") == "失败")
+        lines.extend([
+            '<details class="report-directory-category">',
+            (
+                f"<summary><strong>{html_text(category)}</strong>（{len(group_records)} 条，"
+                f'<span style="color:#12844a;font-weight:700">成功 {passed_count}</span>，'
+                f'<span style="color:#bd2c22;font-weight:700">失败 {failed_count}</span>）</summary>'
+            ),
+            "<ul>",
+        ])
+        for case_number, (_, record) in enumerate(group_records, start=1):
+            status = str(record.get("status") or "")
+            status_color = "#12844a" if status == "成功" else "#bd2c22" if status == "失败" else "#667386"
+            lines.append(
+                f'<li><strong>用例 {case_number}：{html_text(record.get("name", ""))}</strong> '
+                f'| <span style="color:{status_color};font-weight:700">{html_text(status)}</span> '
+                f'| 原因：{html_text(report_reason(record))}</li>'
+            )
+        lines.extend(["</ul>", "</details>", ""])
+
+    for group_index, (category, group_records) in enumerate(grouped, start=1):
+        lines.extend([
+            f'<a id="category-{group_index}"></a>',
+            f"## {category}",
+            "",
+        ])
+        for case_number, (_, record) in enumerate(group_records, start=1):
+            reason = report_reason(record)
+            lines.extend(
+                [
+                    f"### 用例 {case_number}：{record.get('name', '')}",
+                    "",
+                    f"- 结果：{markdown_status(record.get('status', ''))}",
+                    f"- 成功/失败原因：{reason}",
+                    f"- 时间：{record.get('time', '')}",
+                    f"- CMD：{record.get('cmd', '')}",
+                    f"- UUID：{record.get('uuid', '')}",
+                    f"- 耗时：{record.get('elapsedMs', '')} ms",
+                    f"- 接收条数：{len(record.get('received') or [])}",
+                    f"- MQTT 地址：{record.get('broker', {}).get('host', '')}:{record.get('broker', {}).get('port', '')}",
+                    "",
+                    "**发送数据**",
+                    "",
+                    "```json",
+                    json.dumps(record.get("sent", {}).get("payload", {}), ensure_ascii=False, indent=2),
+                    "```",
+                    "",
+                    "**接收数据**",
+                    "",
+                    "```json",
+                    json.dumps(record.get("received") or [], ensure_ascii=False, indent=2),
+                    "```",
+                ]
+            )
+            if record.get("error"):
+                lines.extend(["**错误信息**", "", str(record["error"]), ""])
+            lines.append("")
+    return "\n".join(lines)
+
+
+def group_report_records(records: list[dict[str, Any]]) -> list[tuple[str, list[tuple[int, dict[str, Any]]]]]:
+    grouped: dict[str, list[tuple[int, dict[str, Any]]]] = {}
+    for index, record in enumerate(records, start=1):
+        category = str(record.get("category") or "未分类")
+        grouped.setdefault(category, []).append((index, record))
+    return list(grouped.items())
+
+
+def markdown_status(status: Any) -> str:
+    text = str(status or "")
+    if text == "失败":
+        return '<span style="display:inline-block;min-width:2.5em;white-space:nowrap;color:#bd2c22;font-weight:700">失败</span>'
+    if text == "成功":
+        return '<span style="display:inline-block;min-width:2.5em;white-space:nowrap;color:#12844a;font-weight:700">成功</span>'
+    return text
+
+
+def report_reason(record: dict[str, Any]) -> str:
+    message = str(record.get("message") or "").strip()
+    error = str(record.get("error") or "").strip()
+    if message:
+        return message
+    if error:
+        return error
+    return "符合用例预期" if record.get("status") == "成功" else "未提供判定说明"
+
+
+def markdown_table_text(value: Any) -> str:
+    return str(value or "").replace("|", "\\|").replace("\r", " ").replace("\n", "<br>")
+
+
+def render_html_report(report: dict[str, Any]) -> str:
+    if report.get("protocol") == "ble":
+        return render_ble_html_report(report)
+    summary = report.get("summary") or {}
+    records = report.get("records") or []
+    protocol_name = "BLE" if report.get("protocol") == "ble" else "MQTT"
+    sections = []
+    for group_index, (category, group_records) in enumerate(group_report_records(records), start=1):
+        passed_count = sum(1 for _, record in group_records if record.get("status") == "成功")
+        failed_count = sum(1 for _, record in group_records if record.get("status") == "失败")
+        details = []
+        for index, record in group_records:
+            status = str(record.get("status") or "")
+            status_class = "passed" if status == "成功" else "failed" if status == "失败" else "other"
+            sent_json = json.dumps(record.get("sent", {}).get("payload", {}), ensure_ascii=False, indent=2)
+            received_json = json.dumps(record.get("received") or [], ensure_ascii=False, indent=2)
+            details.append(
+                f"<details class=\"case-detail\" id=\"case-{index}\">"
+                f"<summary><span><b>用例 {index}</b>{html_text(record.get('name', ''))}<small>{html_text(record.get('cmd', ''))}</small></span>"
+                f"<span class=\"result {status_class}\">{html_text(status)}</span></summary>"
+                f"<p><strong>判定说明：</strong>{html_text(report_reason(record))}</p>"
+                f"<p><strong>MQTT 地址：</strong>{html_text(record.get('broker', {}).get('host', ''))}:{html_text(record.get('broker', {}).get('port', ''))}</p>"
+                "<h3>发送数据</h3>"
+                f"<pre>{html_text(sent_json)}</pre>"
+                "<h3>接收数据</h3>"
+                f"<pre>{html_text(received_json)}</pre>"
+                "</details>"
+            )
+        sections.append(
+            f'<details class="category" id="category-{group_index}">'
+            '<summary class="category-summary">'
+            f'<strong>{html_text(category)}</strong>'
+            f'<span class="category-counts"><b>{len(group_records)} 项</b><i class="passed">成功 {passed_count}</i><i class="failed">失败 {failed_count}</i></span>'
+            '</summary>'
+            f'<div class="category-content">{"".join(details)}</div></details>'
+        )
+
+    return f"""<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{protocol_name} 协议自动化测试报告</title>
+  <style>
+    * {{ box-sizing: border-box; }}
+    body {{ margin: 0; color: #20262e; background: #f5f7f8; font: 14px/1.55 "Microsoft YaHei", sans-serif; }}
+    main {{ width: min(1440px, calc(100% - 32px)); margin: 24px auto 48px; }}
+    h1 {{ margin: 0 0 16px; font-size: 28px; letter-spacing: 0; }}
+    .summary {{ display: flex; flex-wrap: wrap; gap: 8px 24px; margin-bottom: 18px; padding: 14px 16px; background: #fff; border: 1px solid #d9dee3; border-radius: 6px; }}
+    .directory-title {{ margin: 20px 0 10px; font-size: 20px; }}
+    .directory {{ display: grid; gap: 10px; }}
+    .category {{ margin: 0; overflow: hidden; }}
+    .category-summary {{ align-items: center; padding: 14px 16px; background: #eef3f6; }}
+    .category-summary strong {{ font-size: 17px; }}
+    .category-counts {{ display: flex; align-items: center; gap: 16px; }}
+    .category-counts b, .category-counts i {{ font-style: normal; white-space: nowrap; }}
+    .category-content {{ padding: 2px 12px 12px; border-top: 1px solid #d9dee3; }}
+    .result {{ display: inline-block; min-width: 3em; font-weight: 700; text-align: center; white-space: nowrap; }}
+    .passed {{ color: #087f46; }}
+    .failed {{ color: #bd2c22; }}
+    details {{ margin-top: 8px; background: #fff; border: 1px solid #d9dee3; border-radius: 6px; }}
+    summary {{ display: flex; justify-content: space-between; gap: 16px; padding: 12px 14px; cursor: pointer; font-weight: 700; }}
+    .case-detail summary > span:first-child {{ display: flex; align-items: center; gap: 10px; }}
+    .case-detail summary b {{ color: #667386; font-size: 12px; }}
+    .case-detail summary small {{ color: #667386; font-family: Consolas, monospace; font-weight: 400; }}
+    details > p, details > h3, details > pre {{ margin-left: 14px; margin-right: 14px; }}
+    h3 {{ margin-top: 18px; margin-bottom: 8px; font-size: 15px; }}
+    pre {{ overflow: auto; padding: 12px; color: #17212b; background: #f3f5f6; border: 1px solid #e0e4e7; border-radius: 4px; font: 13px/1.5 Consolas, monospace; white-space: pre-wrap; word-break: break-word; }}
+    code {{ font-family: Consolas, monospace; }}
+    @media (max-width: 640px) {{ main {{ width: calc(100% - 16px); margin-top: 12px; }} h1 {{ font-size: 22px; }} .category-counts {{ gap: 8px; font-size: 12px; }} .case-detail summary > span:first-child {{ align-items: flex-start; flex-direction: column; gap: 2px; }} }}
+  </style>
+</head>
+<body>
+  <main>
+    <h1>{protocol_name} 协议自动化测试报告</h1>
+    <section class="summary">
+      <span>生成时间：{html_text(report.get('generatedAt', ''))}</span>
+      <span>总用例数：{html_text(summary.get('total', len(records)))}</span>
+      <span>成功：{html_text(summary.get('passed', 0))}</span>
+      <span>失败：{html_text(summary.get('failed', 0))}</span>
+      <span>未收到：{html_text(summary.get('noReply', 0))}</span>
+    </section>
+    <h2 class="directory-title">测试目录</h2>
+    <section class="directory" aria-label="按大类折叠的测试目录">{''.join(sections)}</section>
+  </main>
+</body>
+</html>
+"""
+
+
+def html_text(value: Any) -> str:
+    return html.escape(str(value if value is not None else ""), quote=True)
+
+
+def render_ble_html_report(report: dict[str, Any]) -> str:
+    summary = report.get("summary") or {}
+    records = report.get("records") or []
+    sections = []
+    for group_index, (category, group_records) in enumerate(group_report_records(records), start=1):
+        passed_count = sum(1 for _, record in group_records if record.get("status") == "成功")
+        failed_count = sum(1 for _, record in group_records if record.get("status") == "失败")
+        details = []
+        for index, record in group_records:
+            status = str(record.get("status") or "")
+            status_class = "passed" if status == "成功" else "failed" if status == "失败" else "other"
+            details.append(
+                f"<details class=\"case-detail\" id=\"case-{index}\">"
+                f"<summary><span><b>用例 {index}</b>{html_text(record.get('name', ''))}<small>{html_text(record.get('cmd', ''))}</small></span>"
+                f"<span class=\"result {status_class}\">{html_text(status)}</span></summary>"
+                f"<p><strong>判定说明：</strong>{html_text(report_reason(record))}</p>"
+                f"<p><strong>设备：</strong>{html_text(record.get('uuid', ''))}</p>"
+                f"<p><strong>发送帧：</strong><code>{html_text(ble_sent_frame(record))}</code></p>"
+                f"<p><strong>返回帧：</strong><code>{html_text(ble_reply_frame(record) or '-')}</code></p>"
+                "<h3>发送帧解析</h3>"
+                f"<pre>{html_text(render_ble_frame_exchange_text(record))}</pre>"
+                "<h3>返回帧解析</h3>"
+                f"<pre>{html_text(render_ble_received_plain_text(record.get('received') or []))}</pre>"
+                "</details>"
+            )
+        sections.append(
+            f'<details class="category" id="category-{group_index}" open>'
+            '<summary class="category-summary">'
+            f'<strong>{html_text(category)}</strong>'
+            f'<span class="category-counts"><b>{len(group_records)} 项</b><i class="passed">成功 {passed_count}</i><i class="failed">失败 {failed_count}</i></span>'
+            '</summary>'
+            f'<div class="category-content">{"".join(details)}</div></details>'
+        )
+
+    return f"""<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BLE 协议自动化测试报告</title>
+  <style>
+    * {{ box-sizing: border-box; }}
+    body {{ margin: 0; color: #20262e; background: #f5f7f8; font: 14px/1.55 "Microsoft YaHei", sans-serif; }}
+    main {{ width: min(1440px, calc(100% - 32px)); margin: 24px auto 48px; }}
+    h1 {{ margin: 0 0 16px; font-size: 28px; letter-spacing: 0; }}
+    .summary {{ display: flex; flex-wrap: wrap; gap: 8px 24px; margin-bottom: 18px; padding: 14px 16px; background: #fff; border: 1px solid #d9dee3; border-radius: 6px; }}
+    .directory-title {{ margin: 20px 0 10px; font-size: 20px; }}
+    .directory {{ display: grid; gap: 10px; }}
+    .category {{ margin: 0; overflow: hidden; }}
+    .category-summary {{ align-items: center; padding: 14px 16px; background: #eef3f6; }}
+    .category-summary strong {{ font-size: 17px; }}
+    .category-counts {{ display: flex; align-items: center; gap: 16px; }}
+    .category-counts b, .category-counts i {{ font-style: normal; white-space: nowrap; }}
+    .category-content {{ padding: 2px 12px 12px; border-top: 1px solid #d9dee3; }}
+    .result {{ display: inline-block; min-width: 3em; font-weight: 700; text-align: center; white-space: nowrap; }}
+    .passed {{ color: #087f46; }}
+    .failed {{ color: #bd2c22; }}
+    details {{ margin-top: 8px; background: #fff; border: 1px solid #d9dee3; border-radius: 6px; }}
+    summary {{ display: flex; justify-content: space-between; gap: 16px; padding: 12px 14px; cursor: pointer; font-weight: 700; }}
+    .case-detail summary > span:first-child {{ display: flex; align-items: center; gap: 10px; }}
+    .case-detail summary b {{ color: #667386; font-size: 12px; }}
+    .case-detail summary small {{ color: #667386; font-family: Consolas, monospace; font-weight: 400; }}
+    details > p, details > h3, details > pre {{ margin-left: 14px; margin-right: 14px; }}
+    h3 {{ margin-top: 18px; margin-bottom: 8px; font-size: 15px; }}
+    pre {{ overflow: auto; padding: 12px; color: #17212b; background: #f3f5f6; border: 1px solid #e0e4e7; border-radius: 4px; font: 13px/1.5 Consolas, monospace; white-space: pre-wrap; word-break: break-word; }}
+    code {{ font-family: Consolas, monospace; }}
+    @media (max-width: 640px) {{ main {{ width: calc(100% - 16px); margin-top: 12px; }} h1 {{ font-size: 22px; }} .category-counts {{ gap: 8px; font-size: 12px; }} .case-detail summary > span:first-child {{ align-items: flex-start; flex-direction: column; gap: 2px; }} }}
+  </style>
+</head>
+<body>
+  <main>
+    <h1>BLE 协议自动化测试报告</h1>
+    <section class="summary">
+      <span>生成时间：{html_text(report.get('generatedAt', ''))}</span>
+      <span>总用例数：{html_text(summary.get('total', len(records)))}</span>
+      <span>成功：{html_text(summary.get('passed', 0))}</span>
+      <span>失败：{html_text(summary.get('failed', 0))}</span>
+      <span>未收到：{html_text(summary.get('noReply', 0))}</span>
+    </section>
+    <h2 class="directory-title">测试目录</h2>
+    <section class="directory" aria-label="按大类折叠的测试目录">{''.join(sections)}</section>
+  </main>
+</body>
+</html>
+"""
+
+
+def render_ble_markdown_report(report: dict[str, Any]) -> str:
+    summary = report.get("summary") or {}
+    records = report.get("records") or []
+    lines = [
+        "# BLE 协议自动化测试报告",
+        "",
+        f"- 生成时间：{report.get('generatedAt', '')}",
+        f"- 总用例数：{summary.get('total', len(records))}",
+        f"- 成功：{summary.get('passed', 0)}",
+        f"- 失败：{summary.get('failed', 0)}",
+        f"- 未收到：{summary.get('noReply', 0)}",
+        "",
+        "| 序号 | 时间 | 用例 | CMD | 设备 | 结果 | 耗时(ms) | 发送帧 | 返回帧 | 接收条数 |",
+        "| --- | --- | --- | --- | --- | --- | ---: | --- | --- | ---: |",
+    ]
+    for index, record in enumerate(records, start=1):
+        lines.append(
+            "| {index} | {time} | {name} | {cmd} | {uuid} | {status} | {elapsed} | `{sent}` | `{reply}` | {received} |".format(
+                index=index,
+                time=record.get("time", ""),
+                name=record.get("name", ""),
+                cmd=record.get("cmd", ""),
+                uuid=record.get("uuid", ""),
+                status=markdown_status(record.get("status", "")),
+                elapsed=record.get("elapsedMs", ""),
+                sent=ble_sent_frame(record),
+                reply=ble_reply_frame(record),
+                received=len(record.get("received") or []),
+            )
+        )
+
+    for index, record in enumerate(records, start=1):
+        lines.extend(
+            [
+                "",
+                f"## 用例 {index}：{record.get('name', '')}",
+                "",
+                f"- 结果：{markdown_status(record.get('status', ''))}",
+                f"- 说明：{record.get('message', '')}",
+                f"- 设备：{record.get('uuid', '')}",
+                f"- 发送帧：`{ble_sent_frame(record)}`",
+                f"- 返回帧：`{ble_reply_frame(record)}`",
+                "",
+                "### 发送帧解析",
+                "",
+                "```text",
+                render_ble_frame_exchange_text(record),
+                "```",
+                "",
+                "### 返回帧解析",
+                "",
+                "```text",
+                render_ble_received_plain_text(record.get("received") or []),
+                "```",
+            ]
+        )
+        if record.get("error"):
+            lines.extend(["", "### 错误信息", "", str(record["error"])])
+    lines.append("")
+    return "\n".join(lines)
+
+
+def ble_sent_frame(record: dict[str, Any]) -> str:
+    frames = [item["sent"] for item in ble_frame_exchanges(record) if item.get("sent")]
+    return " | ".join(frames)
+
+
+def ble_reply_frame(record: dict[str, Any]) -> str:
+    frames = [item["reply"] or "无" for item in ble_frame_exchanges(record)]
+    return " | ".join(frames)
+
+
+def ble_frame_exchanges(record: dict[str, Any]) -> list[dict[str, str]]:
+    payload = record.get("sent", {}).get("payload", {})
+    exchanges: list[dict[str, str]] = []
+
+    def add(label: str, sent: Any, reply: Any) -> None:
+        sent_text = str(sent or "")
+        reply_text = str(reply or "")
+        if sent_text or reply_text:
+            exchanges.append({"label": str(label or "主请求"), "sent": sent_text, "reply": reply_text})
+
+    for item in payload.get("preparations") or []:
+        add(item.get("label") or "准备请求", item.get("sentFrame"), item.get("receivedFrame"))
+    add("主请求", payload.get("rawHex"), first_ble_reply_frame(record.get("received") or []))
+    for item in payload.get("verifications") or []:
+        add(item.get("label") or "验证请求", item.get("sentFrame"), item.get("receivedFrame"))
+    for item in payload.get("restorations") or []:
+        add(item.get("label") or "恢复请求", item.get("sentFrame"), item.get("receivedFrame"))
+        add(f"{item.get('label') or '恢复请求'}确认", item.get("confirmationSentFrame"), item.get("confirmationReceivedFrame"))
+    return exchanges
+
+
+def first_ble_reply_frame(messages: list[Any]) -> str:
+    for message in flatten_ble_report_messages(messages):
+        payload = message.get("payload") if isinstance(message, dict) else {}
+        if isinstance(payload, dict):
+            return str(payload.get("outerRawHex") or payload.get("rawHex") or "")
+    return ""
+
+
+def flatten_ble_report_messages(messages: list[Any]) -> list[dict[str, Any]]:
+    output = []
+    for item in messages:
+        if isinstance(item, dict) and isinstance(item.get("messages"), list):
+            output.extend(flatten_ble_report_messages(item["messages"]))
+        elif isinstance(item, dict):
+            output.append(item)
+    return output
+
+
+def render_ble_sent_text(record: dict[str, Any]) -> str:
+    payload = record.get("sent", {}).get("payload", {})
+    return "\n".join(
+        [
+            f"命令字: {payload.get('command', record.get('cmd', '-'))}",
+            f"内层包头: {payload.get('headerHex') or '(无)'}",
+            f"数据区: {payload.get('dataHex') or '(空)'}",
+            f"内层帧: {payload.get('innerRawHex') or '-'}",
+            f"完整发送帧: {payload.get('rawHex') or '-'}",
+            f"BCC: {payload.get('bcc') or '-'}",
+        ]
+    )
+
+
+def render_ble_frame_exchange_text(record: dict[str, Any]) -> str:
+    exchanges = ble_frame_exchanges(record)
+    if not exchanges:
+        return "无发送/返回帧"
+    lines = []
+    for index, item in enumerate(exchanges, start=1):
+        lines.extend(
+            [
+                f"#{index} {item.get('label') or ''}",
+                f"完整发送帧: {item.get('sent') or '无'}",
+                f"完整返回帧: {item.get('reply') or '无'}",
+            ]
+        )
+    return "\n".join(lines)
+
+
+def render_ble_received_plain_text(messages: list[Any]) -> str:
+    flattened = flatten_ble_report_messages(messages)
+    if not flattened:
+        return "无返回帧"
+    blocks = []
+    for index, item in enumerate(flattened, start=1):
+        payload = item.get("payload") if isinstance(item, dict) else {}
+        if not isinstance(payload, dict):
+            blocks.append(f"#{index}\n完整返回帧: {payload}\n明文转换:\n  (无)")
+            continue
+        plain_lines = ble_plain_lines(payload)
+        blocks.append(
+            "\n".join(
+                [
+                    f"#{index}",
+                    f"完整返回帧: {payload.get('outerRawHex') or payload.get('rawHex') or '无'}",
+                    "明文转换:",
+                    "\n".join(f"  {line}" for line in plain_lines) if plain_lines else "  (无)",
+                ]
+            )
+        )
+    return "\n\n".join(blocks)
+
+
+def render_ble_received_text(messages: list[Any]) -> str:
+    flattened = flatten_ble_report_messages(messages)
+    if not flattened:
+        return "未收到 BLE Notify"
+    blocks = []
+    for index, item in enumerate(flattened, start=1):
+        payload = item.get("payload") if isinstance(item, dict) else {}
+        if not isinstance(payload, dict):
+            blocks.append(f"#{index}\n原始数据: {payload}")
+            continue
+        tlv_lines = []
+        for tlv in payload.get("tlv") or []:
+            plain = ble_plain_text(payload, tlv)
+            suffix = f"  明文={plain}" if plain else f"  {tlv.get('valueText') or ''}"
+            tlv_lines.append(f"  {tlv.get('tag', '-')} L={tlv.get('length', '-')} V={tlv.get('valueHex') or '(空)'}{suffix}".rstrip())
+        plain_lines = ble_plain_lines(payload)
+        blocks.append(
+            "\n".join(
+                [
+                    f"#{index}",
+                    f"命令字: {payload.get('command', '-')}",
+                    f"状态: {payload.get('status', '-')}",
+                    f"数据区: {payload.get('dataHex') or '(空)'}",
+                    "TLV:",
+                    "\n".join(tlv_lines) if tlv_lines else "  (无)",
+                    "明文转换:",
+                    "\n".join(f"  {line}" for line in plain_lines) if plain_lines else "  (无)",
+                    f"内层返回帧: {payload.get('rawHex') or '-'}",
+                    f"完整返回帧: {payload.get('outerRawHex') or payload.get('rawHex') or '-'}",
+                    f"BCC: {payload.get('outerBcc') or '-'}",
+                ]
+            )
+        )
+    return "\n\n".join(blocks)
+
+
+def ble_plain_lines(payload: dict[str, Any]) -> list[str]:
+    structured = ble_structured_plain_lines(payload)
+    if structured:
+        return structured
+    lines = []
+    for tlv in payload.get("tlv") or []:
+        plain = ble_plain_text(payload, tlv)
+        if plain:
+            lines.append(f"{tlv.get('tag', '-')}: {plain}")
+    return lines
+
+
+def ble_structured_plain_lines(payload: dict[str, Any]) -> list[str]:
+    wifi_list = payload.get("wifiList")
+    if isinstance(wifi_list, list):
+        if not wifi_list:
+            return ["WiFi list is empty"]
+        return [
+            (
+                f"{index}. SSID={item.get('ssid') or '-'} "
+                f"BSSID={item.get('bssid') or '-'} "
+                f"RSSI={item.get('rssi', '-')}dBm "
+                f"security={item.get('securityText') or item.get('security')}"
+            )
+            for index, item in enumerate(wifi_list, start=1)
+            if isinstance(item, dict)
+        ]
+    state = payload.get("networkState")
+    if isinstance(state, dict):
+        lines = [
+            f"Network state: {state.get('text') or state.get('code') or '-'}",
+            f"MQTT connected: {'yes' if state.get('mqttConnected') else 'no'}",
+        ]
+        for key in ("ip", "gateway", "dns0", "dns1"):
+            if state.get(key):
+                lines.append(f"{key}: {state[key]}")
+        return lines
+    return []
+
+
+def ble_plain_text(payload: dict[str, Any], tlv: dict[str, Any]) -> str:
+    value_hex = str(tlv.get("valueHex") or "").replace(" ", "")
+    if not value_hex:
+        return ""
+    try:
+        raw = bytes.fromhex(value_hex)
+    except ValueError:
+        return ""
+    tag = str(tlv.get("tag") or "")
+    command = str(payload.get("command") or "")
+    if command == "0x01" and tag == "0x07" and len(raw) == 6:
+        return "MAC " + ":".join(f"{value:02X}" for value in raw)
+    if command == "0x01" and tag == "0x08" and len(raw) == 1:
+        return f"电量 {raw[0]}%"
+    if len(raw) == 1:
+        return f"十进制 {raw[0]}"
+    if len(raw) in {2, 4}:
+        return f"小端整数 {int.from_bytes(raw, 'little')}"
+    if all(32 <= value <= 126 for value in raw):
+        return raw.decode("ascii", errors="ignore")
+    return ""

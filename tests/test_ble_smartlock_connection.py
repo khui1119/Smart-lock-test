@@ -1,12 +1,15 @@
 from pathlib import Path
 
-import mqtt_visual_runner as runner
+import ble_protocol
+from automation import ble_runtime
+from automation import reporting
+from automation.cases import list_ble_cases
 
 
 def test_smartlock_manufacturer_data_extracts_sn_and_type():
     data = {0x0FAA: bytes.fromhex("040031313443323700")}
 
-    parsed = runner.parse_smartlock_manufacturer_data(data)
+    parsed = ble_runtime.parse_smartlock_manufacturer_data(data)
 
     assert parsed["isKoodle"] is True
     assert parsed["isSmartLock"] is True
@@ -16,11 +19,11 @@ def test_smartlock_manufacturer_data_extracts_sn_and_type():
 
 
 def test_auth_key_defaults_accept_hex_string():
-    assert runner.parse_auth_key("01234567890123456789012345678901") == bytes.fromhex("01234567890123456789012345678901")
+    assert ble_runtime.parse_auth_key("01234567890123456789012345678901") == bytes.fromhex("01234567890123456789012345678901")
 
 
 def test_ble_case_metadata_matches_mqtt_style_partitions():
-    cases = {case["id"]: case for case in runner.list_ble_cases()}
+    cases = {case["id"]: case for case in list_ble_cases()}
 
     assert cases["config.soundOn"]["direction"] == "command"
     assert cases["config.soundOn"]["dangerous"] is False
@@ -51,7 +54,7 @@ def test_ble_resource_file_inputs_cover_firmware_audio_and_cert_types():
 
 
 def test_ble_state_changing_cases_expose_closure_pacing_metadata():
-    cases = {case["id"]: case for case in runner.list_ble_cases()}
+    cases = {case["id"]: case for case in list_ble_cases()}
 
     assert cases["control.unlock"]["verificationDelayMs"] >= 8000
     assert cases["control.lock"]["verificationDelayMs"] >= 8000
@@ -131,27 +134,27 @@ def test_ble_frontend_restores_disabled_features_after_negative_switch_cases():
 
 
 def test_ble_resource_start_uses_fast_update_start_metadata():
-    tlv = runner.build_ble_resource_tlv(
+    tlv = ble_runtime.build_ble_resource_tlv(
         {},
         {"fileType": 3, "size": 1025, "md5": "00112233445566778899AABBCCDDEEFF"},
     )
-    frame = runner.ble_protocol.build_case_request({"command": 0xA4, "tlv": tlv}, {"headerMode": "none"})
+    frame = ble_protocol.build_case_request({"command": 0xA4, "tlv": tlv}, {"headerMode": "none"})
 
     assert frame.command == 0xA4
-    assert runner.ble_protocol.bytes_to_hex(frame.data) == "01 01 03 02 04 01 04 00 00 03 10 00 11 22 33 44 55 66 77 88 99 AA BB CC DD EE FF"
+    assert ble_protocol.bytes_to_hex(frame.data) == "01 01 03 02 04 01 04 00 00 03 10 00 11 22 33 44 55 66 77 88 99 AA BB CC DD EE FF"
 
 
 def test_ble_resource_push_uses_fast_update_packet_no_and_chunk():
-    frame = runner.ble_protocol.build_case_request({"command": 0xA5, "dataHex": "0200AABBCC"}, {"headerMode": "none"})
+    frame = ble_protocol.build_case_request({"command": 0xA5, "dataHex": "0200AABBCC"}, {"headerMode": "none"})
 
     assert frame.command == 0xA5
-    assert runner.ble_protocol.bytes_to_hex(frame.data) == "02 00 AA BB CC"
+    assert ble_protocol.bytes_to_hex(frame.data) == "02 00 AA BB CC"
 
 
 def test_ble_resource_packet_rejects_windows_oversized_chunk():
     try:
-        runner.build_ble_resource_chunks({"fileHex": "AA" * 129}, 129)
-    except runner.ble_protocol.ProtocolError as exc:
+        ble_runtime.build_ble_resource_chunks({"fileHex": "AA" * 129}, 129)
+    except ble_protocol.ProtocolError as exc:
         assert "128" in str(exc)
     else:
         raise AssertionError("oversized BLE resource packet should be rejected")
@@ -166,7 +169,7 @@ def test_ble_resource_full_flow_builds_fast_update_frames_and_auto_packets():
     }
     preset = {"command": 0xA4, "resourceFlow": True, "fileType": 3}
 
-    frames = runner.build_ble_resource_flow_frames(preset, resource, {"headerMode": "none"})
+    frames = ble_runtime.build_ble_resource_flow_frames(preset, resource, {"headerMode": "none"})
 
     assert [label for label, _, _ in frames] == [
         "A4 开始传输",
@@ -181,22 +184,22 @@ def test_ble_resource_full_flow_builds_fast_update_frames_and_auto_packets():
 
 
 def test_ble_firmware_resource_flow_defines_version_closure_and_reconnect():
-    assert runner.ble_resource_version_query_preset(1) == {
+    assert ble_runtime.ble_resource_version_query_preset(1) == {
         "command": 0x01,
         "dataHex": "0200",
         "versionTag": "0x02",
         "versionName": "外锁 BLE 固件版本",
     }
-    assert runner.ble_resource_version_query_preset(2) == {
+    assert ble_runtime.ble_resource_version_query_preset(2) == {
         "command": 0x01,
         "dataHex": "0800",
         "versionTag": "0x08",
         "versionName": "触摸固件版本",
     }
     app_js = (Path(__file__).resolve().parents[1] / "web" / "app.js").read_text(encoding="utf-8")
-    runner_py = (Path(__file__).resolve().parents[1] / "mqtt_visual_runner.py").read_text(encoding="utf-8")
-    assert "reconnect_after_upgrade" in runner_py
-    assert "升级后重新扫描连接并认证" in runner_py
+    runtime_py = (Path(__file__).resolve().parents[1] / "automation" / "ble_runtime.py").read_text(encoding="utf-8")
+    assert "reconnect_after_upgrade" in runtime_py
+    assert "升级后重新扫描连接并认证" in runtime_py
     assert "bleResourceExpectedVersion(fileType)" in app_js
     assert "bleResourceType1Version" in app_js
     assert "bleResourceType2Version" in app_js
@@ -211,7 +214,7 @@ def test_ble_version_from_result_reads_tlv_text():
         }],
     }
 
-    assert runner.ble_version_from_result(result, "0x02") == "1.2.3"
+    assert ble_runtime.ble_version_from_result(result, "0x02") == "1.2.3"
 
 
 def test_ble_response_decodes_wifi_list_and_network_state():
@@ -222,8 +225,8 @@ def test_ble_response_decodes_wifi_list_and_network_state():
         0x03,
         *b"QA1",
     ])
-    wifi = runner.ble_protocol.build_response(0x1A, 0, wifi_data, b"")
-    wifi_payload = runner.ble_protocol.parse_response(wifi, b"").as_dict()
+    wifi = ble_protocol.build_response(0x1A, 0, wifi_data, b"")
+    wifi_payload = ble_protocol.parse_response(wifi, b"").as_dict()
 
     assert wifi_payload["wifiList"] == [{
         "ssid": "QA1",
@@ -234,9 +237,9 @@ def test_ble_response_decodes_wifi_list_and_network_state():
         "rawHex": "0B D8 5F 77 EA 8B D8 C4 03 51 41 31",
     }]
 
-    network_data = runner.ble_protocol.tlv(0x04, bytes([0x07]) + bytes([192, 168, 1, 10]) + bytes([255, 255, 255, 0]) + bytes([192, 168, 1, 1]) + bytes([8, 8, 8, 8]) + bytes([1, 1, 1, 1]))
-    network = runner.ble_protocol.build_response(0x01, 0, network_data, b"")
-    network_payload = runner.ble_protocol.parse_response(network, b"").as_dict()
+    network_data = ble_protocol.tlv(0x04, bytes([0x07]) + bytes([192, 168, 1, 10]) + bytes([255, 255, 255, 0]) + bytes([192, 168, 1, 1]) + bytes([8, 8, 8, 8]) + bytes([1, 1, 1, 1]))
+    network = ble_protocol.build_response(0x01, 0, network_data, b"")
+    network_payload = ble_protocol.parse_response(network, b"").as_dict()
 
     assert network_payload["networkState"]["mqttConnected"] is True
     assert network_payload["networkState"]["code"] == "0x07"
@@ -244,24 +247,24 @@ def test_ble_response_decodes_wifi_list_and_network_state():
 
 
 def test_ble_presets_match_v12_document_payload_shapes():
-    assert runner.build_ble_message({"caseId": "devInfo.queryBattery", "ble": {"headerMode": "none"}})["payload"]["dataHex"] == "0B 00"
-    assert runner.build_ble_message({"caseId": "config.queryAlerts", "ble": {"headerMode": "none"}})["payload"]["dataHex"] == "14 00"
-    assert runner.build_ble_message({"caseId": "wifi.scanOn", "ble": {"headerMode": "none"}})["payload"]["dataHex"] == "01"
-    assert runner.build_ble_message({"caseId": "access.queryRecords", "ble": {"headerMode": "none"}})["payload"]["dataHex"] == "00 00 FF 00 00 00 00 00 00 00 00 00 00 00 00"
-    assert runner.build_ble_message({"caseId": "whitelist.queryPassword", "ble": {"headerMode": "none"}})["payload"]["dataHex"] == "00 00 00 0A 54 45 53 54 50 57 44 30 30 31"
-    add_password = runner.build_ble_message({"caseId": "whitelist.addPassword", "ble": {"headerMode": "none"}})["payload"]["dataHex"]
+    assert ble_runtime.build_ble_message({"caseId": "devInfo.queryBattery", "ble": {"headerMode": "none"}})["payload"]["dataHex"] == "0B 00"
+    assert ble_runtime.build_ble_message({"caseId": "config.queryAlerts", "ble": {"headerMode": "none"}})["payload"]["dataHex"] == "14 00"
+    assert ble_runtime.build_ble_message({"caseId": "wifi.scanOn", "ble": {"headerMode": "none"}})["payload"]["dataHex"] == "01"
+    assert ble_runtime.build_ble_message({"caseId": "access.queryRecords", "ble": {"headerMode": "none"}})["payload"]["dataHex"] == "00 00 FF 00 00 00 00 00 00 00 00 00 00 00 00"
+    assert ble_runtime.build_ble_message({"caseId": "whitelist.queryPassword", "ble": {"headerMode": "none"}})["payload"]["dataHex"] == "00 00 00 0A 54 45 53 54 50 57 44 30 30 31"
+    add_password = ble_runtime.build_ble_message({"caseId": "whitelist.addPassword", "ble": {"headerMode": "none"}})["payload"]["dataHex"]
     assert add_password.startswith("00 00 00 00 00 00 00 00 00 00 00")
     assert "00 00 0A 54 45 53 54 50 57 44 30 30 31" in add_password
-    update_password = runner.build_ble_message({"caseId": "whitelist.updatePassword", "ble": {"headerMode": "none"}})["payload"]["dataHex"]
+    update_password = ble_runtime.build_ble_message({"caseId": "whitelist.updatePassword", "ble": {"headerMode": "none"}})["payload"]["dataHex"]
     assert "54 45 53 54 50 57 44 30 30 31" in update_password
     assert "03 55 70 64" in update_password
-    replace_password = runner.build_ble_message({"caseId": "whitelist.replacePassword", "ble": {"headerMode": "none"}})["payload"]["dataHex"]
+    replace_password = ble_runtime.build_ble_message({"caseId": "whitelist.replacePassword", "ble": {"headerMode": "none"}})["payload"]["dataHex"]
     assert replace_password.startswith("0A 54 45 53 54 50 57 44 30 30 31")
     assert "54 45 53 54 50 57 44 30 30 33" in replace_password
 
 
 def test_ble_wifi_mqtt_config_uses_request_values():
-    built = runner.build_ble_message({
+    built = ble_runtime.build_ble_message({
         "caseId": "net.configWifiMqtt",
         "ble": {"headerMode": "none"},
         "netMqtt": {
@@ -282,16 +285,16 @@ def test_ble_wifi_mqtt_config_uses_request_values():
 
 
 def test_ble_notify_fragments_are_coalesced_before_bcc_parse():
-    inner = runner.ble_protocol.build_response(0x1A, 0, bytes.fromhex("01 02 03 04 05 06 07 08 09"), b"")
-    outer = runner.ble_protocol.build_response(
+    inner = ble_protocol.build_response(0x1A, 0, bytes.fromhex("01 02 03 04 05 06 07 08 09"), b"")
+    outer = ble_protocol.build_response(
         0x0F,
         0,
-        runner.ble_protocol.OUTER_P3_TRANSPARENT + inner,
-        runner.ble_protocol.HEADER_55AA,
+        ble_protocol.OUTER_P3_TRANSPARENT + inner,
+        ble_protocol.HEADER_55AA,
     )
     chunks = [outer[:8], outer[8:15], outer[15:]]
 
-    assert runner.coalesce_ble_notify_frames(chunks) == [outer]
+    assert ble_runtime.coalesce_ble_notify_frames(chunks) == [outer]
 
 
 def test_ble_report_lists_all_closure_frames_and_no_reply():
@@ -306,9 +309,9 @@ def test_ble_report_lists_all_closure_frames_and_no_reply():
         "received": [{"payload": {"outerRawHex": "MAIN_RX", "rawHex": "INNER_RX", "tlv": []}}],
     }
 
-    assert runner.ble_sent_frame(record) == "PREP_TX | MAIN_TX | VERIFY_TX"
-    assert runner.ble_reply_frame(record) == "PREP_RX | MAIN_RX | 无"
-    exchange = runner.render_ble_frame_exchange_text(record)
+    assert reporting.ble_sent_frame(record) == "PREP_TX | MAIN_TX | VERIFY_TX"
+    assert reporting.ble_reply_frame(record) == "PREP_RX | MAIN_RX | 无"
+    exchange = reporting.render_ble_frame_exchange_text(record)
     assert "完整发送帧: PREP_TX" in exchange
     assert "完整返回帧: 无" in exchange
 
@@ -320,9 +323,9 @@ def test_ble_connect_rescans_when_sn_is_provided_even_with_stale_address(monkeyp
         calls.append(request)
         return {"devices": [{"matched": True, "address": "D8:5F:77:EA:8B:D8", "isSmartLock": True, "sn": "114C27"}]}
 
-    monkeypatch.setattr(runner, "scan_ble_devices", fake_scan)
+    monkeypatch.setattr(ble_runtime, "scan_ble_devices", fake_scan)
 
-    resolved = runner.resolve_ble_address_from_sn({"address": "OLD", "scanSn": "114C27", "scanTimeout": 8})
+    resolved = ble_runtime.resolve_ble_address_from_sn({"address": "OLD", "scanSn": "114C27", "scanTimeout": 8})
 
     assert calls
     assert resolved["address"] == "D8:5F:77:EA:8B:D8"
@@ -331,8 +334,8 @@ def test_ble_connect_rescans_when_sn_is_provided_even_with_stale_address(monkeyp
 
 def test_ble_connect_uses_cached_scanned_device_without_sn():
     device = object()
-    runner.cache_ble_device("D8:5F:77:EA:8B:D8", device)
+    ble_runtime.cache_ble_device("D8:5F:77:EA:8B:D8", device)
 
-    resolved = runner.resolve_ble_address_from_sn({"address": "D8:5F:77:EA:8B:D8"})
+    resolved = ble_runtime.resolve_ble_address_from_sn({"address": "D8:5F:77:EA:8B:D8"})
 
     assert resolved["device"] is device

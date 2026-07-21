@@ -3,18 +3,19 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import mqtt_visual_runner as visual_runner
-from mqtt_protocol import WRITABLE_CONFIG_KEYS, cmd_request
-from mqtt_visual_runner import (
+from automation.cases import (
     BLE_PRESETS,
     CASE_DEPENDENCIES,
     CASE_RUN_ORDER,
     COMMAND_PRESETS,
     DANGEROUS_PRESETS,
+    list_cases,
+)
+from automation.reporting import render_html_report, render_markdown_report
+from mqtt_protocol import WRITABLE_CONFIG_KEYS, cmd_request
+from mqtt_visual_runner import (
     command_reply_succeeded,
     contains_expected_event,
-    list_cases,
-    render_html_report,
-    render_markdown_report,
     serial_matches,
 )
 
@@ -472,6 +473,7 @@ def test_normal_upgrades_wait_for_reconnect_and_define_version_closure_ui():
 
     root = Path(__file__).resolve().parents[1]
     app_js = (root / "web" / "app.js").read_text(encoding="utf-8")
+    domain_js = (root / "web" / "domain.mjs").read_text(encoding="utf-8")
     index_html = (root / "web" / "index.html").read_text(encoding="utf-8")
     assert 'versionKey: "sysInfo.version"' in app_js
     assert 'versionKey: "sysInfo.subVersion1"' in app_js
@@ -486,7 +488,7 @@ def test_normal_upgrades_wait_for_reconnect_and_define_version_closure_ui():
         assert f'id="{field_id}"' in index_html
     for removed_field_id in {"clientId", "firmwareType0Version", "firmwareType1Version", "firmwareType2Version"}:
         assert f'id="{removed_field_id}"' not in index_html
-    assert "function firmwareVersionFromUrl(value)" in app_js
+    assert "function firmwareVersionFromUrl(value)" in domain_js
     assert "firmwareVersionFromUrl(firmware.url.value)" in app_js
     assert 'value="15"' in index_html
     assert "fields.timeout.value || 15" in app_js

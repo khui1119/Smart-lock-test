@@ -2,6 +2,13 @@
 
 ## 2026-07-21
 
+### 代码结构
+
+- 重构后端单体入口：测试用例目录迁移到 `automation/cases.py`，BLE 扫描/连接/认证/资源流程迁移到 `automation/ble_runtime.py`，报告渲染迁移到 `automation/reporting.py`；`mqtt_visual_runner.py` 只保留 HTTP 路由、MQTT 运行时和模块组装。
+- 前端将固件版本解析、配置差异比较、权限空结果、序列号匹配迁移到 `web/domain.mjs`，资源文件 MD5 迁移到 `web/crypto.mjs`，并改用 ES Module 加载。
+- 新增真实输入输出的前端规则测试和架构边界测试，替代关键逻辑依赖源码字符串的做法；新增 `ARCHITECTURE.md` 明确以后新增用例、修改协议、BLE 流程和报告格式的归属。
+- 静态服务器显式为 `.js/.mjs` 返回 JavaScript MIME 类型，避免 Windows 将 `app.js` 识别成 `text/plain` 后被浏览器拒绝加载 ES Module。
+
 ### 启动方式
 
 - 新增 `启动协议自动化测试面板.exe` 本地 Windows 启动入口，绕开系统对 `.bat` 文件的 Internet 安全区域拦截；启动器会从项目目录启动 Python 服务，服务已运行时直接打开页面，失败时显示中文原因。

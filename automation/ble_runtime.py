@@ -1,0 +1,891 @@
+from __future__ import annotations
+
+import queue
+import threading
+import time
+from typing import Any
+
+import ble_protocol
+import mqtt_protocol as protocol
+from automation.cases import BLE_PRESETS, BLE_RESOURCE_FILE_TYPES
+
+
+BLE_SESSIONS: dict[str, "BleConnectionSession"] = {}
+BLE_SESSIONS_LOCK = threading.Lock()
+BLE_SCAN_CACHE: dict[str, Any] = {}
+BLE_SCAN_CACHE_LOCK = threading.Lock()
+DEFAULT_BLE_SCAN_TIMEOUT = 8.0
+
+def ble_preset_for_request(case_id: str, request: dict[str, Any]) -> dict[str, Any] | None:
+    preset = BLE_PRESETS.get(case_id)
+    if not preset:
+        return None
+    preset = dict(preset)
+    if case_id == "net.configWifiMqtt":
+        preset["tlv"] = build_ble_net_mqtt_tlv(request.get("netMqtt") or {})
+    if preset.get("resourceFlow"):
+        return preset
+    return preset
+
+
+def build_ble_net_mqtt_tlv(config: dict[str, Any]) -> list[dict[str, Any]]:
+    ssid = str(config.get("wifiSsid") or "").strip()
+    mqtt_host = str(config.get("mqttHost") or "").strip()
+    if not ssid:
+        raise ble_protocol.ProtocolError("配置 WiFi/MQTT 前请填写 WiFi SSID")
+    if not mqtt_host:
+        raise ble_protocol.ProtocolError("配置 WiFi/MQTT 前请填写 MQTT 地址")
+    port = max(1, min(65535, int(config.get("mqttPort") or 1883)))
+    keep_alive = max(1, min(65535, int(config.get("keepAlive") or 60)))
+    return [
+        {"tag": 0x01, "value": 0x00},
+        {"tag": 0x02, "value": ssid},
+        {"tag": 0x03, "value": str(config.get("wifiPassword") or "")},
+        {"tag": 0x04, "value": 0x00},
+        {"tag": 0x05, "value": mqtt_host},
+        {"tag": 0x06, "valueHex": port.to_bytes(2, "little").hex().upper()},
+        {"tag": 0x08, "value": str(config.get("mqttUsername") or "")},
+        {"tag": 0x09, "value": str(config.get("mqttPassword") or "")},
+        {"tag": 0x0A, "value": int(config.get("qos") or 0)},
+        {"tag": 0x0B, "valueHex": keep_alive.to_bytes(2, "little").hex().upper()},
+        {"tag": 0x0C, "value": int(config.get("tls") or 0)},
+    ]
+
+
+def build_ble_resource_tlv(preset: dict[str, Any], resource: dict[str, Any]) -> list[dict[str, Any]]:
+    file_type = int(resource.get("fileType") or 1)
+    if file_type not in BLE_RESOURCE_FILE_TYPES:
+        raise ble_protocol.ProtocolError("资源文件类型必须是 1~11")
+    size = max(0, int(resource.get("size") or 0))
+    md5_hex = normalize_hex_string(str(resource.get("md5") or ""))
+    if size <= 0:
+        raise ble_protocol.ProtocolError("资源传输开始需要选择对应文件")
+    if len(md5_hex) != 32:
+        raise ble_protocol.ProtocolError("资源文件 MD5 必须是 16 字节")
+    return [
+        {"tag": 0x01, "value": file_type},
+        {"tag": 0x02, "valueHex": size.to_bytes(4, "little").hex()},
+        {"tag": 0x03, "valueHex": md5_hex},
+    ]
+
+
+def build_ble_resource_chunks(resource: dict[str, Any], chunk_size: int = 128) -> list[dict[str, Any]]:
+    file_hex = normalize_hex_string(str(resource.get("fileHex") or ""))
+    if not file_hex:
+        raise ble_protocol.ProtocolError("资源传输需要选择对应资源文件")
+    if len(file_hex) % 2:
+        raise ble_protocol.ProtocolError("资源文件 HEX 长度必须为偶数")
+    try:
+        file_bytes = bytes.fromhex(file_hex)
+    except ValueError as exc:
+        raise ble_protocol.ProtocolError("资源文件 HEX 包含非法字符") from exc
+    if not file_bytes:
+        raise ble_protocol.ProtocolError("资源文件不能为空")
+    if chunk_size < 1 or chunk_size > 128:
+        raise ble_protocol.ProtocolError("Windows BLE 单包资源数据不能超过 128 字节")
+    return [
+        {"packetNo": packet_no, "chunkHex": file_bytes[offset : offset + chunk_size].hex().upper()}
+        for packet_no, offset in enumerate(range(0, len(file_bytes), chunk_size))
+    ]
+
+
+def build_ble_resource_flow_frames(preset: dict[str, Any], resource: dict[str, Any], ble_config: dict[str, Any]) -> list[tuple[str, ble_protocol.BleFrame, bool]]:
+    file_type = int(preset.get("fileType") or resource.get("fileType") or 1)
+    merged = dict(resource)
+    merged["fileType"] = file_type
+    chunks = build_ble_resource_chunks(merged, 128)
+    size = int(merged.get("size") or 0)
+    md5_hex = normalize_hex_string(str(merged.get("md5") or ""))
+    if size <= 0:
+        raise ble_protocol.ProtocolError("资源传输需要资源文件大小")
+    if len(md5_hex) != 32:
+        raise ble_protocol.ProtocolError("资源文件 MD5 必须是 16 字节")
+
+    frames: list[tuple[str, ble_protocol.BleFrame, bool]] = []
+    start_preset = {
+        "command": 0xA4,
+        "tlv": build_ble_resource_tlv({}, {"fileType": file_type, "size": size, "md5": md5_hex}),
+    }
+    frames.append(("A4 开始传输", ble_protocol.build_case_request(start_preset, ble_config), True))
+    for index, chunk in enumerate(chunks):
+        wait_reply = index == len(chunks) - 1
+        data_hex = chunk["packetNo"].to_bytes(2, "little").hex() + chunk["chunkHex"]
+        push_preset = {"command": 0xA5, "dataHex": data_hex}
+        frames.append((f"A5 发送数据包 #{chunk['packetNo']}", ble_protocol.build_case_request(push_preset, ble_config), wait_reply))
+    frames.append(("A6 结束校验", ble_protocol.build_case_request({"command": 0xA6, "dataHex": ""}, ble_config), True))
+    return frames
+
+
+def ble_resource_version_query_preset(file_type: int) -> dict[str, Any] | None:
+    if file_type == 1:
+        return {"command": 0x01, "dataHex": "0200", "versionTag": "0x02", "versionName": "外锁 BLE 固件版本"}
+    if file_type == 2:
+        return {"command": 0x01, "dataHex": "0800", "versionTag": "0x08", "versionName": "触摸固件版本"}
+    return None
+
+
+def normalize_hex_string(value: str) -> str:
+    return "".join(ch for ch in value if ch not in " \n\r\t_-:").upper()
+
+
+def build_ble_message(request: dict[str, Any]) -> dict[str, Any]:
+    case_id = request.get("caseId") or request.get("id")
+    preset = ble_preset_for_request(case_id, request)
+    if not preset:
+        command = int(str(request.get("cmd", "0")).replace("0x", ""), 16)
+        preset = {"command": command, "dataHex": request.get("dataHex", "")}
+    if preset.get("resourceFlow"):
+        frames = build_ble_resource_flow_frames(preset, request.get("resource") or {}, request.get("ble") or {})
+        first_frame = frames[0][1]
+        return {
+            "ok": True,
+            "topic": "BLE GATT Write",
+            "payload": {
+                **ble_protocol.frame_summary(first_frame),
+                "resourceFlow": True,
+                "fileType": preset.get("fileType"),
+                "steps": [
+                    {"label": label, "waitReply": wait_reply, "payload": ble_protocol.frame_summary(frame)}
+                    for label, frame, wait_reply in frames
+                ],
+            },
+            "json": first_frame.hex,
+        }
+    frame = ble_protocol.build_case_request(preset, request.get("ble") or {})
+    return {"ok": True, "topic": "BLE GATT Write", "payload": ble_protocol.frame_summary(frame), "json": frame.hex}
+
+
+def scan_ble_devices(request: dict[str, Any]) -> dict[str, Any]:
+    import asyncio
+
+    return asyncio.run(scan_ble_devices_async(request))
+
+
+async def scan_ble_devices_async(request: dict[str, Any]) -> dict[str, Any]:
+    bleak = ble_protocol.import_bleak()
+    keyword = normalize_ble_keyword(request.get("sn") or request.get("keyword") or "")
+    timeout = max(DEFAULT_BLE_SCAN_TIMEOUT, float(request.get("timeout") or DEFAULT_BLE_SCAN_TIMEOUT))
+    discovered = await bleak.BleakScanner.discover(timeout=timeout, return_adv=True)
+    devices = []
+    values = discovered.values() if isinstance(discovered, dict) else discovered
+    for item in values:
+        device, adv = item if isinstance(item, tuple) else (item, None)
+        summary = summarize_ble_device(device, adv)
+        cache_ble_device(summary.get("address"), device)
+        haystack = normalize_ble_keyword(" ".join(str(value) for value in summary.values() if value is not None))
+        summary["matched"] = bool(keyword and keyword in haystack)
+        if (not keyword or summary["matched"]) and summary.get("isSmartLock"):
+            devices.append(summary)
+    devices.sort(key=lambda item: (not item.get("matched"), -(item.get("rssi") or -999)))
+    return {"ok": True, "keyword": request.get("sn") or request.get("keyword") or "", "devices": devices}
+
+
+def cache_ble_device(address: str | None, device: Any) -> None:
+    if not address or device is None:
+        return
+    with BLE_SCAN_CACHE_LOCK:
+        BLE_SCAN_CACHE[str(address)] = device
+
+
+def cached_ble_device(address: str) -> Any:
+    if not address:
+        return None
+    with BLE_SCAN_CACHE_LOCK:
+        return BLE_SCAN_CACHE.get(str(address))
+
+
+def summarize_ble_device(device: Any, adv: Any) -> dict[str, Any]:
+    name = getattr(device, "name", "") or getattr(adv, "local_name", "") or ""
+    metadata = getattr(device, "metadata", {}) or {}
+    manufacturer_data = getattr(adv, "manufacturer_data", None) or metadata.get("manufacturer_data") or {}
+    service_data = getattr(adv, "service_data", None) or metadata.get("service_data") or {}
+    service_uuids = getattr(adv, "service_uuids", None) or metadata.get("uuids") or []
+    smartlock = parse_smartlock_manufacturer_data(manufacturer_data)
+    return {
+        "address": getattr(device, "address", ""),
+        "name": name,
+        "rssi": getattr(adv, "rssi", None) if adv is not None else getattr(device, "rssi", None),
+        "details": str(getattr(device, "details", "")),
+        "manufacturerData": encode_ble_data_map(manufacturer_data),
+        "serviceData": encode_ble_data_map(service_data),
+        "serviceUuids": list(service_uuids or []),
+        **smartlock,
+    }
+
+
+def parse_smartlock_manufacturer_data(manufacturer_data: Any) -> dict[str, Any]:
+    result = {"isKoodle": False, "isSmartLock": False, "sn": "", "deviceType": "other", "protocolVersion": "0x00"}
+    if not isinstance(manufacturer_data, dict):
+        return result
+    raw = None
+    for key, value in manufacturer_data.items():
+        try:
+            company_id = int(key)
+        except (TypeError, ValueError):
+            continue
+        if company_id == 0x0FAA:
+            raw = bytes(value)
+            break
+    if not raw or len(raw) < 8:
+        return result | {"isKoodle": bool(raw)}
+    model = raw[0] | (raw[1] << 8)
+    model_map = {
+        0x0002: ("L001", 0x30),
+        0x0003: ("K004", 0x30),
+        0x0004: ("L002", 0x30),
+        0x0013: ("L006", 0x31),
+        0x0015: ("K004_FP", 0x30),
+    }
+    if model not in model_map:
+        return result | {"isKoodle": True}
+    device_type, version = model_map[model]
+    return {
+        "isKoodle": True,
+        "isSmartLock": True,
+        "sn": raw[2:8].decode("ascii", errors="replace"),
+        "deviceType": device_type,
+        "protocolVersion": f"0x{version:02X}",
+        "manufacturerRawHex": raw.hex().upper(),
+    }
+
+
+def encode_ble_data_map(data: Any) -> dict[str, str]:
+    if not isinstance(data, dict):
+        return {}
+    encoded = {}
+    for key, value in data.items():
+        raw = bytes(value) if isinstance(value, (bytes, bytearray)) else str(value).encode("utf-8", errors="ignore")
+        encoded[str(key)] = raw.hex().upper()
+    return encoded
+
+
+def normalize_ble_keyword(value: str) -> str:
+    return "".join(ch for ch in str(value).upper() if ch not in " \n\r\t_-:")
+
+
+def parse_auth_key(value: str) -> bytes:
+    cleaned = str(value or "").strip()
+    if not cleaned:
+        return b""
+    compact = "".join(ch for ch in cleaned if ch not in " \n\r\t_-:,{}")
+    if len(compact) == 32:
+        try:
+            return bytes.fromhex(compact)
+        except ValueError:
+            pass
+    raw = cleaned.encode("utf-8")
+    if len(raw) != 16:
+        raise ble_protocol.ProtocolError("认证秘钥必须是 16 字节 HEX 或 16 位文本")
+    return raw
+
+
+def choose_write_uuid(candidates: list[tuple[str, set[str]]]) -> str:
+    for uuid, properties in candidates:
+        if "write-without-response" in properties:
+            return uuid
+    return candidates[0][0]
+
+
+def normalize_uuid(value: Any) -> str:
+    return str(value).strip("{}").lower()
+
+
+def resolve_ble_address_from_sn(config: dict[str, Any]) -> dict[str, Any]:
+    keyword = config.get("scanSn") or config.get("snSearch") or ""
+    if not keyword:
+        config = dict(config)
+        if config.get("address"):
+            config["device"] = cached_ble_device(config["address"])
+        return config
+    scan_result = scan_ble_devices({"sn": keyword, "timeout": config.get("scanTimeout") or DEFAULT_BLE_SCAN_TIMEOUT})
+    devices = scan_result.get("devices") or []
+    matched = next((item for item in devices if item.get("matched")), None)
+    if not matched:
+        current = config.get("address")
+        if current:
+            matched = next((item for item in devices if item.get("address") == current), None)
+        if not matched:
+            raise ble_protocol.ProtocolError(f"未扫描到包含 SN/名称 {keyword} 的 BLE 设备")
+    config = dict(config)
+    config["address"] = matched["address"]
+    config["matchedDevice"] = matched
+    config["device"] = cached_ble_device(matched["address"])
+    return config
+
+
+class BleConnectionSession:
+    def __init__(self, config: dict[str, Any]) -> None:
+        self.session_id = protocol.serial_no()
+        self.config = config
+        self.address = config.get("address") or ""
+        self.device = config.get("device")
+        self.scan_sn = config.get("scanSn") or config.get("snSearch") or ""
+        self.auth_key = parse_auth_key(config.get("authKey") or "")
+        self.write_uuid = config.get("writeUuid") or ""
+        self.notify_uuid = config.get("notifyUuid") or self.write_uuid
+        self.notify_candidates: list[tuple[str, set[str]]] = []
+        self.write_with_response = False
+        self.authenticated = False
+        self.timeout = float(config.get("timeout") or 8)
+        self.messages: queue.Queue[bytes] = queue.Queue()
+        self.events: list[dict[str, Any]] = []
+        self.keepalive_interval = 15
+        self.keepalive_frame = bytes.fromhex("55AA0F0700000030FF0000FFC7")
+        self.keepalive_task = None
+        self.command_lock = threading.Lock()
+        self.loop = None
+        self.client = None
+        self.thread = threading.Thread(target=self._thread_main, daemon=True)
+        self.ready = threading.Event()
+        self.thread.start()
+        if not self.ready.wait(timeout=2):
+            raise ble_protocol.ProtocolError("BLE 会话线程启动超时")
+        try:
+            self._submit(self._connect())
+        except Exception:
+            if self.loop:
+                self.loop.call_soon_threadsafe(self.loop.stop)
+            raise
+
+    def _thread_main(self) -> None:
+        import asyncio
+
+        self.loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(self.loop)
+        self.ready.set()
+        self.loop.run_forever()
+
+    def _submit(self, coroutine, wait_timeout: float | None = None):
+        import asyncio
+
+        future = asyncio.run_coroutine_threadsafe(coroutine, self.loop)
+        return future.result(timeout=wait_timeout or max(self.timeout + 2, 5))
+
+    async def _connect(self) -> None:
+        bleak = ble_protocol.import_bleak()
+        if not self.address:
+            raise ble_protocol.ProtocolError("请填写 BLE 设备地址")
+        await self._connect_client(bleak)
+        await self._resolve_characteristics()
+        await self._start_notify_with_fallback()
+        self.events.append({"type": "connect", "address": self.address, "writeUuid": self.write_uuid, "notifyUuid": self.notify_uuid})
+        await self._authenticate()
+
+    async def _connect_client(self, bleak: Any) -> None:
+        target = self.device or cached_ble_device(self.address) or self.address
+        try:
+            self.client = bleak.BleakClient(target, timeout=self.timeout)
+            await self.client.connect()
+        except Exception as exc:
+            message = str(exc)
+            if "was not found" not in message and "not found" not in message.lower():
+                raise
+            self.events.append({"type": "connectRetry", "reason": message})
+            await self._refresh_device_for_connect(bleak)
+            target = self.device or self.address
+            self.client = bleak.BleakClient(target, timeout=self.timeout)
+            await self.client.connect()
+
+    async def _refresh_device_for_connect(self, bleak: Any) -> None:
+        keyword = normalize_ble_keyword(self.scan_sn)
+        timeout = max(DEFAULT_BLE_SCAN_TIMEOUT, self.timeout)
+        discovered = await bleak.BleakScanner.discover(timeout=timeout, return_adv=True)
+        values = discovered.values() if isinstance(discovered, dict) else discovered
+        fallback = None
+        for item in values:
+            device, adv = item if isinstance(item, tuple) else (item, None)
+            summary = summarize_ble_device(device, adv)
+            cache_ble_device(summary.get("address"), device)
+            if summary.get("address") == self.address:
+                fallback = device
+            haystack = normalize_ble_keyword(" ".join(str(value) for value in summary.values() if value is not None))
+            if keyword and keyword in haystack and summary.get("isSmartLock"):
+                self.address = summary.get("address") or self.address
+                self.device = device
+                return
+        if fallback is not None:
+            self.device = fallback
+            return
+        raise ble_protocol.ProtocolError(f"重新扫描后仍未找到 BLE 设备：{self.scan_sn or self.address}")
+
+    async def _resolve_characteristics(self) -> None:
+        if self.write_uuid and self.notify_uuid:
+            return
+        services = await self._get_services()
+        write_candidates = []
+        notify_candidates = []
+        for service in services:
+            service_uuid = normalize_uuid(getattr(service, "uuid", ""))
+            if service_uuid != ble_protocol.SMARTLOCK_SERVICE_UUID:
+                continue
+            for char in getattr(service, "characteristics", []) or []:
+                properties = {str(item).lower() for item in getattr(char, "properties", []) or []}
+                uuid = normalize_uuid(getattr(char, "uuid", ""))
+                if not uuid or uuid not in ble_protocol.SMARTLOCK_CHAR_UUIDS:
+                    continue
+                if "write" in properties or "write-without-response" in properties:
+                    write_candidates.append((uuid, properties))
+                if "notify" in properties or "indicate" in properties:
+                    notify_candidates.append((uuid, properties))
+        if not self.write_uuid and write_candidates:
+            self.write_uuid = choose_write_uuid(write_candidates)
+            props = next((properties for uuid, properties in write_candidates if uuid == self.write_uuid), set())
+            self.write_with_response = "write-without-response" not in props and "write" in props
+        self.notify_candidates = notify_candidates
+        if self.notify_uuid and all(self.notify_uuid != uuid for uuid, _properties in self.notify_candidates):
+            self.notify_candidates.insert(0, (self.notify_uuid, set()))
+        if not self.notify_uuid and notify_candidates:
+            self.notify_uuid = notify_candidates[0][0]
+        if not self.write_uuid:
+            raise ble_protocol.ProtocolError("未找到 SmartLock TX 特征 00010001/00010002")
+        if not self.notify_uuid:
+            raise ble_protocol.ProtocolError("未找到 SmartLock RX 通知特征 00010001/00010002")
+
+    async def _start_notify_with_fallback(self) -> None:
+        candidates = self.notify_candidates or [(self.notify_uuid, set())]
+        errors = []
+        for uuid, _properties in candidates:
+            try:
+                await self.client.start_notify(uuid, self._on_notify)
+                self.notify_uuid = uuid
+                return
+            except Exception as exc:
+                errors.append(f"{uuid}: {exc}")
+                self.events.append({"type": "notify", "uuid": uuid, "status": "failed", "error": str(exc)})
+        raise ble_protocol.ProtocolError("启动 BLE 通知失败：" + "；".join(errors))
+
+    async def _authenticate(self) -> None:
+        import asyncio
+
+        if not self.auth_key:
+            raise ble_protocol.ProtocolError("请填写认证秘钥")
+        random_resp = await self._write_raw_and_wait(ble_protocol.smartlock_auth_get_random_frame(), self.timeout)
+        random_packet = ble_protocol.parse_response(random_resp, ble_protocol.HEADER_55AA)
+        if random_packet.command != 0x07 or random_packet.status != 0x00:
+            raise ble_protocol.ProtocolError(f"获取认证随机数失败：{random_packet.as_dict()}")
+        auth_resp = await self._write_raw_and_wait(ble_protocol.smartlock_auth_frame(random_packet.data, self.auth_key), self.timeout)
+        auth_packet = ble_protocol.parse_response(auth_resp, ble_protocol.HEADER_55AA)
+        if auth_packet.command != 0x08 or auth_packet.status != 0x00:
+            raise ble_protocol.ProtocolError(f"认证失败：{auth_packet.as_dict()}")
+        self.authenticated = True
+        self.events.append({"type": "auth", "status": "ok"})
+        self.keepalive_task = asyncio.create_task(self._keepalive_loop())
+
+    async def _get_services(self):
+        if hasattr(self.client, "get_services"):
+            return await self.client.get_services()
+        return self.client.services
+
+    def _on_notify(self, sender: int, data: bytearray) -> None:
+        self.messages.put(bytes(data))
+
+    def write_and_wait(self, frame: ble_protocol.BleFrame, timeout: float) -> dict[str, Any]:
+        result = self.write_and_collect(frame, timeout)
+        return {
+            "ok": True,
+            "elapsedMs": result["elapsedMs"],
+            "published": result["published"],
+            "replyTopic": result["replyTopic"],
+            "received": result["received"],
+            "events": self.events,
+        }
+
+    def write_and_collect(self, frame: ble_protocol.BleFrame, timeout: float) -> dict[str, Any]:
+        with self.command_lock:
+            self._drain_messages()
+            started = time.time()
+            self._submit(self._write(frame))
+            raw_messages = collect_ble_messages(self.messages, timeout)
+        parsed = []
+        for item in coalesce_ble_notify_frames(raw_messages):
+            try:
+                response = ble_protocol.parse_outer_response(item)
+                payload = response.as_dict()
+                payload["outerRawHex"] = ble_protocol.bytes_to_hex(item)
+                payload["outerBcc"] = ble_protocol.byte_hex(item[-1])
+                parsed.append(payload)
+            except ble_protocol.ProtocolError as exc:
+                parsed.append({"rawHex": ble_protocol.bytes_to_hex(item), "error": str(exc)})
+        return {
+            "elapsedMs": int((time.time() - started) * 1000),
+            "published": {"topic": f"BLE GATT Write {self.write_uuid}", "payload": ble_protocol.frame_summary(frame)},
+            "replyTopic": f"BLE Notify {self.notify_uuid}",
+            "received": [{"topic": self.notify_uuid, "payload": item} for item in parsed],
+        }
+
+    def run_resource_flow(self, preset: dict[str, Any], resource: dict[str, Any], ble_config: dict[str, Any], timeout: float) -> dict[str, Any]:
+        frames = build_ble_resource_flow_frames(preset, resource, ble_config)
+        file_type = int(preset.get("fileType") or resource.get("fileType") or 0)
+        version_preset = ble_resource_version_query_preset(file_type)
+        expected_version = str(resource.get("expectedVersion") or "").strip()
+        reconnect_timeout = float(resource.get("reconnectTimeout") or 90)
+        if version_preset and not expected_version:
+            raise ble_protocol.ProtocolError(f"{version_preset['versionName']}升级需要填写升级后的期望版本")
+        started = time.time()
+        steps = []
+        received = []
+        first_published = None
+        if version_preset:
+            before_result = self._query_resource_version(version_preset, timeout)
+            steps.append({
+                "label": f"升级前查询{version_preset['versionName']}",
+                "waitReply": True,
+                "status": "ok",
+                "version": before_result["version"],
+                "sentFrame": before_result["result"]["published"]["payload"],
+                "received": before_result["result"]["received"],
+                "elapsedMs": before_result["result"]["elapsedMs"],
+            })
+            received.extend(dict(message, stage=steps[-1]["label"]) for message in before_result["result"]["received"])
+        for label, frame, wait_reply in frames:
+            step_timeout = timeout if wait_reply else min(0.25, timeout)
+            step_result = self.write_and_collect(frame, step_timeout)
+            if first_published is None:
+                first_published = step_result["published"]
+            messages = step_result["received"]
+            status = "ok" if messages or not wait_reply else "no_reply"
+            firmware_reboot_step = bool(version_preset and frame.command == 0xA6)
+            if wait_reply and not messages and not firmware_reboot_step:
+                raise ble_protocol.ProtocolError(f"资源传输步骤无应答：{label}")
+            for message in messages:
+                payload = message.get("payload") if isinstance(message, dict) else None
+                if isinstance(payload, dict) and payload.get("status") not in (None, "0x00"):
+                    raise ble_protocol.ProtocolError(f"资源传输步骤失败：{label} status={payload.get('status')}")
+            if wait_reply and not messages and firmware_reboot_step:
+                status = "wait_reboot"
+            steps.append({
+                "label": label,
+                "waitReply": wait_reply,
+                "status": status,
+                "sentFrame": step_result["published"]["payload"],
+                "received": messages,
+                "elapsedMs": step_result["elapsedMs"],
+            })
+            for message in messages:
+                copied = dict(message)
+                copied["stage"] = label
+                received.append(copied)
+            time.sleep(0.04)
+        if version_preset:
+            reconnect_started = time.time()
+            self.reconnect_after_upgrade(reconnect_timeout)
+            steps.append({
+                "label": "升级后重新扫描连接并认证",
+                "waitReply": True,
+                "status": "ok",
+                "elapsedMs": int((time.time() - reconnect_started) * 1000),
+                "events": self.events,
+            })
+            after_result = self._query_resource_version(version_preset, timeout)
+            actual_version = after_result["version"]
+            version_status = "ok" if actual_version == expected_version else "mismatch"
+            steps.append({
+                "label": f"升级后查询{version_preset['versionName']}",
+                "waitReply": True,
+                "status": version_status,
+                "expectedVersion": expected_version,
+                "actualVersion": actual_version,
+                "sentFrame": after_result["result"]["published"]["payload"],
+                "received": after_result["result"]["received"],
+                "elapsedMs": after_result["result"]["elapsedMs"],
+            })
+            received.extend(dict(message, stage=steps[-1]["label"]) for message in after_result["result"]["received"])
+            if actual_version != expected_version:
+                raise ble_protocol.ProtocolError(f"{version_preset['versionName']}升级闭环失败：期望 {expected_version}，实际 {actual_version}")
+        return {
+            "ok": True,
+            "elapsedMs": int((time.time() - started) * 1000),
+            "published": first_published or {"topic": f"BLE GATT Write {self.write_uuid}", "payload": {}},
+            "replyTopic": f"BLE Notify {self.notify_uuid}",
+            "received": received,
+            "events": self.events,
+            "steps": steps,
+        }
+
+    def _query_resource_version(self, version_preset: dict[str, Any], timeout: float) -> dict[str, Any]:
+        frame = ble_protocol.build_case_request(version_preset, {"headerMode": "none"})
+        result = self.write_and_collect(frame, timeout)
+        version = ble_version_from_result(result, version_preset["versionTag"])
+        if not version:
+            raise ble_protocol.ProtocolError(f"未查询到{version_preset['versionName']}")
+        return {"version": version, "result": result}
+
+    def reconnect_after_upgrade(self, timeout: float) -> None:
+        deadline = time.time() + max(timeout, self.timeout)
+        last_error = ""
+        self._submit(self._disconnect_client_only(), wait_timeout=max(self.timeout + 2, 5))
+        while time.time() < deadline:
+            try:
+                self._submit(self._reconnect(), wait_timeout=max(self.timeout + DEFAULT_BLE_SCAN_TIMEOUT + 5, 15))
+                return
+            except Exception as exc:
+                last_error = str(exc)
+                time.sleep(2)
+        raise ble_protocol.ProtocolError(f"升级后重新连接设备失败：{last_error}")
+
+    async def _write(self, frame: ble_protocol.BleFrame) -> None:
+        await self._write_raw(ble_protocol.build_outer_transparent(frame.raw), response=self.write_with_response)
+
+    async def _disconnect_client_only(self) -> None:
+        if self.keepalive_task:
+            self.keepalive_task.cancel()
+            self.keepalive_task = None
+        if self.client is not None:
+            try:
+                await self.client.stop_notify(self.notify_uuid)
+            except Exception:
+                pass
+            try:
+                await self.client.disconnect()
+            except Exception:
+                pass
+        self.client = None
+        self.authenticated = False
+        self.events.append({"type": "upgradeDisconnect"})
+
+    async def _reconnect(self) -> None:
+        bleak = ble_protocol.import_bleak()
+        await self._refresh_device_for_connect(bleak)
+        await self._connect_client(bleak)
+        await self._resolve_characteristics()
+        await self._start_notify_with_fallback()
+        self.events.append({"type": "upgradeReconnect", "address": self.address, "writeUuid": self.write_uuid, "notifyUuid": self.notify_uuid})
+        await self._authenticate()
+
+    async def _write_raw_and_wait(self, data: bytes, timeout: float) -> bytes:
+        import asyncio
+
+        self._drain_messages()
+        await self._write_raw(data, response=self.write_with_response)
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                return self.messages.get_nowait()
+            except queue.Empty:
+                await asyncio.sleep(0.05)
+        raise ble_protocol.ProtocolError("BLE 认证等待应答超时")
+
+    async def _write_raw(self, data: bytes, response: bool = False) -> None:
+        import asyncio
+
+        chunk_size = max(20, int(getattr(self.client, "mtu_size", 23) or 23) - 3)
+        for offset in range(0, len(data), chunk_size):
+            await self.client.write_gatt_char(self.write_uuid, data[offset : offset + chunk_size], response=response)
+            await asyncio.sleep(0.01)
+
+    async def _keepalive_loop(self) -> None:
+        import asyncio
+
+        while True:
+            await asyncio.sleep(self.keepalive_interval)
+            connected_attr = getattr(self.client, "is_connected", False) if self.client is not None else False
+            connected = connected_attr() if callable(connected_attr) else bool(connected_attr)
+            if not connected:
+                return
+            if not self.command_lock.acquire(blocking=False):
+                continue
+            try:
+                await self._write_raw(self.keepalive_frame, response=self.write_with_response)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self.events.append({"type": "keepalive", "status": "failed", "error": str(exc)})
+                return
+            finally:
+                self.command_lock.release()
+
+    def _drain_messages(self) -> None:
+        while True:
+            try:
+                self.messages.get_nowait()
+            except queue.Empty:
+                return
+
+    def status(self) -> dict[str, Any]:
+        connected = False
+        if self.client is not None:
+            connected_attr = getattr(self.client, "is_connected", False)
+            connected = connected_attr() if callable(connected_attr) else bool(connected_attr)
+        return {
+            "ok": True,
+            "sessionId": self.session_id,
+            "connected": connected,
+            "address": self.address,
+            "writeUuid": self.write_uuid,
+            "notifyUuid": self.notify_uuid,
+            "authenticated": self.authenticated,
+            "events": self.events,
+        }
+
+    def poll(self) -> list[dict[str, Any]]:
+        raw_messages = []
+        while True:
+            try:
+                raw_messages.append(self.messages.get_nowait())
+            except queue.Empty:
+                break
+        parsed = []
+        for item in coalesce_ble_notify_frames(raw_messages):
+            try:
+                response = ble_protocol.parse_outer_response(item)
+                payload = response.as_dict()
+                payload["outerRawHex"] = ble_protocol.bytes_to_hex(item)
+                payload["outerBcc"] = ble_protocol.byte_hex(item[-1])
+                parsed.append({"topic": self.notify_uuid, "payload": payload})
+            except ble_protocol.ProtocolError as exc:
+                parsed.append({"topic": self.notify_uuid, "payload": {"rawHex": ble_protocol.bytes_to_hex(item), "error": str(exc)}})
+        return parsed
+
+    def stop(self) -> None:
+        try:
+            self._submit(self._disconnect())
+        finally:
+            if self.loop:
+                self.loop.call_soon_threadsafe(self.loop.stop)
+
+    async def _disconnect(self) -> None:
+        import asyncio
+
+        if self.keepalive_task is not None:
+            self.keepalive_task.cancel()
+            try:
+                await self.keepalive_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                pass
+            self.keepalive_task = None
+        if self.client is not None:
+            try:
+                await self.client.stop_notify(self.notify_uuid)
+            except Exception:
+                pass
+            await self.client.disconnect()
+            self.events.append({"type": "disconnect"})
+
+
+def connect_ble_session(request: dict[str, Any]) -> dict[str, Any]:
+    config = resolve_ble_address_from_sn(request.get("ble") or request)
+    session = None
+    try:
+        session = BleConnectionSession(config)
+    except Exception:
+        if session:
+            session.stop()
+        raise
+    with BLE_SESSIONS_LOCK:
+        BLE_SESSIONS[session.session_id] = session
+    status = session.status()
+    if config.get("matchedDevice"):
+        status["matchedDevice"] = config["matchedDevice"]
+    return status
+
+
+def disconnect_ble_session(request: dict[str, Any]) -> dict[str, Any]:
+    session_id = request.get("sessionId")
+    with BLE_SESSIONS_LOCK:
+        session = BLE_SESSIONS.pop(session_id, None)
+    if session:
+        session.stop()
+    return {"ok": True}
+
+
+def ble_session_status(request: dict[str, Any]) -> dict[str, Any]:
+    session_id = request.get("sessionId")
+    with BLE_SESSIONS_LOCK:
+        session = BLE_SESSIONS.get(session_id)
+    if not session:
+        return {"ok": False, "connected": False, "error": "BLE 未连接"}
+    return session.status()
+
+
+def poll_ble_listen_session(request: dict[str, Any]) -> dict[str, Any]:
+    session_id = request.get("sessionId")
+    with BLE_SESSIONS_LOCK:
+        session = BLE_SESSIONS.get(session_id)
+    if not session:
+        return {"ok": False, "error": "BLE 未连接"}
+    return {
+        "ok": True,
+        "sessionId": session.session_id,
+        "listenTopic": f"BLE Notify {session.notify_uuid}",
+        "received": session.poll(),
+        "events": session.events,
+    }
+
+
+def run_ble_visual_case(request: dict[str, Any]) -> dict[str, Any]:
+    case_id = request.get("caseId") or request.get("id")
+    preset = ble_preset_for_request(case_id, request)
+    if not preset:
+        raise ble_protocol.ProtocolError("BLE 测试项不存在")
+    frame = ble_protocol.build_case_request(preset, request.get("ble") or {})
+    session_id = request.get("sessionId")
+    with BLE_SESSIONS_LOCK:
+        session = BLE_SESSIONS.get(session_id)
+    if not session:
+        raise ble_protocol.ProtocolError("BLE 未连接，请先连接设备")
+    if preset.get("resourceFlow"):
+        return session.run_resource_flow(preset, request.get("resource") or {}, request.get("ble") or {}, float(request.get("timeout") or 5))
+    return session.write_and_wait(frame, float(request.get("timeout") or 5))
+
+
+def collect_ble_messages(messages: queue.Queue[bytes], timeout: float) -> list[bytes]:
+    deadline = time.time() + timeout
+    items = []
+    while time.time() < deadline:
+        try:
+            items.append(messages.get(timeout=0.1))
+            break
+        except queue.Empty:
+            continue
+    while True:
+        try:
+            items.append(messages.get_nowait())
+        except queue.Empty:
+            return items
+
+
+def coalesce_ble_notify_frames(raw_messages: list[bytes]) -> list[bytes]:
+    frames: list[bytes] = []
+    buffer = b""
+    for item in raw_messages:
+        buffer += bytes(item)
+        while True:
+            start = buffer.find(ble_protocol.HEADER_55AA)
+            if start < 0:
+                buffer = b""
+                break
+            if start > 0:
+                buffer = buffer[start:]
+            if len(buffer) < 6:
+                break
+            data_len = int.from_bytes(buffer[4:6], "little")
+            frame_len = 2 + 1 + 1 + 2 + data_len + 1
+            if len(buffer) < frame_len:
+                break
+            frames.append(buffer[:frame_len])
+            buffer = buffer[frame_len:]
+    if buffer:
+        frames.append(buffer)
+    return frames or raw_messages
+
+
+def ble_version_from_result(result: dict[str, Any], tag: str) -> str:
+    expected = str(tag).upper()
+    for message in result.get("received") or []:
+        payload = message.get("payload") if isinstance(message, dict) else None
+        if not isinstance(payload, dict):
+            continue
+        for item in payload.get("tlv") or []:
+            if str(item.get("tag") or "").upper() != expected:
+                continue
+            text = str(item.get("valueText") or "").strip("\x00 \r\n\t")
+            if text:
+                return text
+            raw_hex = str(item.get("valueHex") or "").replace(" ", "")
+            try:
+                return bytes.fromhex(raw_hex).decode("utf-8", errors="ignore").strip("\x00 \r\n\t")
+            except ValueError:
+                return ""
+    return ""

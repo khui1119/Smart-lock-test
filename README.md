@@ -98,9 +98,14 @@ http://127.0.0.1:8765
 - `mqtt_protocol.py`：协议消息构造与校验。
 - `tests/test_protocol_contract.py`：离线协议契约测试，默认可直接跑。
 - `tests/test_broker_roundtrip.py`：真实 MQTT Broker 收发测试。
-- `mqtt_visual_runner.py` + `web/`：本地可视化测试面板。
+- `mqtt_visual_runner.py`：可视化服务入口、HTTP 路由和 MQTT 运行时。
+- `automation/cases.py`：MQTT/BLE 测试用例目录和执行元数据。
+- `automation/ble_runtime.py`：BLE 扫描、连接、认证、会话和资源传输。
+- `automation/reporting.py`：MQTT/BLE 报告生成。
+- `web/app.js`：页面流程编排；`web/domain.mjs` 和 `web/crypto.mjs` 保存可独立测试的纯规则。
 - `ble_protocol.py`：BLE 透传协议组包、TLV、BCC 校验与应答解析。
 - `tests/test_ble_protocol_contract.py`：BLE 离线协议契约测试。
+- `ARCHITECTURE.md`：模块边界和后续修改原则。
 
 ## BLE 自动化
 
