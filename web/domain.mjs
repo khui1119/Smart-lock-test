@@ -297,6 +297,102 @@ export function physicalPasswordDeletions(entries, targetCodes, type = 0) {
   return deletions;
 }
 
+export function sharedPhysicalCredentialPlan(entries, code = "123456", type = 0) {
+  const password = String(code || "").trim();
+  const permissionType = Number(type);
+  const normalizedType = Number.isFinite(permissionType) ? permissionType : 0;
+  const matchingEntries = (Array.isArray(entries) ? entries : []).filter((entry) => {
+    if (String(entry?.code ?? "").trim() !== password) return false;
+    const actualType = entry?.type === undefined || entry?.type === null
+      ? normalizedType
+      : Number(entry.type);
+    return Number.isFinite(actualType) && actualType === normalizedType;
+  });
+  if (!matchingEntries.length) {
+    return {
+      action: "create",
+      code: password,
+      permissionType: normalizedType,
+      fixture: { type: normalizedType, code: password, repeat: 0 },
+      deletions: [],
+      originalPermissions: [],
+    };
+  }
+  if (matchingEntries.some((entry) => unrestrictedPhysicalCredential(entry))) {
+    return {
+      action: "reuse",
+      code: password,
+      permissionType: normalizedType,
+      fixture: { type: normalizedType, code: password, repeat: 0 },
+      deletions: [],
+      originalPermissions: [],
+    };
+  }
+  const originalPermissions = matchingEntries
+    .map((entry) => restorablePhysicalPermission(entry, normalizedType))
+    .filter(Boolean);
+  if (originalPermissions.length !== matchingEntries.length) {
+    return {
+      action: "blocked",
+      code: password,
+      permissionType: normalizedType,
+      fixture: { type: normalizedType, code: password, repeat: 0 },
+      deletions: [],
+      originalPermissions: [],
+      reason: `设备已存在受限密码 ${password}，但查询结果缺少 repeat 等恢复字段，无法安全临时替换`,
+    };
+  }
+  return {
+    action: "replace",
+    code: password,
+    permissionType: normalizedType,
+    fixture: { type: normalizedType, code: password, repeat: 0 },
+    deletions: physicalPasswordDeletions(matchingEntries, [password], normalizedType),
+    originalPermissions,
+  };
+}
+
+export function unrestrictedPhysicalCredential(entry) {
+  if (!entry || typeof entry !== "object") return false;
+  if (!hasOwn(entry, "repeat") || Number(entry.repeat) !== 0) return false;
+  const beginTime = hasOwn(entry, "beginTime") ? Number(entry.beginTime) : 0;
+  const endTime = hasOwn(entry, "endTime") ? Number(entry.endTime) : 0;
+  return Number.isFinite(beginTime) && beginTime === 0
+    && Number.isFinite(endTime) && endTime === 0;
+}
+
+function restorablePhysicalPermission(entry, fallbackType) {
+  if (!entry || typeof entry !== "object" || !hasOwn(entry, "repeat")) return null;
+  const repeat = Number(entry.repeat);
+  const restored = {
+    type: entry.type === undefined || entry.type === null ? fallbackType : Number(entry.type),
+    code: String(entry.code ?? "").trim(),
+    repeat,
+  };
+  const effectiveTimePresent = Number(entry.beginTime || 0) !== 0 || Number(entry.endTime || 0) !== 0;
+  if (effectiveTimePresent) {
+    if (hasOwn(entry, "beginTime")) restored.beginTime = entry.beginTime;
+    if (hasOwn(entry, "endTime")) restored.endTime = entry.endTime;
+  }
+  let activeFieldsComplete = true;
+  [
+    [1, ["weekRepeat"]],
+    [2, ["timePeriodBegin1", "timePeriodEnd1"]],
+    [4, ["timePeriodBegin2", "timePeriodEnd2"]],
+    [8, ["timePeriodBegin3", "timePeriodEnd3"]],
+    [16, ["times"]],
+  ].forEach(([bit, fields]) => {
+    if (!(repeat & bit)) return;
+    fields.forEach((key) => {
+      if (hasOwn(entry, key)) restored[key] = entry[key];
+      else activeFieldsComplete = false;
+    });
+  });
+  return restored.code && Number.isFinite(restored.type) && Number.isInteger(restored.repeat) && activeFieldsComplete
+    ? restored
+    : null;
+}
+
 export function permissionInventoryPageComplete(data, entryCount, page, size) {
   const total = Number(data?.total);
   if (Number.isFinite(total) && total >= 0) {

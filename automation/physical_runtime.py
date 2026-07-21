@@ -45,6 +45,39 @@ class PhysicalScenarioError(RuntimeError):
         self.peak_load = peak_load
 
 
+def validate_open_timeout_timing(
+    unlock_event: dict[str, Any],
+    timeout_event: dict[str, Any],
+    configured_seconds: float,
+) -> float:
+    """Return elapsed seconds from unlock report to timeout report, enforcing ±1 second."""
+    try:
+        unlock_received_at = float(unlock_event["receivedAt"])
+        timeout_received_at = float(timeout_event["receivedAt"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise PhysicalScenarioError(
+            "OPEN_TIMEOUT_TIMESTAMP_MISSING",
+            f"开锁或开门超时上报缺少有效接收时间，无法校验 {configured_seconds:g} 秒时序",
+            "open_timeout_report",
+        ) from exc
+    elapsed = max(0.0, timeout_received_at - unlock_received_at)
+    earliest = max(0.0, float(configured_seconds) - 1.0)
+    latest = float(configured_seconds) + 1.0
+    if elapsed < earliest:
+        raise PhysicalScenarioError(
+            "OPEN_TIMEOUT_REPORTED_TOO_EARLY",
+            f"开门超时上报过早：应在开锁后 {configured_seconds:g}±1 秒上报，实际约 {elapsed:.2f} 秒",
+            "open_timeout_report",
+        )
+    if elapsed > latest:
+        raise PhysicalScenarioError(
+            "OPEN_TIMEOUT_REPORTED_TOO_LATE",
+            f"开门超时上报过晚：应在开锁后 {configured_seconds:g}±1 秒上报，实际约 {elapsed:.2f} 秒",
+            "open_timeout_report",
+        )
+    return elapsed
+
+
 @dataclass
 class RobotActionResult:
     name: str
@@ -792,41 +825,30 @@ class MqttPasswordDoorSession:
                 )
 
             if self.scenario == SCENARIO_OPEN_TIMEOUT:
-                access_event = next(event for report_type, event in password_reports if report_type == "access")
-                self._set_phase("open_timeout_report", "保持门关闭并等待 MQTT 开门超时上报")
+                unlock_event = next(event for report_type, event in password_reports if report_type == "unlock")
+                self._set_phase(
+                    "open_timeout_report",
+                    f"保持门关闭并等待开锁后 {self.open_timeout_seconds:g} 秒的 MQTT 开门超时上报",
+                )
                 timeout_event = self._wait_alarm_type_event(
                     client,
                     alarm_type=OPEN_TIMEOUT_ALARM_TYPE,
                     error_code="OPEN_TIMEOUT_REPORT_TIMEOUT",
                     phase="open_timeout_report",
-                    description="密码通行成功且未开门",
+                    description="已开锁且未开门",
                 )
-                elapsed = max(0.0, float(timeout_event.get("receivedAt") or time.time()) - float(access_event.get("receivedAt") or time.time()))
-                earliest = max(0.0, self.open_timeout_seconds - 1.0)
-                latest = self.open_timeout_seconds + 2.0
-                if elapsed < earliest:
-                    raise PhysicalScenarioError(
-                        "OPEN_TIMEOUT_REPORTED_TOO_EARLY",
-                        f"开门超时上报过早：配置 {self.open_timeout_seconds:g} 秒，实际约 {elapsed:.2f} 秒",
-                        "open_timeout_report",
-                    )
-                if elapsed > latest:
-                    raise PhysicalScenarioError(
-                        "OPEN_TIMEOUT_REPORTED_TOO_LATE",
-                        f"开门超时上报过晚：配置 {self.open_timeout_seconds:g} 秒，实际约 {elapsed:.2f} 秒",
-                        "open_timeout_report",
-                    )
+                elapsed = validate_open_timeout_timing(unlock_event, timeout_event, self.open_timeout_seconds)
                 self.actions.append(
                     {
                         "name": "MQTT 开门超时上报",
                         "status": "passed",
                         "topic": timeout_event.get("topic"),
                         "payload": timeout_event.get("payload"),
-                        "elapsedSinceAccessMs": int(elapsed * 1000),
+                        "elapsedSinceUnlockMs": int(elapsed * 1000),
                     }
                 )
                 self.status_name = "passed"
-                self._set_phase("completed", f"密码通行成功后保持关门，约 {elapsed:.2f} 秒收到开门超时上报")
+                self._set_phase("completed", f"开锁后保持关门，约 {elapsed:.2f} 秒收到开门超时上报（允许误差 ±1 秒）")
                 return
 
             self._set_phase("door_open", "机械臂正在执行开门轨迹并监控负载")

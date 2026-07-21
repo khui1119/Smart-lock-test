@@ -19,6 +19,7 @@ from automation.physical_runtime import (
     PhysicalScenarioError,
     RobotActionResult,
     RobotHttpClient,
+    validate_open_timeout_timing,
 )
 
 
@@ -312,6 +313,46 @@ def test_open_timeout_scenario_never_moves_door_and_requires_timeout_report():
         "MQTT 开门超时上报",
     ]
     assert [published[1]["cmd"] for published in mqtt.published] == ["access", "alarm", "alarm"]
+    timeout_action = next(action for action in status["actions"] if action["name"] == "MQTT 开门超时上报")
+    assert "elapsedSinceUnlockMs" in timeout_action
+    assert "elapsedSinceAccessMs" not in timeout_action
+
+
+@pytest.mark.parametrize("elapsed", [4.0, 5.0, 6.0])
+def test_open_timeout_timing_accepts_one_second_tolerance_from_unlock(elapsed):
+    actual = validate_open_timeout_timing(
+        {"receivedAt": 100.0},
+        {"receivedAt": 100.0 + elapsed},
+        5.0,
+    )
+
+    assert actual == elapsed
+
+
+@pytest.mark.parametrize(
+    ("elapsed", "error_code"),
+    [
+        (3.999, "OPEN_TIMEOUT_REPORTED_TOO_EARLY"),
+        (6.001, "OPEN_TIMEOUT_REPORTED_TOO_LATE"),
+    ],
+)
+def test_open_timeout_timing_rejects_more_than_one_second_error_from_unlock(elapsed, error_code):
+    with pytest.raises(PhysicalScenarioError) as captured:
+        validate_open_timeout_timing(
+            {"receivedAt": 100.0},
+            {"receivedAt": 100.0 + elapsed},
+            5.0,
+        )
+
+    assert captured.value.code == error_code
+    assert "开锁后 5±1 秒" in str(captured.value)
+
+
+def test_open_timeout_timing_requires_unlock_timestamp():
+    with pytest.raises(PhysicalScenarioError) as captured:
+        validate_open_timeout_timing({}, {"receivedAt": 105.0}, 5.0)
+
+    assert captured.value.code == "OPEN_TIMEOUT_TIMESTAMP_MISSING"
 
 
 def test_open_timeout_scenario_fails_when_timeout_alarm_is_missing():
@@ -795,6 +836,25 @@ def test_frontend_orchestrates_physical_stage_and_password_cleanup():
     assert "if (!deletions.length)" in app
     assert 'kind: "permissionNotContains"' in app
     assert 'await postJson("/api/physical/stop"' in app
+
+
+def test_configuration_physical_cases_share_one_batch_credential_environment():
+    app = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+
+    for case_id in {
+        "setConfig.openTimeout.physical",
+        "setConfig.keyboard.physical",
+        "setConfig.keyboardOff.physical",
+    }:
+        assert f'"{case_id}"' in app
+    assert "createSharedPhysicalCredentialBatch(commandIds)" in app
+    assert "prepareSharedPhysicalCredentialBatch(request, buildUrl, runUrl, preparations, sharedPhysicalBatch)" in app
+    assert "复用批次共享测试密码" in app
+    assert "!request.usesSharedPhysicalCredential" in app
+    assert "cleanupSharedPhysicalCredentialBatch(sharedPhysicalBatch)" in app
+    assert "batch.cleanupCompleted" in app
+    assert "sharedPhysicalCredentialPlan(entries, batch.password, batch.permissionType)" in app
+    assert "恢复批次执行前原权限" in app
 
 
 def test_frontend_exposes_separate_mqtt_protocol_and_full_flow_suites():

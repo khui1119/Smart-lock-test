@@ -236,6 +236,48 @@ def test_physical_password_preflight_only_deletes_matching_existing_passwords():
     assert deletions == [{"type": 0, "code": "123456"}]
 
 
+def test_shared_physical_credential_is_created_once_or_reused_when_unrestricted():
+    plans = run_domain("["
+        "domain.sharedPhysicalCredentialPlan([], '123456', 0),"
+        "domain.sharedPhysicalCredentialPlan([{type:0,code:'123456',repeat:0}], '123456', 0)"
+        "]")
+
+    assert plans[0] == {
+        "action": "create",
+        "code": "123456",
+        "permissionType": 0,
+        "fixture": {"type": 0, "code": "123456", "repeat": 0},
+        "deletions": [],
+        "originalPermissions": [],
+    }
+    assert plans[1]["action"] == "reuse"
+    assert plans[1]["deletions"] == []
+    assert plans[1]["originalPermissions"] == []
+
+
+def test_shared_physical_credential_preserves_restricted_permission_for_restoration():
+    plan = run_domain(
+        "domain.sharedPhysicalCredentialPlan(["
+        "{type:0,code:'123456',repeat:16,times:3,tag:'not-for-insert'}"
+        "], '123456', 0)"
+    )
+
+    assert plan["action"] == "replace"
+    assert plan["deletions"] == [{"type": 0, "code": "123456"}]
+    assert plan["originalPermissions"] == [
+        {"type": 0, "code": "123456", "repeat": 16, "times": 3}
+    ]
+
+
+def test_shared_physical_credential_blocks_unsafe_replacement_when_restore_fields_are_missing():
+    plan = run_domain(
+        "domain.sharedPhysicalCredentialPlan([{type:0,code:'123456'}], '123456', 0)"
+    )
+
+    assert plan["action"] == "blocked"
+    assert "无法安全临时替换" in plan["reason"]
+
+
 def test_permission_inventory_page_completion_uses_total_or_short_page():
     values = run_domain("["
         "domain.permissionInventoryPageComplete({total:8},5,0,5),"

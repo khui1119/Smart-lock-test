@@ -11,6 +11,7 @@ import {
   physicalPasswordDeletions,
   physicalPasswordPreflightPlan,
   physicalTimelineActions,
+  sharedPhysicalCredentialPlan,
   selectCaseBaseVerdict,
   serialMatches,
   upgradeConfigChanges,
@@ -63,6 +64,11 @@ const RESULT_CODE_MESSAGES = Object.freeze({
   "300008": "数据已存满",
   "300009": "数据存储失败",
 });
+const SHARED_PHYSICAL_CREDENTIAL_CASE_IDS = new Set([
+  "setConfig.openTimeout.physical",
+  "setConfig.keyboard.physical",
+  "setConfig.keyboardOff.physical",
+]);
 const CONFIG_REQUIRED_FIELDS = Object.freeze({
   sysInfo: ["sysTime", "version", "releaseTime", "deviceName", "battery", "mac", "subVersion1", "subVersion2", "subVersion3"],
   netInfo: ["type", "ssid", "pwd", "dhcp", "ip", "gateway", "subnetMask", "dns0", "dns1", "mac", "ntp", "ntpAddr"],
@@ -755,6 +761,7 @@ async function runSelectedCases() {
   resetExecutionLog(`开始执行${state.reportSuite}：${ids.length} 条已选测试`);
   renderSummary();
   setBusy(true);
+  let sharedPhysicalBatch = null;
 
   try {
     let completed = 0;
@@ -762,6 +769,7 @@ async function runSelectedCases() {
       const item = state.cases.find((caseItem) => caseItem.id === id);
       return item && !isMonitorCase(item);
     });
+    sharedPhysicalBatch = createSharedPhysicalCredentialBatch(commandIds);
     state.plannedTotal = commandIds.length;
     renderSummary();
     setStatus(`执行中：0/${commandIds.length}`, "warn");
@@ -783,7 +791,10 @@ async function runSelectedCases() {
       }
       try {
         state.activePhysicalRequest = null;
-        const execution = await runCaseWithClosure(id, item);
+        const execution = await runCaseWithClosure(id, item, sharedPhysicalBatch);
+        if (isLastSharedPhysicalCredentialCase(id, sharedPhysicalBatch)) {
+          execution.result.restorations.push(...await cleanupSharedPhysicalCredentialBatch(sharedPhysicalBatch));
+        }
         addRecord(item, execution.request, execution.built, execution.result);
         state.activePhysicalRequest = null;
       } catch (error) {
@@ -794,11 +805,19 @@ async function runSelectedCases() {
           if (cleanupRequest.physicalConfigKeys?.length && cleanupRequest.configBeforeAction) {
             restorations.push(...await runMqttPhysicalConfigRestoration(cleanupRequest));
           }
-          restorations.push(...await runMqttPhysicalCleanup(cleanupRequest));
+          if (!cleanupRequest.usesSharedPhysicalCredential) {
+            restorations.push(...await runMqttPhysicalCleanup(cleanupRequest));
+          }
+          if (isLastSharedPhysicalCredentialCase(id, sharedPhysicalBatch) || error.name === "AbortError" || state.stopRequested) {
+            restorations.push(...await cleanupSharedPhysicalCredentialBatch(sharedPhysicalBatch));
+          }
           if (execution?.result) execution.result.restorations = restorations;
         }
         state.activePhysicalRequest = null;
         if (error.name === "AbortError" || state.stopRequested) {
+          if (execution?.request) {
+            addRecord(item, execution.request, execution.built || { ok: false }, execution.result || {});
+          }
           break;
         }
         if (execution?.request) {
@@ -830,9 +849,41 @@ async function runSelectedCases() {
       setStatus(error.message || String(error), "bad");
     }
   } finally {
+    const orphanedRestorations = await cleanupSharedPhysicalCredentialBatch(sharedPhysicalBatch);
+    if (orphanedRestorations.length) {
+      addSharedPhysicalBatchCleanupRecord(sharedPhysicalBatch, orphanedRestorations);
+    }
     state.currentController = null;
     setBusy(false);
   }
+}
+
+function createSharedPhysicalCredentialBatch(commandIds) {
+  if (state.protocol !== "mqtt") return null;
+  const caseIds = (commandIds || []).filter((id) => SHARED_PHYSICAL_CREDENTIAL_CASE_IDS.has(id));
+  if (!caseIds.length) return null;
+  return {
+    caseIds,
+    lastCaseId: caseIds[caseIds.length - 1],
+    password: "123456",
+    permissionType: 0,
+    prepared: false,
+    failed: false,
+    cleanupCompleted: false,
+    fixtureInserted: false,
+    fixtureInsertAttempted: false,
+    originalDeleted: false,
+    originalPermissions: [],
+    request: null,
+  };
+}
+
+function isSharedPhysicalCredentialCase(caseId, batch) {
+  return Boolean(batch && SHARED_PHYSICAL_CREDENTIAL_CASE_IDS.has(caseId));
+}
+
+function isLastSharedPhysicalCredentialCase(caseId, batch) {
+  return Boolean(batch && batch.lastCaseId === caseId);
 }
 
 function sleep(ms) {
@@ -994,7 +1045,7 @@ function bleExpectedCodeForCase(caseId) {
   return "";
 }
 
-async function runCaseWithClosure(caseId, item) {
+async function runCaseWithClosure(caseId, item, sharedPhysicalBatch = null) {
   const context = {
     request: null,
     built: null,
@@ -1008,7 +1059,7 @@ async function runCaseWithClosure(caseId, item) {
     },
   };
   try {
-    return await executeCaseWithClosure(caseId, item, context);
+    return await executeCaseWithClosure(caseId, item, context, sharedPhysicalBatch);
   } catch (error) {
     const executionError = error instanceof Error ? error : new Error(String(error || "执行异常"));
     const result = context.result && typeof context.result === "object" ? context.result : {};
@@ -1028,9 +1079,10 @@ async function runCaseWithClosure(caseId, item) {
   }
 }
 
-async function executeCaseWithClosure(caseId, item, context) {
+async function executeCaseWithClosure(caseId, item, context, sharedPhysicalBatch = null) {
   const request = buildRequest(caseId);
   request.physicalCleanupCodes = [];
+  request.usesSharedPhysicalCredential = isSharedPhysicalCredentialCase(caseId, sharedPhysicalBatch);
   context.request = request;
   if (request.physicalScenario && request.physicalScenario !== "mqttRemoteDoor") {
     state.activePhysicalRequest = request;
@@ -1039,7 +1091,9 @@ async function executeCaseWithClosure(caseId, item, context) {
   const runUrl = state.protocol === "ble" ? "/api/ble/run" : "/api/run";
   const preparations = [];
   context.result.preparations = preparations;
-  if (request.physicalScenario && request.physicalScenario !== "mqttRemoteDoor") {
+  if (request.usesSharedPhysicalCredential) {
+    await prepareSharedPhysicalCredentialBatch(request, buildUrl, runUrl, preparations, sharedPhysicalBatch);
+  } else if (request.physicalScenario && request.physicalScenario !== "mqttRemoteDoor") {
     await runPhysicalPasswordPreflight(request, buildUrl, runUrl, preparations);
   }
   if (request.physicalPermissionKind) {
@@ -1227,7 +1281,9 @@ async function executeCaseWithClosure(caseId, item, context) {
     if (request.physicalConfigKeys?.length) {
       result.restorations.push(...await runMqttPhysicalConfigRestoration(request));
     }
-    result.restorations.push(...await runMqttPhysicalCleanup(request));
+    if (!request.usesSharedPhysicalCredential) {
+      result.restorations.push(...await runMqttPhysicalCleanup(request));
+    }
   }
 
   return { request, built, result };
@@ -1514,7 +1570,13 @@ async function runSingleMqttPhysicalCoverage(request) {
     ...session,
     credentials: password ? [{
       password,
-      mqtt: { source: "preparation", passed: true, message: "执行前已新增并回查测试密码" },
+      mqtt: {
+        source: request.usesSharedPhysicalCredential ? "sharedBatch" : "preparation",
+        passed: true,
+        message: request.usesSharedPhysicalCredential
+          ? "复用本批次已准备的普通测试密码"
+          : "执行前已新增并回查测试密码",
+      },
       physical: session,
     }] : [],
   };
@@ -1662,6 +1724,99 @@ async function runMqttPhysicalCleanup(request) {
   return restorations;
 }
 
+async function cleanupSharedPhysicalCredentialBatch(batch) {
+  if (!batch || batch.cleanupCompleted) return [];
+  if (!batch.fixtureInsertAttempted && !batch.originalDeleted) {
+    batch.cleanupCompleted = true;
+    return [];
+  }
+  batch.cleanupCompleted = true;
+  const restorations = [];
+  if ((batch.fixtureInsertAttempted || batch.originalDeleted) && batch.request) {
+    const cleanup = await runMqttPhysicalCredentialCleanup(batch.request, batch.password, {
+      label: `批次结束清理共享测试密码 code=${batch.password}`,
+      confirmationLabel: `批次结束确认共享测试密码 code=${batch.password} 已删除`,
+    });
+    restorations.push(cleanup);
+  }
+  for (const permission of batch.originalPermissions || []) {
+    restorations.push(await runMqttPhysicalPermissionRestore(batch.request, permission));
+  }
+  appendExecutionLog(
+    batch.originalPermissions?.length
+      ? `批次共享测试密码 ${batch.password} 已清理，并尝试恢复原受限权限`
+      : `批次共享测试密码 ${batch.password} 已清理`,
+    judgeRestorations(restorations).passed ? "ok" : "bad",
+  );
+  return restorations;
+}
+
+async function runMqttPhysicalPermissionRestore(request, permission) {
+  const code = String(permission?.code || "");
+  const type = Number(permission?.type ?? 0);
+  const restoration = {
+    label: `恢复批次执行前原权限 code=${code}`,
+    acceptableCodes: ["000000"],
+    request: buildPhysicalMqttRequest(request, "insertPermission", permission),
+    confirmation: {
+      label: `查询确认原权限 code=${code} 已恢复`,
+      kind: "permissionMatches",
+      expected: { permission },
+      request: buildPhysicalMqttRequest(request, "getPermission", { page: 0, size: 5, type, code }),
+    },
+  };
+  beginProtocolStep(restoration.label);
+  try {
+    const built = await postJson("/api/build", restoration.request);
+    const result = built.ok
+      ? await postJson("/api/run", restoration.request)
+      : { ok: false, error: built.error || "构造原权限恢复消息失败", received: [] };
+    logProtocolStepResult(restoration.label, result);
+    const confirmBuilt = await postJson("/api/build", restoration.confirmation.request);
+    const confirmResult = confirmBuilt.ok
+      ? await postJson("/api/run", restoration.confirmation.request)
+      : { ok: false, error: confirmBuilt.error || "构造原权限恢复确认消息失败", received: [] };
+    logProtocolStepResult(restoration.confirmation.label, confirmResult);
+    return {
+      ...restoration,
+      built,
+      result,
+      confirmation: { ...restoration.confirmation, built: confirmBuilt, result: confirmResult },
+    };
+  } catch (error) {
+    return {
+      ...restoration,
+      built: { ok: false },
+      result: { ok: false, error: error?.message || String(error), received: [] },
+      confirmation: null,
+    };
+  }
+}
+
+function addSharedPhysicalBatchCleanupRecord(batch, restorations) {
+  if (!batch?.request || !restorations.length) return;
+  const request = {
+    ...batch.request,
+    cmd: "batchPhysicalCredentialCleanup",
+    expectedCode: "000000",
+    physicalScenario: "",
+  };
+  addRecord(
+    { id: "batch.sharedPhysicalCredential.cleanup", title: "批次共享机械臂测试密码清理", category: "批次环境" },
+    request,
+    { ok: true, topic: "", payload: {} },
+    {
+      ok: true,
+      received: [],
+      preparations: [],
+      verifications: [],
+      restorations,
+      mainRequestExecuted: false,
+      primaryReplyOwnedByPhysical: true,
+    },
+  );
+}
+
 function markPhysicalPasswordForCleanup(request, code) {
   const password = String(code || "").trim();
   if (!password) return;
@@ -1738,14 +1893,14 @@ function valueAtPath(source, path) {
   return String(path || "").split(".").reduce((value, key) => value?.[key], source);
 }
 
-async function runMqttPhysicalCredentialCleanup(request, code) {
+async function runMqttPhysicalCredentialCleanup(request, code, options = {}) {
   const type = Number(request.data?.type ?? 0);
   const restoration = {
-    label: `用例结束清理测试密码 code=${code}`,
+    label: options.label || `用例结束清理测试密码 code=${code}`,
     acceptableCodes: ["000000"],
     request: buildPhysicalMqttRequest(request, "delPermission", { type, code }),
     confirmation: {
-      label: `查询确认测试密码 code=${code} 已删除`,
+      label: options.confirmationLabel || `查询确认测试密码 code=${code} 已删除`,
       kind: "permissionNotContains",
       expected: { codes: [code] },
       request: buildPhysicalMqttRequest(request, "getPermission", { page: 0, size: 5, type, code }),
@@ -1825,63 +1980,126 @@ async function prepareMqttPhysicalPermissionPlan(request, buildUrl, runUrl, prep
   );
 }
 
+async function prepareSharedPhysicalCredentialBatch(request, buildUrl, runUrl, preparations, batch) {
+  if (!batch) throw new Error("共享机械臂测试密码批次未初始化");
+  if (batch.failed) throw new Error(batch.error || "共享机械臂测试密码准备失败");
+  if (batch.prepared) {
+    appendExecutionLog(`复用批次共享测试密码 ${batch.password}，不重复查询或新增`, "ok");
+    return;
+  }
+  batch.request = {
+    ...request,
+    data: { type: batch.permissionType, code: batch.password, repeat: 0 },
+    physicalCleanupCodes: [],
+  };
+  try {
+    const inventoryPlan = physicalPasswordPreflightPlan([batch.password], batch.permissionType);
+    const entries = await queryAllPhysicalPermissions(
+      request,
+      buildUrl,
+      runUrl,
+      preparations,
+      inventoryPlan,
+      { labelPrefix: "批次准备：", kind: "sharedPhysicalCredentialInventory" },
+    );
+    const plan = sharedPhysicalCredentialPlan(entries, batch.password, batch.permissionType);
+    if (plan.action === "blocked") throw new Error(plan.reason || "共享测试密码无法安全准备");
+    batch.originalPermissions = plan.originalPermissions || [];
+    if (plan.action === "reuse") {
+      batch.prepared = true;
+      appendExecutionLog(`批次共享测试密码 ${batch.password} 已是普通无限制密码，直接复用`, "ok");
+      return;
+    }
+    for (const deletion of plan.deletions || []) {
+      const label = `批次准备：临时移除受限密码 code=${deletion.code}`;
+      const record = await executeMqttPreparationStep({
+        label,
+        kind: "sharedPhysicalCredentialReplace",
+        acceptableCodes: ["000000"],
+        request: buildPhysicalMqttRequest(request, "delPermission", deletion),
+        onBuilt: () => {
+          batch.originalDeleted = true;
+        },
+      }, buildUrl, runUrl, preparations);
+      const verdict = judgePreparations([record]);
+      if (!verdict.passed) throw new Error(verdict.message);
+    }
+    const setup = {
+      label: `批次准备：新增共享普通测试密码 code=${batch.password}`,
+      kind: "sharedPhysicalCredentialSetup",
+      acceptableCodes: ["000000"],
+      request: buildPhysicalMqttRequest(request, "insertPermission", plan.fixture),
+      confirmation: {
+        label: `批次准备：查询确认共享测试密码 code=${batch.password}`,
+        kind: "permissionMatches",
+        expected: { permission: plan.fixture },
+        request: buildPhysicalMqttRequest(request, "getPermission", {
+          page: 0,
+          size: 5,
+          type: batch.permissionType,
+          code: batch.password,
+        }),
+      },
+      onBuilt: () => {
+        batch.fixtureInsertAttempted = true;
+      },
+    };
+    const setupRecord = await executeMqttPreparationStep(setup, buildUrl, runUrl, preparations);
+    const setupInsertVerdict = judgeResult(
+      setupRecord.result || {},
+      setupRecord.result?.published?.payload || setupRecord.built?.payload,
+      "000000",
+    );
+    if (setupInsertVerdict.passed) batch.fixtureInserted = true;
+    const setupVerdict = judgePreparations([setupRecord]);
+    if (!setupVerdict.passed) throw new Error(setupVerdict.message);
+    batch.prepared = true;
+    appendExecutionLog(`批次共享测试密码 ${batch.password} 已准备，后续配置用例直接复用`, "ok");
+  } catch (error) {
+    batch.failed = true;
+    batch.error = `批次共享测试密码准备失败：${error?.message || String(error)}`;
+    throw new Error(batch.error);
+  }
+}
+
+async function executeMqttPreparationStep(step, buildUrl, runUrl, preparations) {
+  beginProtocolStep(step.label);
+  const built = await postJson(buildUrl, step.request);
+  if (built.ok && typeof step.onBuilt === "function") step.onBuilt();
+  const result = built.ok
+    ? await postJson(runUrl, step.request, { abortable: true })
+    : { ok: false, error: built.error || `${step.label}构造失败`, received: [] };
+  logProtocolStepResult(step.label, result);
+  let confirmation = null;
+  if (step.confirmation && built.ok && !state.stopRequested) {
+    beginProtocolStep(step.confirmation.label);
+    const confirmBuilt = await postJson(buildUrl, step.confirmation.request);
+    const confirmResult = confirmBuilt.ok
+      ? await postJson(runUrl, step.confirmation.request, { abortable: true })
+      : { ok: false, error: confirmBuilt.error || `${step.confirmation.label}构造失败`, received: [] };
+    logProtocolStepResult(step.confirmation.label, confirmResult);
+    confirmation = { ...step.confirmation, built: confirmBuilt, result: confirmResult };
+  }
+  const { onBuilt: _onBuilt, ...reportedStep } = step;
+  const record = { ...reportedStep, built, result, confirmation };
+  preparations.push(record);
+  return record;
+}
+
 async function runPhysicalPasswordPreflight(request, buildUrl, runUrl, preparations) {
   const plan = physicalPasswordPreflightPlan(
     physicalPasswordsForRequest(request),
     Number(request.data?.type ?? 0),
   );
   if (!plan.targetCodes.length) return;
-
-  const allEntries = [];
-  const maxPages = 200;
-  let inventoryComplete = false;
-  for (let page = 0; page < maxPages; page += 1) {
-    const query = { ...plan.query, page };
-    const label = page === 0
-      ? "执行前查询全部权限"
-      : `执行前查询全部权限（第 ${page + 1} 页）`;
-    const step = {
-      label,
-      kind: "physicalPasswordInventory",
-      acceptableCodes: ["000000"],
-      request: buildPhysicalMqttRequest(request, "getPermission", query),
-    };
-    beginProtocolStep(label);
-    const built = await postJson(buildUrl, step.request);
-    if (!built.ok) {
-      preparations.push({
-        ...step,
-        built,
-        result: { ok: false, error: built.error || "构造查询全部权限消息失败", received: [] },
-        confirmation: null,
-      });
-      throw new Error(`${label}构造失败：${built.error || "未知错误"}`);
-    }
-    const result = await postJson(runUrl, step.request, { abortable: true });
-    preparations.push({ ...step, built, result, confirmation: null });
-    logProtocolStepResult(label, result);
-
-    const replyVerdict = judgeResult(result, result.published?.payload || built.payload, "000000");
-    if (!replyVerdict.passed) {
-      throw new Error(`${label}失败：${replyVerdict.message}`);
-    }
-    const payload = firstReplyPayload(result.received || [], result.published?.payload?.serialNo);
-    const data = payload?.data;
-    const entries = permissionEntries(data);
-    if (!Array.isArray(entries)) {
-      throw new Error(`${label}失败：返回 data 中没有可识别的权限列表`);
-    }
-    allEntries.push(...entries);
-
-    if (permissionInventoryPageComplete(data, entries.length, page, plan.query.size)) {
-      inventoryComplete = true;
-      break;
-    }
-  }
-  if (!inventoryComplete) {
-    throw new Error(`执行前查询全部权限失败：分页超过 ${maxPages} 页，已停止以避免无限查询`);
-  }
-
+  const allEntries = await queryAllPhysicalPermissions(
+    request,
+    buildUrl,
+    runUrl,
+    preparations,
+    plan,
+    { labelPrefix: "执行前", kind: "physicalPasswordInventory" },
+  );
   const deletions = physicalPasswordDeletions(allEntries, plan.targetCodes, plan.permissionType);
 
   if (!deletions.length) {
@@ -1918,6 +2136,66 @@ async function runPhysicalPasswordPreflight(request, buildUrl, runUrl, preparati
   }
 }
 
+async function queryAllPhysicalPermissions(
+  request,
+  buildUrl,
+  runUrl,
+  preparations,
+  plan,
+  { labelPrefix, kind },
+) {
+  const allEntries = [];
+  const maxPages = 200;
+  let inventoryComplete = false;
+  for (let page = 0; page < maxPages; page += 1) {
+    const query = { ...plan.query, page };
+    const label = page === 0
+      ? `${labelPrefix}查询全部权限`
+      : `${labelPrefix}查询全部权限（第 ${page + 1} 页）`;
+    const step = {
+      label,
+      kind,
+      acceptableCodes: ["000000"],
+      request: buildPhysicalMqttRequest(request, "getPermission", query),
+    };
+    beginProtocolStep(label);
+    const built = await postJson(buildUrl, step.request);
+    if (!built.ok) {
+      preparations.push({
+        ...step,
+        built,
+        result: { ok: false, error: built.error || "构造查询全部权限消息失败", received: [] },
+        confirmation: null,
+      });
+      throw new Error(`${label}构造失败：${built.error || "未知错误"}`);
+    }
+    const result = await postJson(runUrl, step.request, { abortable: true });
+    preparations.push({ ...step, built, result, confirmation: null });
+    logProtocolStepResult(label, result);
+
+    const replyVerdict = judgeResult(result, result.published?.payload || built.payload, "000000");
+    if (!replyVerdict.passed) {
+      throw new Error(`${label}失败：${replyVerdict.message}`);
+    }
+    const payload = firstReplyPayload(result.received || [], result.published?.payload?.serialNo);
+    const data = payload?.data;
+    const entries = permissionEntries(data);
+    if (!Array.isArray(entries)) {
+      throw new Error(`${label}失败：返回 data 中没有可识别的权限列表`);
+    }
+    allEntries.push(...entries);
+
+    if (permissionInventoryPageComplete(data, entries.length, page, plan.query.size)) {
+      inventoryComplete = true;
+      break;
+    }
+  }
+  if (!inventoryComplete) {
+    throw new Error(`${labelPrefix}查询全部权限失败：分页超过 ${maxPages} 页，已停止以避免无限查询`);
+  }
+  return allEntries;
+}
+
 function buildPreparationRequests(item, request) {
   if (state.protocol === "ble") return buildBlePreparationRequests(item);
   const actionName = request.cmd === "upgradeFirmware"
@@ -1945,7 +2223,7 @@ function buildPreparationRequests(item, request) {
       });
     }
     const mainRequestCreatesPassword = request.cmd === "insertPermission";
-    if (!mainRequestCreatesPassword) {
+    if (!mainRequestCreatesPassword && !request.usesSharedPhysicalCredential) {
       for (const password of physicalPasswordsForRequest(request)) {
         const type = Number(request.data?.type ?? 0);
         const permission = { type, code: password, repeat: 0 };
@@ -2830,7 +3108,9 @@ function judgePhysicalScenario(request, physical) {
     const peak = Number(physical.peakLoad || 0);
     const successMessage = request.physicalScenario === "mqttRemoteDoor"
       ? `${physical.message || "远程开关门物理闭环通过"}，峰值负载 ${peak}`
-      : `${physical.message || "全部密码物理闭环通过"}，测试密码已清理，峰值负载 ${peak}`;
+      : request.usesSharedPhysicalCredential
+        ? `${physical.message || "配置物理闭环通过"}，复用批次共享测试密码，峰值负载 ${peak}`
+        : `${physical.message || "全部密码物理闭环通过"}，测试密码已清理，峰值负载 ${peak}`;
     return {
       passed: true,
       code: "000000",
