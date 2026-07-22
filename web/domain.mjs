@@ -483,7 +483,7 @@ export function physicalTimelineActions(actions) {
       if (action.name !== "动态密码输入") return { ...action };
       return {
         ...action,
-        reportLabel: "启动机械臂输入 ****** 密码",
+        reportLabel: "启动机械臂输入密码",
         loadLimit: action.loadLimit ?? preflight?.loadLimit ?? null,
       };
     });

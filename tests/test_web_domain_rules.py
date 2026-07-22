@@ -100,7 +100,7 @@ def test_access_failure_rule_accepts_every_integer_except_zero():
     assert values == [False, True, True, True, False, True]
 
 
-def test_physical_timeline_hides_setup_and_combines_it_with_masked_password_input():
+def test_physical_timeline_hides_setup_and_uses_readable_password_input_label():
     actions = run_domain(
         "domain.physicalTimelineActions(["
         "{name:'机械臂预检',status:'passed',loadLimit:500},"
@@ -110,7 +110,7 @@ def test_physical_timeline_hides_setup_and_combines_it_with_masked_password_inpu
     )
 
     assert [action["name"] for action in actions] == ["动态密码输入", "MQTT 密码通行上报"]
-    assert actions[0]["reportLabel"] == "启动机械臂输入 ****** 密码"
+    assert actions[0]["reportLabel"] == "启动机械臂输入密码"
     assert actions[0]["loadLimit"] == 500
 
 

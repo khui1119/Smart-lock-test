@@ -199,12 +199,7 @@ def render_mqtt_timeline_text(record: dict[str, Any]) -> str:
             if step.get("error"):
                 lines.append(f"错误：{step['error']}")
         elif kind == "robot":
-            lines.extend(
-                [
-                    "类型：机械臂动作",
-                    json.dumps(step.get("detail") or {}, ensure_ascii=False, indent=2),
-                ]
-            )
+            lines.append("类型：机械臂动作")
         elif kind == "event":
             lines.append("类型：MQTT 通行上报/监听事件")
             received = step.get("received") if isinstance(step.get("received"), list) else []

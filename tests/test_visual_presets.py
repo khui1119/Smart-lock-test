@@ -807,9 +807,22 @@ def test_mqtt_report_renders_send_and_receive_as_one_ordered_timeline():
     assert markdown.index("步骤 1｜新增密码 123456") < markdown.index("步骤 2｜查询确认密码 123456")
     assert markdown.index("步骤 2｜查询确认密码 123456") < markdown.index("步骤 3｜密码 123456：动态密码输入")
     assert markdown.index("步骤 3｜密码 123456：动态密码输入") < markdown.index("步骤 4｜密码 123456：MQTT 密码通行上报")
+    assert "类型：机械臂动作" in markdown
+    assert '"peakLoad": 2.1' not in markdown
+    assert '"peakLoad": 2.1' not in rendered
     assert "发送数据（1 条" not in markdown
     assert "<h3>发送数据</h3>" not in rendered
     assert "<h3>接收数据</h3>" not in rendered
+
+
+def test_mqtt_page_hides_robot_action_detail_json():
+    app_js = (Path(__file__).resolve().parents[1] / "web" / "app.js").read_text(encoding="utf-8")
+
+    robot_branch = app_js.split('} else if (step.kind === "robot") {', 1)[1].split(
+        '} else if (step.kind === "event") {', 1
+    )[0]
+    assert 'lines.push("类型：机械臂动作")' in robot_branch
+    assert "JSON.stringify(step.detail" not in robot_branch
 
 
 def test_wifi_credentials_are_in_upgrade_settings_not_mqtt_connection():

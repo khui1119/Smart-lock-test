@@ -4205,7 +4205,6 @@ function formatMqttTimeline(record) {
       if (step.error) lines.push(`错误：${step.error}`);
     } else if (step.kind === "robot") {
       lines.push("类型：机械臂动作");
-      lines.push(JSON.stringify(step.detail || {}, null, 2));
     } else if (step.kind === "event") {
       lines.push("类型：MQTT 通行上报/监听事件");
       if (Array.isArray(step.received) && step.received.length) {
