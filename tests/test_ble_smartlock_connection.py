@@ -383,6 +383,30 @@ def test_physical_ble_scan_error_names_device_uuid(monkeypatch):
         ble_runtime.resolve_ble_address_from_sn({"scanSn": "114C27", "targetLabel": "设备 UUID"})
 
 
+def test_require_ble_session_returns_only_connected_authenticated_healthy_session():
+    class FakeSharedSession:
+        def status(self):
+            return {
+                "connected": True,
+                "authenticated": True,
+                "heartbeatHealthy": True,
+            }
+
+    session = FakeSharedSession()
+    with ble_runtime.BLE_SESSIONS_LOCK:
+        ble_runtime.BLE_SESSIONS["shared-session"] = session
+    try:
+        assert ble_runtime.require_ble_session("shared-session") is session
+    finally:
+        with ble_runtime.BLE_SESSIONS_LOCK:
+            ble_runtime.BLE_SESSIONS.pop("shared-session", None)
+
+
+def test_require_ble_session_rejects_missing_batch_session():
+    with pytest.raises(ble_protocol.ProtocolError, match="批次 BLE 会话不存在"):
+        ble_runtime.require_ble_session("missing-session")
+
+
 def test_ble_connect_uses_cached_scanned_device_without_sn():
     device = object()
     ble_runtime.cache_ble_device("D8:5F:77:EA:8B:D8", device)

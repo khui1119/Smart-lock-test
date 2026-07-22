@@ -448,6 +448,38 @@ def test_ble_one_key_unlock_waits_for_ble_success_before_digit_and_completes_phy
     assert status["events"][-1] == {"type": "ble_session", "status": "disconnected"}
 
 
+def test_ble_one_key_unlock_reuses_batch_session_without_disconnecting_after_case():
+    order = []
+    mqtt = FakeMqttClient(order, auto_config=True)
+    robot = FakeRobot(order, mqtt, one_key_digit="8")
+    fake_ble = FakeBleSession(order)
+    session = MqttPasswordDoorSession(
+        physical_request(
+            scenario="mqttBleOneKeyUnlock",
+            password="",
+            physicalDigit="8",
+            ble={
+                "sessionId": "batch-ble-session",
+                "scanSn": "114C27",
+                "authKey": "01234567890123456789012345678901",
+                "timeout": 1,
+            },
+        ),
+        mqtt_factory=lambda: mqtt,
+        robot=robot,
+        ble_factory=lambda _config: fake_ble,
+        auto_start=False,
+    )
+
+    session.run()
+    status = session.status()
+
+    assert status["status"] == "passed"
+    assert fake_ble.stopped is False
+    assert any(action.get("name") == "复用批次 BLE 连接" for action in status["actions"])
+    assert status["events"][-1] == {"type": "ble_session", "status": "retained_for_batch"}
+
+
 def test_ble_one_key_unlock_never_moves_robot_without_successful_ble_reply():
     order = []
     mqtt = FakeMqttClient(order, auto_config=True)
@@ -1531,6 +1563,11 @@ def test_physical_ble_page_uses_mqtt_uuid_and_plaintext_key_only():
     assert 'targetLabel: "设备 UUID"' in app
     assert "fields.physicalBleAddress" not in app
     assert "fields.physicalBleSearchSn" not in app
+    assert "ensurePhysicalBleBatchSession(item)" in app
+    assert 'postJson("/api/ble/status", { sessionId: state.physicalBleSessionId })' in app
+    assert "sessionId: state.physicalBleSessionId" in app
+    assert "await cleanupPhysicalBleBatchSession();" in app
+    assert "后续数字用例直接复用，批次结束后断开" in app
 
 
 def test_frontend_exposes_separate_mqtt_protocol_and_full_flow_suites():

@@ -1517,6 +1517,7 @@ class MqttPasswordDoorSession:
     def run(self) -> None:
         client = None
         ble_session = None
+        borrowed_ble_session = bool(self.ble_config.get("sessionId"))
         shared_hub: SharedPhysicalMqttHub | None = None
         shared_listener_token = ""
         owns_client = False
@@ -1590,7 +1591,10 @@ class MqttPasswordDoorSession:
                 self._wait_subscription()
 
             if self.scenario == SCENARIO_BLE_ONE_KEY_UNLOCK:
-                self._set_phase("ble_connect", "连接 BLE、订阅 Notify、完成认证并启动 15 秒心跳")
+                self._set_phase(
+                    "ble_connect",
+                    "复用批次 BLE 连接并检查心跳" if borrowed_ble_session else "连接 BLE、订阅 Notify、完成认证并启动 15 秒心跳",
+                )
                 try:
                     ble_session = self.ble_factory(self.ble_config)
                     ble_status = ble_session.status()
@@ -1609,8 +1613,9 @@ class MqttPasswordDoorSession:
                 self.actions.append(
                     {
                         "kind": "bleConnection",
-                        "name": "连接并认证 BLE",
+                        "name": "复用批次 BLE 连接" if borrowed_ble_session else "连接并认证 BLE",
                         "status": "passed",
+                        "reused": borrowed_ble_session,
                         "address": ble_status.get("address") or "",
                         "heartbeatIntervalSeconds": ble_status.get("heartbeatIntervalSeconds") or 15,
                     }
@@ -1618,7 +1623,7 @@ class MqttPasswordDoorSession:
                 self.events.append(
                     {
                         "type": "ble_session",
-                        "status": "authenticated",
+                        "status": "reused" if borrowed_ble_session else "authenticated",
                         "address": ble_status.get("address") or "",
                         "heartbeatIntervalSeconds": ble_status.get("heartbeatIntervalSeconds") or 15,
                     }
@@ -2006,11 +2011,14 @@ class MqttPasswordDoorSession:
             self.message = f"{exc}；{recovery_message}" if recovery_message else str(exc)
         finally:
             if ble_session is not None:
-                try:
-                    ble_session.stop()
-                    self.events.append({"type": "ble_session", "status": "disconnected"})
-                except Exception as exc:
-                    self.events.append({"type": "ble_session", "status": "disconnect_failed", "error": str(exc)})
+                if borrowed_ble_session:
+                    self.events.append({"type": "ble_session", "status": "retained_for_batch"})
+                else:
+                    try:
+                        ble_session.stop()
+                        self.events.append({"type": "ble_session", "status": "disconnected"})
+                    except Exception as exc:
+                        self.events.append({"type": "ble_session", "status": "disconnect_failed", "error": str(exc)})
             if shared_hub is not None and shared_listener_token:
                 shared_hub.remove_listener(shared_listener_token)
             if owns_client and client is not None:
@@ -2068,6 +2076,9 @@ def import_paho_client():
 
 
 def create_physical_ble_session(config: dict[str, Any]) -> ble_runtime.BleConnectionSession:
+    session_id = str((config or {}).get("sessionId") or "")
+    if session_id:
+        return ble_runtime.require_ble_session(session_id)
     physical_config = {**dict(config or {}), "targetLabel": "设备 UUID"}
     resolved = ble_runtime.resolve_ble_address_from_sn(physical_config)
     return ble_runtime.BleConnectionSession(resolved)

@@ -832,6 +832,21 @@ def ble_session_status(request: dict[str, Any]) -> dict[str, Any]:
     return session.status()
 
 
+def require_ble_session(session_id: str) -> BleConnectionSession:
+    with BLE_SESSIONS_LOCK:
+        session = BLE_SESSIONS.get(str(session_id or ""))
+    if not session:
+        raise ble_protocol.ProtocolError("批次 BLE 会话不存在或已结束")
+    status = session.status()
+    if not status.get("connected"):
+        raise ble_protocol.ProtocolError("批次 BLE 连接已断开")
+    if not status.get("authenticated"):
+        raise ble_protocol.ProtocolError("批次 BLE 会话未认证")
+    if status.get("heartbeatHealthy") is False:
+        raise ble_protocol.ProtocolError(f"批次 BLE 心跳失败：{status.get('heartbeatError') or '未知错误'}")
+    return session
+
+
 def poll_ble_listen_session(request: dict[str, Any]) -> dict[str, Any]:
     session_id = request.get("sessionId")
     with BLE_SESSIONS_LOCK:

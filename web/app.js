@@ -47,6 +47,7 @@ const state = {
   seenLiveMessages: new Set(),
   selectedRecordId: "",
   bleSessionId: "",
+  physicalBleSessionId: "",
   bleDevices: [],
   bleResources: {},
   executionLog: [],
@@ -1237,6 +1238,9 @@ async function runSelectedCases() {
       }
       try {
         state.activePhysicalRequest = null;
+        if (item?.physicalScenario === "mqttBleOneKeyUnlock") {
+          await ensurePhysicalBleBatchSession(item);
+        }
         const execution = await runCaseWithClosure(id, item, sharedPhysicalBatch);
         if (isSharedPhysicalCredentialCleanupBoundary(id, sharedPhysicalBatch)) {
           execution.result.restorations.push(...await cleanupSharedPhysicalCredentialBatch(sharedPhysicalBatch));
@@ -1302,8 +1306,39 @@ async function runSelectedCases() {
     if (orphanedRestorations.length) {
       addSharedPhysicalBatchCleanupRecord(sharedPhysicalBatch, orphanedRestorations);
     }
+    await cleanupPhysicalBleBatchSession();
     state.currentController = null;
     setBusy(false);
+  }
+}
+
+async function ensurePhysicalBleBatchSession(item) {
+  if (state.physicalBleSessionId) {
+    const status = await postJson("/api/ble/status", { sessionId: state.physicalBleSessionId });
+    if (status.ok && status.connected && status.authenticated && status.heartbeatHealthy !== false) {
+      appendExecutionLog(`复用批次 BLE 连接，直接执行${item?.title || "下一条数字用例"}`, "ok");
+      return status;
+    }
+    await cleanupPhysicalBleBatchSession({ silent: true });
+  }
+
+  setStatus("正在建立数字按键批次 BLE 连接并完成认证...", "warn");
+  const result = await postJson("/api/ble/connect", { ble: buildPhysicalBleConfig() });
+  if (!result.ok || !result.connected || !result.authenticated || !result.sessionId) {
+    throw new Error(result.error || "BLE 连接或认证失败，机械臂未动作");
+  }
+  state.physicalBleSessionId = result.sessionId;
+  appendExecutionLog("数字按键批次 BLE 已连接并认证；后续数字用例直接复用，批次结束后断开", "ok");
+  return result;
+}
+
+async function cleanupPhysicalBleBatchSession(options = {}) {
+  const sessionId = state.physicalBleSessionId;
+  if (!sessionId) return;
+  state.physicalBleSessionId = "";
+  const result = await postJson("/api/ble/disconnect", { sessionId });
+  if (!options.silent) {
+    appendExecutionLog(result.ok ? "数字按键批次 BLE 已断开" : `数字按键批次 BLE 断开失败：${result.error || "未知错误"}`, result.ok ? "ok" : "warn");
   }
 }
 
@@ -1506,6 +1541,7 @@ function physicalEventTimeoutSeconds(preset, data) {
 
 function buildPhysicalBleConfig() {
   return {
+    sessionId: state.physicalBleSessionId,
     scanSn: fields.uuid.value.trim(),
     targetLabel: "设备 UUID",
     authKey: fields.physicalBleAuthKey.value.trim(),
@@ -1677,7 +1713,7 @@ async function executeCaseWithClosure(caseId, item, context, sharedPhysicalBatch
     const oneKeyUnlock = request.physicalScenario === "mqttBleOneKeyUnlock";
     setStatus(
       oneKeyUnlock
-        ? `数字 ${request.physicalDigit} 一键开锁：连接并认证 BLE 后开启 MQTT 开锁开关`
+        ? `数字 ${request.physicalDigit} 一键开锁：${request.physicalBle?.sessionId ? "复用批次 BLE 连接" : "连接并认证 BLE"}后开启 MQTT 开锁开关`
         : "远程开关门物理闭环：先订阅，再发送远程开门",
       "warn",
     );
