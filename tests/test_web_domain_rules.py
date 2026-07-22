@@ -37,14 +37,18 @@ def run_crypto(expression: str):
 def test_firmware_version_is_derived_from_real_package_names():
     values = run_domain("["
         "domain.firmwareVersionFromUrl('https://host/Debug_L001_V11_V2.3.1_1783653342.bin'),"
+        "domain.firmwareVersionFromUrl('https://host/Release_L002_DB_V20_V2.0.38_1784541334.bin'),"
         "domain.firmwareVersionFromUrl('https://host/vg001_v11_lock_touch_1.0.13.zip'),"
-        "domain.firmwareVersionFromUrl('https://host/lock_wifi_1.1.21.bin')"
+        "domain.firmwareVersionFromUrl('https://host/lock_wifi_1.1.21.bin'),"
+        "domain.firmwareVersionFromUrl('https://host/fw.bin?version=Release_L002_DB_V20_V2.0.38_1784541334')"
         "]")
 
     assert values == [
         "Debug_L001_V11_2.3.1",
+        "L002_DB_V20_2.0.38",
         "vg001_v11_lock_touch_1.0.13",
         "lock_wifi_1.1.21",
+        "L002_DB_V20_2.0.38",
     ]
 
 

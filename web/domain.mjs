@@ -7,23 +7,21 @@ export function firmwareVersionFromUrl(value) {
     const parsed = new URL(raw);
     for (const key of ["version", "ver", "fwVersion"]) {
       const parameter = parsed.searchParams.get(key);
-      if (parameter && /\d+(?:\.\d+)+/.test(parameter)) return parameter.trim();
+      if (parameter && /\d+(?:\.\d+)+/.test(parameter)) return normalizeFirmwareVersion(parameter);
     }
     const filename = decodeURIComponent(parsed.pathname.split("/").filter(Boolean).pop() || "");
     const stem = filename.replace(/(?:\.(?:tar\.gz|bin|zip|img|ota|fw|gz))+$/i, "");
-    const patterns = [
-      /(?:Debug_)?[A-Za-z]\d{3}_[Vv]\d+_[Vv]?\d+(?:\.\d+){1,3}/,
-      /[A-Za-z]+\d{3}_[Vv]\d+_[A-Za-z0-9]+(?:_[A-Za-z0-9]+)*_\d+(?:\.\d+){1,3}/,
-      /lock_wifi_\d+(?:\.\d+){1,3}/i,
-    ];
-    for (const pattern of patterns) {
-      const matched = stem.match(pattern);
-      if (matched) return matched[0].replace(/(_[Vv]\d+)_([Vv])(?=\d+(?:\.|$))/, "$1_");
-    }
-    return /\d+(?:\.\d+)+/.test(stem) ? stem : "";
+    return /\d+(?:\.\d+)+/.test(stem) ? normalizeFirmwareVersion(stem) : "";
   } catch (_error) {
     return "";
   }
+}
+
+function normalizeFirmwareVersion(value) {
+  return String(value || "").trim()
+    .replace(/^Release_/i, "")
+    .replace(/_\d{9,13}$/, "")
+    .replace(/(_[Vv]\d+)_([Vv])(?=\d+(?:\.\d+){1,3}$)/, "$1_");
 }
 
 export function configSectionData(data, section) {
