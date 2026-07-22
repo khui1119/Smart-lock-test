@@ -4,6 +4,12 @@
 
 Work on the Windows 10 MQTT and BLE protocol automation suite in this repository. Preserve the existing protocol contract unless the user supplies a newer protocol specification.
 
+## Communication
+
+- Use `/caveman full` for all user-facing responses while working in this repository.
+- Keep technical details exact; remove filler and keep status updates compact.
+- Follow a user's explicit request to switch intensity or return to normal mode.
+
 ## Workflow
 
 1. Read `README.md` and the relevant protocol module before changing behavior.
