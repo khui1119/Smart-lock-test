@@ -442,6 +442,22 @@ def test_alarm_matching_accepts_numeric_string_type_from_device():
     assert session._alarm_type_matches(item, 0)
 
 
+def test_physical_session_records_but_does_not_match_retained_events():
+    session, _mqtt, _robot, _order = build_session()
+    item = {
+        "topic": protocol.EVENT_TOPIC,
+        "payload": {"uuid": "114C27", "cmd": "alarm", "data": {"type": 1, "value": "1"}},
+        "raw": "{}",
+        "receivedAt": 1.0,
+        "retain": True,
+    }
+
+    session._accept_mqtt_item(item)
+
+    assert session.messages.empty()
+    assert session.events[-1]["retain"] is True
+
+
 def test_access_matching_accepts_numeric_strings_and_case_insensitive_uuid():
     session, _mqtt, _robot, _order = build_session()
     success = {

@@ -110,7 +110,14 @@ def run_mqtt_case(request: dict[str, Any]) -> dict[str, Any]:
             payload = json.loads(raw)
         except json.JSONDecodeError:
             payload = raw
-        received.put({"topic": mqtt_message.topic, "payload": payload, "raw": raw})
+        received.put(
+            {
+                "topic": mqtt_message.topic,
+                "payload": payload,
+                "raw": raw,
+                "retain": bool(getattr(mqtt_message, "retain", False)),
+            }
+        )
 
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=client_id)
     if username:
@@ -361,11 +368,29 @@ def command_reply_succeeded(items: list[dict[str, Any]], serial_no: str | None) 
 def contains_expected_event(items: list[dict[str, Any]], device_uuid: str, expected: dict[str, Any]) -> bool:
     return any(
         item.get("topic") == protocol.EVENT_TOPIC
+        and not item.get("retain")
         and isinstance(item.get("payload"), dict)
         and item["payload"].get("uuid") == device_uuid
         and item["payload"].get("cmd") == expected.get("cmd")
+        and event_data_matches(item["payload"].get("data"), expected.get("data"))
         for item in items
     )
+
+
+def event_data_matches(actual: Any, expected: Any) -> bool:
+    if expected is None:
+        return True
+    if isinstance(expected, dict):
+        return isinstance(actual, dict) and all(
+            key in actual and event_data_matches(actual[key], value)
+            for key, value in expected.items()
+        )
+    if actual == expected:
+        return True
+    try:
+        return float(actual) == float(expected)
+    except (TypeError, ValueError):
+        return str(actual) == str(expected)
 
 
 def collect_expected_event(messages: queue.Queue[dict[str, Any]], timeout: float, device_uuid: str, expected: dict[str, Any]) -> list[dict[str, Any]]:

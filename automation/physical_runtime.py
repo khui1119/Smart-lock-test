@@ -450,7 +450,13 @@ class SharedPhysicalMqttHub:
             payload = json.loads(raw)
         except json.JSONDecodeError:
             payload = raw
-        item = {"topic": mqtt_message.topic, "payload": payload, "raw": raw, "receivedAt": time.time()}
+        item = {
+            "topic": mqtt_message.topic,
+            "payload": payload,
+            "raw": raw,
+            "receivedAt": time.time(),
+            "retain": bool(getattr(mqtt_message, "retain", False)),
+        }
         with self.lock:
             listeners = list(self.listeners.values())
         for callback in listeners:
@@ -596,7 +602,13 @@ class MqttPasswordDoorSession:
             payload = json.loads(raw)
         except json.JSONDecodeError:
             payload = raw
-        item = {"topic": mqtt_message.topic, "payload": payload, "raw": raw, "receivedAt": time.time()}
+        item = {
+            "topic": mqtt_message.topic,
+            "payload": payload,
+            "raw": raw,
+            "receivedAt": time.time(),
+            "retain": bool(getattr(mqtt_message, "retain", False)),
+        }
         self._accept_mqtt_item(item)
 
     def _accept_mqtt_item(self, item: dict[str, Any]) -> None:
@@ -606,8 +618,11 @@ class MqttPasswordDoorSession:
                 "topic": item["topic"],
                 "payload": item["payload"],
                 "receivedAt": item["receivedAt"],
+                "retain": bool(item.get("retain")),
             }
         )
+        if item.get("retain"):
+            return
         self.messages.put(item)
 
     @staticmethod

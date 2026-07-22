@@ -547,6 +547,7 @@ def test_reboot_waits_for_same_device_connect_report():
     assert command_reply_succeeded([reply], "abc123")
     assert contains_expected_event([connected], "114C27", preset["waitForEvent"])
     assert not contains_expected_event([connected], "OTHER", preset["waitForEvent"])
+    assert not contains_expected_event([{**connected, "retain": True}], "114C27", preset["waitForEvent"])
 
     root = Path(__file__).resolve().parents[1]
     app_js = (root / "web" / "app.js").read_text(encoding="utf-8")
@@ -564,6 +565,7 @@ def test_visual_presets_do_not_include_nfc_cases():
 
 def test_upgrade_parameter_errors_cover_every_firmware_type():
     suffixes = {"invalidUrl", "invalidMd5", "missingUrl", "missingMd5", "urlEmpty", "md5Empty"}
+    listed = {item["id"]: item for item in list_cases()}
 
     for suffix in suffixes:
         keys = [f"upgradeFirmware.{suffix}", f"upgradeFirmware.{suffix}.type1", f"upgradeFirmware.{suffix}.type2"]
@@ -571,18 +573,36 @@ def test_upgrade_parameter_errors_cover_every_firmware_type():
         assert all(COMMAND_PRESETS[key]["allowInvalid"] is True for key in keys)
         assert all(COMMAND_PRESETS[key]["expectedCode"] == "200000" for key in keys)
         assert all(key in DANGEROUS_PRESETS for key in keys)
+        assert listed[keys[0]]["title"].startswith("前锁升级")
+        assert listed[keys[1]]["title"].startswith("后锁升级")
+        assert listed[keys[2]]["title"].startswith("WiFi 固件升级")
 
 
-def test_normal_upgrades_wait_for_reconnect_and_define_version_closure_ui():
-    for key, upgrade_type in {
-        "upgradeFirmware": 0,
-        "upgradeFirmware.subDevice1": 1,
-        "upgradeFirmware.wifi": 2,
-    }.items():
+def test_normal_upgrades_use_type_specific_completion_event_and_version_closure_ui():
+    expected = {
+        "upgradeFirmware": (0, {"cmd": "alarm", "data": {"type": 5, "value": "1"}}, "前锁升级"),
+        "upgradeFirmware.subDevice1": (1, {"cmd": "connect"}, "后锁升级"),
+        "upgradeFirmware.wifi": (2, {"cmd": "connect"}, "WiFi 固件升级"),
+    }
+    listed = {item["id"]: item for item in list_cases()}
+    for key, (upgrade_type, completion_event, title) in expected.items():
         preset = COMMAND_PRESETS[key]
         assert preset["data"]["type"] == upgrade_type
-        assert preset["waitForEvent"] == {"cmd": "connect"}
+        assert preset["waitForEvent"] == completion_event
         assert preset["eventTimeout"] == 300
+        assert listed[key]["title"] == title
+
+    success_alarm = {
+        "topic": "access_device/v1/event",
+        "payload": {"uuid": "114C27", "cmd": "alarm", "data": {"type": "5", "value": 1}},
+    }
+    assert contains_expected_event([success_alarm], "114C27", expected["upgradeFirmware"][1])
+    assert not contains_expected_event(
+        [{**success_alarm, "payload": {**success_alarm["payload"], "data": {"type": 5, "value": 0}}}],
+        "114C27",
+        expected["upgradeFirmware"][1],
+    )
+    assert not contains_expected_event([{**success_alarm, "retain": True}], "114C27", expected["upgradeFirmware"][1])
 
     root = Path(__file__).resolve().parents[1]
     app_js = (root / "web" / "app.js").read_text(encoding="utf-8")
@@ -593,12 +613,17 @@ def test_normal_upgrades_wait_for_reconnect_and_define_version_closure_ui():
     assert 'versionKey: "sysInfo.subVersion2"' in app_js
     assert 'kind: "upgradeVersion"' in app_js
     assert "hasExpectedMqttEvent(result, request)" in app_js
+    assert "message?.retain !== true" in app_js
+    assert "jsonSubsetMismatches(event?.data, request.waitForEvent.data)" in app_js
     assert 'kind: "actionConfigSnapshot"' in app_js
     assert 'request: buildAdHocRequest("getConfig", null)' in app_js
     assert "upgradeConfigChanges(verification.baseline, data, verification.expected.key)" in app_js
     assert "升级前后配置一致" in app_js
     for field_id in {"firmwareReconnectTimeout", "firmwareType0Url", "firmwareType1Url", "firmwareType2Url"}:
         assert f'id="{field_id}"' in index_html
+    assert "前锁（type=0）" in index_html
+    assert "后锁（type=1）" in index_html
+    assert "升级完成等待秒数" in index_html
     for removed_field_id in {"clientId", "firmwareType0Version", "firmwareType1Version", "firmwareType2Version"}:
         assert f'id="{removed_field_id}"' not in index_html
     assert "function firmwareVersionFromUrl(value)" in domain_js
@@ -609,18 +634,18 @@ def test_normal_upgrades_wait_for_reconnect_and_define_version_closure_ui():
 
 def test_upgrade_busy_command_cases_cover_all_firmware_types():
     cases = {
-        "upgradeFirmware.busyCommand": 0,
-        "upgradeFirmware.busyCommand.subDevice1": 1,
-        "upgradeFirmware.busyCommand.wifi": 2,
+        "upgradeFirmware.busyCommand": (0, {"cmd": "alarm", "data": {"type": 5, "value": "1"}}),
+        "upgradeFirmware.busyCommand.subDevice1": (1, {"cmd": "connect"}),
+        "upgradeFirmware.busyCommand.wifi": (2, {"cmd": "connect"}),
     }
     listed = {item["id"]: item for item in list_cases()}
 
-    for key, upgrade_type in cases.items():
+    for key, (upgrade_type, completion_event) in cases.items():
         preset = COMMAND_PRESETS[key]
         assert preset["data"]["type"] == upgrade_type
         assert preset["expectedCode"] == "000000"
         assert preset["duringUpgrade"] == {"cmd": "getConfig", "data": "sysInfo", "expectedCode": "100002"}
-        assert preset["waitForEvent"] == {"cmd": "connect"}
+        assert preset["waitForEvent"] == completion_event
         assert key in DANGEROUS_PRESETS
         assert listed[key]["allowInvalid"] is True
 
@@ -666,9 +691,9 @@ def test_upgrade_busy_command_transport_preserves_connect_and_busy_reply(monkeyp
                 reply = {"serialNo": message["serialNo"], "uuid": message["uuid"], "cmd": message["cmd"], "code": "000000"}
                 self.on_message(self, None, SimpleNamespace(topic="access_device/v1/cmd/reply", payload=json.dumps(reply).encode()))
             else:
-                connected = {"uuid": message["uuid"], "cmd": "connect", "data": {"clientId": "device"}}
+                completed = {"uuid": message["uuid"], "cmd": "alarm", "data": {"type": "5", "value": 1}}
                 busy = {"serialNo": message["serialNo"], "uuid": message["uuid"], "cmd": message["cmd"], "code": "100002"}
-                self.on_message(self, None, SimpleNamespace(topic="access_device/v1/event", payload=json.dumps(connected).encode()))
+                self.on_message(self, None, SimpleNamespace(topic="access_device/v1/event", payload=json.dumps(completed).encode(), retain=False))
                 self.on_message(self, None, SimpleNamespace(topic="access_device/v1/cmd/reply", payload=json.dumps(busy).encode()))
             return PublishInfo()
 
@@ -682,13 +707,17 @@ def test_upgrade_busy_command_transport_preserves_connect_and_busy_reply(monkeyp
         "data": {"type": 0, "url": "https://example.com/fw.bin", "md5": "0" * 32},
         "timeout": 1,
         "broker": {"host": "127.0.0.1", "port": 1883},
-        "waitForEvent": {"cmd": "connect"},
+        "waitForEvent": {"cmd": "alarm", "data": {"type": 5, "value": "1"}},
         "eventTimeout": 1,
         "duringUpgrade": {"cmd": "getConfig", "data": "sysInfo", "expectedCode": "100002"},
     })
 
     assert published_commands == ["upgradeFirmware", "getConfig"]
-    assert visual_runner.contains_expected_event(result["received"], "114C27", {"cmd": "connect"})
+    assert visual_runner.contains_expected_event(
+        result["received"],
+        "114C27",
+        {"cmd": "alarm", "data": {"type": 5, "value": "1"}},
+    )
     assert result["duringUpgrade"]["published"]["payload"]["cmd"] == "getConfig"
     assert visual_runner.command_reply_succeeded(result["received"], result["published"]["payload"]["serialNo"])
     assert any(item["payload"].get("code") == "100002" for item in result["duringUpgrade"]["received"] if isinstance(item["payload"], dict))

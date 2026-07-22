@@ -1702,7 +1702,8 @@ async function executeCaseWithClosure(caseId, item, context, sharedPhysicalBatch
   }
   if (request.waitForEvent && (request.cmd === "upgradeFirmware" || (request.cmd === "control" && request.data?.command === 0))) {
     const actionName = request.cmd === "upgradeFirmware" ? "升级" : "重启";
-    setStatus(`${actionName}指令执行中：回复成功后最多等待 ${request.eventTimeout} 秒连接上报`, "warn");
+    const completionName = request.waitForEvent.cmd === "alarm" ? "升级成功告警" : "连接上报";
+    setStatus(`${actionName}指令执行中：回复成功后最多等待 ${request.eventTimeout} 秒${completionName}`, "warn");
   }
   beginProtocolStep(item?.title || request.cmd);
   context.result.mainRequestExecuted = true;
@@ -3107,7 +3108,11 @@ function buildVerificationRequests(item, request) {
     return [{
       label: `查询确认升级版本和配置 ${request.upgradeVersionKey}`,
       kind: "upgradeVersion",
-      expected: { key: request.upgradeVersionKey, value: request.expectedUpgradeVersion },
+      expected: {
+        key: request.upgradeVersionKey,
+        value: request.expectedUpgradeVersion,
+        completionEvent: request.waitForEvent,
+      },
       baseline: request.configBeforeAction,
       request: buildAdHocRequest("getConfig", null),
     }];
@@ -3330,19 +3335,19 @@ function validateFirmwareInputs(item) {
   }
   const reconnectTimeout = Number(fields.firmwareReconnectTimeout.value);
   if (!Number.isInteger(reconnectTimeout) || reconnectTimeout < 30 || reconnectTimeout > 1800) {
-    return { ok: false, message: "升级重连等待秒数必须是 30~1800 的整数" };
+    return { ok: false, message: "升级完成等待秒数必须是 30~1800 的整数" };
   }
   return { ok: true };
 }
 function firmwareInputsForType(type) {
   const normalizedType = Number(type);
   if (normalizedType === 1) {
-    return { url: fields.firmwareType1Url, md5: fields.firmwareType1Md5, versionKey: "sysInfo.subVersion1", label: "子设备" };
+    return { url: fields.firmwareType1Url, md5: fields.firmwareType1Md5, versionKey: "sysInfo.subVersion1", label: "后锁" };
   }
   if (normalizedType === 2) {
     return { url: fields.firmwareType2Url, md5: fields.firmwareType2Md5, versionKey: "sysInfo.subVersion2", label: "WiFi 固件" };
   }
-  return { url: fields.firmwareType0Url, md5: fields.firmwareType0Md5, versionKey: "sysInfo.version", label: "本机" };
+  return { url: fields.firmwareType0Url, md5: fields.firmwareType0Md5, versionKey: "sysInfo.version", label: "前锁" };
 }
 
 function addRecord(item, request, built, result) {
@@ -4554,7 +4559,10 @@ function judgeClosure(verifications) {
   if (upgrade) {
     const duringUpgrade = verifications.find((verification) => verification.kind === "duringUpgradeCode");
     const busyMessage = duringUpgrade ? `，升级期间其他指令按预期返回 code=${duringUpgrade.expected.code}` : "";
-    return { passed: true, code: "000000", message: `升级完成${busyMessage}，已收到设备连接上报，${upgrade.expected.key}=${upgrade.expected.value}，升级前后配置一致` };
+    const completionMessage = upgrade.expected.completionEvent?.cmd === "alarm"
+      ? "已收到升级成功告警"
+      : "已收到设备连接上报";
+    return { passed: true, code: "000000", message: `升级完成${busyMessage}，${completionMessage}，${upgrade.expected.key}=${upgrade.expected.value}，升级前后配置一致` };
   }
   const reboot = verifications.find((verification) => verification.kind === "rebootConfig");
   if (reboot) {
@@ -4590,18 +4598,16 @@ function judgeCaseData(item, request, result) {
     return judgePermissionQueryData(request, payload, data);
   }
   if (request.cmd === "control" && request.data?.command === 0) {
-    const connected = (result.received || []).some((message) => {
-      const event = message?.payload;
-      return message?.topic === "access_device/v1/event" && event?.cmd === "connect" && event?.uuid === request.uuid;
-    });
+    const connected = hasExpectedMqttEvent(result, request);
     return connected
       ? { passed: true, code: payload?.code || "000000", message: "重启指令成功，且已收到设备重新连接上报" }
       : { passed: false, code: payload?.code || "000000", message: "重启指令已回复成功，但等待期间未收到设备连接上报" };
   }
   if (request.cmd === "upgradeFirmware") {
+    const completionName = request.waitForEvent?.cmd === "alarm" ? "升级成功告警" : "设备重新连接上报";
     return hasExpectedMqttEvent(result, request)
-      ? { passed: true, code: payload?.code || "000000", message: "升级指令成功，且已收到设备重新连接上报" }
-      : { passed: false, code: payload?.code || "000000", message: `升级指令已回复成功，但 ${request.eventTimeout} 秒内未收到设备连接上报` };
+      ? { passed: true, code: payload?.code || "000000", message: `升级指令成功，且已收到${completionName}` }
+      : { passed: false, code: payload?.code || "000000", message: `升级指令已回复成功，但 ${request.eventTimeout} 秒内未收到${completionName}` };
   }
   if (request.cmd !== "getConfig") return { passed: true };
   const requested = request.data;
@@ -4926,8 +4932,11 @@ function hasExpectedMqttEvent(result, request) {
   return (result?.received || []).some((message) => {
     const event = message?.payload;
     return message?.topic === "access_device/v1/event"
+      && message?.retain !== true
       && event?.cmd === request.waitForEvent.cmd
-      && event?.uuid === request.uuid;
+      && event?.uuid === request.uuid
+      && (request.waitForEvent.data === undefined
+        || jsonSubsetMismatches(event?.data, request.waitForEvent.data).length === 0);
   });
 }
 
