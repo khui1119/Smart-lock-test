@@ -615,7 +615,10 @@ COMMAND_PRESETS: dict[str, dict[str, Any]] = {
         "direction": "command",
         "cmd": "upgradeFirmware",
         "data": {"type": 0, "url": "__FIRMWARE_URL__", "md5": "__FIRMWARE_MD5__"},
-        "waitForEvent": {"cmd": "alarm", "data": {"type": 5, "value": "1"}},
+        "waitForEvents": [
+            {"cmd": "alarm", "data": {"type": 5, "value": "1"}},
+            {"cmd": "connect"},
+        ],
         "eventTimeout": 300,
     },
     "upgradeFirmware.subDevice1": {
@@ -636,7 +639,10 @@ COMMAND_PRESETS: dict[str, dict[str, Any]] = {
         "direction": "command",
         "cmd": "upgradeFirmware",
         "data": {"type": 0, "url": "__FIRMWARE_URL__", "md5": "__FIRMWARE_MD5__"},
-        "waitForEvent": {"cmd": "alarm", "data": {"type": 5, "value": "1"}},
+        "waitForEvents": [
+            {"cmd": "alarm", "data": {"type": 5, "value": "1"}},
+            {"cmd": "connect"},
+        ],
         "eventTimeout": 300,
         "caseVariant": "abnormal",
         "duringUpgrade": {"cmd": "getConfig", "data": "sysInfo", "expectedCode": "100002"},

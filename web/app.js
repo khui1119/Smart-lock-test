@@ -1479,6 +1479,7 @@ function buildRequest(caseId) {
     customExpectedData: preset.customExpectedDataConfigured ? cloneWithUuid(preset.customExpectedData) : null,
     expectedCode: String(preset.expectedCode),
     waitForEvent: preset.waitForEvent ? cloneWithUuid(preset.waitForEvent) : null,
+    waitForEvents: Array.isArray(preset.waitForEvents) ? cloneWithUuid(preset.waitForEvents) : [],
     eventTimeout: firmware
       ? Number(fields.firmwareReconnectTimeout.value || preset.eventTimeout || 300)
       : preset.physicalScenario
@@ -1700,9 +1701,9 @@ async function executeCaseWithClosure(caseId, item, context, sharedPhysicalBatch
     context.result = result;
     return { request, built, result };
   }
-  if (request.waitForEvent && (request.cmd === "upgradeFirmware" || (request.cmd === "control" && request.data?.command === 0))) {
+  if (expectedMqttEvents(request).length && (request.cmd === "upgradeFirmware" || (request.cmd === "control" && request.data?.command === 0))) {
     const actionName = request.cmd === "upgradeFirmware" ? "升级" : "重启";
-    const completionName = request.waitForEvent.cmd === "alarm" ? "升级成功告警" : "连接上报";
+    const completionName = expectedMqttEventNames(request).join("和");
     setStatus(`${actionName}指令执行中：回复成功后最多等待 ${request.eventTimeout} 秒${completionName}`, "warn");
   }
   beginProtocolStep(item?.title || request.cmd);
@@ -1737,7 +1738,7 @@ async function executeCaseWithClosure(caseId, item, context, sharedPhysicalBatch
   if (request.physicalScenario && request.cmd === "insertPermission" && primaryVerdict.passed) {
     markPhysicalPasswordForCleanup(request, request.data?.code);
   }
-  const expectedEventReceived = !request.waitForEvent || hasExpectedMqttEvent(result, request);
+  const expectedEventReceived = !expectedMqttEvents(request).length || hasExpectedMqttEvent(result, request);
   if (primaryVerdict.passed && isSuccessExpectedCode(request.expectedCode) && !request.allowInvalid && expectedEventReceived) {
     if (!state.stopRequested) {
       const verificationRequests = state.protocol === "ble" ? buildBleVerificationRequests(item) : buildVerificationRequests(item, request);
@@ -3111,7 +3112,7 @@ function buildVerificationRequests(item, request) {
       expected: {
         key: request.upgradeVersionKey,
         value: request.expectedUpgradeVersion,
-        completionEvent: request.waitForEvent,
+        completionEvents: expectedMqttEvents(request),
       },
       baseline: request.configBeforeAction,
       request: buildAdHocRequest("getConfig", null),
@@ -4559,10 +4560,10 @@ function judgeClosure(verifications) {
   if (upgrade) {
     const duringUpgrade = verifications.find((verification) => verification.kind === "duringUpgradeCode");
     const busyMessage = duringUpgrade ? `，升级期间其他指令按预期返回 code=${duringUpgrade.expected.code}` : "";
-    const completionMessage = upgrade.expected.completionEvent?.cmd === "alarm"
-      ? "已收到升级成功告警"
-      : "已收到设备连接上报";
-    return { passed: true, code: "000000", message: `升级完成${busyMessage}，${completionMessage}，${upgrade.expected.key}=${upgrade.expected.value}，升级前后配置一致` };
+    const completionMessage = upgrade.expected.completionEvents
+      .map((event) => event.cmd === "alarm" ? "升级成功告警" : "设备连接上报")
+      .join("和");
+    return { passed: true, code: "000000", message: `升级完成${busyMessage}，已收到${completionMessage}，${upgrade.expected.key}=${upgrade.expected.value}，升级前后配置一致` };
   }
   const reboot = verifications.find((verification) => verification.kind === "rebootConfig");
   if (reboot) {
@@ -4604,7 +4605,7 @@ function judgeCaseData(item, request, result) {
       : { passed: false, code: payload?.code || "000000", message: "重启指令已回复成功，但等待期间未收到设备连接上报" };
   }
   if (request.cmd === "upgradeFirmware") {
-    const completionName = request.waitForEvent?.cmd === "alarm" ? "升级成功告警" : "设备重新连接上报";
+    const completionName = expectedMqttEventNames(request).join("和");
     return hasExpectedMqttEvent(result, request)
       ? { passed: true, code: payload?.code || "000000", message: `升级指令成功，且已收到${completionName}` }
       : { passed: false, code: payload?.code || "000000", message: `升级指令已回复成功，但 ${request.eventTimeout} 秒内未收到${completionName}` };
@@ -4928,16 +4929,26 @@ function judgeVerificationData(verification) {
 }
 
 function hasExpectedMqttEvent(result, request) {
-  if (!request?.waitForEvent) return true;
-  return (result?.received || []).some((message) => {
-    const event = message?.payload;
-    return message?.topic === "access_device/v1/event"
-      && message?.retain !== true
-      && event?.cmd === request.waitForEvent.cmd
-      && event?.uuid === request.uuid
-      && (request.waitForEvent.data === undefined
-        || jsonSubsetMismatches(event?.data, request.waitForEvent.data).length === 0);
-  });
+  const expectedEvents = expectedMqttEvents(request);
+  if (!expectedEvents.length) return true;
+  return expectedEvents.every((expected) => (result?.received || []).some((message) => {
+      const event = message?.payload;
+      return message?.topic === "access_device/v1/event"
+        && message?.retain !== true
+        && event?.cmd === expected.cmd
+        && event?.uuid === request.uuid
+        && (expected.data === undefined
+          || jsonSubsetMismatches(event?.data, expected.data).length === 0);
+    }));
+}
+
+function expectedMqttEvents(request) {
+  if (Array.isArray(request?.waitForEvents) && request.waitForEvents.length) return request.waitForEvents;
+  return request?.waitForEvent ? [request.waitForEvent] : [];
+}
+
+function expectedMqttEventNames(request) {
+  return expectedMqttEvents(request).map((event) => event.cmd === "alarm" ? "升级成功告警" : "设备重新连接上报");
 }
 
 function firstReplyPayload(received, serialNo) {

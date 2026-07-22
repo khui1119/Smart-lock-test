@@ -101,7 +101,7 @@ def run_mqtt_case(request: dict[str, Any]) -> dict[str, Any]:
     def on_connect(client, userdata, flags, reason_code, properties=None):
         events.append({"type": "connect", "reason": str(reason_code)})
         client.subscribe(reply_topic, qos=0)
-        if request.get("waitForEvent"):
+        if request.get("waitForEvent") or request.get("waitForEvents"):
             client.subscribe(protocol.EVENT_TOPIC, qos=0)
 
     def on_message(client, userdata, mqtt_message):
@@ -155,9 +155,17 @@ def run_mqtt_case(request: dict[str, Any]) -> dict[str, Any]:
                 "replyTopic": protocol.CMD_REPLY_TOPIC,
                 "received": during_replies,
             }
-        expected_event = request.get("waitForEvent")
-        if expected_event and command_reply_succeeded(replies, message.payload.get("serialNo")) and not contains_expected_event(replies, request["uuid"], expected_event):
-            replies.extend(collect_expected_event(received, float(request.get("eventTimeout") or timeout), request["uuid"], expected_event))
+        expected_events = request.get("waitForEvents") or ([request["waitForEvent"]] if request.get("waitForEvent") else [])
+        if expected_events and command_reply_succeeded(replies, message.payload.get("serialNo")) and not contains_expected_events(replies, request["uuid"], expected_events):
+            replies.extend(
+                collect_expected_events(
+                    received,
+                    float(request.get("eventTimeout") or timeout),
+                    request["uuid"],
+                    expected_events,
+                    existing_items=replies,
+                )
+            )
     finally:
         client.loop_stop()
         client.disconnect()
@@ -377,6 +385,10 @@ def contains_expected_event(items: list[dict[str, Any]], device_uuid: str, expec
     )
 
 
+def contains_expected_events(items: list[dict[str, Any]], device_uuid: str, expected_events: list[dict[str, Any]]) -> bool:
+    return all(contains_expected_event(items, device_uuid, expected) for expected in expected_events)
+
+
 def event_data_matches(actual: Any, expected: Any) -> bool:
     if expected is None:
         return True
@@ -394,15 +406,27 @@ def event_data_matches(actual: Any, expected: Any) -> bool:
 
 
 def collect_expected_event(messages: queue.Queue[dict[str, Any]], timeout: float, device_uuid: str, expected: dict[str, Any]) -> list[dict[str, Any]]:
+    return collect_expected_events(messages, timeout, device_uuid, [expected])
+
+
+def collect_expected_events(
+    messages: queue.Queue[dict[str, Any]],
+    timeout: float,
+    device_uuid: str,
+    expected_events: list[dict[str, Any]],
+    existing_items: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
     deadline = time.time() + timeout
-    items = []
+    items: list[dict[str, Any]] = []
+    observed = list(existing_items or [])
     while time.time() < deadline:
         try:
             item = messages.get(timeout=0.2)
         except queue.Empty:
             continue
         items.append(item)
-        if contains_expected_event([item], device_uuid, expected):
+        observed.append(item)
+        if contains_expected_events(observed, device_uuid, expected_events):
             break
     return items
 
