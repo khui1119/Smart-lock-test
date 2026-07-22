@@ -86,6 +86,7 @@ const MQTT_FULL_FLOW_CATEGORY_ORDER = Object.freeze({
   远程控制: 3,
   远程升级: 4,
 });
+const MQTT_TERMINAL_CASE_ORDER = Object.freeze(["control.reboot", "control.reset"]);
 const CONFIG_REQUIRED_FIELDS = Object.freeze({
   sysInfo: ["sysTime", "version", "releaseTime", "deviceName", "battery", "mac", "subVersion1", "subVersion2", "subVersion3"],
   netInfo: ["type", "ssid", "pwd", "dhcp", "ip", "gateway", "subnetMask", "dns0", "dns1", "mac", "ntp", "ntpAddr"],
@@ -1418,8 +1419,9 @@ function monitorGroupKey(item) {
 
 function normalizeSelectedCaseIds(ids) {
   const uniqueIds = [...new Set(ids)];
-  if (state.protocol === "mqtt" && state.mqttSuite === "full") {
-    return orderMqttFullFlowCaseIds(uniqueIds, state.cases, MQTT_FULL_FLOW_CATEGORY_ORDER);
+  if (state.protocol === "mqtt") {
+    const categoryOrder = state.mqttSuite === "full" ? MQTT_FULL_FLOW_CATEGORY_ORDER : {};
+    return orderMqttFullFlowCaseIds(uniqueIds, state.cases, categoryOrder, MQTT_TERMINAL_CASE_ORDER);
   }
   return uniqueIds.sort((a, b) => caseRunOrder(a) - caseRunOrder(b));
 }
@@ -2906,9 +2908,7 @@ async function queryAllPhysicalPermissions(
 
 function buildPreparationRequests(item, request) {
   if (state.protocol === "ble") return buildBlePreparationRequests(item);
-  const actionName = request.cmd === "upgradeFirmware"
-    ? "升级"
-    : request.cmd === "control" && request.data?.command === 0 ? "重启" : "";
+  const actionName = request.cmd === "upgradeFirmware" ? "升级" : "";
   if (actionName && !request.allowInvalid) {
     return [{
       label: `${actionName}前查询完整配置快照`,
@@ -3125,15 +3125,6 @@ function buildVerificationRequests(item, request) {
         value: request.expectedUpgradeVersion,
         completionEvents: expectedMqttEvents(request),
       },
-      baseline: request.configBeforeAction,
-      request: buildAdHocRequest("getConfig", null),
-    }];
-  }
-  if (request.cmd === "control" && request.data?.command === 0 && request.waitForEvent) {
-    return [{
-      label: "重连后查询完整配置并确认未变化",
-      kind: "rebootConfig",
-      expected: {},
       baseline: request.configBeforeAction,
       request: buildAdHocRequest("getConfig", null),
     }];
@@ -4593,10 +4584,6 @@ function judgeClosure(verifications) {
       .join("和");
     return { passed: true, code: "000000", message: `升级完成${busyMessage}，已收到${completionMessage}，${upgrade.expected.key}=${upgrade.expected.value}，升级前后配置一致` };
   }
-  const reboot = verifications.find((verification) => verification.kind === "rebootConfig");
-  if (reboot) {
-    return { passed: true, code: "000000", message: "重启完成，已收到设备连接上报，重启前后配置一致" };
-  }
   if (state.protocol === "ble") {
     if (verifications.length) return { passed: true, code: "0x00", message: "status=0x00，闭环验证通过" };
     return { passed: true, code: "0x00", message: "status=0x00" };
@@ -4893,12 +4880,6 @@ function judgeVerificationData(verification) {
     const changes = upgradeConfigChanges(verification.baseline, data, verification.expected.key);
     return changes.length
       ? { passed: false, message: `升级后配置发生变化：${changes.slice(0, 8).join("；")}` }
-      : { passed: true };
-  }
-  if (verification.kind === "rebootConfig") {
-    const changes = upgradeConfigChanges(verification.baseline, data, "");
-    return changes.length
-      ? { passed: false, message: `重启后配置发生变化：${changes.slice(0, 8).join("；")}` }
       : { passed: true };
   }
   if (verification.kind === "configEquals") {

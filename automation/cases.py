@@ -980,6 +980,8 @@ CASE_RUN_ORDER = {
     "control.open.physical": 965,
     "control.dataNull": 1020,
     "control.dataArray": 1030,
+    "control.reboot": 999980,
+    "control.reset": 999990,
 }
 
 CASE_META = {

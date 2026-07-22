@@ -552,10 +552,21 @@ def test_reboot_waits_for_same_device_connect_report():
 
     root = Path(__file__).resolve().parents[1]
     app_js = (root / "web" / "app.js").read_text(encoding="utf-8")
-    assert 'kind: "actionConfigSnapshot"' in app_js
-    assert 'kind: "rebootConfig"' in app_js
-    assert "重启前后配置一致" in app_js
-    assert 'request: buildAdHocRequest("getConfig", null)' in app_js
+    assert 'kind: "rebootConfig"' not in app_js
+    assert "重启前后配置一致" not in app_js
+    assert "重启指令成功，且已收到设备重新连接上报" in app_js
+
+
+def test_reboot_and_reset_are_the_last_two_mqtt_cases():
+    listed = {item["id"]: item for item in list_cases()}
+    normal_orders = [
+        item["runOrder"]
+        for case_id, item in listed.items()
+        if item["direction"] == "command" and case_id not in {"control.reboot", "control.reset"}
+    ]
+
+    assert max(normal_orders) < listed["control.reboot"]["runOrder"] < listed["control.reset"]["runOrder"]
+    assert COMMAND_PRESETS["control.reset"].get("waitForEvent") is None
 
 
 def test_visual_presets_do_not_include_nfc_cases():

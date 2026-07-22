@@ -353,6 +353,21 @@ def test_full_flow_order_keeps_all_configuration_cases_before_permissions():
     assert ordered == ["config.early", "config.late", "permission.early", "remote"]
 
 
+def test_mqtt_order_always_puts_reboot_then_reset_at_the_end():
+    ordered = run_domain(
+        "domain.orderMqttFullFlowCaseIds("
+        "['control.reset','upgrade','control.reboot','config'],"
+        "[{id:'control.reset',category:'远程控制',runOrder:999990},"
+        "{id:'upgrade',category:'远程升级',runOrder:50},"
+        "{id:'control.reboot',category:'远程控制',runOrder:999980},"
+        "{id:'config',category:'配置设置',runOrder:10}],"
+        "{'配置设置':1,'远程控制':3,'远程升级':4},"
+        "['control.reboot','control.reset'])"
+    )
+
+    assert ordered == ["config", "upgrade", "control.reboot", "control.reset"]
+
+
 def test_shared_physical_credential_preserves_restricted_permission_for_restoration():
     plan = run_domain(
         "domain.sharedPhysicalCredentialPlan(["

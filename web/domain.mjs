@@ -340,10 +340,20 @@ export function sharedPhysicalCredentialWindow(commandIds, cases, sharedCaseIds)
   };
 }
 
-export function orderMqttFullFlowCaseIds(caseIds, cases, categoryOrder) {
+export function orderMqttFullFlowCaseIds(caseIds, cases, categoryOrder, terminalCaseIds = []) {
   const catalog = new Map((Array.isArray(cases) ? cases : []).map((item) => [item?.id, item]));
   const ranks = categoryOrder && typeof categoryOrder === "object" ? categoryOrder : {};
+  const terminalRanks = new Map(
+    (Array.isArray(terminalCaseIds) ? terminalCaseIds : []).map((caseId, index) => [caseId, index]),
+  );
   return [...new Set(Array.isArray(caseIds) ? caseIds : [])].sort((leftId, rightId) => {
+    const leftTerminal = terminalRanks.has(leftId) ? terminalRanks.get(leftId) : -1;
+    const rightTerminal = terminalRanks.has(rightId) ? terminalRanks.get(rightId) : -1;
+    if (leftTerminal >= 0 || rightTerminal >= 0) {
+      if (leftTerminal < 0) return -1;
+      if (rightTerminal < 0) return 1;
+      return leftTerminal - rightTerminal;
+    }
     const left = catalog.get(leftId);
     const right = catalog.get(rightId);
     const leftCategory = Number(ranks[left?.category] ?? 999);
