@@ -52,6 +52,27 @@ def test_smartlock_auth_frames_match_protocol_shape():
     assert len(auth) == 2 + 1 + 2 + 17 + 1
 
 
+def test_fixed_one_key_unlock_frame_matches_ble_test_tool_bytes():
+    frame = ble.smartlock_one_key_unlock_frame()
+    outer = ble.build_outer_transparent(frame.raw)
+
+    assert frame.command == 0x06
+    assert frame.header == b""
+    assert ble.decode_tlv(frame.data) == [
+        {"tag": "0x02", "length": 2, "valueHex": "05 00", "valueText": "\x05\x00"},
+        {
+            "tag": "0x04",
+            "length": 11,
+            "valueHex": "42 6C 65 54 65 73 74 54 6F 6F 6C",
+            "valueText": "BleTestTool",
+        },
+    ]
+    assert ble.bytes_to_hex(outer) == (
+        "55 AA 0F 18 00 00 00 30 06 11 00 02 02 05 00 04 0B "
+        "42 6C 65 54 65 73 74 54 6F 6F 6C 58 D8"
+    )
+
+
 def test_tlv_encode_and_decode_round_trip():
     data = ble.tlv(0x02, "123456") + ble.tlv(0x03, 1)
 

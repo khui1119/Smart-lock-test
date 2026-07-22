@@ -14,6 +14,8 @@ HEADER_55AA = bytes.fromhex("55AA")
 OUTER_BLE_CMD = 0x0F
 OUTER_P3_TRANSPARENT = bytes.fromhex("000030")
 OUTER_P3_SN = bytes.fromhex("000040")
+ONE_KEY_UNLOCK_COMMAND = 0x06
+ONE_KEY_UNLOCK_DATA = bytes.fromhex("02020500040B426C6554657374546F6F6C")
 SMARTLOCK_SERVICE_UUID = "00010000-e985-b7e8-b186-e5a49ae5bca6"
 SMARTLOCK_CHAR_UUIDS = {
     "00010001-e985-b7e8-b186-e5a49ae5bca6",
@@ -315,6 +317,11 @@ def smartlock_auth_frame(random: bytes, auth_key: bytes) -> bytes:
         raise ProtocolError("认证秘钥必须是 16 字节")
     encrypted = aes_128_ecb_encrypt(random, auth_key)
     return build_request(0x08, b"\x00" + encrypted, HEADER_55AA)
+
+
+def smartlock_one_key_unlock_frame() -> BleFrame:
+    """Build the fixed one-key unlock request used before a keypad digit press."""
+    return BleFrame(command=ONE_KEY_UNLOCK_COMMAND, data=ONE_KEY_UNLOCK_DATA, header=b"")
 
 
 def aes_128_ecb_encrypt(data: bytes, key: bytes) -> bytes:

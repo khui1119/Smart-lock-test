@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import asyncio
+
 import ble_protocol
 from automation import ble_runtime
 from automation import reporting
@@ -20,6 +22,47 @@ def test_smartlock_manufacturer_data_extracts_sn_and_type():
 
 def test_auth_key_defaults_accept_hex_string():
     assert ble_runtime.parse_auth_key("01234567890123456789012345678901") == bytes.fromhex("01234567890123456789012345678901")
+
+
+def test_ble_keepalive_retries_immediately_when_business_command_temporarily_owns_lock():
+    class RetryLock:
+        def __init__(self):
+            self.calls = 0
+
+        def acquire(self, blocking=False):
+            self.calls += 1
+            return self.calls > 1
+
+        def release(self):
+            return None
+
+    class Client:
+        def __init__(self):
+            self.is_connected = True
+            self.mtu_size = 23
+            self.writes = []
+
+        async def write_gatt_char(self, uuid, data, response=False):
+            self.writes.append((uuid, bytes(data), response))
+            self.is_connected = False
+
+    session = ble_runtime.BleConnectionSession.__new__(ble_runtime.BleConnectionSession)
+    session.keepalive_interval = 0
+    session.keepalive_frame = bytes.fromhex("55AA0F0700000030FF0000FFC7")
+    session.client = Client()
+    session.command_lock = RetryLock()
+    session.write_with_response = False
+    session.write_uuid = "write"
+    session.events = []
+    session.keepalive_error = ""
+    session.last_write_at = 0.0
+    session.last_keepalive_at = 0.0
+
+    asyncio.run(session._keepalive_loop())
+
+    assert session.command_lock.calls == 2
+    assert session.client.writes == [("write", session.keepalive_frame, False)]
+    assert session.events == [{"type": "keepalive", "status": "ok"}]
 
 
 def test_ble_case_metadata_matches_mqtt_style_partitions():

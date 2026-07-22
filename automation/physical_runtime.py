@@ -15,6 +15,8 @@ from urllib.parse import quote, urlparse
 from urllib.request import Request, urlopen
 
 import mqtt_protocol as protocol
+import ble_protocol
+from automation import ble_runtime
 
 
 PHYSICAL_SESSIONS: dict[str, "MqttPasswordDoorSession"] = {}
@@ -33,6 +35,7 @@ SCENARIO_PASSWORD_SILENT = "mqttPasswordSilent"
 SCENARIO_PASSWORD_REJECTED = "mqttPasswordRejected"
 SCENARIO_REMOTE_DOOR = "mqttRemoteDoor"
 SCENARIO_AUTO_LOCK = "mqttAutoLock"
+SCENARIO_BLE_ONE_KEY_UNLOCK = "mqttBleOneKeyUnlock"
 AUTO_LOCK_MQTT_DELIVERY_GRACE_SECONDS = 1.0
 SUPPORTED_SCENARIOS = {
     SCENARIO_PASSWORD_DOOR,
@@ -41,6 +44,7 @@ SUPPORTED_SCENARIOS = {
     SCENARIO_PASSWORD_REJECTED,
     SCENARIO_REMOTE_DOOR,
     SCENARIO_AUTO_LOCK,
+    SCENARIO_BLE_ONE_KEY_UNLOCK,
 }
 
 
@@ -502,6 +506,7 @@ class MqttPasswordDoorSession:
         mqtt_factory: Callable[[], Any] | None = None,
         mqtt_hub: SharedPhysicalMqttHub | None = None,
         robot: Any | None = None,
+        ble_factory: Callable[[dict[str, Any]], Any] | None = None,
         auto_start: bool = True,
     ) -> None:
         self.run_id = uuid.uuid4().hex[:16]
@@ -509,6 +514,8 @@ class MqttPasswordDoorSession:
         self.scenario = str(request.get("scenario") or SCENARIO_PASSWORD_DOOR).strip()
         self.device_uuid = str(request.get("uuid") or "").strip()
         self.password = str(request.get("password") or "").strip()
+        self.physical_digit = str(request.get("physicalDigit") or "").strip()
+        self.ble_config = dict(request.get("ble") or {})
         self.rejection_reason = str(request.get("rejectionReason") or "").strip()
         self.open_workflow = str((request.get("robot") or {}).get("openWorkflow") or "开门轨迹").strip()
         self.close_workflow = str((request.get("robot") or {}).get("closeWorkflow") or "关门轨迹").strip()
@@ -523,7 +530,9 @@ class MqttPasswordDoorSession:
         self.cancel_event = threading.Event()
         self.subscribed = threading.Event()
         self.subscription_acks = 0
-        self.required_subscription_acks = 2 if self.scenario == SCENARIO_REMOTE_DOOR else 1
+        self.required_subscription_acks = (
+            2 if self.scenario in {SCENARIO_REMOTE_DOOR, SCENARIO_BLE_ONE_KEY_UNLOCK} else 1
+        )
         self.messages: queue.Queue[dict[str, Any]] = queue.Queue()
         self.pending_messages: deque[dict[str, Any]] = deque()
         self.events: list[dict[str, Any]] = []
@@ -547,6 +556,7 @@ class MqttPasswordDoorSession:
         self.mqtt_hub = mqtt_hub
         self.mqtt_factory = mqtt_factory or import_paho_client
         self.robot = robot or RobotHttpClient(request.get("robot") or {})
+        self.ble_factory = ble_factory or create_physical_ble_session
         self.thread = threading.Thread(target=self.run, daemon=True, name=f"mqtt-physical-{self.run_id}")
         self._validate_request()
         if auto_start:
@@ -556,7 +566,7 @@ class MqttPasswordDoorSession:
         protocol.require_uuid(self.device_uuid)
         if self.scenario not in SUPPORTED_SCENARIOS:
             raise PhysicalScenarioError("PHYSICAL_SCENARIO_UNSUPPORTED", f"不支持的物理闭环场景：{self.scenario}", "preflight")
-        requires_password = self.scenario != SCENARIO_REMOTE_DOOR
+        requires_password = self.scenario not in {SCENARIO_REMOTE_DOOR, SCENARIO_BLE_ONE_KEY_UNLOCK}
         if requires_password and (not self.password or not self.password.isdigit()):
             raise PhysicalScenarioError(
                 "PASSWORD_UNSUPPORTED",
@@ -569,6 +579,13 @@ class MqttPasswordDoorSession:
             raise PhysicalScenarioError("SILENCE_POLICY_INVALID", "无上报判定策略仅支持 all 或 success", "preflight")
         if self.auto_lock_enabled not in {0, 1}:
             raise PhysicalScenarioError("AUTO_LOCK_VALUE_INVALID", "自动关锁开关仅支持 0 或 1", "preflight")
+        if self.scenario == SCENARIO_BLE_ONE_KEY_UNLOCK:
+            if self.physical_digit not in set("0123456789"):
+                raise PhysicalScenarioError("BLE_DIGIT_INVALID", "一键开锁机械臂用例必须指定数字 0~9", "preflight")
+            if not str(self.ble_config.get("address") or self.ble_config.get("scanSn") or "").strip():
+                raise PhysicalScenarioError("BLE_TARGET_MISSING", "请填写物理闭环 BLE 地址或 SN/名称", "preflight")
+            if not str(self.ble_config.get("authKey") or "").strip():
+                raise PhysicalScenarioError("BLE_AUTH_KEY_MISSING", "请填写物理闭环 BLE 认证秘钥", "preflight")
         broker = self.request.get("broker") or {}
         if not str(broker.get("host") or "").strip():
             raise PhysicalScenarioError("MQTT_HOST_MISSING", "请填写 MQTT Host", "preflight")
@@ -584,7 +601,7 @@ class MqttPasswordDoorSession:
         if getattr(reason_code, "is_failure", False):
             return
         client.subscribe(protocol.EVENT_TOPIC, qos=0)
-        if self.scenario == SCENARIO_REMOTE_DOOR:
+        if self.scenario in {SCENARIO_REMOTE_DOOR, SCENARIO_BLE_ONE_KEY_UNLOCK}:
             client.subscribe(protocol.CMD_REPLY_TOPIC, qos=0)
 
     def _on_subscribe(self, client, userdata, mid, reason_codes, properties=None) -> None:
@@ -705,13 +722,13 @@ class MqttPasswordDoorSession:
             and payload.get("cmd") in {"access", "alarm"}
         )
 
-    def _command_reply_matches(self, item: dict[str, Any], serial_no: str) -> bool:
+    def _command_reply_matches(self, item: dict[str, Any], serial_no: str, command: str = "control") -> bool:
         payload = item.get("payload")
         return (
             item.get("topic") == protocol.CMD_REPLY_TOPIC
             and isinstance(payload, dict)
             and self._uuid_matches(payload)
-            and payload.get("cmd") == "control"
+            and payload.get("cmd") == command
             and protocol.serial_matches(serial_no, payload.get("serialNo"))
             and isinstance(payload.get("code"), str)
         )
@@ -813,6 +830,7 @@ class MqttPasswordDoorSession:
         timeout: float | None = None,
         deadline: float | None = None,
         timing_expectation: str = "",
+        not_before: float | None = None,
     ) -> dict[str, Any]:
         started_at = time.time()
         wait_seconds = self.event_timeout if timeout is None else max(0.01, float(timeout))
@@ -823,7 +841,10 @@ class MqttPasswordDoorSession:
                 item = self._next_event(effective_deadline)
                 if item is None:
                     break
-                if not self._alarm_matches(item, alarm_type, value):
+                received_at = float(item.get("receivedAt") or 0)
+                if not self._alarm_matches(item, alarm_type, value) or (
+                    not_before is not None and received_at < not_before
+                ):
                     if self._same_device_event(item):
                         self._ack_event(client, item)
                     deferred.append(item)
@@ -1073,6 +1094,295 @@ class MqttPasswordDoorSession:
             )
         send_action["status"] = "passed"
 
+    def _publish_mqtt_command_and_wait(
+        self,
+        client: Any,
+        *,
+        command: str,
+        data: Any,
+        action_name: str,
+    ) -> dict[str, Any]:
+        message = protocol.cmd_request(command, self.device_uuid, data)
+        started_at = time.time()
+        send_action = {
+            "kind": "mqttSend",
+            "name": action_name,
+            "status": "running",
+            "topic": message.topic,
+            "payload": message.payload,
+            "received": [],
+            "elapsedMs": 0,
+        }
+        self.actions.append(send_action)
+        publish_info = client.publish(message.topic, message.json(), qos=0)
+        wait_for_publish = getattr(publish_info, "wait_for_publish", None)
+        if callable(wait_for_publish):
+            wait_for_publish(timeout=min(self.event_timeout, 5))
+
+        deadline = time.time() + self.event_timeout
+        deferred: list[dict[str, Any]] = []
+        try:
+            while time.time() < deadline:
+                item = self._next_event(deadline)
+                if item is None:
+                    break
+                if self._command_reply_matches(item, message.payload["serialNo"], command):
+                    reply_payload = item.get("payload") or {}
+                    send_action["received"].append(item)
+                    send_action["elapsedMs"] = int((time.time() - started_at) * 1000)
+                    if reply_payload.get("code") != protocol.SUCCESS_CODE:
+                        send_action["status"] = "failed"
+                        raise PhysicalScenarioError(
+                            "MQTT_UNLOCK_CONFIG_REJECTED",
+                            f"{action_name}返回失败 code={reply_payload.get('code')}",
+                            "mqtt_unlock_config",
+                        )
+                    send_action["status"] = "passed"
+                    return item
+                if self._same_device_event(item):
+                    self._ack_event(client, item)
+                deferred.append(item)
+        finally:
+            self._restore_deferred_events(deferred)
+        send_action["status"] = "failed"
+        send_action["elapsedMs"] = int((time.time() - started_at) * 1000)
+        raise PhysicalScenarioError(
+            "MQTT_UNLOCK_CONFIG_REPLY_TIMEOUT",
+            f"{action_name}后 {self.event_timeout:g} 秒内未收到成功回复",
+            "mqtt_unlock_config",
+        )
+
+    @staticmethod
+    def _ble_payload_for_command(result: dict[str, Any], command: int) -> dict[str, Any] | None:
+        expected = f"0x{command:02X}"
+        for message in result.get("received") or []:
+            payload = message.get("payload") if isinstance(message, dict) else None
+            if isinstance(payload, dict) and str(payload.get("command") or "").upper() == expected.upper():
+                return payload
+        return None
+
+    def _run_ble_command(
+        self,
+        ble_session: Any,
+        frame: ble_protocol.BleFrame,
+        *,
+        action_name: str,
+        error_code: str,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        try:
+            ensure_healthy = getattr(ble_session, "ensure_healthy", None)
+            if callable(ensure_healthy):
+                ensure_healthy()
+            result = ble_session.write_and_wait(frame, float(self.ble_config.get("timeout") or 5))
+        except Exception as exc:
+            raise PhysicalScenarioError(error_code, f"{action_name}失败：{exc}", "ble_command") from exc
+        action = {
+            "kind": "ble",
+            "name": action_name,
+            "status": "running",
+            "topic": (result.get("published") or {}).get("topic") or "BLE GATT Write",
+            "payload": (result.get("published") or {}).get("payload") or ble_protocol.frame_summary(frame),
+            "replyTopic": result.get("replyTopic") or "BLE Notify",
+            "received": result.get("received") or [],
+            "elapsedMs": int(result.get("elapsedMs") or 0),
+        }
+        self.actions.append(action)
+        payload = self._ble_payload_for_command(result, frame.command)
+        if payload is None:
+            action["status"] = "failed"
+            raise PhysicalScenarioError(
+                f"{error_code}_REPLY_TIMEOUT",
+                f"{action_name}后未收到命令 0x{frame.command:02X} 的 BLE Notify",
+                "ble_command",
+            )
+        if str(payload.get("status") or "").upper() != "0X00":
+            action["status"] = "failed"
+            raise PhysicalScenarioError(
+                f"{error_code}_REJECTED",
+                f"{action_name}返回失败 status={payload.get('status')}",
+                "ble_command",
+            )
+        action["status"] = "passed"
+        return result, payload
+
+    def _query_ble_lock_status(self, ble_session: Any, expected_value: str, action_name: str) -> None:
+        frame = ble_protocol.BleFrame(command=0x01, data=bytes.fromhex("0600"), header=b"")
+        _result, payload = self._run_ble_command(
+            ble_session,
+            frame,
+            action_name=action_name,
+            error_code="BLE_LOCK_STATUS_QUERY_FAILED",
+        )
+        expected = expected_value.replace(" ", "").upper()
+        actual = next(
+            (
+                str(item.get("valueHex") or "").replace(" ", "").upper()
+                for item in payload.get("tlv") or []
+                if str(item.get("tag") or "").upper() == "0X06"
+            ),
+            "",
+        )
+        if actual != expected:
+            raise PhysicalScenarioError(
+                "BLE_LOCK_STATUS_MISMATCH",
+                f"{action_name}状态不符，期望 0x{expected}，实际 0x{actual or '缺失'}",
+                "ble_lock_status",
+            )
+
+    @staticmethod
+    def _door_unlock_config_value(reply: dict[str, Any]) -> Any:
+        payload = reply.get("payload") if isinstance(reply, dict) else None
+        data = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(data, dict):
+            return None
+        door_info = data.get("doorInfo")
+        if isinstance(door_info, dict):
+            return door_info.get("unlock")
+        return data.get("unlock")
+
+    def _run_ble_one_key_unlock_cycle(self, client: Any, ble_session: Any) -> None:
+        digit = self.physical_digit
+        self._set_phase("mqtt_unlock_config", "MQTT 开启开锁开关并查询确认")
+        self._publish_mqtt_command_and_wait(
+            client,
+            command="setConfig",
+            data={"doorInfo": {"unlock": 1}},
+            action_name="MQTT 开启开锁开关",
+        )
+        query_reply = self._publish_mqtt_command_and_wait(
+            client,
+            command="getConfig",
+            data="doorInfo",
+            action_name="MQTT 查询确认开锁开关",
+        )
+        actual_unlock = self._door_unlock_config_value(query_reply)
+        if str(actual_unlock) != "1":
+            raise PhysicalScenarioError(
+                "MQTT_UNLOCK_CONFIG_MISMATCH",
+                f"开锁开关回查不符，期望 1，实际 {actual_unlock!r}",
+                "mqtt_unlock_config",
+            )
+
+        self._set_phase("ble_one_key_unlock", f"发送数字 {digit} 对应的一键开锁 BLE 指令并等待成功回复")
+        self._run_ble_command(
+            ble_session,
+            ble_protocol.smartlock_one_key_unlock_frame(),
+            action_name=f"BLE 一键开锁准备数字 {digit}",
+            error_code="BLE_ONE_KEY_UNLOCK_FAILED",
+        )
+
+        press_boundary = time.time()
+        self._set_phase("digit_press", f"BLE 返回成功，机械臂正在按数字 {digit}")
+        try:
+            press_result = self.robot.run_key_sequence([digit], self.cancel_event)
+        except PhysicalScenarioError as exc:
+            if exc.code == "CANCELLED":
+                raise
+            code = "DIGIT_KEY_LOAD_EXCEEDED" if exc.code == "ROBOT_LOAD_EXCEEDED" else "DIGIT_KEY_FAILED"
+            raise PhysicalScenarioError(
+                code,
+                f"BLE 一键开锁返回成功，但机械臂按数字 {digit} 失败：{exc}",
+                "digit_press",
+                peak_load=exc.peak_load,
+            ) from exc
+        press_action = {"status": "passed", **press_result.as_dict()}
+        press_action["name"] = f"按数字 {digit}"
+        self.actions.append(press_action)
+        self.safe_recovery_required = True
+
+        self._set_phase("unlock_report", f"等待数字 {digit} 触发的 MQTT 开锁上报")
+        unlock_event = self._wait_alarm_event(
+            client,
+            alarm_type=LOCK_STATE_ALARM_TYPE,
+            value=STATE_OPEN,
+            error_code="ONE_KEY_UNLOCK_REPORT_TIMEOUT",
+            phase="unlock_report",
+            description=f"机械臂按数字 {digit}",
+            not_before=press_boundary,
+        )
+        self._record_report_action("MQTT 开锁上报", unlock_event)
+        self._query_ble_lock_status(ble_session, "01", "BLE 查询确认锁体已开锁")
+
+        open_boundary = time.time()
+        self._set_phase("door_open", "机械臂正在执行开门轨迹并监控负载")
+        try:
+            open_result = self.robot.run_saved_workflow(self.open_workflow, self.cancel_event)
+        except PhysicalScenarioError as exc:
+            if exc.code == "ROBOT_LOAD_EXCEEDED":
+                raise PhysicalScenarioError(
+                    "DOOR_OPEN_LOAD_EXCEEDED",
+                    f"数字 {digit} 已触发开锁，但机械臂开门负载超限：{exc}",
+                    "door_open",
+                    peak_load=exc.peak_load,
+                ) from exc
+            raise
+        self.actions.append({"status": "passed", **open_result.as_dict()})
+        door_open_event = self._wait_alarm_event(
+            client,
+            alarm_type=DOOR_STATE_ALARM_TYPE,
+            value=STATE_OPEN,
+            error_code="DOOR_OPEN_REPORT_TIMEOUT",
+            phase="door_open_report",
+            description="机械臂开门完成",
+            not_before=open_boundary,
+        )
+        self._record_report_action("MQTT 开门上报", door_open_event)
+
+        close_boundary = time.time()
+        self._set_phase("door_close", "机械臂正在执行关门轨迹并监控负载")
+        try:
+            close_result = self.robot.run_saved_workflow(self.close_workflow, self.cancel_event)
+        except PhysicalScenarioError as exc:
+            if exc.code == "ROBOT_LOAD_EXCEEDED":
+                raise PhysicalScenarioError(
+                    "DOOR_CLOSE_LOAD_EXCEEDED",
+                    f"数字 {digit} 开门后机械臂关门负载超限：{exc}",
+                    "door_close",
+                    peak_load=exc.peak_load,
+                ) from exc
+            raise
+        self.actions.append({"status": "passed", **close_result.as_dict()})
+        door_close_event = self._wait_alarm_event(
+            client,
+            alarm_type=DOOR_STATE_ALARM_TYPE,
+            value=STATE_CLOSED,
+            error_code="DOOR_CLOSE_REPORT_TIMEOUT",
+            phase="door_close_report",
+            description="机械臂关门完成",
+            not_before=close_boundary,
+        )
+        self._record_report_action("MQTT 关门上报", door_close_event)
+
+        lock_boundary = time.time()
+        self._set_phase("door_lock", "机械臂正在按下锁定键")
+        try:
+            lock_result = self.robot.run_key_sequence(["锁定"], self.cancel_event)
+        except PhysicalScenarioError as exc:
+            if exc.code == "CANCELLED":
+                raise
+            code = "LOCK_KEY_LOAD_EXCEEDED" if exc.code == "ROBOT_LOAD_EXCEEDED" else "LOCK_KEY_FAILED"
+            raise PhysicalScenarioError(
+                code,
+                f"数字 {digit} 关门完成，但机械臂按锁定键失败：{exc}",
+                "door_lock",
+                peak_load=exc.peak_load,
+            ) from exc
+        lock_action = {"status": "passed", **lock_result.as_dict()}
+        lock_action["name"] = "关门后按锁定键"
+        self.actions.append(lock_action)
+        lock_event = self._wait_alarm_event(
+            client,
+            alarm_type=LOCK_STATE_ALARM_TYPE,
+            value=STATE_CLOSED,
+            error_code="LOCK_CLOSE_REPORT_TIMEOUT",
+            phase="door_lock_report",
+            description="机械臂点击锁定键",
+            not_before=lock_boundary,
+        )
+        self._record_report_action("MQTT 关锁上报", lock_event)
+        self.safe_recovery_required = False
+        self._query_ble_lock_status(ble_session, "00", "BLE 查询确认锁体已关锁")
+
     def _record_report_action(self, name: str, event: dict[str, Any]) -> None:
         self.actions.append(
             {
@@ -1202,23 +1512,36 @@ class MqttPasswordDoorSession:
 
     def run(self) -> None:
         client = None
+        ble_session = None
         shared_hub: SharedPhysicalMqttHub | None = None
         shared_listener_token = ""
         owns_client = False
         try:
             self.status_name = "running"
-            password_keys = list(self.password) + ["OK"] if self.scenario != SCENARIO_REMOTE_DOOR else []
+            password_keys = (
+                [self.physical_digit]
+                if self.scenario == SCENARIO_BLE_ONE_KEY_UNLOCK
+                else list(self.password) + ["OK"]
+                if self.scenario != SCENARIO_REMOTE_DOOR
+                else []
+            )
             requires_lock_key = self.scenario in {
                 SCENARIO_PASSWORD_DOOR,
                 SCENARIO_OPEN_TIMEOUT,
                 SCENARIO_REMOTE_DOOR,
+                SCENARIO_BLE_ONE_KEY_UNLOCK,
             } or (
                 self.scenario == SCENARIO_AUTO_LOCK and not self.auto_lock_enabled
             )
             required_keys = password_keys + (["锁定"] if requires_lock_key else [])
             required_workflows = (
                 [self.open_workflow, self.close_workflow]
-                if self.scenario in {SCENARIO_PASSWORD_DOOR, SCENARIO_REMOTE_DOOR, SCENARIO_AUTO_LOCK}
+                if self.scenario in {
+                    SCENARIO_PASSWORD_DOOR,
+                    SCENARIO_REMOTE_DOOR,
+                    SCENARIO_AUTO_LOCK,
+                    SCENARIO_BLE_ONE_KEY_UNLOCK,
+                }
                 else []
             )
             self._set_phase("preflight", "检查机械臂连接、标定和当前场景所需流程")
@@ -1261,6 +1584,48 @@ class MqttPasswordDoorSession:
                 )
                 client.loop_start()
                 self._wait_subscription()
+
+            if self.scenario == SCENARIO_BLE_ONE_KEY_UNLOCK:
+                self._set_phase("ble_connect", "连接 BLE、订阅 Notify、完成认证并启动 15 秒心跳")
+                try:
+                    ble_session = self.ble_factory(self.ble_config)
+                    ble_status = ble_session.status()
+                except Exception as exc:
+                    raise PhysicalScenarioError(
+                        "BLE_CONNECT_OR_AUTH_FAILED",
+                        f"BLE 连接或认证失败，机械臂未动作：{exc}",
+                        "ble_connect",
+                    ) from exc
+                if not ble_status.get("connected") or not ble_status.get("authenticated"):
+                    raise PhysicalScenarioError(
+                        "BLE_CONNECT_OR_AUTH_FAILED",
+                        "BLE 未同时满足已连接和已认证，机械臂未动作",
+                        "ble_connect",
+                    )
+                self.actions.append(
+                    {
+                        "kind": "bleConnection",
+                        "name": "连接并认证 BLE",
+                        "status": "passed",
+                        "address": ble_status.get("address") or "",
+                        "heartbeatIntervalSeconds": ble_status.get("heartbeatIntervalSeconds") or 15,
+                    }
+                )
+                self.events.append(
+                    {
+                        "type": "ble_session",
+                        "status": "authenticated",
+                        "address": ble_status.get("address") or "",
+                        "heartbeatIntervalSeconds": ble_status.get("heartbeatIntervalSeconds") or 15,
+                    }
+                )
+                self._run_ble_one_key_unlock_cycle(client, ble_session)
+                self.status_name = "passed"
+                self._set_phase(
+                    "completed",
+                    f"数字 {self.physical_digit}：BLE 一键开锁、MQTT 上报和机械臂开门关门关锁全部通过",
+                )
+                return
 
             if self.scenario == SCENARIO_REMOTE_DOOR:
                 self._set_phase("remote_open", "发送远程开门并等待成功回复和开锁上报")
@@ -1636,6 +2001,12 @@ class MqttPasswordDoorSession:
             recovery_message = self.safety_recovery.get("message") if self.safety_recovery.get("attempted") else ""
             self.message = f"{exc}；{recovery_message}" if recovery_message else str(exc)
         finally:
+            if ble_session is not None:
+                try:
+                    ble_session.stop()
+                    self.events.append({"type": "ble_session", "status": "disconnected"})
+                except Exception as exc:
+                    self.events.append({"type": "ble_session", "status": "disconnect_failed", "error": str(exc)})
             if shared_hub is not None and shared_listener_token:
                 shared_hub.remove_listener(shared_listener_token)
             if owns_client and client is not None:
@@ -1690,6 +2061,11 @@ def import_paho_client():
         mqtt.CallbackAPIVersion.VERSION2,
         client_id=f"mqtt-physical-{uuid.uuid4().hex[:8]}",
     )
+
+
+def create_physical_ble_session(config: dict[str, Any]) -> ble_runtime.BleConnectionSession:
+    resolved = ble_runtime.resolve_ble_address_from_sn(dict(config or {}))
+    return ble_runtime.BleConnectionSession(resolved)
 
 
 def start_mqtt_password_door_session(request: dict[str, Any]) -> dict[str, Any]:

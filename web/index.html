@@ -149,6 +149,10 @@
             <label>通行上报超时秒数<input id="robotEventTimeout" type="number" min="1" max="180" value="30" /></label>
             <label>单键动作超时秒数<input id="robotStepTimeout" type="number" min="5" max="180" value="45" /></label>
             <label>开关门动作超时秒数<input id="robotWorkflowTimeout" type="number" min="10" max="600" value="180" /></label>
+            <label>物理闭环 BLE 地址<input id="physicalBleAddress" placeholder="可直接填写地址；填写 SN 时可留空" autocomplete="off" /></label>
+            <label>物理闭环 BLE SN/名称<input id="physicalBleSearchSn" placeholder="运行到一键开锁用例时自动扫描连接" autocomplete="off" /></label>
+            <label>物理闭环 BLE 认证秘钥<input id="physicalBleAuthKey" type="password" value="01234567890123456789012345678901" placeholder="16字节HEX或16位文本" autocomplete="off" /></label>
+            <label>物理闭环 BLE 回复超时秒数<input id="physicalBleTimeout" type="number" min="1" max="60" value="5" /></label>
           </div>
         </div>
       </section>

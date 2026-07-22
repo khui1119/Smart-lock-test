@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import ble_protocol
 import mqtt_protocol as protocol
 from automation.cases import (
     COMMAND_PRESETS,
@@ -37,9 +38,10 @@ class PublishInfo:
 
 
 class FakeMqttClient:
-    def __init__(self, order, *, auto_control=False, omitted_reports=None):
+    def __init__(self, order, *, auto_control=False, auto_config=False, omitted_reports=None):
         self.order = order
         self.auto_control = auto_control
+        self.auto_config = auto_config
         self.omitted_reports = set(omitted_reports or [])
         self.on_connect = None
         self.on_subscribe = None
@@ -90,6 +92,23 @@ class FakeMqttClient:
                     protocol.cmd_reply("control", "114C27", parsed["serialNo"][:10]).payload,
                     protocol.CMD_REPLY_TOPIC,
                 )
+        if self.auto_config and topic == protocol.command_topic("114C27"):
+            command = parsed.get("cmd")
+            if command == "setConfig":
+                self.emit(
+                    protocol.cmd_reply(command, "114C27", parsed["serialNo"]).payload,
+                    protocol.CMD_REPLY_TOPIC,
+                )
+            elif command == "getConfig":
+                self.emit(
+                    protocol.cmd_reply(
+                        command,
+                        "114C27",
+                        parsed["serialNo"],
+                        data={"doorInfo": {"unlock": 1}},
+                    ).payload,
+                    protocol.CMD_REPLY_TOPIC,
+                )
         return info
 
     def loop_stop(self):
@@ -112,6 +131,7 @@ class FakeRobot:
         password_report_order=("access", "lock_open"),
         failed_access_result=1,
         automatic_lock_report=False,
+        one_key_digit="",
     ):
         self.order = order
         self.client = client
@@ -122,6 +142,7 @@ class FakeRobot:
         self.password_report_order = tuple(password_report_order)
         self.failed_access_result = failed_access_result
         self.automatic_lock_report = automatic_lock_report
+        self.one_key_digit = str(one_key_digit)
         self.key_sequences = []
         self.workflows = []
         self.stop_calls = 0
@@ -137,6 +158,8 @@ class FakeRobot:
         self.order.append(("keys", list(keys)))
         if keys == ["锁定"] and self.lock_error:
             raise self.lock_error
+        if keys == [self.one_key_digit] and self.one_key_digit and "lock_open" not in self.omitted_reports:
+            self.client.emit(protocol.event_report("alarm", "114C27", {"type": 1, "value": "1"}).payload)
         if "OK" in keys:
             for report_name in self.password_report_order:
                 if report_name in self.omitted_reports:
@@ -185,6 +208,58 @@ class FakeRobot:
 
     def stop_workflow(self):
         self.stop_calls += 1
+
+
+class FakeBleSession:
+    def __init__(self, order, *, one_key_status="0x00", one_key_reply=True):
+        self.order = order
+        self.one_key_status = one_key_status
+        self.one_key_reply = one_key_reply
+        self.lock_queries = 0
+        self.stopped = False
+
+    def status(self):
+        return {
+            "connected": True,
+            "authenticated": True,
+            "address": "D8:5F:77:EA:8B:D8",
+            "heartbeatIntervalSeconds": 15,
+        }
+
+    def ensure_healthy(self):
+        self.order.append(("ble_healthy",))
+
+    def write_and_wait(self, frame, timeout):
+        self.order.append(("ble_write", frame.command, frame.data.hex().upper()))
+        payload = {
+            "command": f"0x{frame.command:02X}",
+            "status": "0x00",
+            "tlv": [],
+            "rawHex": "",
+            "outerRawHex": "",
+        }
+        if frame.command == 0x06:
+            if not self.one_key_reply:
+                received = []
+            else:
+                payload["status"] = self.one_key_status
+                received = [{"topic": "BLE Notify", "payload": payload}]
+        else:
+            self.lock_queries += 1
+            value = "01" if self.lock_queries == 1 else "00"
+            payload["tlv"] = [{"tag": "0x06", "length": 1, "valueHex": value, "valueText": ""}]
+            received = [{"topic": "BLE Notify", "payload": payload}]
+        self.order.append(("ble_reply", frame.command, payload["status"], len(received)))
+        return {
+            "elapsedMs": 10,
+            "published": {"topic": "BLE GATT Write", "payload": ble_protocol.frame_summary(frame)},
+            "replyTopic": "BLE Notify",
+            "received": received,
+        }
+
+    def stop(self):
+        self.stopped = True
+        self.order.append(("ble_stop",))
 
 
 def physical_request(**overrides):
@@ -328,6 +403,76 @@ def test_dynamic_password_waits_for_suback_and_locks_after_door_close():
     assert all(published[1]["code"] == "000000" for published in mqtt.published)
     assert all(published[2].waited for published in mqtt.published)
     assert mqtt.stopped is True
+
+
+def test_ble_one_key_unlock_waits_for_ble_success_before_digit_and_completes_physical_cycle():
+    order = []
+    mqtt = FakeMqttClient(order, auto_config=True)
+    robot = FakeRobot(order, mqtt, one_key_digit="7")
+    fake_ble = FakeBleSession(order)
+    session = MqttPasswordDoorSession(
+        physical_request(
+            scenario="mqttBleOneKeyUnlock",
+            password="",
+            physicalDigit="7",
+            ble={"address": "D8:5F:77:EA:8B:D8", "authKey": "01234567890123456789012345678901", "timeout": 1},
+        ),
+        mqtt_factory=lambda: mqtt,
+        robot=robot,
+        ble_factory=lambda _config: order.append(("ble_connect",)) or fake_ble,
+        auto_start=False,
+    )
+
+    session.run()
+    status = session.status()
+
+    assert status["status"] == "passed"
+    assert robot.key_sequences == [["7"], ["锁定"]]
+    assert robot.workflows == ["开门轨迹", "关门轨迹"]
+    assert fake_ble.stopped is True
+    assert [item[1] for item in order if item[0] == "subscribe"] == [
+        protocol.EVENT_TOPIC,
+        protocol.CMD_REPLY_TOPIC,
+    ]
+    assert order.index(("ble_connect",)) < next(
+        index for index, item in enumerate(order) if item[:2] == ("event", "setConfig")
+    )
+    one_key_write = next(index for index, item in enumerate(order) if item[:2] == ("ble_write", 0x06))
+    one_key_reply = next(index for index, item in enumerate(order) if item[:2] == ("ble_reply", 0x06))
+    digit_press = order.index(("keys", ["7"]))
+    unlock_report = order.index(("event", "alarm", 1, "1", None))
+    assert one_key_write < one_key_reply < digit_press < unlock_report
+    assert [item[1] for item in order if item[0] == "ble_write"] == [0x06, 0x01, 0x01]
+    assert any(action.get("kind") == "bleConnection" for action in status["actions"])
+    assert sum(action.get("kind") == "ble" for action in status["actions"]) == 3
+    assert status["events"][-1] == {"type": "ble_session", "status": "disconnected"}
+
+
+def test_ble_one_key_unlock_never_moves_robot_without_successful_ble_reply():
+    order = []
+    mqtt = FakeMqttClient(order, auto_config=True)
+    robot = FakeRobot(order, mqtt, one_key_digit="3")
+    fake_ble = FakeBleSession(order, one_key_reply=False)
+    session = MqttPasswordDoorSession(
+        physical_request(
+            scenario="mqttBleOneKeyUnlock",
+            password="",
+            physicalDigit="3",
+            ble={"address": "D8:5F:77:EA:8B:D8", "authKey": "01234567890123456789012345678901", "timeout": 1},
+        ),
+        mqtt_factory=lambda: mqtt,
+        robot=robot,
+        ble_factory=lambda _config: fake_ble,
+        auto_start=False,
+    )
+
+    session.run()
+
+    assert session.status()["status"] == "failed"
+    assert session.status()["errorCode"] == "BLE_ONE_KEY_UNLOCK_FAILED_REPLY_TIMEOUT"
+    assert robot.key_sequences == []
+    assert robot.workflows == []
+    assert fake_ble.stopped is True
 
 
 def test_second_password_covers_remaining_digits_and_locks():
@@ -1160,6 +1305,10 @@ def test_additional_mqtt_physical_closures_have_only_robot_label_and_are_not_def
         "insertPermission.password.combined.physical": "mqttPasswordDoor",
         "delPermission.password.physical": "mqttPasswordRejected",
         "control.open.physical": "mqttRemoteDoor",
+        **{
+            f"setConfig.unlock.physical.digit{digit}": "mqttBleOneKeyUnlock"
+            for digit in range(10)
+        },
     }
 
     for case_id, scenario in expected.items():
@@ -1177,6 +1326,12 @@ def test_additional_mqtt_physical_closures_have_only_robot_label_and_are_not_def
     assert COMMAND_PRESETS["setConfig.keyboardOff.physical"]["silencePolicy"] == "all"
     assert "silencePolicy" not in COMMAND_PRESETS["delPermission.password.physical"]
     assert COMMAND_PRESETS["control.open.physical"]["data"] == {"command": 1}
+    for digit in range(10):
+        case_id = f"setConfig.unlock.physical.digit{digit}"
+        assert COMMAND_PRESETS[case_id]["data"] == {"doorInfo": {"unlock": 1}}
+        assert COMMAND_PRESETS[case_id]["physicalDigit"] == str(digit)
+        assert listed[case_id]["physicalDigit"] == str(digit)
+        assert listed[case_id]["title"] == f"开启开锁开关并验证数字 {digit} 一键开锁"
 
     periodic_ids = {
         "insertPermission.password.effectiveTime.physical": ("effectiveTime", "valid", "insertPermission.password.effectiveTime"),
@@ -1223,8 +1378,8 @@ def test_mqtt_protocol_and_full_flow_suites_replace_duplicate_happy_paths():
     protocol_cases = [item for item in command_cases if MQTT_SUITE_PROTOCOL in item["suites"]]
     full_cases = [item for item in command_cases if MQTT_SUITE_FULL in item["suites"]]
     assert len(protocol_cases) == 129
-    assert len(full_cases) == 134
-    assert sum(bool(item["physicalScenario"]) for item in full_cases) == 21
+    assert len(full_cases) == 143
+    assert sum(bool(item["physicalScenario"]) for item in full_cases) == 31
 
 
 def test_time_permission_cases_alternate_valid_and_invalid_keyboard_attempts():

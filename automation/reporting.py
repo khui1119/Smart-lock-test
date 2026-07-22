@@ -198,6 +198,26 @@ def render_mqtt_timeline_text(record: dict[str, Any]) -> str:
             )
             if step.get("error"):
                 lines.append(f"错误：{step['error']}")
+        elif kind == "ble":
+            sent = step.get("sent") if isinstance(step.get("sent"), dict) else {}
+            sent_payload = sent.get("payload") if isinstance(sent.get("payload"), dict) else {}
+            received = step.get("received") if isinstance(step.get("received"), list) else []
+            lines.extend(
+                [
+                    "类型：BLE 指令/回复",
+                    f"发送目标：{sent.get('topic') or '-'}",
+                    f"完整发送帧：{sent_payload.get('rawHex') or '-'}",
+                    f"接收目标：{step.get('replyTopic') or '-'}",
+                    f"接收数据（{len(received)} 条，{step.get('elapsedMs') or 0} ms）：",
+                    json.dumps(received, ensure_ascii=False, indent=2),
+                ]
+            )
+            if step.get("error"):
+                lines.append(f"错误：{step['error']}")
+        elif kind == "bleStatus":
+            lines.append(f"类型：BLE 连接（{step.get('status') or '-'}）")
+            detail = step.get("detail") or {}
+            lines.append(detail if isinstance(detail, str) else json.dumps(detail, ensure_ascii=False, indent=2))
         elif kind == "robot":
             lines.append("类型：机械臂动作")
         elif kind == "event":

@@ -66,7 +66,8 @@ def test_robot_preflight_failure_states_that_robot_did_not_move():
         "domain.physicalDidNotMove({status:'failed',phase:'preflight',errorCode:'ROBOT_NOT_SYNCED'}),"
         "domain.physicalFailureMessage({status:'failed',phase:'preflight',errorCode:'ROBOT_NOT_SYNCED',message:'机械臂尚未读取并同步坐标'}),"
         "domain.physicalDidNotMove({status:'failed',phase:'door_open',errorCode:'DOOR_OPEN_REPORT_TIMEOUT'}),"
-        "domain.physicalFailureMessage({status:'failed',phase:'door_open',errorCode:'DOOR_OPEN_REPORT_TIMEOUT',message:'未收到开门上报'})"
+        "domain.physicalFailureMessage({status:'failed',phase:'door_open',errorCode:'DOOR_OPEN_REPORT_TIMEOUT',message:'未收到开门上报'}),"
+        "domain.physicalDidNotMove({status:'failed',phase:'ble_connect',errorCode:'BLE_CONNECT_OR_AUTH_FAILED'})"
         "]")
 
     assert values == [
@@ -74,6 +75,7 @@ def test_robot_preflight_failure_states_that_robot_did_not_move():
         "机械臂未动作：机械臂尚未读取并同步坐标",
         False,
         "未收到开门上报",
+        True,
     ]
 
 

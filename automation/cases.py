@@ -776,6 +776,15 @@ COMMAND_PRESETS: dict[str, dict[str, Any]] = {
     "event.breakLink.longClientId": {"direction": "event", "cmd": "breakLink", "data": {"clientId": "device-client-001-long"}},
 }
 
+for _digit in range(10):
+    COMMAND_PRESETS[f"setConfig.unlock.physical.digit{_digit}"] = {
+        "direction": "command",
+        "cmd": "setConfig",
+        "data": cfg("doorInfo", "unlock", 1),
+        "physicalScenario": "mqttBleOneKeyUnlock",
+        "physicalDigit": str(_digit),
+    }
+
 UPGRADE_ABNORMAL_TYPE_VARIANTS = {
     "invalidUrl": "URL 异常",
     "invalidMd5": "MD5 异常",
@@ -871,6 +880,8 @@ MQTT_FULL_FLOW_REPLACEMENTS: dict[str, set[str]] = {
     "delPermission.password.physical": {"delPermission"},
     "control.open.physical": {"control.open", "control.close"},
 }
+for _digit in range(10):
+    MQTT_FULL_FLOW_REPLACEMENTS[f"setConfig.unlock.physical.digit{_digit}"] = {"setConfig.unlock"}
 MQTT_FULL_FLOW_SUPERSEDED_PRESETS = frozenset(
     case_id
     for replaced_ids in MQTT_FULL_FLOW_REPLACEMENTS.values()
@@ -896,8 +907,8 @@ CASE_RUN_ORDER = {
     "setConfig.sound": 131,
     "setConfig.unlockOff": 140,
     "setConfig.unlock": 141,
-    "setConfig.lockOff": 150,
-    "setConfig.lock": 151,
+    "setConfig.lockOff": 151,
+    "setConfig.lock": 152,
     "setConfig.keyboardOff": 160,
     "setConfig.keyboard": 161,
     "setConfig.keyboardOff.physical": 165,
@@ -983,6 +994,8 @@ CASE_RUN_ORDER = {
     "control.reboot": 999980,
     "control.reset": 999990,
 }
+for _digit in range(10):
+    CASE_RUN_ORDER[f"setConfig.unlock.physical.digit{_digit}"] = 141 + _digit
 
 CASE_META = {
     "getConfig": ("配置查询", "查询全部配置"),
@@ -1148,6 +1161,11 @@ CASE_META = {
     "event.breakLink": ("遗嘱消息", "设备离线遗嘱"),
     "event.breakLink.longClientId": ("遗嘱消息", "长客户端 ID 离线遗嘱"),
 }
+for _digit in range(10):
+    CASE_META[f"setConfig.unlock.physical.digit{_digit}"] = (
+        "配置设置",
+        f"开启开锁开关并验证数字 {_digit} 一键开锁",
+    )
 for _suffix, _description in UPGRADE_ABNORMAL_TYPE_VARIANTS.items():
     for _upgrade_type in (1, 2):
         CASE_META[f"upgradeFirmware.{_suffix}.type{_upgrade_type}"] = (
@@ -1176,6 +1194,7 @@ def list_cases() -> list[dict[str, Any]]:
                 "matchData": preset.get("data"),
                 "resultRule": preset.get("resultRule"),
                 "physicalScenario": preset.get("physicalScenario"),
+                "physicalDigit": preset.get("physicalDigit"),
                 "physicalPasswords": preset.get("physicalPasswords"),
                 "physicalPermissionKind": preset.get("physicalPermissionKind"),
                 "physicalPermissionBoundary": preset.get("physicalPermissionBoundary"),

@@ -332,6 +332,9 @@ class BleConnectionSession:
         self.keepalive_interval = 15
         self.keepalive_frame = bytes.fromhex("55AA0F0700000030FF0000FFC7")
         self.keepalive_task = None
+        self.last_write_at = 0.0
+        self.last_keepalive_at = 0.0
+        self.keepalive_error = ""
         self.command_lock = threading.Lock()
         self.loop = None
         self.client = None
@@ -344,6 +347,10 @@ class BleConnectionSession:
             self._submit(self._connect())
         except Exception:
             if self.loop:
+                try:
+                    self._submit(self._disconnect(), wait_timeout=max(self.timeout + 2, 5))
+                except Exception:
+                    pass
                 self.loop.call_soon_threadsafe(self.loop.stop)
             raise
 
@@ -468,6 +475,7 @@ class BleConnectionSession:
         if auth_packet.command != 0x08 or auth_packet.status != 0x00:
             raise ble_protocol.ProtocolError(f"认证失败：{auth_packet.as_dict()}")
         self.authenticated = True
+        self.keepalive_error = ""
         self.events.append({"type": "auth", "status": "ok"})
         self.keepalive_task = asyncio.create_task(self._keepalive_loop())
 
@@ -672,27 +680,48 @@ class BleConnectionSession:
         for offset in range(0, len(data), chunk_size):
             await self.client.write_gatt_char(self.write_uuid, data[offset : offset + chunk_size], response=response)
             await asyncio.sleep(0.01)
+        self.last_write_at = time.monotonic()
 
     async def _keepalive_loop(self) -> None:
         import asyncio
 
         while True:
             await asyncio.sleep(self.keepalive_interval)
-            connected_attr = getattr(self.client, "is_connected", False) if self.client is not None else False
-            connected = connected_attr() if callable(connected_attr) else bool(connected_attr)
-            if not connected:
-                return
-            if not self.command_lock.acquire(blocking=False):
-                continue
-            try:
-                await self._write_raw(self.keepalive_frame, response=self.write_with_response)
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                self.events.append({"type": "keepalive", "status": "failed", "error": str(exc)})
-                return
-            finally:
-                self.command_lock.release()
+            while True:
+                connected_attr = getattr(self.client, "is_connected", False) if self.client is not None else False
+                connected = connected_attr() if callable(connected_attr) else bool(connected_attr)
+                if not connected:
+                    self.keepalive_error = "BLE 连接已断开"
+                    return
+                if not self.command_lock.acquire(blocking=False):
+                    # A business command owns the link. Retry shortly after it completes instead
+                    # of skipping a full 15-second heartbeat period.
+                    await asyncio.sleep(0.25)
+                    continue
+                try:
+                    await self._write_raw(self.keepalive_frame, response=self.write_with_response)
+                    self.last_keepalive_at = time.monotonic()
+                    self.keepalive_error = ""
+                    self.events.append({"type": "keepalive", "status": "ok"})
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    self.keepalive_error = str(exc)
+                    self.events.append({"type": "keepalive", "status": "failed", "error": str(exc)})
+                    return
+                finally:
+                    self.command_lock.release()
+                break
+
+    def ensure_healthy(self) -> None:
+        connected_attr = getattr(self.client, "is_connected", False) if self.client is not None else False
+        connected = connected_attr() if callable(connected_attr) else bool(connected_attr)
+        if not connected:
+            raise ble_protocol.ProtocolError("BLE 连接已断开")
+        if not self.authenticated:
+            raise ble_protocol.ProtocolError("BLE 会话未认证")
+        if self.keepalive_error:
+            raise ble_protocol.ProtocolError(f"BLE 心跳失败：{self.keepalive_error}")
 
     def _drain_messages(self) -> None:
         while True:
@@ -714,6 +743,9 @@ class BleConnectionSession:
             "writeUuid": self.write_uuid,
             "notifyUuid": self.notify_uuid,
             "authenticated": self.authenticated,
+            "heartbeatIntervalSeconds": self.keepalive_interval,
+            "heartbeatHealthy": not bool(self.keepalive_error),
+            "heartbeatError": self.keepalive_error,
             "events": self.events,
         }
 
