@@ -32,6 +32,7 @@ RESULT_CODES = {
     "300007",
     "300008",
     "300009",
+    "300010",
 }
 ALARM_TYPES = set(range(0, 11))
 PERMISSION_TYPES = {0, 1, 2, 3}

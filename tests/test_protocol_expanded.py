@@ -196,7 +196,7 @@ def test_break_link_long_client_id():
 
 @pytest.mark.parametrize(
     "code",
-    ["000000", "100000", "100001", "100002", "100003", "100004", "100005", "200000", "300001", "300009"],
+    ["000000", "100000", "100001", "100002", "100003", "100004", "100005", "200000", "300001", "300009", "300010"],
 )
 def test_reply_result_codes(code):
     request = cmd_request("getConfig", DEVICE_UUID)

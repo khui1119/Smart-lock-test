@@ -549,6 +549,19 @@ export function combinedCaseElapsedMs(primaryElapsedMs, physicalElapsedMs, physi
   return physicalOwnsPrimary ? (physical || primary) : primary + physical;
 }
 
+export function isTransientLocalFetchError(error) {
+  if (!error || String(error?.name || "") === "AbortError") return false;
+  const message = String(error?.message || error).toLowerCase();
+  return [
+    "failed to fetch",
+    "networkerror",
+    "network request failed",
+    "load failed",
+    "connection reset",
+    "connection refused",
+  ].some((text) => message.includes(text));
+}
+
 export function extractConfigValue(data, dottedKey) {
   if (data === undefined || data === null) return undefined;
   if (typeof data !== "object") return data;

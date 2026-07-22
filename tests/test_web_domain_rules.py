@@ -79,6 +79,17 @@ def test_robot_preflight_failure_states_that_robot_did_not_move():
     ]
 
 
+def test_transient_local_fetch_error_detection_excludes_user_abort():
+    values = run_domain("["
+        "domain.isTransientLocalFetchError(new TypeError('Failed to fetch')),"
+        "domain.isTransientLocalFetchError(new TypeError('NetworkError when attempting to fetch resource')),"
+        "domain.isTransientLocalFetchError(Object.assign(new Error('signal is aborted'),{name:'AbortError'})),"
+        "domain.isTransientLocalFetchError(new Error('MQTT reply timeout'))"
+        "]")
+
+    assert values == [True, True, False, False]
+
+
 def test_upgrade_config_comparison_reports_stable_setting_changes():
     changes = run_domain("domain.upgradeConfigChanges("
         "{sysInfo:{deviceName:'lock'},doorInfo:{sound:1}},"

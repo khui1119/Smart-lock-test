@@ -1454,6 +1454,10 @@ def test_frontend_orchestrates_physical_stage_and_password_cleanup():
     assert "if (!deletions.length)" in app
     assert 'kind: "permissionNotContains"' in app
     assert 'await postJson("/api/physical/stop"' in app
+    assert 'postJsonWithRetry(' in app
+    assert 'attempts: 31' in app
+    assert '本地自动化服务暂时无响应，正在恢复机械臂状态轮询' in app
+    assert 'record.message = String(record?.message' in app
     assert 'current.safetyRecovery.status === "failed"' in app
     assert "机械臂安全恢复失败，已停止后续测试" in app
     assert "showRobotPreflightFailure(current)" in app

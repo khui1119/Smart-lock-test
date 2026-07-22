@@ -387,6 +387,14 @@ def test_invalid_get_config_cases_expect_success_code_with_empty_data_allowed():
         assert preset["expectedCode"] == "000000"
 
 
+def test_device_specific_abnormal_result_contracts_match_real_lock_behavior():
+    invalid_query = COMMAND_PRESETS["getPermission.typeInvalid"]
+    assert invalid_query["expectedCode"] == "000000"
+    assert invalid_query["expectEmptyPermissionData"] is True
+    assert COMMAND_PRESETS["control.invalidCommand"]["expectedCode"] == "000000"
+    assert COMMAND_PRESETS["delPermission.typeInvalid"]["expectedCode"] == "300010"
+
+
 def test_command_presets_cover_positive_and_negative_shapes():
     expected = {
         "getConfig.empty",

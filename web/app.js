@@ -5,6 +5,7 @@ import {
   extractConfigValue,
   firmwareVersionFromUrl,
   hasOwn,
+  isTransientLocalFetchError,
   jsonSubsetMismatches,
   permissionDataIsEmpty,
   permissionInventoryPageComplete,
@@ -71,6 +72,7 @@ const RESULT_CODE_MESSAGES = Object.freeze({
   "300007": "数据已存在",
   "300008": "数据已存满",
   "300009": "数据存储失败",
+  "300010": "权限类型越界",
 });
 const SHARED_PHYSICAL_CREDENTIAL_CASE_IDS = new Set([
   "setConfig.autoLockOn.physical",
@@ -1488,6 +1490,7 @@ function buildRequest(caseId) {
     customExpectedDataConfigured: Boolean(preset.customExpectedDataConfigured),
     customExpectedData: preset.customExpectedDataConfigured ? cloneWithUuid(preset.customExpectedData) : null,
     expectedCode: String(preset.expectedCode),
+    expectEmptyPermissionData: Boolean(preset.expectEmptyPermissionData),
     waitForEvent: preset.waitForEvent ? cloneWithUuid(preset.waitForEvent) : null,
     waitForEvents: Array.isArray(preset.waitForEvents) ? cloneWithUuid(preset.waitForEvents) : [],
     eventTimeout: firmware
@@ -2408,7 +2411,17 @@ async function runMqttPhysicalScenario(request) {
       }
       setStatus(`机械臂闭环：${current.message || current.phase || "执行中"}`, "warn");
       await sleep(250);
-      current = await postJson("/api/physical/status", { runId: start.runId });
+      current = await postJsonWithRetry(
+        "/api/physical/status",
+        { runId: start.runId },
+        {
+          attempts: 31,
+          delayMs: 1000,
+          onRetry: (attempt, attempts) => {
+            setStatus(`本地自动化服务暂时无响应，正在恢复机械臂状态轮询（${attempt}/${attempts - 1}）`, "warn");
+          },
+        },
+      );
     }
     if (current.status === "failed") {
       current = { ...current, message: physicalFailureMessage(current) };
@@ -2436,7 +2449,15 @@ async function runMqttPhysicalScenario(request) {
     }
     return current;
   } catch (error) {
-    await postJson("/api/physical/stop", { runId: start.runId });
+    try {
+      await postJsonWithRetry(
+        "/api/physical/stop",
+        { runId: start.runId },
+        { attempts: 3, delayMs: 500 },
+      );
+    } catch (stopError) {
+      appendExecutionLog(`停止机械臂会话失败：${stopError?.message || String(stopError)}`, "bad");
+    }
     return {
       ok: false,
       runId: start.runId,
@@ -3444,7 +3465,9 @@ function addRecord(item, request, built, result) {
   const closedVerdict = !physicalOwnsPrimary && dataVerdict.passed && (result.verifications || []).length
     ? judgeClosure(result.verifications || [])
     : dataVerdict;
-  const physicalVerdict = closedVerdict.passed ? judgePhysicalScenario(request, result.physical) : closedVerdict;
+  const physicalVerdict = closedVerdict.passed && request.physicalScenario
+    ? judgePhysicalScenario(request, result.physical)
+    : closedVerdict;
   const restorationVerdict = judgeRestorations(restorations);
   const finalVerdict = restorationVerdict.passed ? physicalVerdict : restorationVerdict;
   const record = {
@@ -4215,6 +4238,9 @@ function addSkippedRecord(item, message) {
 }
 
 function appendResultRecord(record) {
+  record.message = String(record?.message || (record?.status === "成功" ? "符合用例预期" : "未提供失败原因"));
+  record.replyCode = String(record?.replyCode || "");
+  record.received = Array.isArray(record?.received) ? record.received : [];
   state.records.push(record);
   renderSummary();
 }
@@ -4686,12 +4712,39 @@ function judgeCaseData(item, request, result) {
       ? { passed: false, code: payload?.code || request.expectedCode, message: `自定义协议回复 data 不符合预期：${mismatches.join("；")}` }
       : { passed: true, code: payload?.code || request.expectedCode, message: `code=${payload?.code || request.expectedCode}，回复 data 子集校验通过` };
   }
+  const payload = firstReplyPayload(result.received || [], result.published?.payload?.serialNo);
+  const data = payload?.data;
+  if (request.expectEmptyPermissionData) {
+    const entries = permissionEntries(data);
+    if (!entries) {
+      return {
+        passed: false,
+        code: payload?.code || request.expectedCode,
+        message: "type 异常查询权限返回成功，但缺少可识别的权限列表",
+      };
+    }
+    return entries.length
+      ? {
+          passed: false,
+          code: payload?.code || request.expectedCode,
+          message: `type 异常查询权限应返回空数据，实际返回 ${entries.length} 条权限`,
+        }
+      : {
+          passed: true,
+          code: payload?.code || request.expectedCode,
+          message: `code=${payload?.code || request.expectedCode}，未查询到该异常 type 的权限，符合预期`,
+        };
+  }
   if (request.cmd === "getConfig" && request.allowInvalid) {
     return { passed: true, code: "000000", message: "code=000000，查询项不存在时返回空数据，符合预期" };
   }
-  if (request.allowInvalid) return { passed: true };
-  const payload = firstReplyPayload(result.received || [], result.published?.payload?.serialNo);
-  const data = payload?.data;
+  if (request.allowInvalid) {
+    return {
+      passed: true,
+      code: payload?.code || request.expectedCode || "",
+      message: `code=${payload?.code || request.expectedCode || ""}，异常参数按设备实际规则处理，符合预期`,
+    };
+  }
   if (request.cmd === "getPermission") {
     return judgePermissionQueryData(request, payload, data);
   }
@@ -5115,16 +5168,36 @@ async function postJson(url, body, options = {}) {
     controller = new AbortController();
     state.currentController = controller;
   }
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-    signal: controller?.signal,
-  });
-  if (state.currentController === controller) {
-    state.currentController = null;
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: controller?.signal,
+    });
+    return await response.json();
+  } finally {
+    if (state.currentController === controller) {
+      state.currentController = null;
+    }
   }
-  return response.json();
+}
+
+async function postJsonWithRetry(url, body, options = {}) {
+  const attempts = Math.max(1, Number(options.attempts || 1));
+  const delayMs = Math.max(0, Number(options.delayMs || 0));
+  let lastError = null;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      return await postJson(url, body);
+    } catch (error) {
+      lastError = error;
+      if (!isTransientLocalFetchError(error) || attempt >= attempts) throw error;
+      if (typeof options.onRetry === "function") options.onRetry(attempt, attempts, error);
+      if (delayMs > 0) await sleep(delayMs);
+    }
+  }
+  throw lastError || new Error("本地自动化服务请求失败");
 }
 
 function setBusy(busy) {
