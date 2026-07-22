@@ -1077,24 +1077,42 @@ def test_robot_service_is_restricted_to_loopback():
         RobotHttpClient({"baseUrl": "http://192.168.1.20:8877"})
 
 
-def test_physical_case_has_only_robot_label_and_is_not_selected_by_default():
-    case_id = "insertPermission.password.physical"
+def test_split_keypad_cases_have_only_robot_label_and_are_not_selected_by_default():
+    cases = {
+        "insertPermission.password.physical": "123456",
+        "insertPermission.password.physical.789000": "789000",
+    }
     listed = {item["id"]: item for item in list_cases()}
 
-    assert COMMAND_PRESETS[case_id]["data"] == {"type": 0, "code": "123456", "repeat": 0}
-    assert COMMAND_PRESETS[case_id]["physicalScenario"] == "mqttPasswordDoor"
-    assert COMMAND_PRESETS[case_id]["physicalPasswords"] == ["123456", "789000"]
-    assert set("".join(COMMAND_PRESETS[case_id]["physicalPasswords"])) == set("0123456789")
-    assert case_id not in DANGEROUS_PRESETS
-    assert listed[case_id]["dangerous"] is False
-    assert listed[case_id]["defaultSelected"] is False
-    assert listed[case_id]["physicalScenario"] == "mqttPasswordDoor"
-    assert listed[case_id]["physicalPasswords"] == ["123456", "789000"]
+    for case_id, password in cases.items():
+        assert COMMAND_PRESETS[case_id]["data"] == {"type": 0, "code": password, "repeat": 0}
+        assert COMMAND_PRESETS[case_id]["physicalScenario"] == "mqttPasswordDoor"
+        assert COMMAND_PRESETS[case_id]["physicalPasswords"] == [password]
+        assert case_id not in DANGEROUS_PRESETS
+        assert listed[case_id]["dangerous"] is False
+        assert listed[case_id]["defaultSelected"] is False
+        assert listed[case_id]["physicalScenario"] == "mqttPasswordDoor"
+        assert listed[case_id]["physicalPasswords"] == [password]
+
+    assert set("".join(cases.values())) == set("0123456789")
+
+
+def test_physical_case_titles_rely_on_robot_badge():
+    physical_cases = [item for item in list_cases() if item["physicalScenario"]]
+
+    assert physical_cases
+    assert all("机械臂" not in item["title"] for item in physical_cases)
+    assert all("闭环" not in item["title"] for item in physical_cases)
+    assert {item["title"] for item in physical_cases if item["id"].startswith("insertPermission.password.physical")} == {
+        "新增密码 123456",
+        "新增密码 789000",
+    }
 
 
 def test_additional_mqtt_physical_closures_have_only_robot_label_and_are_not_default_selected():
     listed = {item["id"]: item for item in list_cases()}
     expected = {
+        "insertPermission.password.physical.789000": "mqttPasswordDoor",
         "setConfig.autoLockOn.physical": "mqttAutoLock",
         "setConfig.autoLockOff.physical": "mqttAutoLock",
         "setConfig.openTimeout.physical": "mqttOpenTimeout",
@@ -1177,8 +1195,8 @@ def test_mqtt_protocol_and_full_flow_suites_replace_duplicate_happy_paths():
     protocol_cases = [item for item in command_cases if MQTT_SUITE_PROTOCOL in item["suites"]]
     full_cases = [item for item in command_cases if MQTT_SUITE_FULL in item["suites"]]
     assert len(protocol_cases) == 129
-    assert len(full_cases) == 133
-    assert sum(bool(item["physicalScenario"]) for item in full_cases) == 20
+    assert len(full_cases) == 134
+    assert sum(bool(item["physicalScenario"]) for item in full_cases) == 21
 
 
 def test_time_permission_cases_alternate_valid_and_invalid_keyboard_attempts():
@@ -1301,8 +1319,8 @@ def test_open_timeout_physical_case_uses_page_parameter_instead_of_fixed_five_se
     assert '"setConfig.openTimeout.physical", "setConfig.autoLockOn.physical", "setConfig.autoLockOff.physical"' in app
     assert "openTimeout: physicalOpenTimeoutSeconds(true)" in app
     assert "physicalOpenTimeoutSeconds(true) + 2" in app
-    assert "设置 ${physicalOpenTimeoutSeconds(false)} 秒开门超时并机械臂验证" in app
-    assert "关闭自动关锁并机械臂验证开锁后 ${physicalOpenTimeoutSeconds(false) + 1} 秒内不关锁" in app
+    assert "设置 ${physicalOpenTimeoutSeconds(false)} 秒开门超时" in app
+    assert "关闭自动关锁，开锁后 ${physicalOpenTimeoutSeconds(false) + 1} 秒内不关锁" in app
 
 
 def test_frontend_exposes_separate_mqtt_protocol_and_full_flow_suites():

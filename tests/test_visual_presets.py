@@ -260,20 +260,31 @@ def test_delete_permission_presets_cover_exact_type_code_and_clear_scopes():
         cmd_request("delPermission", "114C27", preset["data"])
 
 
-def test_permission_clears_and_remote_door_commands_are_dangerous_by_default():
+def test_remote_door_commands_remain_dangerous_by_default():
     listed = {item["id"]: item for item in list_cases()}
     dangerous_ids = {
         "control.open",
         "control.close",
-        "delPermission.byType",
-        "delPermission.clearAll",
-        "delPermission.missingCode",
     }
 
     assert dangerous_ids <= DANGEROUS_PRESETS
     for case_id in dangerous_ids:
         assert listed[case_id]["dangerous"] is True
         assert listed[case_id]["defaultSelected"] is False
+
+
+def test_permission_clear_shapes_do_not_use_dangerous_label():
+    listed = {item["id"]: item for item in list_cases()}
+    normal_ids = {
+        "delPermission.byType",
+        "delPermission.clearAll",
+        "delPermission.missingCode",
+    }
+
+    assert not normal_ids & DANGEROUS_PRESETS
+    for case_id in normal_ids:
+        assert listed[case_id]["dangerous"] is False
+        assert listed[case_id]["defaultSelected"] is True
 
 
 def test_failed_access_report_uses_nonzero_result_rule():

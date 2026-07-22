@@ -470,10 +470,10 @@ function applyMqttCaseCatalog() {
 
 function decorateMqttCaseForCurrentParameters(item) {
   if (item.id === "setConfig.openTimeout.physical") {
-    return { ...item, title: `设置 ${physicalOpenTimeoutSeconds(false)} 秒开门超时并机械臂验证` };
+    return { ...item, title: `设置 ${physicalOpenTimeoutSeconds(false)} 秒开门超时` };
   }
   if (item.id === "setConfig.autoLockOff.physical") {
-    return { ...item, title: `关闭自动关锁并机械臂验证开锁后 ${physicalOpenTimeoutSeconds(false) + 1} 秒内不关锁` };
+    return { ...item, title: `关闭自动关锁，开锁后 ${physicalOpenTimeoutSeconds(false) + 1} 秒内不关锁` };
   }
   return { ...item };
 }
@@ -3271,10 +3271,6 @@ function validateFirmwareInputs(item) {
     const passwordScenario = item.physicalScenario !== "mqttRemoteDoor";
     if (passwordScenario && (!passwords.length || passwords.some((password) => !/^\d{6}$/.test(String(password))))) {
       return { ok: false, message: "机械臂按键覆盖密码必须全部是 6 位数字" };
-    }
-    const coveredDigits = new Set(passwords.join("").split(""));
-    if (item.id === "insertPermission.password.physical" && [..."0123456789"].some((digit) => !coveredDigits.has(digit))) {
-      return { ok: false, message: "机械臂按键覆盖密码必须包含数字 0~9" };
     }
     let robotUrl;
     try {
