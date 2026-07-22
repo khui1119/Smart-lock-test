@@ -351,6 +351,17 @@ span {
   font-size: 12px;
 }
 
+.robot-preflight-alert {
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border: 1px solid #e1aaa6;
+  border-radius: 5px;
+  color: var(--bad);
+  background: #fff3f2;
+  font-size: 13px;
+  font-weight: 600;
+}
+
 .physical-fields {
   grid-template-columns: minmax(260px, 1.4fr) repeat(2, minmax(150px, 0.8fr)) repeat(4, minmax(135px, 0.7fr));
 }

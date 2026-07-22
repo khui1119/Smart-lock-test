@@ -487,6 +487,29 @@ export function physicalTimelineActions(actions) {
     });
 }
 
+const ROBOT_PREFLIGHT_ERROR_CODES = new Set([
+  "PHYSICAL_START_FAILED",
+  "ROBOT_URL_INVALID",
+  "ROBOT_UNREACHABLE",
+  "ROBOT_RESPONSE_INVALID",
+  "ROBOT_NOT_CONNECTED",
+  "ROBOT_NOT_SYNCED",
+  "ROBOT_BUSY",
+  "ROBOT_KEYPAD_NOT_CALIBRATED",
+  "ROBOT_WORKFLOW_MISSING",
+]);
+
+export function physicalDidNotMove(physical) {
+  if (!physical || physical.status === "passed") return false;
+  return physical.phase === "preflight" || ROBOT_PREFLIGHT_ERROR_CODES.has(String(physical.errorCode || ""));
+}
+
+export function physicalFailureMessage(physical) {
+  const reason = String(physical?.message || physical?.error || "机械臂物理闭环未完成").trim();
+  if (!physicalDidNotMove(physical) || reason.includes("机械臂未动作")) return reason;
+  return `机械臂未动作：${reason}`;
+}
+
 export function selectCaseBaseVerdict(
   executionVerdict,
   preparationVerdict,

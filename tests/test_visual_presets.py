@@ -884,6 +884,40 @@ def test_mqtt_page_hides_robot_action_detail_json():
     assert "JSON.stringify(step.detail" not in robot_branch
 
 
+def test_robot_preflight_failure_is_visible_in_exported_reports():
+    report = {
+        "generatedAt": "2026-07-22 15:00:00",
+        "protocol": "mqtt",
+        "suite": "MQTT 全流程自动化",
+        "summary": {"total": 1, "passed": 0, "failed": 1, "noReply": 0},
+        "records": [{
+            "category": "权限",
+            "name": "新增密码 123456",
+            "cmd": "insertPermission",
+            "uuid": "114C27",
+            "status": "失败",
+            "message": "机械臂未动作：机械臂尚未读取并同步坐标",
+            "sent": {},
+            "received": [],
+            "timeline": [{
+                "kind": "result",
+                "label": "机械臂未动作",
+                "status": "failed",
+                "detail": "机械臂未动作：机械臂尚未读取并同步坐标",
+                "errorCode": "ROBOT_NOT_SYNCED",
+            }],
+        }],
+    }
+
+    markdown = render_markdown_report(report)
+    rendered = render_html_report(report)
+
+    for output in (markdown, rendered):
+        assert "机械臂未动作" in output
+        assert "机械臂尚未读取并同步坐标" in output
+        assert "ROBOT_NOT_SYNCED" in output
+
+
 def test_wifi_credentials_are_in_upgrade_settings_not_mqtt_connection():
     index_html = (Path(__file__).resolve().parents[1] / "web" / "index.html").read_text(encoding="utf-8")
     connection = index_html.split('<h2>MQTT 连接</h2>', 1)[1].split('<div class="config-group upgrade-group">', 1)[0]

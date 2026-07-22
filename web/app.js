@@ -8,6 +8,8 @@ import {
   jsonSubsetMismatches,
   permissionDataIsEmpty,
   permissionInventoryPageComplete,
+  physicalDidNotMove,
+  physicalFailureMessage,
   physicalPermissionValidationPlan,
   physicalPasswordDeletions,
   physicalPasswordPreflightPlan,
@@ -147,6 +149,7 @@ const fields = {
   uuid: el("uuid"),
   robotBaseUrl: el("robotBaseUrl"),
   robotConfigGroup: el("robotConfigGroup"),
+  robotPreflightAlert: el("robotPreflightAlert"),
   robotOpenWorkflow: el("robotOpenWorkflow"),
   robotCloseWorkflow: el("robotCloseWorkflow"),
   robotOpenTimeoutTestSeconds: el("robotOpenTimeoutTestSeconds"),
@@ -1221,6 +1224,7 @@ async function runSelectedCases() {
     return;
   }
 
+  clearRobotPreflightAlert();
   state.records = [];
   state.plannedTotal = 0;
   state.selectedRecordId = "";
@@ -2348,7 +2352,7 @@ async function runMqttPhysicalScenario(request) {
     robot: request.robot,
   });
   if (!start.runId) {
-    return {
+    const failure = {
       ok: false,
       status: "failed",
       phase: "preflight",
@@ -2358,6 +2362,9 @@ async function runMqttPhysicalScenario(request) {
       actions: [],
       events: [],
     };
+    failure.message = physicalFailureMessage(failure);
+    showRobotPreflightFailure(failure);
+    return failure;
   }
   state.physicalRunId = start.runId;
   let current = start;
@@ -2369,6 +2376,10 @@ async function runMqttPhysicalScenario(request) {
       setStatus(`机械臂闭环：${current.message || current.phase || "执行中"}`, "warn");
       await sleep(250);
       current = await postJson("/api/physical/status", { runId: start.runId });
+    }
+    if (current.status === "failed") {
+      current = { ...current, message: physicalFailureMessage(current) };
+      if (physicalDidNotMove(current)) showRobotPreflightFailure(current);
     }
     appendExecutionLog(
       `机械臂闭环：${current.message || current.phase || current.status}`,
@@ -3824,11 +3835,12 @@ function physicalTimelineSteps(password, physical, labelPrefix = "") {
   const steps = [];
   actions.forEach((action) => steps.push(robotTimelineStep(password, action, labelPrefix)));
   if (physical.status !== "passed") {
+    const noMotion = physicalDidNotMove(physical);
     steps.push({
       kind: "result",
-      label: `${prefix}机械臂闭环失败`,
+      label: noMotion ? `${prefix}机械臂未动作` : `${prefix}机械臂闭环失败`,
       status: physical.status || "failed",
-      detail: physical.message || physical.error || "未知错误",
+      detail: physicalFailureMessage(physical),
       errorCode: physical.errorCode || "",
       peakLoad: Number(physical.peakLoad || 0),
     });
@@ -3902,8 +3914,24 @@ function judgePhysicalScenario(request, physical) {
   return {
     passed: false,
     code: physical?.errorCode || "",
-    message: physical?.message || physical?.error || "机械臂物理闭环未完成",
+    message: physicalFailureMessage(physical),
   };
+}
+
+function clearRobotPreflightAlert() {
+  fields.robotPreflightAlert.textContent = "";
+  fields.robotPreflightAlert.classList.add("hidden");
+}
+
+function showRobotPreflightFailure(physical) {
+  const guidance = physical?.errorCode === "ROBOT_NOT_SYNCED"
+    ? "请先在机械臂调试页面读取并同步坐标，再重新测试。"
+    : "请先检查机械臂连接、坐标同步、键盘标定和开关门流程，再重新测试。";
+  const text = `${physicalFailureMessage(physical)}。${guidance}`;
+  fields.robotPreflightAlert.textContent = text;
+  fields.robotPreflightAlert.classList.remove("hidden");
+  setStatus(text, "bad");
+  appendExecutionLog(text, "bad");
 }
 
 function judgePreparations(preparations) {

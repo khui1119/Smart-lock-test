@@ -1093,6 +1093,18 @@ def test_robot_service_is_restricted_to_loopback():
         RobotHttpClient({"baseUrl": "http://192.168.1.20:8877"})
 
 
+def test_robot_preflight_reports_unsynchronized_coordinates_before_motion(monkeypatch):
+    client = RobotHttpClient({})
+    monkeypatch.setattr(client, "state", lambda: {"connected": True, "synced": False, "coordinate": None})
+
+    with pytest.raises(PhysicalScenarioError) as captured:
+        client.preflight(["1", "OK"], [])
+
+    assert captured.value.code == "ROBOT_NOT_SYNCED"
+    assert captured.value.phase == "preflight"
+    assert str(captured.value) == "机械臂尚未读取并同步坐标"
+
+
 def test_split_keypad_cases_have_only_robot_label_and_are_not_selected_by_default():
     cases = {
         "insertPermission.password.physical": "123456",
@@ -1263,6 +1275,8 @@ def test_frontend_orchestrates_physical_stage_and_password_cleanup():
         "robotWorkflowTimeout",
     }:
         assert f'id="{field_id}"' in index
+    assert 'id="robotPreflightAlert"' in index
+    assert 'role="alert"' in index
     assert 'await runMqttPasswordDoorCoverage(request)' in app
     assert 'await runSingleMqttPhysicalCoverage(request)' in app
     assert 'result.restorations.push(...await runMqttPhysicalCleanup(request))' in app
@@ -1287,6 +1301,8 @@ def test_frontend_orchestrates_physical_stage_and_password_cleanup():
     assert 'await postJson("/api/physical/stop"' in app
     assert 'current.safetyRecovery.status === "failed"' in app
     assert "机械臂安全恢复失败，已停止后续测试" in app
+    assert "showRobotPreflightFailure(current)" in app
+    assert "机械臂未动作" in app
 
 
 def test_new_results_do_not_steal_manual_detail_selection_or_scroll_to_top():

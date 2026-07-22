@@ -61,6 +61,22 @@ def test_upgrade_config_comparison_ignores_runtime_and_target_version_fields():
     assert changes == []
 
 
+def test_robot_preflight_failure_states_that_robot_did_not_move():
+    values = run_domain("["
+        "domain.physicalDidNotMove({status:'failed',phase:'preflight',errorCode:'ROBOT_NOT_SYNCED'}),"
+        "domain.physicalFailureMessage({status:'failed',phase:'preflight',errorCode:'ROBOT_NOT_SYNCED',message:'机械臂尚未读取并同步坐标'}),"
+        "domain.physicalDidNotMove({status:'failed',phase:'door_open',errorCode:'DOOR_OPEN_REPORT_TIMEOUT'}),"
+        "domain.physicalFailureMessage({status:'failed',phase:'door_open',errorCode:'DOOR_OPEN_REPORT_TIMEOUT',message:'未收到开门上报'})"
+        "]")
+
+    assert values == [
+        True,
+        "机械臂未动作：机械臂尚未读取并同步坐标",
+        False,
+        "未收到开门上报",
+    ]
+
+
 def test_upgrade_config_comparison_reports_stable_setting_changes():
     changes = run_domain("domain.upgradeConfigChanges("
         "{sysInfo:{deviceName:'lock'},doorInfo:{sound:1}},"
