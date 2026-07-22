@@ -582,8 +582,12 @@ class MqttPasswordDoorSession:
         if self.scenario == SCENARIO_BLE_ONE_KEY_UNLOCK:
             if self.physical_digit not in set("0123456789"):
                 raise PhysicalScenarioError("BLE_DIGIT_INVALID", "一键开锁机械臂用例必须指定数字 0~9", "preflight")
-            if not str(self.ble_config.get("address") or self.ble_config.get("scanSn") or "").strip():
-                raise PhysicalScenarioError("BLE_TARGET_MISSING", "请填写物理闭环 BLE 地址或 SN/名称", "preflight")
+            if not str(self.ble_config.get("scanSn") or "").strip():
+                raise PhysicalScenarioError(
+                    "BLE_TARGET_MISSING",
+                    "请填写设备 UUID；一键开锁 BLE 将按该 UUID 扫描设备",
+                    "preflight",
+                )
             if not str(self.ble_config.get("authKey") or "").strip():
                 raise PhysicalScenarioError("BLE_AUTH_KEY_MISSING", "请填写物理闭环 BLE 认证秘钥", "preflight")
         broker = self.request.get("broker") or {}
@@ -2064,7 +2068,8 @@ def import_paho_client():
 
 
 def create_physical_ble_session(config: dict[str, Any]) -> ble_runtime.BleConnectionSession:
-    resolved = ble_runtime.resolve_ble_address_from_sn(dict(config or {}))
+    physical_config = {**dict(config or {}), "targetLabel": "设备 UUID"}
+    resolved = ble_runtime.resolve_ble_address_from_sn(physical_config)
     return ble_runtime.BleConnectionSession(resolved)
 
 

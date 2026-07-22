@@ -22,10 +22,10 @@
 
       <section class="mqtt-suite-switch panel" id="mqttSuiteSwitch" aria-label="MQTT 测试方案">
         <div class="mqtt-suite-buttons">
-          <button type="button" id="mqttProtocolSuite" class="active">MQTT 纯协议自动化</button>
-          <button type="button" id="mqttFullSuite">MQTT 全流程自动化</button>
+          <button type="button" id="mqttProtocolSuite">MQTT 纯协议自动化</button>
+          <button type="button" id="mqttFullSuite" class="active">MQTT 全流程自动化</button>
         </div>
-        <p id="mqttSuiteDescription">只执行原有 MQTT 协议用例，不调用机械臂。</p>
+        <p id="mqttSuiteDescription">执行全部非重复 MQTT 协议测试；包含数字 0～9 十条一键开锁机械臂用例。</p>
         <button type="button" id="mqttOpenCustomCaseDialog" class="primary mqtt-case-entry">新增/管理 MQTT 用例</button>
       </section>
 
@@ -145,13 +145,10 @@
             <label>机械臂服务地址<input id="robotBaseUrl" value="http://127.0.0.1:8877" autocomplete="off" /></label>
             <label>开门流程<input id="robotOpenWorkflow" value="开门轨迹" autocomplete="off" /></label>
             <label>关门流程<input id="robotCloseWorkflow" value="关门轨迹" autocomplete="off" /></label>
-            <label>开门超时 / 自动关锁测试秒数<input id="robotOpenTimeoutTestSeconds" type="number" min="1" max="180" value="5" /></label>
             <label>通行上报超时秒数<input id="robotEventTimeout" type="number" min="1" max="180" value="30" /></label>
             <label>单键动作超时秒数<input id="robotStepTimeout" type="number" min="5" max="180" value="45" /></label>
             <label>开关门动作超时秒数<input id="robotWorkflowTimeout" type="number" min="10" max="600" value="180" /></label>
-            <label>物理闭环 BLE 地址<input id="physicalBleAddress" placeholder="可直接填写地址；填写 SN 时可留空" autocomplete="off" /></label>
-            <label>物理闭环 BLE SN/名称<input id="physicalBleSearchSn" placeholder="运行到一键开锁用例时自动扫描连接" autocomplete="off" /></label>
-            <label>物理闭环 BLE 认证秘钥<input id="physicalBleAuthKey" type="password" value="01234567890123456789012345678901" placeholder="16字节HEX或16位文本" autocomplete="off" /></label>
+            <label>物理闭环 BLE 认证秘钥<input id="physicalBleAuthKey" type="text" value="01234567890123456789012345678901" placeholder="16字节HEX或16位文本" autocomplete="off" /></label>
             <label>物理闭环 BLE 回复超时秒数<input id="physicalBleTimeout" type="number" min="1" max="60" value="5" /></label>
           </div>
         </div>

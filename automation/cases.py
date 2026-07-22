@@ -398,6 +398,14 @@ COMMAND_PRESETS: dict[str, dict[str, Any]] = {
         "physicalPasswords": ["123456"],
         "physicalConfigKeys": ["doorInfo.openTimeout"],
     },
+    "setConfig.openTimeout15.physical": {
+        "direction": "command",
+        "cmd": "setConfig",
+        "data": cfg("doorInfo", "openTimeout", 15),
+        "physicalScenario": "mqttOpenTimeout",
+        "physicalPasswords": ["123456"],
+        "physicalConfigKeys": ["doorInfo.openTimeout"],
+    },
     "setConfig.autoLockOn.physical": {
         "direction": "command",
         "cmd": "setConfig",
@@ -885,6 +893,7 @@ MQTT_FULL_FLOW_REPLACEMENTS: dict[str, set[str]] = {
     "setConfig.autoLockOn.physical": {"setConfig.lock"},
     "setConfig.autoLockOff.physical": {"setConfig.lockOff"},
     "setConfig.openTimeout.physical": {"setConfig.openTimeout"},
+    "setConfig.openTimeout15.physical": {"setConfig.openTimeout"},
     "setConfig.keyboard.physical": {"setConfig.keyboard"},
     "setConfig.keyboardOff.physical": {"setConfig.keyboardOff"},
     "insertPermission.password.physical": {"insertPermission.password"},
@@ -922,6 +931,7 @@ CASE_RUN_ORDER = {
     "setConfig.autoLockOff.physical": 101,
     "setConfig.openTimeout": 110,
     "setConfig.openTimeout.physical": 115,
+    "setConfig.openTimeout15.physical": 116,
     "setConfig.soundOff": 130,
     "setConfig.sound": 131,
     "setConfig.unlockOff": 140,
@@ -1014,7 +1024,7 @@ CASE_RUN_ORDER = {
     "control.reset": 999990,
 }
 for _digit in range(10):
-    CASE_RUN_ORDER[f"setConfig.unlock.physical.digit{_digit}"] = 141 + _digit
+    CASE_RUN_ORDER[f"setConfig.unlock.physical.digit{_digit}"] = 141 + (_digit / 100)
 
 CASE_META = {
     "getConfig": ("配置查询", "查询全部配置"),
@@ -1029,6 +1039,7 @@ CASE_META = {
     "getConfig.invalidBool": ("配置查询", "配置项布尔类型异常"),
     "setConfig.openTimeout": ("配置设置", "设置开门超时"),
     "setConfig.openTimeout.physical": ("配置设置", "设置 5 秒开门超时"),
+    "setConfig.openTimeout15.physical": ("配置设置", "设置 15 秒开门超时"),
     "setConfig.autoLockOn.physical": ("配置设置", "开启自动关锁，关门后 1 秒内关锁"),
     "setConfig.autoLockOff.physical": ("配置设置", "关闭自动关锁，超时期间不关锁"),
     "setConfig.sysTime": ("配置设置", "设置系统时间"),

@@ -1112,7 +1112,7 @@ def test_mqtt_case_manager_uses_modal_and_supports_single_or_workflow_cases():
     assert "deleteSelectedMqttCase" in app
     assert "restoreSelectedMqttCase" in app
     assert "catalog.cases = catalog.cases.filter((item) => item.id !== caseId)" in app
-    assert 'fields.robotOpenTimeoutTestSeconds.addEventListener("input"' in app
+    assert "robotOpenTimeoutTestSeconds" not in app
 
 
 def test_custom_mqtt_workflow_stops_main_flow_but_always_runs_cleanup_and_reports_every_step():

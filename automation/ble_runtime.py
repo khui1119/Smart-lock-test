@@ -292,6 +292,7 @@ def normalize_uuid(value: Any) -> str:
 
 def resolve_ble_address_from_sn(config: dict[str, Any]) -> dict[str, Any]:
     keyword = config.get("scanSn") or config.get("snSearch") or ""
+    target_label = str(config.get("targetLabel") or "SN/名称")
     if not keyword:
         config = dict(config)
         if config.get("address"):
@@ -305,7 +306,7 @@ def resolve_ble_address_from_sn(config: dict[str, Any]) -> dict[str, Any]:
         if current:
             matched = next((item for item in devices if item.get("address") == current), None)
         if not matched:
-            raise ble_protocol.ProtocolError(f"未扫描到包含 SN/名称 {keyword} 的 BLE 设备")
+            raise ble_protocol.ProtocolError(f"未扫描到与{target_label} {keyword} 匹配的 BLE 设备")
     config = dict(config)
     config["address"] = matched["address"]
     config["matchedDevice"] = matched

@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import asyncio
+import pytest
 
 import ble_protocol
 from automation import ble_runtime
@@ -373,6 +374,13 @@ def test_ble_connect_rescans_when_sn_is_provided_even_with_stale_address(monkeyp
     assert calls
     assert resolved["address"] == "D8:5F:77:EA:8B:D8"
     assert resolved["matchedDevice"]["sn"] == "114C27"
+
+
+def test_physical_ble_scan_error_names_device_uuid(monkeypatch):
+    monkeypatch.setattr(ble_runtime, "scan_ble_devices", lambda _request: {"devices": []})
+
+    with pytest.raises(ble_protocol.ProtocolError, match="未扫描到与设备 UUID 114C27 匹配"):
+        ble_runtime.resolve_ble_address_from_sn({"scanSn": "114C27", "targetLabel": "设备 UUID"})
 
 
 def test_ble_connect_uses_cached_scanned_device_without_sn():

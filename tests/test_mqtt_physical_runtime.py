@@ -415,7 +415,7 @@ def test_ble_one_key_unlock_waits_for_ble_success_before_digit_and_completes_phy
             scenario="mqttBleOneKeyUnlock",
             password="",
             physicalDigit="7",
-            ble={"address": "D8:5F:77:EA:8B:D8", "authKey": "01234567890123456789012345678901", "timeout": 1},
+            ble={"scanSn": "114C27", "authKey": "01234567890123456789012345678901", "timeout": 1},
         ),
         mqtt_factory=lambda: mqtt,
         robot=robot,
@@ -458,7 +458,7 @@ def test_ble_one_key_unlock_never_moves_robot_without_successful_ble_reply():
             scenario="mqttBleOneKeyUnlock",
             password="",
             physicalDigit="3",
-            ble={"address": "D8:5F:77:EA:8B:D8", "authKey": "01234567890123456789012345678901", "timeout": 1},
+            ble={"scanSn": "114C27", "authKey": "01234567890123456789012345678901", "timeout": 1},
         ),
         mqtt_factory=lambda: mqtt,
         robot=robot,
@@ -1289,6 +1289,7 @@ def test_additional_mqtt_physical_closures_have_only_robot_label_and_are_not_def
         "setConfig.autoLockOn.physical": "mqttAutoLock",
         "setConfig.autoLockOff.physical": "mqttAutoLock",
         "setConfig.openTimeout.physical": "mqttOpenTimeout",
+        "setConfig.openTimeout15.physical": "mqttOpenTimeout",
         "setConfig.keyboard.physical": "mqttPasswordDoor",
         "setConfig.keyboardOff.physical": "mqttPasswordSilent",
         "insertPermission.password.effectiveTime.physical": "mqttPasswordDoor",
@@ -1318,6 +1319,7 @@ def test_additional_mqtt_physical_closures_have_only_robot_label_and_are_not_def
         assert listed[case_id]["defaultSelected"] is False
 
     assert COMMAND_PRESETS["setConfig.openTimeout.physical"]["data"] == {"doorInfo": {"openTimeout": 5}}
+    assert COMMAND_PRESETS["setConfig.openTimeout15.physical"]["data"] == {"doorInfo": {"openTimeout": 15}}
     assert COMMAND_PRESETS["setConfig.autoLockOn.physical"]["data"] == {"doorInfo": {"lock": 1, "openTimeout": 10}}
     assert COMMAND_PRESETS["setConfig.autoLockOff.physical"]["data"] == {"doorInfo": {"lock": 0, "openTimeout": 10}}
     assert "physicalConfigKeys" not in COMMAND_PRESETS["setConfig.autoLockOn.physical"]
@@ -1332,6 +1334,9 @@ def test_additional_mqtt_physical_closures_have_only_robot_label_and_are_not_def
         assert COMMAND_PRESETS[case_id]["physicalDigit"] == str(digit)
         assert listed[case_id]["physicalDigit"] == str(digit)
         assert listed[case_id]["title"] == f"开启开锁开关并验证数字 {digit} 一键开锁"
+    assert [listed[f"setConfig.unlock.physical.digit{digit}"]["runOrder"] for digit in range(10)] == [
+        141 + (digit / 100) for digit in range(10)
+    ]
 
     periodic_ids = {
         "insertPermission.password.effectiveTime.physical": ("effectiveTime", "valid", "insertPermission.password.effectiveTime"),
@@ -1378,8 +1383,8 @@ def test_mqtt_protocol_and_full_flow_suites_replace_duplicate_happy_paths():
     protocol_cases = [item for item in command_cases if MQTT_SUITE_PROTOCOL in item["suites"]]
     full_cases = [item for item in command_cases if MQTT_SUITE_FULL in item["suites"]]
     assert len(protocol_cases) == 129
-    assert len(full_cases) == 143
-    assert sum(bool(item["physicalScenario"]) for item in full_cases) == 31
+    assert len(full_cases) == 144
+    assert sum(bool(item["physicalScenario"]) for item in full_cases) == 32
 
 
 def test_time_permission_cases_alternate_valid_and_invalid_keyboard_attempts():
@@ -1480,6 +1485,7 @@ def test_configuration_physical_cases_share_one_batch_credential_environment():
         "setConfig.autoLockOn.physical",
         "setConfig.autoLockOff.physical",
         "setConfig.openTimeout.physical",
+        "setConfig.openTimeout15.physical",
         "setConfig.keyboard.physical",
         "setConfig.keyboardOff.physical",
     }:
@@ -1502,17 +1508,29 @@ def test_configuration_physical_cases_share_one_batch_credential_environment():
     assert "恢复配置设置执行前原权限" in app
 
 
-def test_open_timeout_physical_case_uses_page_parameter_instead_of_fixed_five_seconds():
+def test_open_timeout_physical_cases_use_case_data_without_page_override():
     app = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
     index = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
 
-    assert 'id="robotOpenTimeoutTestSeconds"' in index
-    assert 'min="1" max="180" value="5"' in index
-    assert '"setConfig.openTimeout.physical", "setConfig.autoLockOn.physical", "setConfig.autoLockOff.physical"' in app
-    assert "openTimeout: physicalOpenTimeoutSeconds(true)" in app
-    assert "physicalOpenTimeoutSeconds(true) + 2" in app
-    assert "设置 ${physicalOpenTimeoutSeconds(false)} 秒开门超时" in app
-    assert "关闭自动关锁，开锁后 ${physicalOpenTimeoutSeconds(false) + 1} 秒内不关锁" in app
+    assert 'id="robotOpenTimeoutTestSeconds"' not in index
+    assert "physicalOpenTimeoutSeconds" not in app
+    assert "physicalEventTimeoutSeconds(preset, data)" in app
+    assert "openTimeout + 2" in app
+    assert COMMAND_PRESETS["setConfig.openTimeout.physical"]["data"]["doorInfo"]["openTimeout"] == 5
+    assert COMMAND_PRESETS["setConfig.openTimeout15.physical"]["data"]["doorInfo"]["openTimeout"] == 15
+
+
+def test_physical_ble_page_uses_mqtt_uuid_and_plaintext_key_only():
+    app = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+    index = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+
+    assert 'id="physicalBleAddress"' not in index
+    assert 'id="physicalBleSearchSn"' not in index
+    assert 'id="physicalBleAuthKey" type="text"' in index
+    assert "scanSn: fields.uuid.value.trim()" in app
+    assert 'targetLabel: "设备 UUID"' in app
+    assert "fields.physicalBleAddress" not in app
+    assert "fields.physicalBleSearchSn" not in app
 
 
 def test_frontend_exposes_separate_mqtt_protocol_and_full_flow_suites():
@@ -1531,6 +1549,9 @@ def test_frontend_exposes_separate_mqtt_protocol_and_full_flow_suites():
         assert f'id="{field_id}"' in index
     assert "MQTT 纯协议自动化" in index
     assert "MQTT 全流程自动化" in index
+    assert 'mqttSuite: "full"' in app
+    assert 'id="mqttFullSuite" class="active"' in index
+    assert "包含数字 0～9 十条一键开锁机械臂用例" in index
     assert "function switchMqttSuite(suite)" in app
     assert "function caseSupportsActiveMqttSuite(item)" in app
     assert 'state.mqttSuite === "full"' in app

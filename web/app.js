@@ -28,7 +28,7 @@ import { md5Bytes } from "./crypto.mjs";
 
 const state = {
   protocol: "mqtt",
-  mqttSuite: "protocol",
+  mqttSuite: "full",
   reportSuite: "",
   presets: {},
   cases: [],
@@ -78,6 +78,7 @@ const SHARED_PHYSICAL_CREDENTIAL_CASE_IDS = new Set([
   "setConfig.autoLockOn.physical",
   "setConfig.autoLockOff.physical",
   "setConfig.openTimeout.physical",
+  "setConfig.openTimeout15.physical",
   "setConfig.keyboard.physical",
   "setConfig.keyboardOff.physical",
 ]);
@@ -155,12 +156,9 @@ const fields = {
   robotPreflightAlert: el("robotPreflightAlert"),
   robotOpenWorkflow: el("robotOpenWorkflow"),
   robotCloseWorkflow: el("robotCloseWorkflow"),
-  robotOpenTimeoutTestSeconds: el("robotOpenTimeoutTestSeconds"),
   robotEventTimeout: el("robotEventTimeout"),
   robotStepTimeout: el("robotStepTimeout"),
   robotWorkflowTimeout: el("robotWorkflowTimeout"),
-  physicalBleAddress: el("physicalBleAddress"),
-  physicalBleSearchSn: el("physicalBleSearchSn"),
   physicalBleAuthKey: el("physicalBleAuthKey"),
   physicalBleTimeout: el("physicalBleTimeout"),
   bleSearchSn: el("bleSearchSn"),
@@ -251,8 +249,6 @@ function bindActions() {
   fields.mqttCustomCaseForm.addEventListener("submit", addCustomMqttCase);
   fields.mqttDeleteCase.addEventListener("click", deleteSelectedMqttCase);
   fields.mqttRestoreCase.addEventListener("click", restoreSelectedMqttCase);
-  fields.robotOpenTimeoutTestSeconds.addEventListener("input", refreshPhysicalOpenTimeoutCase);
-  fields.robotOpenTimeoutTestSeconds.addEventListener("change", refreshPhysicalOpenTimeoutCase);
   document.querySelectorAll("[data-ble-resource-file]").forEach((input) => {
     input.addEventListener("change", () => loadBleResourceFile(input));
   });
@@ -474,18 +470,8 @@ function applyMqttCaseCatalog() {
   state.presets = { ...state.mqttSourcePresets, ...customPresets };
   state.cases = [...state.mqttSourceCases, ...customCases]
     .filter((item) => !hidden.has(item.id))
-    .map(decorateMqttCaseForCurrentParameters);
+    .map((item) => ({ ...item }));
   renderMqttCaseManager();
-}
-
-function decorateMqttCaseForCurrentParameters(item) {
-  if (item.id === "setConfig.openTimeout.physical") {
-    return { ...item, title: `设置 ${physicalOpenTimeoutSeconds(false)} 秒开门超时` };
-  }
-  if (item.id === "setConfig.autoLockOff.physical") {
-    return { ...item, title: `关闭自动关锁，开锁后 ${physicalOpenTimeoutSeconds(false) + 1} 秒内不关锁` };
-  }
-  return { ...item };
 }
 
 function renderMqttCaseManager() {
@@ -495,7 +481,7 @@ function renderMqttCaseManager() {
   const allCases = [
     ...state.mqttSourceCases,
     ...catalog.cases.map(customMqttCaseMetadata),
-  ].map(decorateMqttCaseForCurrentParameters);
+  ].map((item) => ({ ...item }));
   fillMqttCaseManagerSelect(
     fields.mqttDeleteCaseSelect,
     allCases.filter((item) => !hidden.has(item.id)),
@@ -656,27 +642,6 @@ function restoreSelectedMqttCase() {
   setStatus("用例已恢复到测试列表", "ok");
 }
 
-function physicalOpenTimeoutSeconds(strict = true) {
-  const value = Number(fields.robotOpenTimeoutTestSeconds?.value || 5);
-  const valid = Number.isInteger(value) && value >= 1 && value <= 180;
-  if (!valid && strict) throw new Error("开门超时测试秒数必须是 1~180 的整数");
-  return valid ? value : 5;
-}
-
-function refreshPhysicalOpenTimeoutCase() {
-  try {
-    const seconds = physicalOpenTimeoutSeconds(true);
-    if (state.protocol === "mqtt") {
-      applyMqttCaseCatalog();
-      renderCases();
-      updateAutomationModeUi();
-    }
-    setStatus(`开门超时机械臂用例已调整为 ${seconds} 秒（允许误差 ±1 秒）；关闭自动关锁用例将观察 ${seconds + 1} 秒内不关锁`, "ok");
-  } catch (error) {
-    setStatus(error?.message || String(error), "bad");
-  }
-}
-
 async function switchProtocol(protocol) {
   if (state.running || state.liveListenSessionId) {
     setStatus("请先停止当前任务再切换协议", "warn");
@@ -731,7 +696,7 @@ function mqttSuiteLabel(suite = state.mqttSuite) {
 
 function mqttSuiteDescription(suite = state.mqttSuite) {
   if (suite === "full") {
-    return "执行全部非重复 MQTT 协议测试；普通成功用例由对应的机械臂物理闭环替代。";
+    return "执行全部非重复 MQTT 协议测试；包含数字 0～9 十条一键开锁机械臂用例。";
   }
   return "执行添加机械臂之前的 MQTT 协议测试，不调用机械臂。";
 }
@@ -1471,10 +1436,7 @@ function buildRequest(caseId) {
   if (!preset.expectedCode) {
     throw new Error(`测试用例 ${caseId} 未定义预期结果码`);
   }
-  let data = cloneWithUuid(preset.data);
-  if (["setConfig.openTimeout.physical", "setConfig.autoLockOn.physical", "setConfig.autoLockOff.physical"].includes(caseId)) {
-    data = { ...(data || {}), doorInfo: { ...(data?.doorInfo || {}), openTimeout: physicalOpenTimeoutSeconds(true) } };
-  }
+  const data = cloneWithUuid(preset.data);
   const firmware = cmd === "upgradeFirmware" && !preset.allowInvalid ? firmwareInputsForType(data?.type) : null;
   return {
     uuid: fields.uuid.value.trim(),
@@ -1496,9 +1458,7 @@ function buildRequest(caseId) {
     eventTimeout: firmware
       ? Number(fields.firmwareReconnectTimeout.value || preset.eventTimeout || 300)
       : preset.physicalScenario
-        ? ["setConfig.openTimeout.physical", "setConfig.autoLockOff.physical"].includes(caseId)
-          ? Math.max(Number(fields.robotEventTimeout.value || 30), physicalOpenTimeoutSeconds(true) + 2)
-          : Number(fields.robotEventTimeout.value || 30)
+        ? physicalEventTimeoutSeconds(preset, data)
         : Number(preset.eventTimeout || 0),
     expectedUpgradeVersion: firmware ? firmwareVersionFromUrl(firmware.url.value) : "",
     upgradeVersionKey: firmware?.versionKey || "",
@@ -1535,10 +1495,19 @@ function buildRobotConfig() {
   };
 }
 
+function physicalEventTimeoutSeconds(preset, data) {
+  const configured = Number(fields.robotEventTimeout.value || 30);
+  const openTimeout = Number(data?.doorInfo?.openTimeout);
+  if (!["mqttOpenTimeout", "mqttAutoLock"].includes(preset.physicalScenario) || !Number.isFinite(openTimeout)) {
+    return configured;
+  }
+  return Math.max(configured, openTimeout + 2);
+}
+
 function buildPhysicalBleConfig() {
   return {
-    address: fields.physicalBleAddress.value.trim(),
-    scanSn: fields.physicalBleSearchSn.value.trim(),
+    scanSn: fields.uuid.value.trim(),
+    targetLabel: "设备 UUID",
     authKey: fields.physicalBleAuthKey.value.trim(),
     timeout: Number(fields.physicalBleTimeout.value || 5),
     scanTimeout: 8,
@@ -3346,8 +3315,8 @@ function validateFirmwareInputs(item) {
       return { ok: false, message: "请填写机械臂开门和关门流程名称" };
     }
     if (item.physicalScenario === "mqttBleOneKeyUnlock") {
-      if (!fields.physicalBleAddress.value.trim() && !fields.physicalBleSearchSn.value.trim()) {
-        return { ok: false, message: "请填写物理闭环 BLE 地址或 SN/名称" };
+      if (!fields.uuid.value.trim()) {
+        return { ok: false, message: "请填写设备 UUID；物理闭环 BLE 将按该 UUID 扫描设备" };
       }
       if (!fields.physicalBleAuthKey.value.trim()) {
         return { ok: false, message: "请填写物理闭环 BLE 认证秘钥" };
@@ -3355,12 +3324,6 @@ function validateFirmwareInputs(item) {
       const bleTimeout = Number(fields.physicalBleTimeout.value);
       if (!Number.isFinite(bleTimeout) || bleTimeout < 1 || bleTimeout > 60) {
         return { ok: false, message: "物理闭环 BLE 回复超时必须在 1~60 秒之间" };
-      }
-    }
-    if (["setConfig.openTimeout.physical", "setConfig.autoLockOn.physical", "setConfig.autoLockOff.physical"].includes(item.id)) {
-      const openTimeoutSeconds = Number(fields.robotOpenTimeoutTestSeconds.value);
-      if (!Number.isInteger(openTimeoutSeconds) || openTimeoutSeconds < 1 || openTimeoutSeconds > 180) {
-        return { ok: false, message: "开门超时测试秒数必须是 1~180 的整数" };
       }
     }
     const limits = [
