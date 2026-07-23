@@ -149,21 +149,27 @@ def test_ble_state_changing_cases_expose_closure_pacing_metadata():
 def test_ble_physical_cases_cover_remote_password_configuration_and_digits():
     cases = {case["id"]: case for case in list_ble_cases()}
     expected = {
-        "control.door.physical": "bleRemoteDoor",
-        "whitelist.addPassword.physical": "mqttPasswordDoor",
-        "whitelist.deletePassword.physical": "mqttPasswordRejected",
-        "config.autoLockOn.physical": "mqttAutoLock",
-        "config.autoLockOff.physical": "mqttAutoLock",
-        "config.keyboardOff.physical": "mqttPasswordSilent",
-        "config.keyboardOn.physical": "mqttPasswordDoor",
-        "config.openTimeout15s.physical": "mqttOpenTimeout",
+        "control.door.physical": ("bleRemoteDoor", "远程控制"),
+        "whitelist.addPassword.physical": ("mqttPasswordDoor", "白名单"),
+        "whitelist.deletePassword.physical": ("mqttPasswordRejected", "白名单"),
+        "config.autoLockOn.physical": ("mqttAutoLock", "设备配置"),
+        "config.autoLockOff.physical": ("mqttAutoLock", "设备配置"),
+        "config.keyboardOff.physical": ("mqttPasswordSilent", "设备配置"),
+        "config.keyboardOn.physical": ("mqttPasswordDoor", "设备配置"),
+        "config.openTimeout15s.physical": ("mqttOpenTimeout", "设备配置"),
     }
-    for case_id, scenario in expected.items():
+    for case_id, (scenario, category) in expected.items():
         assert cases[case_id]["physicalScenario"] == scenario
+        assert cases[case_id]["category"] == category
         assert cases[case_id]["defaultSelected"] is False
         assert cases[case_id]["dangerous"] is False
+    assert all(case["category"] != "机械臂物理闭环" for case in cases.values())
     digit_orders = [cases[f"control.oneKeyUnlock.digit{digit}.physical"]["runOrder"] for digit in range(10)]
     assert digit_orders == sorted(digit_orders)
+    assert all(
+        cases[f"control.oneKeyUnlock.digit{digit}.physical"]["category"] == "远程控制"
+        for digit in range(10)
+    )
 
 
 def test_ble_frontend_defines_closure_for_state_changing_operations():

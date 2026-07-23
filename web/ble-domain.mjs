@@ -30,13 +30,6 @@ export function bleCaseSupportedForDevice(item, deviceType, profiles = {}) {
   return !(item?.id === "resource.type2.full" && !profile.supportsType2);
 }
 
-export function prioritizeBlePhysicalCases(cases = []) {
-  return [
-    ...cases.filter((item) => item?.physicalScenario),
-    ...cases.filter((item) => !item?.physicalScenario),
-  ];
-}
-
 export function bleResourceFileType(caseId, preset = {}) {
   if (Object.hasOwn(preset, "fileType")) return Number(preset.fileType);
   const matched = String(caseId || "").match(/^resource\.type(\d+)\.full$/);

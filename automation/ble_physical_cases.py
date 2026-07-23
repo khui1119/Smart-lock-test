@@ -11,23 +11,20 @@ from automation.ble_case_data import (
 )
 
 
-PHYSICAL_CATEGORY = "机械臂物理闭环"
-
-
 def build_ble_physical_presets(base_presets: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
     password = BLE_PHYSICAL_PASSWORD
     presets = {
         "whitelist.queryPhysicalPassword": {
             "command": 0x13,
             "dataHex": ble_query_credential(password, 0x00),
-            "category": PHYSICAL_CATEGORY,
+            "category": "白名单",
             "title": "查询机械臂测试密码",
             "internal": True,
         },
         "control.door.physical": {
             "command": 0x06,
             "tlv": [{"tag": 0x01, "value": 0x01}],
-            "category": PHYSICAL_CATEGORY,
+            "category": "远程控制",
             "title": "远程开关门",
             "physicalScenario": "bleRemoteDoor",
             "postDelayMs": 2000,
@@ -36,7 +33,7 @@ def build_ble_physical_presets(base_presets: dict[str, dict[str, Any]]) -> dict[
         "whitelist.addPassword.physical": {
             "command": 0x10,
             "dataHex": ble_whitelist_record(password, 0x00, 0x00, "Robot"),
-            "category": PHYSICAL_CATEGORY,
+            "category": "白名单",
             "title": "新增密码并验证",
             "physicalScenario": "mqttPasswordDoor",
             "physicalPasswords": [password],
@@ -47,7 +44,7 @@ def build_ble_physical_presets(base_presets: dict[str, dict[str, Any]]) -> dict[
         "whitelist.deletePassword.physical": {
             "command": 0x11,
             "dataHex": _delete_password_data(password),
-            "category": PHYSICAL_CATEGORY,
+            "category": "白名单",
             "title": "删除密码并验证失效",
             "physicalScenario": "mqttPasswordRejected",
             "physicalPasswords": [password],
@@ -111,7 +108,6 @@ def _configuration_case(
 ) -> dict[str, Any]:
     return {
         **base_presets[protocol_case_id],
-        "category": PHYSICAL_CATEGORY,
         "title": title,
         "physicalScenario": scenario,
         "physicalPasswords": [BLE_PHYSICAL_PASSWORD],
@@ -128,7 +124,7 @@ def _digit_presets() -> dict[str, dict[str, Any]]:
         f"control.oneKeyUnlock.digit{digit}.physical": {
             "command": ble_protocol.ONE_KEY_UNLOCK_COMMAND,
             "dataHex": data_hex,
-            "category": PHYSICAL_CATEGORY,
+            "category": "远程控制",
             "title": f"数字 {digit} 一键开锁",
             "physicalScenario": "mqttBleOneKeyUnlock",
             "physicalDigit": str(digit),

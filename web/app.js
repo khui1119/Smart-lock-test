@@ -29,7 +29,6 @@ import { md5Bytes } from "./crypto.mjs";
 import {
   bleCaseSupportedForDevice,
   bleResourceFileType,
-  prioritizeBlePhysicalCases,
   resolveBleFirmwareProfile,
 } from "./ble-domain.mjs";
 import {
@@ -1040,13 +1039,7 @@ function caseSupportsActiveMqttSuite(item) {
 function renderCommandCaseGroups(container, cases) {
   container.innerHTML = "";
   const ordered = [...cases].sort((left, right) => caseRunOrder(left.id) - caseRunOrder(right.id));
-  const normalCases = ordered.filter((item) => !item.allowInvalid);
-  appendCasePartition(
-    container,
-    "正常测试",
-    state.protocol === "ble" ? prioritizeBlePhysicalCases(normalCases) : normalCases,
-    "normal",
-  );
+  appendCasePartition(container, "正常测试", ordered.filter((item) => !item.allowInvalid), "normal");
   appendCasePartition(container, "异常测试", ordered.filter((item) => item.allowInvalid), "abnormal");
   bindCaseGroupActions(container);
 }
