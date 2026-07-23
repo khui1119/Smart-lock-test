@@ -3,8 +3,8 @@ from __future__ import annotations
 from typing import Any
 
 BLE_RESOURCE_FILE_TYPES: dict[int, str] = {
-    1: "0x01 外锁 BLE 固件",
-    2: "0x02 触摸固件",
+    0: "0x00 主设备固件",
+    2: "0x02 子设备固件",
     3: "0x03 开机音频",
     4: "0x04 开锁音频",
     5: "0x05 关锁音频",
@@ -15,6 +15,35 @@ BLE_RESOURCE_FILE_TYPES: dict[int, str] = {
     10: "0x0A HTTPS Client Cert",
     11: "0x0B HTTPS Private Key",
 }
+
+
+def normalize_ble_device_id(device_type: str) -> str:
+    normalized = str(device_type or "").strip().upper().replace("-", "_")
+    aliases = {
+        "001": "001",
+        "L001": "001",
+        "002": "002",
+        "L002": "002",
+        "004_FP": "004_FP",
+        "K004_FP": "004_FP",
+    }
+    return aliases.get(normalized, normalized)
+
+
+def ble_firmware_resource_label(file_type: int, device_type: str) -> str:
+    device_id = normalize_ble_device_id(device_type)
+    labels = {
+        ("001", 0): "蓝牙固件",
+        ("001", 2): "英飞凌固件",
+        ("002", 0): "前锁固件",
+        ("002", 2): "后锁固件",
+        ("004_FP", 0): "蓝牙固件",
+    }
+    return labels.get((device_id, int(file_type)), "主设备固件" if int(file_type) == 0 else "子设备固件")
+
+
+def ble_firmware_resource_supported(file_type: int, device_type: str) -> bool:
+    return not (normalize_ble_device_id(device_type) == "004_FP" and int(file_type) == 2)
 
 
 def hex_text(value: str) -> str:
@@ -136,8 +165,16 @@ BLE_PRESETS: dict[str, dict[str, Any]] = {
     "resource.init": {"command": 0xA3, "category": "资源传输", "title": "资源传输 1：初始化", "dangerous": True, "control": 1},
     "resource.pushPacket": {"command": 0xA3, "category": "资源传输", "title": "资源传输 2：发送数据包", "dangerous": True, "control": 2},
     "resource.finish": {"command": 0xA3, "category": "资源传输", "title": "资源传输 3：结束校验", "dangerous": True, "control": 3},
-    "restore.factoryConfig": {"command": 0xB0, "tlv": [{"tag": 0x01, "value": 0x01}], "category": "设备恢复", "title": "配置恢复出厂", "dangerous": True},
-    "restore.reboot": {"command": 0xB0, "tlv": [{"tag": 0x01, "value": 0x02}], "category": "设备恢复", "title": "设备重启", "dangerous": True},
+    "restore.factoryConfig": {"command": 0xB0, "tlv": [{"tag": 0x01, "value": 0x01}], "category": "设备恢复", "title": "设备重置", "dangerous": True},
+    "restore.reboot": {
+        "command": 0xB0,
+        "tlv": [{"tag": 0x01, "value": 0x02}],
+        "category": "设备恢复",
+        "title": "设备重启",
+        "dangerous": True,
+        "reconnectAfterCommand": True,
+        "reconnectTimeout": 90,
+    },
     "restore.voltageCompensation": {"command": 0xB1, "dataHex": "", "category": "设备恢复", "title": "电压补偿重新校准", "dangerous": True},
     "restore.currentCompensation": {"command": 0xB2, "dataHex": "", "category": "设备恢复", "title": "电流补偿重新校准", "dangerous": True},
     "restore.queryVoltageCurrent": {"command": 0xB3, "dataHex": "", "category": "设备恢复", "title": "查询当前电压电流"},
@@ -212,6 +249,107 @@ BLE_PRESETS["whitelist.replacePassword"].update(
         )
     }
 )
+
+BLE_PHYSICAL_PASSWORD = "123456"
+BLE_PRESETS["whitelist.queryPhysicalPassword"] = {
+    "command": 0x13,
+    "dataHex": ble_query_credential(BLE_PHYSICAL_PASSWORD, 0x00),
+    "category": "机械臂物理闭环",
+    "title": "查询机械臂测试密码",
+    "internal": True,
+}
+BLE_PRESETS["control.door.physical"] = {
+    "command": 0x06,
+    "tlv": [{"tag": 0x01, "value": 0x01}],
+    "category": "机械臂物理闭环",
+    "title": "远程开关门",
+    "physicalScenario": "bleRemoteDoor",
+    "postDelayMs": 2000,
+    "runOrder": 7000,
+}
+BLE_PRESETS["whitelist.addPassword.physical"] = {
+    "command": 0x10,
+    "dataHex": ble_whitelist_record(BLE_PHYSICAL_PASSWORD, 0x00, 0x00, "Robot"),
+    "category": "机械臂物理闭环",
+    "title": "新增密码并验证",
+    "physicalScenario": "mqttPasswordDoor",
+    "physicalPasswords": [BLE_PHYSICAL_PASSWORD],
+    "protocolCaseId": "whitelist.addPassword",
+    "postDelayMs": 1500,
+    "runOrder": 7010,
+}
+BLE_PRESETS["whitelist.deletePassword.physical"] = {
+    "command": 0x11,
+    "dataHex": f"00{len(hex_text(BLE_PHYSICAL_PASSWORD)) // 2:02X}{hex_text(BLE_PHYSICAL_PASSWORD)}",
+    "category": "机械臂物理闭环",
+    "title": "删除密码并验证失效",
+    "physicalScenario": "mqttPasswordRejected",
+    "physicalPasswords": [BLE_PHYSICAL_PASSWORD],
+    "protocolCaseId": "whitelist.deletePassword",
+    "postDelayMs": 1000,
+    "runOrder": 7020,
+}
+BLE_PRESETS["config.autoLockOn.physical"] = {
+    **BLE_PRESETS["config.autoLockOn"],
+    "category": "机械臂物理闭环",
+    "title": "开启自动关锁并验证",
+    "physicalScenario": "mqttAutoLock",
+    "physicalPasswords": [BLE_PHYSICAL_PASSWORD],
+    "physicalData": {"doorInfo": {"lock": 1, "openTimeout": 10}},
+    "protocolCaseId": "config.autoLockOn",
+    "runOrder": 7030,
+}
+BLE_PRESETS["config.autoLockOff.physical"] = {
+    **BLE_PRESETS["config.autoLockOff"],
+    "category": "机械臂物理闭环",
+    "title": "关闭自动关锁并验证",
+    "physicalScenario": "mqttAutoLock",
+    "physicalPasswords": [BLE_PHYSICAL_PASSWORD],
+    "physicalData": {"doorInfo": {"lock": 0, "openTimeout": 10}},
+    "protocolCaseId": "config.autoLockOff",
+    "runOrder": 7040,
+}
+BLE_PRESETS["config.keyboardOff.physical"] = {
+    **BLE_PRESETS["config.keyboardOff"],
+    "category": "机械臂物理闭环",
+    "title": "关闭键盘并验证无上报",
+    "physicalScenario": "mqttPasswordSilent",
+    "physicalPasswords": [BLE_PHYSICAL_PASSWORD],
+    "silencePolicy": "all",
+    "silenceTimeout": 5,
+    "protocolCaseId": "config.keyboardOff",
+    "runOrder": 7050,
+}
+BLE_PRESETS["config.keyboardOn.physical"] = {
+    **BLE_PRESETS["config.keyboardOn"],
+    "category": "机械臂物理闭环",
+    "title": "开启键盘并验证开关门",
+    "physicalScenario": "mqttPasswordDoor",
+    "physicalPasswords": [BLE_PHYSICAL_PASSWORD],
+    "protocolCaseId": "config.keyboardOn",
+    "runOrder": 7060,
+}
+BLE_PRESETS["config.openTimeout15s.physical"] = {
+    **BLE_PRESETS["config.openTimeout15s"],
+    "category": "机械臂物理闭环",
+    "title": "设置 15 秒开门超时并验证",
+    "physicalScenario": "mqttOpenTimeout",
+    "physicalPasswords": [BLE_PHYSICAL_PASSWORD],
+    "physicalData": {"doorInfo": {"openTimeout": 15}},
+    "protocolCaseId": "config.openTimeout15s",
+    "runOrder": 7070,
+}
+for _digit in range(10):
+    BLE_PRESETS[f"control.oneKeyUnlock.digit{_digit}.physical"] = {
+        "command": 0x06,
+        "dataHex": "02020500040B426C6554657374546F6F6C",
+        "category": "机械臂物理闭环",
+        "title": f"数字 {_digit} 一键开锁",
+        "physicalScenario": "mqttBleOneKeyUnlock",
+        "physicalDigit": str(_digit),
+        "postDelayMs": 2000,
+        "runOrder": 7100 + _digit,
+    }
 
 for _resource_type, _resource_label in BLE_RESOURCE_FILE_TYPES.items():
     BLE_PRESETS[f"resource.type{_resource_type}.full"] = {
@@ -803,15 +941,6 @@ COMMAND_PRESETS: dict[str, dict[str, Any]] = {
     "event.breakLink.longClientId": {"direction": "event", "cmd": "breakLink", "data": {"clientId": "device-client-001-long"}},
 }
 
-for _digit in range(10):
-    COMMAND_PRESETS[f"setConfig.unlock.physical.digit{_digit}"] = {
-        "direction": "command",
-        "cmd": "setConfig",
-        "data": cfg("doorInfo", "unlock", 1),
-        "physicalScenario": "mqttBleOneKeyUnlock",
-        "physicalDigit": str(_digit),
-    }
-
 UPGRADE_ABNORMAL_TYPE_VARIANTS = {
     "invalidUrl": "URL 异常",
     "invalidMd5": "MD5 异常",
@@ -908,8 +1037,6 @@ MQTT_FULL_FLOW_REPLACEMENTS: dict[str, set[str]] = {
     "delPermission.password.physical": {"delPermission"},
     "control.open.physical": {"control.open", "control.close"},
 }
-for _digit in range(10):
-    MQTT_FULL_FLOW_REPLACEMENTS[f"setConfig.unlock.physical.digit{_digit}"] = {"setConfig.unlock"}
 MQTT_FULL_FLOW_SUPERSEDED_PRESETS = frozenset(
     case_id
     for replaced_ids in MQTT_FULL_FLOW_REPLACEMENTS.values()
@@ -1023,9 +1150,6 @@ CASE_RUN_ORDER = {
     "control.reboot": 999980,
     "control.reset": 999990,
 }
-for _digit in range(10):
-    CASE_RUN_ORDER[f"setConfig.unlock.physical.digit{_digit}"] = 141 + (_digit / 100)
-
 CASE_META = {
     "getConfig": ("配置查询", "查询全部配置"),
     "getConfig.sysInfo": ("配置查询", "查询系统信息"),
@@ -1191,11 +1315,6 @@ CASE_META = {
     "event.breakLink": ("遗嘱消息", "设备离线遗嘱"),
     "event.breakLink.longClientId": ("遗嘱消息", "长客户端 ID 离线遗嘱"),
 }
-for _digit in range(10):
-    CASE_META[f"setConfig.unlock.physical.digit{_digit}"] = (
-        "配置设置",
-        f"开启开锁开关并验证数字 {_digit} 一键开锁",
-    )
 for _suffix, _description in UPGRADE_ABNORMAL_TYPE_VARIANTS.items():
     for _upgrade_type in (1, 2):
         CASE_META[f"upgradeFirmware.{_suffix}.type{_upgrade_type}"] = (
@@ -1242,21 +1361,31 @@ def list_ble_cases() -> list[dict[str, Any]]:
         if preset.get("internal"):
             continue
         dangerous = is_dangerous_ble_preset(key, preset)
+        physical = bool(preset.get("physicalScenario"))
         command = int(preset["command"])
         allow_invalid = bool(preset.get("allowInvalid"))
+        if key == "restore.reboot":
+            run_order = 999980
+        elif key == "restore.factoryConfig":
+            run_order = 999990
+        else:
+            run_order = int(preset.get("runOrder") or len(cases) * 10)
         cases.append(
             {
                 "id": key,
                 "title": preset.get("title", key),
                 "category": preset.get("category", "BLE"),
                 "dangerous": dangerous,
-                "defaultSelected": not dangerous and not allow_invalid,
+                "defaultSelected": not dangerous and not allow_invalid and not physical,
                 "dependencies": [],
-                "runOrder": len(cases) * 10,
+                "runOrder": run_order,
                 "direction": preset.get("direction", "command"),
                 "cmd": "*" if command < 0 else f"0x{command:02X}",
                 "matchData": preset.get("dataHex") or preset.get("tlv") or [],
                 "allowInvalid": allow_invalid,
+                "physicalScenario": preset.get("physicalScenario"),
+                "physicalDigit": preset.get("physicalDigit"),
+                "physicalPasswords": preset.get("physicalPasswords"),
                 "verificationDelayMs": int(preset.get("verificationDelayMs") or 0),
                 "postDelayMs": int(preset.get("postDelayMs") or 0),
             }

@@ -480,6 +480,72 @@ def test_ble_one_key_unlock_reuses_batch_session_without_disconnecting_after_cas
     assert status["events"][-1] == {"type": "ble_session", "status": "retained_for_batch"}
 
 
+def test_ble_one_key_unlock_accepts_auto_lock_after_close_without_pressing_lock_key(monkeypatch):
+    monkeypatch.setattr("automation.physical_runtime.PHYSICAL_CYCLE_SETTLE_SECONDS", 0.01)
+    order = []
+    mqtt = FakeMqttClient(order, auto_config=True)
+    robot = FakeRobot(order, mqtt, one_key_digit="4", automatic_lock_report=True)
+    fake_ble = FakeBleSession(order)
+    session = MqttPasswordDoorSession(
+        physical_request(
+            scenario="mqttBleOneKeyUnlock",
+            password="",
+            physicalDigit="4",
+            ble={"sessionId": "shared", "timeout": 1},
+        ),
+        mqtt_factory=lambda: mqtt,
+        robot=robot,
+        ble_factory=lambda _config: fake_ble,
+        auto_start=False,
+    )
+
+    session.run()
+    status = session.status()
+
+    assert status["status"] == "passed"
+    assert robot.key_sequences == [["4"]]
+    assert any(action.get("name") == "设备已经自动关锁，跳过锁定键" for action in status["actions"])
+    assert any(action.get("name") == "MQTT 自动关锁上报" for action in status["actions"])
+
+
+def test_ble_remote_door_owns_unlock_and_lock_commands_and_settles_before_completion(monkeypatch):
+    monkeypatch.setattr("automation.physical_runtime.AUTO_LOCK_AFTER_CLOSE_OBSERVATION_SECONDS", 0.01)
+    monkeypatch.setattr("automation.physical_runtime.PHYSICAL_CYCLE_SETTLE_SECONDS", 0.01)
+    order = []
+    mqtt = FakeMqttClient(order)
+
+    class RemoteBleSession(FakeBleSession):
+        def write_and_wait(self, frame, timeout):
+            result = super().write_and_wait(frame, timeout)
+            if frame.command == 0x06:
+                value = "1" if frame.data == ble_protocol.tlv(0x01, 0x01) else "0"
+                mqtt.emit(protocol.event_report("alarm", "114C27", {"type": 1, "value": value}).payload)
+            return result
+
+    robot = FakeRobot(order, mqtt)
+    fake_ble = RemoteBleSession(order)
+    session = MqttPasswordDoorSession(
+        physical_request(
+            scenario="bleRemoteDoor",
+            password="",
+            ble={"sessionId": "shared", "timeout": 1},
+        ),
+        mqtt_factory=lambda: mqtt,
+        robot=robot,
+        ble_factory=lambda _config: fake_ble,
+        auto_start=False,
+    )
+
+    session.run()
+    status = session.status()
+
+    assert status["status"] == "passed"
+    assert robot.workflows == ["开门轨迹", "关门轨迹"]
+    assert robot.key_sequences == []
+    assert [item[1] for item in order if item[0] == "ble_write"] == [0x06, 0x01, 0x06, 0x01]
+    assert status["events"][-1] == {"type": "ble_session", "status": "retained_for_batch"}
+
+
 def test_ble_one_key_unlock_never_moves_robot_without_successful_ble_reply():
     order = []
     mqtt = FakeMqttClient(order, auto_config=True)
@@ -1338,10 +1404,6 @@ def test_additional_mqtt_physical_closures_have_only_robot_label_and_are_not_def
         "insertPermission.password.combined.physical": "mqttPasswordDoor",
         "delPermission.password.physical": "mqttPasswordRejected",
         "control.open.physical": "mqttRemoteDoor",
-        **{
-            f"setConfig.unlock.physical.digit{digit}": "mqttBleOneKeyUnlock"
-            for digit in range(10)
-        },
     }
 
     for case_id, scenario in expected.items():
@@ -1360,15 +1422,9 @@ def test_additional_mqtt_physical_closures_have_only_robot_label_and_are_not_def
     assert COMMAND_PRESETS["setConfig.keyboardOff.physical"]["silencePolicy"] == "all"
     assert "silencePolicy" not in COMMAND_PRESETS["delPermission.password.physical"]
     assert COMMAND_PRESETS["control.open.physical"]["data"] == {"command": 1}
-    for digit in range(10):
-        case_id = f"setConfig.unlock.physical.digit{digit}"
-        assert COMMAND_PRESETS[case_id]["data"] == {"doorInfo": {"unlock": 1}}
-        assert COMMAND_PRESETS[case_id]["physicalDigit"] == str(digit)
-        assert listed[case_id]["physicalDigit"] == str(digit)
-        assert listed[case_id]["title"] == f"开启开锁开关并验证数字 {digit} 一键开锁"
-    assert [listed[f"setConfig.unlock.physical.digit{digit}"]["runOrder"] for digit in range(10)] == [
-        141 + (digit / 100) for digit in range(10)
-    ]
+    assert not any(case_id.startswith("setConfig.unlock.physical.digit") for case_id in COMMAND_PRESETS)
+    assert listed["setConfig.unlock"]["suites"] == [MQTT_SUITE_PROTOCOL, MQTT_SUITE_FULL]
+    assert listed["setConfig.unlockOff"]["suites"] == [MQTT_SUITE_PROTOCOL, MQTT_SUITE_FULL]
 
     periodic_ids = {
         "insertPermission.password.effectiveTime.physical": ("effectiveTime", "valid", "insertPermission.password.effectiveTime"),
@@ -1415,8 +1471,8 @@ def test_mqtt_protocol_and_full_flow_suites_replace_duplicate_happy_paths():
     protocol_cases = [item for item in command_cases if MQTT_SUITE_PROTOCOL in item["suites"]]
     full_cases = [item for item in command_cases if MQTT_SUITE_FULL in item["suites"]]
     assert len(protocol_cases) == 129
-    assert len(full_cases) == 144
-    assert sum(bool(item["physicalScenario"]) for item in full_cases) == 32
+    assert len(full_cases) == 135
+    assert sum(bool(item["physicalScenario"]) for item in full_cases) == 22
 
 
 def test_time_permission_cases_alternate_valid_and_invalid_keyboard_attempts():
@@ -1495,8 +1551,8 @@ def test_frontend_orchestrates_physical_stage_and_password_cleanup():
     assert 'attempts: 31' in app
     assert '本地自动化服务暂时无响应，正在恢复机械臂状态轮询' in app
     assert 'record.message = String(record?.message' in app
-    assert 'current.safetyRecovery.status === "failed"' in app
-    assert "机械臂安全恢复失败，已停止后续测试" in app
+    assert 'current.safetyRecovery.status !== "passed"' in app
+    assert "机械臂安全恢复未完整确认，已停止后续测试" in app
     assert "showRobotPreflightFailure(current)" in app
     assert "机械臂未动作" in app
 
@@ -1552,22 +1608,19 @@ def test_open_timeout_physical_cases_use_case_data_without_page_override():
     assert COMMAND_PRESETS["setConfig.openTimeout15.physical"]["data"]["doorInfo"]["openTimeout"] == 15
 
 
-def test_physical_ble_page_uses_mqtt_uuid_and_plaintext_key_only():
+def test_ble_physical_page_reuses_current_authenticated_session():
     app = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
     index = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
 
     assert 'id="physicalBleAddress"' not in index
     assert 'id="physicalBleSearchSn"' not in index
-    assert 'id="physicalBleAuthKey" type="text"' in index
-    assert "scanSn: fields.uuid.value.trim()" in app
+    assert 'id="physicalBleAuthKey"' not in index
+    assert "sessionId: state.bleSessionId" in app
+    assert "scanSn: String(device?.sn || fields.uuid.value || \"\").trim()" in app
     assert 'targetLabel: "设备 UUID"' in app
-    assert "fields.physicalBleAddress" not in app
-    assert "fields.physicalBleSearchSn" not in app
-    assert "ensurePhysicalBleBatchSession(item)" in app
-    assert 'postJson("/api/ble/status", { sessionId: state.physicalBleSessionId })' in app
-    assert "sessionId: state.physicalBleSessionId" in app
-    assert "await cleanupPhysicalBleBatchSession();" in app
-    assert "后续数字用例直接复用，批次结束后断开" in app
+    assert "physicalBleSessionId" not in app
+    assert "ensurePhysicalBleBatchSession" not in app
+    assert "buildConnectedPhysicalBleConfig()" in app
 
 
 def test_frontend_exposes_separate_mqtt_protocol_and_full_flow_suites():
@@ -1588,7 +1641,7 @@ def test_frontend_exposes_separate_mqtt_protocol_and_full_flow_suites():
     assert "MQTT 全流程自动化" in index
     assert 'mqttSuite: "full"' in app
     assert 'id="mqttFullSuite" class="active"' in index
-    assert "包含数字 0～9 十条一键开锁机械臂用例" in index
+    assert "执行全部非重复 MQTT 协议测试，并整合 MQTT 机械臂物理闭环" in index
     assert "function switchMqttSuite(suite)" in app
     assert "function caseSupportsActiveMqttSuite(item)" in app
     assert 'state.mqttSuite === "full"' in app

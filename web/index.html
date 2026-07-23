@@ -25,7 +25,7 @@
           <button type="button" id="mqttProtocolSuite">MQTT 纯协议自动化</button>
           <button type="button" id="mqttFullSuite" class="active">MQTT 全流程自动化</button>
         </div>
-        <p id="mqttSuiteDescription">执行全部非重复 MQTT 协议测试；包含数字 0～9 十条一键开锁机械臂用例。</p>
+        <p id="mqttSuiteDescription">执行全部非重复 MQTT 协议测试，并整合 MQTT 机械臂物理闭环。</p>
         <button type="button" id="mqttOpenCustomCaseDialog" class="primary mqtt-case-entry">新增/管理 MQTT 用例</button>
       </section>
 
@@ -137,7 +137,7 @@
         </div>
         <div class="config-group physical-group hidden" id="robotConfigGroup">
           <div class="physical-heading">
-            <h2>机械臂物理闭环（仅全流程机械臂用例使用）</h2>
+            <h2>机械臂物理闭环</h2>
             <p>密码按用例数据动态输入；负载阈值使用机械臂服务当前安全配置。</p>
           </div>
           <div id="robotPreflightAlert" class="robot-preflight-alert hidden" role="alert" aria-live="assertive"></div>
@@ -148,8 +148,6 @@
             <label>通行上报超时秒数<input id="robotEventTimeout" type="number" min="1" max="180" value="30" /></label>
             <label>单键动作超时秒数<input id="robotStepTimeout" type="number" min="5" max="180" value="45" /></label>
             <label>开关门动作超时秒数<input id="robotWorkflowTimeout" type="number" min="10" max="600" value="180" /></label>
-            <label>物理闭环 BLE 认证秘钥<input id="physicalBleAuthKey" type="text" value="01234567890123456789012345678901" placeholder="16字节HEX或16位文本" autocomplete="off" /></label>
-            <label>物理闭环 BLE 回复超时秒数<input id="physicalBleTimeout" type="number" min="1" max="60" value="5" /></label>
           </div>
         </div>
       </section>
@@ -167,10 +165,10 @@
         </div>
       </section>
       <section class="ble-resource-panel panel hidden" id="bleResourcePanel">
-        <label>外锁 BLE 固件期望版本<input id="bleResourceType1Version" placeholder="例如 1.2.3，type=0x01 必填" autocomplete="off" /></label>
-        <label>触摸固件期望版本<input id="bleResourceType2Version" placeholder="例如 1.2.3，type=0x02 必填" autocomplete="off" /></label>
-        <label>0x01 外锁 BLE 固件<input data-ble-resource-file="1" type="file" /></label>
-        <label>0x02 触摸固件<input data-ble-resource-file="2" type="file" /></label>
+        <label id="bleResourceType0VersionField">主设备固件期望版本<input id="bleResourceType0Version" placeholder="例如 1.2.3，type=0x00 必填" autocomplete="off" /></label>
+        <label id="bleResourceType2VersionField">子设备固件期望版本<input id="bleResourceType2Version" placeholder="例如 1.2.3，type=0x02 必填" autocomplete="off" /></label>
+        <label id="bleResourceType0FileField">0x00 主设备固件<input data-ble-resource-file="0" type="file" /></label>
+        <label id="bleResourceType2FileField">0x02 子设备固件<input data-ble-resource-file="2" type="file" /></label>
         <label>0x03 开机音频<input data-ble-resource-file="3" type="file" /></label>
         <label>0x04 开锁音频<input data-ble-resource-file="4" type="file" /></label>
         <label>0x05 关锁音频<input data-ble-resource-file="5" type="file" /></label>

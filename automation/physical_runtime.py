@@ -36,7 +36,10 @@ SCENARIO_PASSWORD_REJECTED = "mqttPasswordRejected"
 SCENARIO_REMOTE_DOOR = "mqttRemoteDoor"
 SCENARIO_AUTO_LOCK = "mqttAutoLock"
 SCENARIO_BLE_ONE_KEY_UNLOCK = "mqttBleOneKeyUnlock"
+SCENARIO_BLE_REMOTE_DOOR = "bleRemoteDoor"
 AUTO_LOCK_MQTT_DELIVERY_GRACE_SECONDS = 1.0
+PHYSICAL_CYCLE_SETTLE_SECONDS = 1.5
+AUTO_LOCK_AFTER_CLOSE_OBSERVATION_SECONDS = 1.5
 SUPPORTED_SCENARIOS = {
     SCENARIO_PASSWORD_DOOR,
     SCENARIO_OPEN_TIMEOUT,
@@ -45,6 +48,7 @@ SUPPORTED_SCENARIOS = {
     SCENARIO_REMOTE_DOOR,
     SCENARIO_AUTO_LOCK,
     SCENARIO_BLE_ONE_KEY_UNLOCK,
+    SCENARIO_BLE_REMOTE_DOOR,
 }
 
 
@@ -531,7 +535,7 @@ class MqttPasswordDoorSession:
         self.subscribed = threading.Event()
         self.subscription_acks = 0
         self.required_subscription_acks = (
-            2 if self.scenario in {SCENARIO_REMOTE_DOOR, SCENARIO_BLE_ONE_KEY_UNLOCK} else 1
+            2 if self.scenario in {SCENARIO_REMOTE_DOOR, SCENARIO_BLE_ONE_KEY_UNLOCK, SCENARIO_BLE_REMOTE_DOOR} else 1
         )
         self.messages: queue.Queue[dict[str, Any]] = queue.Queue()
         self.pending_messages: deque[dict[str, Any]] = deque()
@@ -566,7 +570,7 @@ class MqttPasswordDoorSession:
         protocol.require_uuid(self.device_uuid)
         if self.scenario not in SUPPORTED_SCENARIOS:
             raise PhysicalScenarioError("PHYSICAL_SCENARIO_UNSUPPORTED", f"不支持的物理闭环场景：{self.scenario}", "preflight")
-        requires_password = self.scenario not in {SCENARIO_REMOTE_DOOR, SCENARIO_BLE_ONE_KEY_UNLOCK}
+        requires_password = self.scenario not in {SCENARIO_REMOTE_DOOR, SCENARIO_BLE_ONE_KEY_UNLOCK, SCENARIO_BLE_REMOTE_DOOR}
         if requires_password and (not self.password or not self.password.isdigit()):
             raise PhysicalScenarioError(
                 "PASSWORD_UNSUPPORTED",
@@ -579,16 +583,18 @@ class MqttPasswordDoorSession:
             raise PhysicalScenarioError("SILENCE_POLICY_INVALID", "无上报判定策略仅支持 all 或 success", "preflight")
         if self.auto_lock_enabled not in {0, 1}:
             raise PhysicalScenarioError("AUTO_LOCK_VALUE_INVALID", "自动关锁开关仅支持 0 或 1", "preflight")
-        if self.scenario == SCENARIO_BLE_ONE_KEY_UNLOCK:
+        if self.scenario in {SCENARIO_BLE_ONE_KEY_UNLOCK, SCENARIO_BLE_REMOTE_DOOR}:
+            borrowed_session = bool(str(self.ble_config.get("sessionId") or "").strip())
             if self.physical_digit not in set("0123456789"):
-                raise PhysicalScenarioError("BLE_DIGIT_INVALID", "一键开锁机械臂用例必须指定数字 0~9", "preflight")
-            if not str(self.ble_config.get("scanSn") or "").strip():
+                if self.scenario == SCENARIO_BLE_ONE_KEY_UNLOCK:
+                    raise PhysicalScenarioError("BLE_DIGIT_INVALID", "一键开锁机械臂用例必须指定数字 0~9", "preflight")
+            if not borrowed_session and not str(self.ble_config.get("scanSn") or "").strip():
                 raise PhysicalScenarioError(
                     "BLE_TARGET_MISSING",
-                    "请填写设备 UUID；一键开锁 BLE 将按该 UUID 扫描设备",
+                    "请填写设备 UUID；BLE 物理闭环将按该 UUID 扫描设备",
                     "preflight",
                 )
-            if not str(self.ble_config.get("authKey") or "").strip():
+            if not borrowed_session and not str(self.ble_config.get("authKey") or "").strip():
                 raise PhysicalScenarioError("BLE_AUTH_KEY_MISSING", "请填写物理闭环 BLE 认证秘钥", "preflight")
         broker = self.request.get("broker") or {}
         if not str(broker.get("host") or "").strip():
@@ -605,7 +611,7 @@ class MqttPasswordDoorSession:
         if getattr(reason_code, "is_failure", False):
             return
         client.subscribe(protocol.EVENT_TOPIC, qos=0)
-        if self.scenario in {SCENARIO_REMOTE_DOOR, SCENARIO_BLE_ONE_KEY_UNLOCK}:
+        if self.scenario in {SCENARIO_REMOTE_DOOR, SCENARIO_BLE_ONE_KEY_UNLOCK, SCENARIO_BLE_REMOTE_DOOR}:
             client.subscribe(protocol.CMD_REPLY_TOPIC, qos=0)
 
     def _on_subscribe(self, client, userdata, mid, reason_codes, properties=None) -> None:
@@ -866,6 +872,50 @@ class MqttPasswordDoorSession:
             ),
             phase,
         )
+
+    def _wait_optional_auto_lock_after_close(
+        self,
+        client: Any,
+        *,
+        not_before: float,
+    ) -> dict[str, Any] | None:
+        try:
+            return self._wait_alarm_event(
+                client,
+                alarm_type=LOCK_STATE_ALARM_TYPE,
+                value=STATE_CLOSED,
+                error_code="AUTO_LOCK_AFTER_CLOSE_NOT_RECEIVED",
+                phase="door_lock_observation",
+                description="机械臂关门完成",
+                timeout=AUTO_LOCK_AFTER_CLOSE_OBSERVATION_SECONDS,
+                not_before=not_before,
+            )
+        except PhysicalScenarioError as exc:
+            if exc.code == "AUTO_LOCK_AFTER_CLOSE_NOT_RECEIVED":
+                return None
+            raise
+
+    def _settle_completed_physical_cycle(self) -> None:
+        state_reader = getattr(self.robot, "state", None)
+        if callable(state_reader):
+            state = state_reader()
+            if state.get("moving") or (state.get("workflow") or {}).get("running"):
+                raise PhysicalScenarioError(
+                    "ROBOT_NOT_IDLE_AFTER_CYCLE",
+                    "当前机械臂用例结束时机械臂仍在运动，已阻止下一条用例",
+                    "cycle_settle",
+                )
+        if self.cancel_event.wait(PHYSICAL_CYCLE_SETTLE_SECONDS):
+            raise PhysicalScenarioError("CANCELLED", "用户终止了机械臂物理闭环", "cancelled")
+        if callable(state_reader):
+            state = state_reader()
+            if state.get("moving") or (state.get("workflow") or {}).get("running"):
+                raise PhysicalScenarioError(
+                    "ROBOT_NOT_IDLE_AFTER_SETTLE",
+                    "机械臂稳定等待结束后仍未空闲，已阻止下一条用例",
+                    "cycle_settle",
+                )
+        self.events.append({"type": "physical_cycle", "status": "settled", "seconds": PHYSICAL_CYCLE_SETTLE_SECONDS})
 
     def _wait_alarm_type_event(
         self,
@@ -1357,35 +1407,148 @@ class MqttPasswordDoorSession:
         )
         self._record_report_action("MQTT 关门上报", door_close_event)
 
-        lock_boundary = time.time()
-        self._set_phase("door_lock", "机械臂正在按下锁定键")
-        try:
-            lock_result = self.robot.run_key_sequence(["锁定"], self.cancel_event)
-        except PhysicalScenarioError as exc:
-            if exc.code == "CANCELLED":
-                raise
-            code = "LOCK_KEY_LOAD_EXCEEDED" if exc.code == "ROBOT_LOAD_EXCEEDED" else "LOCK_KEY_FAILED"
-            raise PhysicalScenarioError(
-                code,
-                f"数字 {digit} 关门完成，但机械臂按锁定键失败：{exc}",
-                "door_lock",
-                peak_load=exc.peak_load,
-            ) from exc
-        lock_action = {"status": "passed", **lock_result.as_dict()}
-        lock_action["name"] = "关门后按锁定键"
-        self.actions.append(lock_action)
-        lock_event = self._wait_alarm_event(
-            client,
-            alarm_type=LOCK_STATE_ALARM_TYPE,
-            value=STATE_CLOSED,
-            error_code="LOCK_CLOSE_REPORT_TIMEOUT",
-            phase="door_lock_report",
-            description="机械臂点击锁定键",
-            not_before=lock_boundary,
-        )
-        self._record_report_action("MQTT 关锁上报", lock_event)
+        self._set_phase("door_lock_observation", "检查关门后设备是否已经自动关锁")
+        lock_event = self._wait_optional_auto_lock_after_close(client, not_before=close_boundary)
+        if lock_event is not None:
+            self._record_report_action("MQTT 自动关锁上报", lock_event)
+            self.actions.append(
+                {
+                    "kind": "decision",
+                    "name": "设备已经自动关锁，跳过锁定键",
+                    "status": "passed",
+                }
+            )
+        else:
+            lock_boundary = time.time()
+            self._set_phase("door_lock", "设备尚未自动关锁，机械臂正在按下锁定键")
+            try:
+                lock_result = self.robot.run_key_sequence(["锁定"], self.cancel_event)
+            except PhysicalScenarioError as exc:
+                if exc.code == "CANCELLED":
+                    raise
+                code = "LOCK_KEY_LOAD_EXCEEDED" if exc.code == "ROBOT_LOAD_EXCEEDED" else "LOCK_KEY_FAILED"
+                raise PhysicalScenarioError(
+                    code,
+                    f"数字 {digit} 关门完成，但机械臂按锁定键失败：{exc}",
+                    "door_lock",
+                    peak_load=exc.peak_load,
+                ) from exc
+            lock_action = {"status": "passed", **lock_result.as_dict()}
+            lock_action["name"] = "关门后按锁定键"
+            self.actions.append(lock_action)
+            lock_event = self._wait_alarm_event(
+                client,
+                alarm_type=LOCK_STATE_ALARM_TYPE,
+                value=STATE_CLOSED,
+                error_code="LOCK_CLOSE_REPORT_TIMEOUT",
+                phase="door_lock_report",
+                description="机械臂点击锁定键",
+                not_before=lock_boundary,
+            )
+            self._record_report_action("MQTT 关锁上报", lock_event)
         self.safe_recovery_required = False
         self._query_ble_lock_status(ble_session, "00", "BLE 查询确认锁体已关锁")
+        self._set_phase("cycle_settle", "确认机械臂空闲并等待设备状态稳定")
+        self._settle_completed_physical_cycle()
+
+    def _run_ble_remote_door_cycle(self, client: Any, ble_session: Any) -> None:
+        unlock_boundary = time.time()
+        self._set_phase("ble_remote_unlock", "发送 BLE 远程开锁并等待成功回复")
+        self._run_ble_command(
+            ble_session,
+            ble_protocol.BleFrame(command=0x06, data=ble_protocol.tlv(0x01, 0x01), header=b""),
+            action_name="BLE 远程开锁",
+            error_code="BLE_REMOTE_UNLOCK_FAILED",
+        )
+        unlock_event = self._wait_alarm_event(
+            client,
+            alarm_type=LOCK_STATE_ALARM_TYPE,
+            value=STATE_OPEN,
+            error_code="BLE_REMOTE_UNLOCK_REPORT_TIMEOUT",
+            phase="unlock_report",
+            description="BLE 远程开锁",
+            not_before=unlock_boundary,
+        )
+        self._record_report_action("MQTT 开锁上报", unlock_event)
+        self._query_ble_lock_status(ble_session, "01", "BLE 查询确认锁体已开锁")
+        self.safe_recovery_required = True
+
+        open_boundary = time.time()
+        self._set_phase("door_open", "机械臂正在执行开门轨迹并监控负载")
+        try:
+            open_result = self.robot.run_saved_workflow(self.open_workflow, self.cancel_event)
+        except PhysicalScenarioError as exc:
+            if exc.code == "ROBOT_LOAD_EXCEEDED":
+                raise PhysicalScenarioError(
+                    "DOOR_OPEN_LOAD_EXCEEDED",
+                    f"BLE 已远程开锁，但机械臂开门负载超限：{exc}",
+                    "door_open",
+                    peak_load=exc.peak_load,
+                ) from exc
+            raise
+        self.actions.append({"status": "passed", **open_result.as_dict()})
+        door_open_event = self._wait_alarm_event(
+            client,
+            alarm_type=DOOR_STATE_ALARM_TYPE,
+            value=STATE_OPEN,
+            error_code="DOOR_OPEN_REPORT_TIMEOUT",
+            phase="door_open_report",
+            description="机械臂开门完成",
+            not_before=open_boundary,
+        )
+        self._record_report_action("MQTT 开门上报", door_open_event)
+
+        close_boundary = time.time()
+        self._set_phase("door_close", "机械臂正在执行关门轨迹并监控负载")
+        try:
+            close_result = self.robot.run_saved_workflow(self.close_workflow, self.cancel_event)
+        except PhysicalScenarioError as exc:
+            if exc.code == "ROBOT_LOAD_EXCEEDED":
+                raise PhysicalScenarioError(
+                    "DOOR_CLOSE_LOAD_EXCEEDED",
+                    f"BLE 远程开锁后机械臂关门负载超限：{exc}",
+                    "door_close",
+                    peak_load=exc.peak_load,
+                ) from exc
+            raise
+        self.actions.append({"status": "passed", **close_result.as_dict()})
+        door_close_event = self._wait_alarm_event(
+            client,
+            alarm_type=DOOR_STATE_ALARM_TYPE,
+            value=STATE_CLOSED,
+            error_code="DOOR_CLOSE_REPORT_TIMEOUT",
+            phase="door_close_report",
+            description="机械臂关门完成",
+            not_before=close_boundary,
+        )
+        self._record_report_action("MQTT 关门上报", door_close_event)
+
+        existing_lock_event = self._wait_optional_auto_lock_after_close(client, not_before=close_boundary)
+        if existing_lock_event is not None:
+            self._record_report_action("MQTT 自动关锁上报", existing_lock_event)
+        else:
+            lock_boundary = time.time()
+            self._set_phase("ble_remote_lock", "发送 BLE 远程关锁并等待成功回复")
+            self._run_ble_command(
+                ble_session,
+                ble_protocol.BleFrame(command=0x06, data=ble_protocol.tlv(0x01, 0x02), header=b""),
+                action_name="BLE 远程关锁",
+                error_code="BLE_REMOTE_LOCK_FAILED",
+            )
+            lock_event = self._wait_alarm_event(
+                client,
+                alarm_type=LOCK_STATE_ALARM_TYPE,
+                value=STATE_CLOSED,
+                error_code="BLE_REMOTE_LOCK_REPORT_TIMEOUT",
+                phase="lock_report",
+                description="BLE 远程关锁",
+                not_before=lock_boundary,
+            )
+            self._record_report_action("MQTT 关锁上报", lock_event)
+        self.safe_recovery_required = False
+        self._query_ble_lock_status(ble_session, "00", "BLE 查询确认锁体已关锁")
+        self._set_phase("cycle_settle", "确认机械臂空闲并等待设备状态稳定")
+        self._settle_completed_physical_cycle()
 
     def _record_report_action(self, name: str, event: dict[str, Any]) -> None:
         self.actions.append(
@@ -1527,7 +1690,7 @@ class MqttPasswordDoorSession:
                 [self.physical_digit]
                 if self.scenario == SCENARIO_BLE_ONE_KEY_UNLOCK
                 else list(self.password) + ["OK"]
-                if self.scenario != SCENARIO_REMOTE_DOOR
+                if self.scenario not in {SCENARIO_REMOTE_DOOR, SCENARIO_BLE_REMOTE_DOOR}
                 else []
             )
             requires_lock_key = self.scenario in {
@@ -1535,6 +1698,7 @@ class MqttPasswordDoorSession:
                 SCENARIO_OPEN_TIMEOUT,
                 SCENARIO_REMOTE_DOOR,
                 SCENARIO_BLE_ONE_KEY_UNLOCK,
+                SCENARIO_BLE_REMOTE_DOOR,
             } or (
                 self.scenario == SCENARIO_AUTO_LOCK and not self.auto_lock_enabled
             )
@@ -1546,6 +1710,7 @@ class MqttPasswordDoorSession:
                     SCENARIO_REMOTE_DOOR,
                     SCENARIO_AUTO_LOCK,
                     SCENARIO_BLE_ONE_KEY_UNLOCK,
+                    SCENARIO_BLE_REMOTE_DOOR,
                 }
                 else []
             )
@@ -1590,7 +1755,7 @@ class MqttPasswordDoorSession:
                 client.loop_start()
                 self._wait_subscription()
 
-            if self.scenario == SCENARIO_BLE_ONE_KEY_UNLOCK:
+            if self.scenario in {SCENARIO_BLE_ONE_KEY_UNLOCK, SCENARIO_BLE_REMOTE_DOOR}:
                 self._set_phase(
                     "ble_connect",
                     "复用批次 BLE 连接并检查心跳" if borrowed_ble_session else "连接 BLE、订阅 Notify、完成认证并启动 15 秒心跳",
@@ -1628,12 +1793,16 @@ class MqttPasswordDoorSession:
                         "heartbeatIntervalSeconds": ble_status.get("heartbeatIntervalSeconds") or 15,
                     }
                 )
-                self._run_ble_one_key_unlock_cycle(client, ble_session)
+                if self.scenario == SCENARIO_BLE_ONE_KEY_UNLOCK:
+                    self._run_ble_one_key_unlock_cycle(client, ble_session)
+                    completed_message = (
+                        f"数字 {self.physical_digit}：BLE 一键开锁、MQTT 上报和机械臂开门关门关锁全部通过"
+                    )
+                else:
+                    self._run_ble_remote_door_cycle(client, ble_session)
+                    completed_message = "BLE 远程开锁、机械臂开门关门、BLE 远程关锁全部通过"
                 self.status_name = "passed"
-                self._set_phase(
-                    "completed",
-                    f"数字 {self.physical_digit}：BLE 一键开锁、MQTT 上报和机械臂开门关门关锁全部通过",
-                )
+                self._set_phase("completed", completed_message)
                 return
 
             if self.scenario == SCENARIO_REMOTE_DOOR:

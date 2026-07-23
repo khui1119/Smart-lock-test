@@ -47,7 +47,6 @@ const state = {
   seenLiveMessages: new Set(),
   selectedRecordId: "",
   bleSessionId: "",
-  physicalBleSessionId: "",
   bleDevices: [],
   bleResources: {},
   executionLog: [],
@@ -160,15 +159,17 @@ const fields = {
   robotEventTimeout: el("robotEventTimeout"),
   robotStepTimeout: el("robotStepTimeout"),
   robotWorkflowTimeout: el("robotWorkflowTimeout"),
-  physicalBleAuthKey: el("physicalBleAuthKey"),
-  physicalBleTimeout: el("physicalBleTimeout"),
   bleSearchSn: el("bleSearchSn"),
   bleDeviceSelect: el("bleDeviceSelect"),
   bleAuthKey: el("bleAuthKey"),
   bleTimeout: el("bleTimeout"),
   bleResourcePanel: el("bleResourcePanel"),
-  bleResourceType1Version: el("bleResourceType1Version"),
+  bleResourceType0Version: el("bleResourceType0Version"),
   bleResourceType2Version: el("bleResourceType2Version"),
+  bleResourceType0VersionField: el("bleResourceType0VersionField"),
+  bleResourceType2VersionField: el("bleResourceType2VersionField"),
+  bleResourceType0FileField: el("bleResourceType0FileField"),
+  bleResourceType2FileField: el("bleResourceType2FileField"),
   bleScan: el("bleScan"),
   bleSearchConnect: el("bleSearchConnect"),
   bleConnect: el("bleConnect"),
@@ -240,6 +241,7 @@ function bindActions() {
   fields.bleSearchConnect.addEventListener("click", searchAndConnectBleDevice);
   fields.bleConnect.addEventListener("click", connectBleDevice);
   fields.bleDisconnect.addEventListener("click", disconnectBleDevice);
+  fields.bleDeviceSelect.addEventListener("change", updateBleUpgradeUi);
   fields.mqttOpenCustomCaseDialog.addEventListener("click", openCustomMqttCaseDialog);
   fields.mqttCloseCustomCaseDialog.addEventListener("click", closeCustomMqttCaseDialog);
   fields.mqttCancelCustomCaseDialog.addEventListener("click", closeCustomMqttCaseDialog);
@@ -266,6 +268,7 @@ async function loadCases() {
   }
   state.presets = data.presets || {};
   state.cases = data.cases || [];
+  updateBleUpgradeUi();
   renderMqttCaseManager();
 }
 
@@ -697,7 +700,7 @@ function mqttSuiteLabel(suite = state.mqttSuite) {
 
 function mqttSuiteDescription(suite = state.mqttSuite) {
   if (suite === "full") {
-    return "执行全部非重复 MQTT 协议测试；包含数字 0～9 十条一键开锁机械臂用例。";
+    return "执行全部非重复 MQTT 协议测试，并整合 MQTT 机械臂物理闭环。";
   }
   return "执行添加机械臂之前的 MQTT 协议测试，不调用机械臂。";
 }
@@ -707,12 +710,14 @@ function updateAutomationModeUi() {
   fields.mqttSuiteSwitch.classList.toggle("hidden", !mqttMode);
   fields.mqttProtocolSuite.classList.toggle("active", mqttMode && state.mqttSuite === "protocol");
   fields.mqttFullSuite.classList.toggle("active", mqttMode && state.mqttSuite === "full");
-  fields.robotConfigGroup.classList.toggle("hidden", !mqttMode || state.mqttSuite !== "full");
+  fields.robotConfigGroup.classList.toggle("hidden", mqttMode && state.mqttSuite !== "full");
   if (!mqttMode) {
+    const visibleCases = state.cases.filter((item) => !isMonitorCase(item) && bleCaseSupportedForConnectedDevice(item));
+    const physicalCount = visibleCases.filter((item) => item.physicalScenario).length;
     fields.pageTitle.textContent = "BLE 协议测试面板";
-    fields.subtitle.textContent = "BLE 指令组包、收发和应答校验";
+    fields.subtitle.textContent = `BLE 指令、逻辑闭环和机械臂物理验证；${physicalCount} 项调用机械臂`;
     fields.commandPanelTitle.textContent = "BLE 自动化测试";
-    fields.commandPanelDescription.textContent = "BLE 指令组包、收发和闭环验证。";
+    fields.commandPanelDescription.textContent = `BLE 指令组包、收发和闭环验证；机械臂项默认不勾选。`;
     fields.runSelected.textContent = "执行选中测试";
     return;
   }
@@ -751,6 +756,7 @@ async function connectBleDevice() {
   }
   state.bleSessionId = response.sessionId;
   updateBleConnectionUi();
+  updateBleUpgradeUi();
   setStatus(`BLE 已连接：${deviceLabelByAddress(response.address) || response.address}`, "ok");
 }
 
@@ -774,6 +780,7 @@ async function scanBleDevices() {
   }
   state.bleDevices = response.devices || [];
   renderBleDevices();
+  updateBleUpgradeUi();
   updateBleConnectionUi();
   if (!state.bleDevices.length) {
     setStatus(keyword ? `未扫描到 SN/名称包含 ${keyword} 的设备` : "未扫描到 SmartLock 设备", "warn");
@@ -807,6 +814,7 @@ async function searchAndConnectBleDevice() {
     fields.bleDeviceSelect.value = response.address || response.matchedDevice.address || "";
   }
   updateBleConnectionUi();
+  updateBleUpgradeUi();
   setStatus(`BLE 已连接：${deviceLabelByAddress(response.address) || response.address}`, "ok");
 }
 
@@ -816,6 +824,7 @@ async function disconnectBleDevice() {
   state.bleSessionId = "";
   updateBleConnectionUi();
   await postJson("/api/ble/disconnect", { sessionId });
+  updateBleUpgradeUi();
   setStatus("BLE 已断开", "ok");
 }
 
@@ -831,8 +840,10 @@ function updateBleConnectionUi() {
 }
 
 function buildBleConfig(extra = {}) {
+  const device = connectedBleDevice();
   return {
     address: fields.bleDeviceSelect.value || "",
+    deviceType: device?.deviceType || "",
     authKey: fields.bleAuthKey.value.trim(),
     headerMode: "none",
     timeout: Number(fields.bleTimeout.value || 8),
@@ -886,6 +897,54 @@ function deviceLabelByAddress(address) {
   return device ? formatBleDeviceLabel(device) : "";
 }
 
+function connectedBleDevice() {
+  const address = fields.bleDeviceSelect.value || "";
+  return state.bleDevices.find((item) => item.address === address) || null;
+}
+
+function normalizedBleDeviceId() {
+  const raw = String(connectedBleDevice()?.deviceType || "").trim().toUpperCase().replaceAll("-", "_");
+  if (raw === "L001" || raw === "001") return "001";
+  if (raw === "L002" || raw === "002") return "002";
+  if (raw === "K004_FP" || raw === "004_FP") return "004_FP";
+  return raw;
+}
+
+function bleFirmwareLabels() {
+  const deviceId = normalizedBleDeviceId();
+  if (deviceId === "001") return { type0: "蓝牙固件", type2: "英飞凌固件", supportsType2: true };
+  if (deviceId === "002") return { type0: "前锁固件", type2: "后锁固件", supportsType2: true };
+  if (deviceId === "004_FP") return { type0: "蓝牙固件", type2: "子设备固件", supportsType2: false };
+  return { type0: "主设备固件", type2: "子设备固件", supportsType2: true };
+}
+
+function updateBleUpgradeUi() {
+  const labels = bleFirmwareLabels();
+  if (fields.bleResourceType0VersionField?.firstChild) {
+    fields.bleResourceType0VersionField.firstChild.textContent = `${labels.type0}期望版本`;
+  }
+  if (fields.bleResourceType2VersionField?.firstChild) {
+    fields.bleResourceType2VersionField.firstChild.textContent = `${labels.type2}期望版本`;
+  }
+  if (fields.bleResourceType0FileField?.firstChild) {
+    fields.bleResourceType0FileField.firstChild.textContent = `0x00 ${labels.type0}`;
+  }
+  if (fields.bleResourceType2FileField?.firstChild) {
+    fields.bleResourceType2FileField.firstChild.textContent = `0x02 ${labels.type2}`;
+  }
+  fields.bleResourceType2VersionField?.classList.toggle("hidden", !labels.supportsType2);
+  fields.bleResourceType2FileField?.classList.toggle("hidden", !labels.supportsType2);
+  const type0Case = state.cases.find((item) => item.id === "resource.type0.full");
+  const type2Case = state.cases.find((item) => item.id === "resource.type2.full");
+  if (type0Case) type0Case.title = `资源传输完整流程：0x00 ${labels.type0}`;
+  if (type2Case) type2Case.title = `资源传输完整流程：0x02 ${labels.type2}`;
+  if (state.protocol === "ble") renderCases();
+}
+
+function bleCaseSupportedForConnectedDevice(item) {
+  return !(item?.id === "resource.type2.full" && !bleFirmwareLabels().supportsType2);
+}
+
 async function loadBleResourceFile(input) {
   const fileType = String(input.dataset.bleResourceFile || "");
   const file = input.files?.[0];
@@ -907,7 +966,8 @@ async function loadBleResourceFile(input) {
 
 function buildBleResourcePayload(caseId) {
   const preset = state.presets[caseId] || {};
-  const fileType = Number(preset.fileType || String(caseId).match(/^resource\.type(\d+)\.full$/)?.[1] || 1);
+  const matchedType = String(caseId).match(/^resource\.type(\d+)\.full$/)?.[1];
+  const fileType = Number(Object.hasOwn(preset, "fileType") ? preset.fileType : matchedType ?? 0);
   const file = state.bleResources[String(fileType)];
   const payload = { fileType, chunkSize: 128, reconnectTimeout: 90, expectedVersion: bleResourceExpectedVersion(fileType) };
   if (!file) return payload;
@@ -921,7 +981,7 @@ function buildBleResourcePayload(caseId) {
 }
 
 function bleResourceExpectedVersion(fileType) {
-  if (Number(fileType) === 1) return fields.bleResourceType1Version?.value.trim() || "";
+  if (Number(fileType) === 0) return fields.bleResourceType0Version?.value.trim() || "";
   if (Number(fileType) === 2) return fields.bleResourceType2Version?.value.trim() || "";
   return "";
 }
@@ -933,7 +993,9 @@ function bytesToHex(bytes) {
 
 function renderCases() {
   const commandCases = state.cases.filter(
-    (item) => !isMonitorCase(item) && (state.protocol !== "mqtt" || caseSupportsActiveMqttSuite(item)),
+    (item) => !isMonitorCase(item)
+      && (state.protocol !== "mqtt" || caseSupportsActiveMqttSuite(item))
+      && (state.protocol !== "ble" || bleCaseSupportedForConnectedDevice(item)),
   );
   renderCommandCaseGroups(fields.caseList, commandCases);
   if (state.protocol === "ble") {
@@ -1238,9 +1300,6 @@ async function runSelectedCases() {
       }
       try {
         state.activePhysicalRequest = null;
-        if (item?.physicalScenario === "mqttBleOneKeyUnlock") {
-          await ensurePhysicalBleBatchSession(item);
-        }
         const execution = await runCaseWithClosure(id, item, sharedPhysicalBatch);
         if (isSharedPhysicalCredentialCleanupBoundary(id, sharedPhysicalBatch)) {
           execution.result.restorations.push(...await cleanupSharedPhysicalCredentialBatch(sharedPhysicalBatch));
@@ -1306,44 +1365,12 @@ async function runSelectedCases() {
     if (orphanedRestorations.length) {
       addSharedPhysicalBatchCleanupRecord(sharedPhysicalBatch, orphanedRestorations);
     }
-    await cleanupPhysicalBleBatchSession();
     state.currentController = null;
     setBusy(false);
   }
 }
 
-async function ensurePhysicalBleBatchSession(item) {
-  if (state.physicalBleSessionId) {
-    const status = await postJson("/api/ble/status", { sessionId: state.physicalBleSessionId });
-    if (status.ok && status.connected && status.authenticated && status.heartbeatHealthy !== false) {
-      appendExecutionLog(`复用批次 BLE 连接，直接执行${item?.title || "下一条数字用例"}`, "ok");
-      return status;
-    }
-    await cleanupPhysicalBleBatchSession({ silent: true });
-  }
-
-  setStatus("正在建立数字按键批次 BLE 连接并完成认证...", "warn");
-  const result = await postJson("/api/ble/connect", { ble: buildPhysicalBleConfig() });
-  if (!result.ok || !result.connected || !result.authenticated || !result.sessionId) {
-    throw new Error(result.error || "BLE 连接或认证失败，机械臂未动作");
-  }
-  state.physicalBleSessionId = result.sessionId;
-  appendExecutionLog("数字按键批次 BLE 已连接并认证；后续数字用例直接复用，批次结束后断开", "ok");
-  return result;
-}
-
-async function cleanupPhysicalBleBatchSession(options = {}) {
-  const sessionId = state.physicalBleSessionId;
-  if (!sessionId) return;
-  state.physicalBleSessionId = "";
-  const result = await postJson("/api/ble/disconnect", { sessionId });
-  if (!options.silent) {
-    appendExecutionLog(result.ok ? "数字按键批次 BLE 已断开" : `数字按键批次 BLE 断开失败：${result.error || "未知错误"}`, result.ok ? "ok" : "warn");
-  }
-}
-
 async function ensureSharedPhysicalMqttListener(commandIds) {
-  if (state.protocol !== "mqtt" || state.mqttSuite !== "full") return;
   const physicalSelected = commandIds.some((id) => (
     state.cases.find((item) => item.id === id)?.physicalScenario
   ));
@@ -1454,10 +1481,16 @@ function buildRequest(caseId) {
   if (state.protocol === "ble") {
     const command = Number(preset.command);
     const netMqtt = caseId === "net.configWifiMqtt" ? buildBleNetMqttConfig() : null;
+    const physicalPasswords = Array.isArray(preset.physicalPasswords) ? [...preset.physicalPasswords] : [];
+    const physicalData = preset.physicalData
+      ? cloneWithUuid(preset.physicalData)
+      : physicalPasswords.length ? { code: String(physicalPasswords[0]) } : {};
+    const device = connectedBleDevice();
     return {
       caseId,
       direction: "ble",
       cmd: command < 0 ? "*" : `0x${command.toString(16).padStart(2, "0").toUpperCase()}`,
+      uuid: String(device?.sn || fields.uuid.value || "").trim(),
       timeout: Number(fields.bleTimeout.value || 5),
       sessionId: state.bleSessionId,
       ble: buildBleConfig(),
@@ -1465,6 +1498,24 @@ function buildRequest(caseId) {
       resource: caseId.startsWith("resource.") ? buildBleResourcePayload(caseId) : null,
       allowInvalid: Boolean(preset.allowInvalid),
       expectedCode: String(bleExpectedCodeForCase(caseId) || preset.expectedCode || preset.expectedStatus || "0x00"),
+      data: physicalData,
+      physicalScenario: preset.physicalScenario || "",
+      physicalDigit: preset.physicalDigit == null ? "" : String(preset.physicalDigit),
+      physicalPasswords,
+      rejectionReason: preset.rejectionReason || "",
+      silencePolicy: preset.silencePolicy || "success",
+      silenceTimeout: Number(preset.silenceTimeout || 5),
+      eventTimeout: preset.physicalScenario ? physicalEventTimeoutSeconds(preset, physicalData) : 0,
+      robot: preset.physicalScenario ? buildRobotConfig() : null,
+      physicalBle: ["mqttBleOneKeyUnlock", "bleRemoteDoor"].includes(preset.physicalScenario)
+        ? buildConnectedPhysicalBleConfig()
+        : null,
+      broker: {
+        host: fields.host.value.trim(),
+        port: Number(fields.port.value || 1883),
+        username: fields.username.value.trim(),
+        password: fields.password.value,
+      },
     };
   }
   const cmd = preset.cmd || caseId;
@@ -1508,7 +1559,7 @@ function buildRequest(caseId) {
     silencePolicy: preset.silencePolicy || "success",
     silenceTimeout: Number(preset.silenceTimeout || 5),
     robot: preset.physicalScenario ? buildRobotConfig() : null,
-    physicalBle: preset.physicalScenario === "mqttBleOneKeyUnlock" ? buildPhysicalBleConfig() : null,
+    physicalBle: null,
     expectPermissionData: ["getPermission", "getPermission.byType"].includes(caseId),
     timeout: Number(fields.timeout.value || 15),
     broker: {
@@ -1539,13 +1590,14 @@ function physicalEventTimeoutSeconds(preset, data) {
   return Math.max(configured, openTimeout + 2);
 }
 
-function buildPhysicalBleConfig() {
+function buildConnectedPhysicalBleConfig() {
+  const device = connectedBleDevice();
   return {
-    sessionId: state.physicalBleSessionId,
-    scanSn: fields.uuid.value.trim(),
+    sessionId: state.bleSessionId,
+    scanSn: String(device?.sn || fields.uuid.value || "").trim(),
     targetLabel: "设备 UUID",
-    authKey: fields.physicalBleAuthKey.value.trim(),
-    timeout: Number(fields.physicalBleTimeout.value || 5),
+    authKey: fields.bleAuthKey.value.trim(),
+    timeout: Number(fields.bleTimeout.value || 5),
     scanTimeout: 8,
     headerMode: "none",
     writeWithResponse: true,
@@ -1643,7 +1695,7 @@ async function executeCaseWithClosure(caseId, item, context, sharedPhysicalBatch
   request.usesSharedPhysicalCredential = isSharedPhysicalCredentialCase(caseId, sharedPhysicalBatch);
   request.preparesSharedPhysicalCredential = isFirstSharedPhysicalCredentialConfigurationCase(caseId, sharedPhysicalBatch);
   context.request = request;
-  if (request.physicalScenario && !["mqttRemoteDoor", "mqttBleOneKeyUnlock"].includes(request.physicalScenario)) {
+  if (request.physicalScenario && !["mqttRemoteDoor", "mqttBleOneKeyUnlock", "bleRemoteDoor"].includes(request.physicalScenario)) {
     state.activePhysicalRequest = request;
   }
   const buildUrl = state.protocol === "ble" ? "/api/ble/build" : "/api/build";
@@ -1655,7 +1707,7 @@ async function executeCaseWithClosure(caseId, item, context, sharedPhysicalBatch
   context.result.preparations = preparations;
   if (request.preparesSharedPhysicalCredential || request.usesSharedPhysicalCredential) {
     await prepareSharedPhysicalCredentialBatch(request, buildUrl, runUrl, preparations, sharedPhysicalBatch);
-  } else if (request.physicalScenario && !["mqttRemoteDoor", "mqttBleOneKeyUnlock"].includes(request.physicalScenario)) {
+  } else if (state.protocol !== "ble" && request.physicalScenario && !["mqttRemoteDoor", "mqttBleOneKeyUnlock", "bleRemoteDoor"].includes(request.physicalScenario)) {
     await runPhysicalPasswordPreflight(request, buildUrl, runUrl, preparations);
   }
   if (request.physicalPermissionKind) {
@@ -1686,7 +1738,7 @@ async function executeCaseWithClosure(caseId, item, context, sharedPhysicalBatch
     }
     if (state.stopRequested) break;
   }
-  if (request.physicalScenario && !["mqttRemoteDoor", "mqttBleOneKeyUnlock"].includes(request.physicalScenario)) {
+  if (request.physicalScenario && !["mqttRemoteDoor", "mqttBleOneKeyUnlock", "bleRemoteDoor"].includes(request.physicalScenario)) {
     const preparationVerdict = judgePreparations(preparations);
     if (!preparationVerdict.passed) {
       throw new Error(`机械臂用例执行前准备失败，已取消主请求和机械臂动作：${preparationVerdict.message}`);
@@ -1709,18 +1761,25 @@ async function executeCaseWithClosure(caseId, item, context, sharedPhysicalBatch
     }
     request.configBeforeAction = snapshotData;
   }
-  if (["mqttRemoteDoor", "mqttBleOneKeyUnlock"].includes(request.physicalScenario)) {
+  if (["mqttRemoteDoor", "mqttBleOneKeyUnlock", "bleRemoteDoor"].includes(request.physicalScenario)) {
     const oneKeyUnlock = request.physicalScenario === "mqttBleOneKeyUnlock";
+    const bleRemoteDoor = request.physicalScenario === "bleRemoteDoor";
     setStatus(
       oneKeyUnlock
-        ? `数字 ${request.physicalDigit} 一键开锁：${request.physicalBle?.sessionId ? "复用批次 BLE 连接" : "连接并认证 BLE"}后开启 MQTT 开锁开关`
-        : "远程开关门物理闭环：先订阅，再发送远程开门",
+        ? `数字 ${request.physicalDigit} 一键开锁：复用当前 BLE 连接并执行完整物理闭环`
+        : bleRemoteDoor
+          ? "BLE 远程开关门：先监听，再发送 BLE 开锁指令"
+          : "远程开关门物理闭环：先订阅，再发送远程开门",
       "warn",
     );
     const physical = await runMqttPhysicalScenario(request);
     const primarySend = (physical.actions || []).find((action) => (
-      action.kind === "mqttSend"
-      && (oneKeyUnlock ? action.payload?.cmd === "setConfig" : action.payload?.data?.command === 1)
+      bleRemoteDoor
+        ? action.kind === "ble" && action.name === "BLE 远程开锁"
+        : oneKeyUnlock && state.protocol === "ble"
+          ? action.kind === "ble" && String(action.name || "").startsWith("BLE 一键开锁")
+        : action.kind === "mqttSend"
+          && (oneKeyUnlock ? action.payload?.cmd === "setConfig" : action.payload?.data?.command === 1)
     ));
     const received = (physical.actions || [])
       .filter((action) => action.topic && !["mqttSend", "ble"].includes(action.kind))
@@ -1729,7 +1788,7 @@ async function executeCaseWithClosure(caseId, item, context, sharedPhysicalBatch
       ok: physical.status === "passed",
       elapsedMs: 0,
       published: primarySend ? { topic: primarySend.topic, payload: primarySend.payload } : { topic: "", payload: {} },
-      replyTopic: "access_device/v1/cmd/reply",
+      replyTopic: (bleRemoteDoor || (oneKeyUnlock && state.protocol === "ble")) ? "BLE Notify" : "access_device/v1/cmd/reply",
       received,
       events: physical.events || [],
       preparations,
@@ -1778,6 +1837,7 @@ async function executeCaseWithClosure(caseId, item, context, sharedPhysicalBatch
   result.restorations = [];
 
   const primaryVerdict = judgeResult(result, result.published?.payload || built.payload, request.expectedCode);
+  let pendingBleRestorations = [];
   if (request.physicalScenario && request.cmd === "insertPermission" && primaryVerdict.passed) {
     markPhysicalPasswordForCleanup(request, request.data?.code);
   }
@@ -1809,24 +1869,7 @@ async function executeCaseWithClosure(caseId, item, context, sharedPhysicalBatch
         });
       }
     }
-    for (const restoration of state.protocol === "ble" ? buildBleRestorationRequests(item) : []) {
-      const restoreBuilt = await postJson("/api/ble/build", restoration.request);
-      if (!restoreBuilt.ok) throw new Error(restoreBuilt.error || "构造恢复消息失败");
-      beginProtocolStep(restoration.label);
-      const restoreResult = await postJson("/api/ble/run", restoration.request);
-      logProtocolStepResult(restoration.label, restoreResult);
-      let confirmation = null;
-      if (restoration.confirmation) {
-        const delayMs = Number(restoration.confirmationDelayMs || 0);
-        if (delayMs > 0) await sleep(delayMs);
-        const confirmBuilt = await postJson("/api/ble/build", restoration.confirmation.request);
-        if (!confirmBuilt.ok) throw new Error(confirmBuilt.error || "构造恢复确认消息失败");
-        const confirmResult = await postJson("/api/ble/run", restoration.confirmation.request);
-        logProtocolStepResult(restoration.confirmation.label, confirmResult);
-        confirmation = { ...restoration.confirmation, built: confirmBuilt, result: confirmResult };
-      }
-      result.restorations.push({ ...restoration, built: restoreBuilt, result: restoreResult, confirmation });
-    }
+    pendingBleRestorations = state.protocol === "ble" ? buildBleRestorationRequests(item) : [];
   }
 
   if (request.physicalScenario && request.physicalScenario !== "mqttRemoteDoor") {
@@ -1846,8 +1889,8 @@ async function executeCaseWithClosure(caseId, item, context, sharedPhysicalBatch
         status: state.stopRequested ? "cancelled" : "skipped",
         phase: "prerequisite",
         errorCode: state.stopRequested ? "CANCELLED" : "PREREQUISITE_FAILED",
-        error: prerequisite.message || "MQTT 添加密码及回查未通过",
-        message: state.stopRequested ? "用户终止，未启动机械臂" : `未启动机械臂：${prerequisite.message || "MQTT 前置闭环失败"}`,
+        error: prerequisite.message || "协议前置闭环未通过",
+        message: state.stopRequested ? "用户终止，未启动机械臂" : `未启动机械臂：${prerequisite.message || "协议前置闭环失败"}`,
         actions: [],
         events: [],
       };
@@ -1858,6 +1901,25 @@ async function executeCaseWithClosure(caseId, item, context, sharedPhysicalBatch
     if (!request.usesSharedPhysicalCredential) {
       result.restorations.push(...await runMqttPhysicalCleanup(request));
     }
+  }
+
+  for (const restoration of pendingBleRestorations) {
+    const restoreBuilt = await postJson("/api/ble/build", restoration.request);
+    if (!restoreBuilt.ok) throw new Error(restoreBuilt.error || "构造恢复消息失败");
+    beginProtocolStep(restoration.label);
+    const restoreResult = await postJson("/api/ble/run", restoration.request);
+    logProtocolStepResult(restoration.label, restoreResult);
+    let confirmation = null;
+    if (restoration.confirmation) {
+      const delayMs = Number(restoration.confirmationDelayMs || 0);
+      if (delayMs > 0) await sleep(delayMs);
+      const confirmBuilt = await postJson("/api/ble/build", restoration.confirmation.request);
+      if (!confirmBuilt.ok) throw new Error(confirmBuilt.error || "构造恢复确认消息失败");
+      const confirmResult = await postJson("/api/ble/run", restoration.confirmation.request);
+      logProtocolStepResult(restoration.confirmation.label, confirmResult);
+      confirmation = { ...restoration.confirmation, built: confirmBuilt, result: confirmResult };
+    }
+    result.restorations.push({ ...restoration, built: restoreBuilt, result: restoreResult, confirmation });
   }
 
   return { request, built, result };
@@ -2445,10 +2507,10 @@ async function runMqttPhysicalScenario(request) {
         message: current.error || "机械臂物理闭环会话丢失",
       };
     }
-    if (current.safetyRecovery?.attempted && current.safetyRecovery.status === "failed") {
+    if (current.safetyRecovery?.attempted && current.safetyRecovery.status !== "passed") {
       state.stopRequested = true;
       appendExecutionLog(
-        `机械臂安全恢复失败，已停止后续测试：${current.safetyRecovery.message || "未能完成关门和锁定"}`,
+        `机械臂安全恢复未完整确认，已停止后续测试：${current.safetyRecovery.message || "未能完整确认关门和关锁"}`,
         "bad",
       );
     }
@@ -3058,6 +3120,22 @@ async function runVerificationRequestWithPolling(verification) {
 function buildBlePreparationRequests(item) {
   const id = item?.id || "";
   const primaryPassword = "TESTPWD001";
+  const physicalPasswords = Array.isArray(state.presets[id]?.physicalPasswords)
+    ? state.presets[id].physicalPasswords
+    : [];
+  if (item?.physicalScenario && physicalPasswords.length && id !== "whitelist.addPassword.physical") {
+    return [{
+      label: "准备机械臂测试密码 123456",
+      acceptableCodes: ["0x00", "0x1F"],
+      request: buildRequest("whitelist.addPassword.physical"),
+      confirmation: {
+        label: "查询确认机械臂测试密码",
+        kind: "bleContainsHex",
+        expected: { valueText: "123456" },
+        request: buildRequest("whitelist.queryPhysicalPassword"),
+      },
+    }];
+  }
   const needsPassword = ["whitelist.deletePassword", "whitelist.updatePassword", "whitelist.replacePassword"].includes(id);
   if (!needsPassword) return [];
   return [{
@@ -3135,8 +3213,22 @@ function buildBleVerificationRequests(item) {
     { id: "net.queryWifiMqtt", kind: "bleTlvContains", expectedTags: ["0x02", "0x05", "0x06"], label: "查询确认 WiFi/MQTT 配置已写入" },
     { id: "devInfo.queryNetworkState", kind: "bleMqttConnected", timeoutMs: 60000, intervalMs: 3000, label: "查询确认设备已连接 MQTT" },
   ];
+  map["whitelist.addPassword.physical"] = {
+    id: "whitelist.queryPhysicalPassword",
+    kind: "bleContainsHex",
+    valueText: "123456",
+    label: "查询确认机械臂测试密码已新增",
+  };
+  map["whitelist.deletePassword.physical"] = {
+    id: "whitelist.queryPhysicalPassword",
+    kind: "bleNotContainsHex",
+    code: "0x00|0x13|0x21",
+    valueText: "123456",
+    label: "查询确认机械臂测试密码已删除",
+  };
 
-  const spec = map[item?.id];
+  const protocolCaseId = state.presets[item?.id]?.protocolCaseId || item?.id;
+  const spec = map[item?.id] || map[protocolCaseId];
   if (!spec) return [];
   return (Array.isArray(spec) ? spec : [spec]).map((entry) => ({
     label: entry.label,
@@ -3154,22 +3246,38 @@ function buildBleRestorationRequests(item) {
     "config.keyboardOff": { restoreId: "config.keyboardOn", queryId: "config.queryKeyboard", tag: "0x05", valueHex: "01", label: "恢复键盘启用" },
     "config.alertsOff": { restoreId: "config.alertsOn", queryId: "config.queryAlerts", tag: "0x14", valueHex: "01", label: "恢复告警开启" },
     "wifi.scanOff": { restoreId: "wifi.scanOn", queryId: "wifi.list", kind: "bleStatusOnly", label: "恢复 WiFi 扫描开启" },
+    "config.keyboardOff.physical": { restoreId: "config.keyboardOn", queryId: "config.queryKeyboard", tag: "0x05", valueHex: "01", label: "恢复键盘启用" },
   };
-  const spec = map[item?.id];
-  if (!spec) return [];
-  const confirmation = spec.queryId ? {
-    label: `${spec.label}后回查确认`,
-    kind: spec.kind || "bleTlvEquals",
-    expected: spec,
-    request: buildRequest(spec.queryId),
-  } : null;
-  return [{
-    label: spec.label,
-    acceptableCodes: ["0x00"],
-    request: buildRequest(spec.restoreId),
-    confirmation,
-    confirmationDelayMs: 600,
-  }];
+  const specs = [];
+  if (map[item?.id]) specs.push(map[item.id]);
+  const needsPhysicalPasswordCleanup = item?.physicalScenario
+    && Array.isArray(state.presets[item.id]?.physicalPasswords)
+    && item.id !== "whitelist.deletePassword.physical";
+  if (needsPhysicalPasswordCleanup) {
+    specs.push({
+      restoreId: "whitelist.deletePassword.physical",
+      queryId: "whitelist.queryPhysicalPassword",
+      kind: "bleNotContainsHex",
+      code: "0x00|0x13|0x21",
+      valueText: "123456",
+      label: "清理机械臂测试密码 123456",
+    });
+  }
+  return specs.map((spec) => {
+    const confirmation = spec.queryId ? {
+      label: `${spec.label}后回查确认`,
+      kind: spec.kind || "bleTlvEquals",
+      expected: spec,
+      request: buildRequest(spec.queryId),
+    } : null;
+    return {
+      label: spec.label,
+      acceptableCodes: ["0x00", ...(spec.restoreId === "whitelist.deletePassword.physical" ? ["0x13", "0x21"] : [])],
+      request: buildRequest(spec.restoreId),
+      confirmation,
+      confirmationDelayMs: 600,
+    };
+  });
 }
 
 function buildVerificationRequests(item, request) {
@@ -3333,7 +3441,7 @@ function replacePlaceholders(value) {
 function validateFirmwareInputs(item) {
   if (item?.physicalScenario) {
     const passwords = state.presets[item.id]?.physicalPasswords || [];
-    const passwordScenario = !["mqttRemoteDoor", "mqttBleOneKeyUnlock"].includes(item.physicalScenario);
+    const passwordScenario = !["mqttRemoteDoor", "mqttBleOneKeyUnlock", "bleRemoteDoor"].includes(item.physicalScenario);
     if (passwordScenario && (!passwords.length || passwords.some((password) => !/^\d{6}$/.test(String(password))))) {
       return { ok: false, message: "机械臂按键覆盖密码必须全部是 6 位数字" };
     }
@@ -3346,20 +3454,20 @@ function validateFirmwareInputs(item) {
     if (robotUrl.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(robotUrl.hostname)) {
       return { ok: false, message: "机械臂服务必须使用本机 HTTP 地址" };
     }
-    if (["mqttPasswordDoor", "mqttRemoteDoor", "mqttAutoLock", "mqttBleOneKeyUnlock"].includes(item.physicalScenario)
+    if (["mqttPasswordDoor", "mqttRemoteDoor", "mqttAutoLock", "mqttBleOneKeyUnlock", "bleRemoteDoor"].includes(item.physicalScenario)
       && (!fields.robotOpenWorkflow.value.trim() || !fields.robotCloseWorkflow.value.trim())) {
       return { ok: false, message: "请填写机械臂开门和关门流程名称" };
     }
     if (item.physicalScenario === "mqttBleOneKeyUnlock") {
-      if (!fields.uuid.value.trim()) {
-        return { ok: false, message: "请填写设备 UUID；物理闭环 BLE 将按该 UUID 扫描设备" };
+      if (state.protocol === "ble" && !state.bleSessionId) {
+        return { ok: false, message: "请先连接并认证 BLE 设备" };
       }
-      if (!fields.physicalBleAuthKey.value.trim()) {
-        return { ok: false, message: "请填写物理闭环 BLE 认证秘钥" };
+      if (!String(connectedBleDevice()?.sn || fields.uuid.value || "").trim()) {
+        return { ok: false, message: "未识别设备 UUID/SN，无法匹配 MQTT 物理上报" };
       }
-      const bleTimeout = Number(fields.physicalBleTimeout.value);
+      const bleTimeout = Number(fields.bleTimeout.value);
       if (!Number.isFinite(bleTimeout) || bleTimeout < 1 || bleTimeout > 60) {
-        return { ok: false, message: "物理闭环 BLE 回复超时必须在 1~60 秒之间" };
+        return { ok: false, message: "BLE 回复超时必须在 1~60 秒之间" };
       }
     }
     const limits = [
@@ -3367,7 +3475,7 @@ function validateFirmwareInputs(item) {
       ...(passwordScenario || item.physicalScenario === "mqttBleOneKeyUnlock"
         ? [[Number(fields.robotStepTimeout.value), 5, 180, "单键动作超时"]]
         : []),
-      ...(["mqttPasswordDoor", "mqttRemoteDoor", "mqttAutoLock", "mqttBleOneKeyUnlock"].includes(item.physicalScenario)
+      ...(["mqttPasswordDoor", "mqttRemoteDoor", "mqttAutoLock", "mqttBleOneKeyUnlock", "bleRemoteDoor"].includes(item.physicalScenario)
         ? [[Number(fields.robotWorkflowTimeout.value), 10, 600, "开关门动作超时"]]
         : []),
     ];
@@ -3379,8 +3487,11 @@ function validateFirmwareInputs(item) {
     if (!state.bleResources[String(resource.fileType)]) {
       return { ok: false, message: `\u8bf7\u5148\u9009\u62e9\u8d44\u6e90\u7c7b\u578b 0x${resource.fileType.toString(16).padStart(2, "0").toUpperCase()} \u5bf9\u5e94\u7684\u6587\u4ef6` };
     }
-    if ([1, 2].includes(Number(resource.fileType)) && !resource.expectedVersion) {
+    if ([0, 2].includes(Number(resource.fileType)) && !resource.expectedVersion) {
       return { ok: false, message: `\u8bf7\u5148\u586b\u5199\u8d44\u6e90\u7c7b\u578b 0x${resource.fileType.toString(16).padStart(2, "0").toUpperCase()} \u5347\u7ea7\u540e\u7684\u671f\u671b\u7248\u672c` };
+    }
+    if (Number(resource.fileType) === 2 && !bleFirmwareLabels().supportsType2) {
+      return { ok: false, message: "004_FP 设备不支持 type=2 固件升级" };
     }
   }
   if (item?.cmd !== "upgradeFirmware") return { ok: true };
@@ -3443,7 +3554,9 @@ function addRecord(item, request, built, result) {
     result.physical,
     result.mainRequestExecuted !== false && !physicalOwnsPrimary,
   );
-  const timeline = state.protocol === "ble" ? [] : buildMqttTimeline(item, request, built, result);
+  const timeline = state.protocol === "ble" && !request.physicalScenario
+    ? []
+    : buildMqttTimeline(item, request, built, result);
   const executionVerdict = result.executionError
     ? { passed: false, code: "", message: result.executionError }
     : null;
@@ -3798,7 +3911,7 @@ function buildMqttTimeline(item, request, built, result) {
   retryAttempts.forEach((attempt, index) => {
     steps.push(mqttExchangeStep(`${mainLabel}（第 ${index + 1} 次，未回复后重试）`, built, attempt));
   });
-  if (!["mqttRemoteDoor", "mqttBleOneKeyUnlock"].includes(request.physicalScenario) && result.mainRequestExecuted !== false) {
+  if (!["mqttRemoteDoor", "mqttBleOneKeyUnlock", "bleRemoteDoor"].includes(request.physicalScenario) && result.mainRequestExecuted !== false) {
     steps.push(mqttExchangeStep(retryAttempts.length ? `${mainLabel}（重试）` : mainLabel, built, result));
   }
 
@@ -3977,7 +4090,7 @@ function judgePhysicalScenario(request, physical) {
   if (!request.physicalScenario) return { passed: true };
   if (physical?.status === "passed" && physical.ok) {
     const peak = Number(physical.peakLoad || 0);
-    const successMessage = request.physicalScenario === "mqttRemoteDoor"
+    const successMessage = ["mqttRemoteDoor", "bleRemoteDoor"].includes(request.physicalScenario)
       ? `${physical.message || "远程开关门物理闭环通过"}，峰值负载 ${peak}`
       : request.physicalScenario === "mqttBleOneKeyUnlock"
         ? `${physical.message || `数字 ${request.physicalDigit} 一键开锁物理闭环通过`}，峰值负载 ${peak}`

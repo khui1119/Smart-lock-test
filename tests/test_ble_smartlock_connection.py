@@ -6,7 +6,12 @@ import pytest
 import ble_protocol
 from automation import ble_runtime
 from automation import reporting
-from automation.cases import list_ble_cases
+from automation.cases import (
+    BLE_PRESETS,
+    ble_firmware_resource_label,
+    ble_firmware_resource_supported,
+    list_ble_cases,
+)
 
 
 def test_smartlock_manufacturer_data_extracts_sn_and_type():
@@ -76,10 +81,21 @@ def test_ble_case_metadata_matches_mqtt_style_partitions():
     assert "config.queryOpenTimeout" in cases
     assert "net.queryWifiMqtt" in cases
     assert "wifi.listStrong" in cases
-    assert cases["resource.type1.full"]["dangerous"] is True
+    assert cases["resource.type0.full"]["dangerous"] is True
     assert cases["resource.type8.full"]["cmd"] == "0xA4"
     assert "resource.type11.full" in cases
     assert cases["restore.reboot"]["dangerous"] is True
+    assert cases["restore.reboot"]["runOrder"] < cases["restore.factoryConfig"]["runOrder"]
+    assert max(
+        case["runOrder"]
+        for case in cases.values()
+        if case["id"] not in {"restore.reboot", "restore.factoryConfig"}
+    ) < cases["restore.reboot"]["runOrder"]
+    for digit in range(10):
+        physical = cases[f"control.oneKeyUnlock.digit{digit}.physical"]
+        assert physical["physicalScenario"] == "mqttBleOneKeyUnlock"
+        assert physical["defaultSelected"] is False
+        assert physical["dangerous"] is False
     assert cases["event.any"]["direction"] == "event"
     assert cases["event.any"]["cmd"] == "*"
 
@@ -88,11 +104,12 @@ def test_ble_resource_file_inputs_cover_firmware_audio_and_cert_types():
     index_html = (Path(__file__).resolve().parents[1] / "web" / "index.html").read_text(encoding="utf-8")
     app_js = (Path(__file__).resolve().parents[1] / "web" / "app.js").read_text(encoding="utf-8")
 
-    for file_type in range(1, 12):
+    for file_type in [0, *range(2, 12)]:
         assert f'data-ble-resource-file="{file_type}"' in index_html
+    assert 'data-ble-resource-file="1"' not in index_html
     assert 'id="wifiSsid"' in index_html
     assert 'id="wifiPassword"' in index_html
-    assert 'id="bleResourceType1Version"' in index_html
+    assert 'id="bleResourceType0Version"' in index_html
     assert 'id="bleResourceType2Version"' in index_html
     assert "expectedVersion: bleResourceExpectedVersion(fileType)" in app_js
 
@@ -124,6 +141,26 @@ def test_ble_state_changing_cases_expose_closure_pacing_metadata():
         "net.configMqttHost",
     ]:
         assert removed_id not in cases
+
+
+def test_ble_physical_cases_cover_remote_password_configuration_and_digits():
+    cases = {case["id"]: case for case in list_ble_cases()}
+    expected = {
+        "control.door.physical": "bleRemoteDoor",
+        "whitelist.addPassword.physical": "mqttPasswordDoor",
+        "whitelist.deletePassword.physical": "mqttPasswordRejected",
+        "config.autoLockOn.physical": "mqttAutoLock",
+        "config.autoLockOff.physical": "mqttAutoLock",
+        "config.keyboardOff.physical": "mqttPasswordSilent",
+        "config.keyboardOn.physical": "mqttPasswordDoor",
+        "config.openTimeout15s.physical": "mqttOpenTimeout",
+    }
+    for case_id, scenario in expected.items():
+        assert cases[case_id]["physicalScenario"] == scenario
+        assert cases[case_id]["defaultSelected"] is False
+        assert cases[case_id]["dangerous"] is False
+    digit_orders = [cases[f"control.oneKeyUnlock.digit{digit}.physical"]["runOrder"] for digit in range(10)]
+    assert digit_orders == sorted(digit_orders)
 
 
 def test_ble_frontend_defines_closure_for_state_changing_operations():
@@ -227,26 +264,97 @@ def test_ble_resource_full_flow_builds_fast_update_frames_and_auto_packets():
     assert frames[2][1].data == bytes.fromhex("01 00 AA AA")
 
 
+def test_type_zero_firmware_flow_writes_zero_resource_type():
+    resource = {
+        "fileType": 0,
+        "size": 1,
+        "md5": "00112233445566778899AABBCCDDEEFF",
+        "fileHex": "AA",
+    }
+    frames = ble_runtime.build_ble_resource_flow_frames(
+        BLE_PRESETS["resource.type0.full"],
+        resource,
+        {"headerMode": "none"},
+    )
+
+    assert frames[0][1].command == 0xA4
+    assert ble_protocol.decode_tlv(frames[0][1].data)[0] == {
+        "tag": "0x01",
+        "length": 1,
+        "valueHex": "00",
+        "valueText": "\x00",
+    }
+
+
 def test_ble_firmware_resource_flow_defines_version_closure_and_reconnect():
-    assert ble_runtime.ble_resource_version_query_preset(1) == {
+    assert ble_runtime.ble_resource_version_query_preset(0, "L001") == {
         "command": 0x01,
         "dataHex": "0200",
         "versionTag": "0x02",
-        "versionName": "外锁 BLE 固件版本",
+        "versionName": "蓝牙固件版本",
     }
-    assert ble_runtime.ble_resource_version_query_preset(2) == {
+    assert ble_runtime.ble_resource_version_query_preset(2, "L002") == {
         "command": 0x01,
         "dataHex": "0800",
         "versionTag": "0x08",
-        "versionName": "触摸固件版本",
+        "versionName": "后锁固件版本",
     }
     app_js = (Path(__file__).resolve().parents[1] / "web" / "app.js").read_text(encoding="utf-8")
     runtime_py = (Path(__file__).resolve().parents[1] / "automation" / "ble_runtime.py").read_text(encoding="utf-8")
     assert "reconnect_after_upgrade" in runtime_py
     assert "升级后重新扫描连接并认证" in runtime_py
     assert "bleResourceExpectedVersion(fileType)" in app_js
-    assert "bleResourceType1Version" in app_js
+    assert "bleResourceType0Version" in app_js
     assert "bleResourceType2Version" in app_js
+
+
+def test_ble_firmware_types_follow_connected_device_id():
+    assert ble_firmware_resource_label(0, "L001") == "蓝牙固件"
+    assert ble_firmware_resource_label(2, "001") == "英飞凌固件"
+    assert ble_firmware_resource_label(0, "L002") == "前锁固件"
+    assert ble_firmware_resource_label(2, "002") == "后锁固件"
+    assert ble_firmware_resource_label(0, "K004_FP") == "蓝牙固件"
+    assert ble_firmware_resource_supported(2, "K004_FP") is False
+    assert ble_firmware_resource_supported(2, "L002") is True
+    assert ble_runtime.ble_resource_requires_reconnect(0) is True
+    assert ble_runtime.ble_resource_requires_reconnect(2) is False
+
+
+def test_ble_reboot_reconnects_same_session_after_command(monkeypatch):
+    class FakeSession:
+        def __init__(self):
+            self.events = []
+            self.reconnects = []
+
+        def write_and_wait(self, frame, timeout):
+            return {
+                "ok": True,
+                "elapsedMs": 10,
+                "published": {"topic": "BLE GATT Write", "payload": ble_protocol.frame_summary(frame)},
+                "replyTopic": "BLE Notify",
+                "received": [{"topic": "BLE Notify", "payload": {"command": "0xB0", "status": "0x00"}}],
+            }
+
+        def reconnect_after_device_restart(self, timeout, action_name):
+            self.reconnects.append((timeout, action_name))
+
+    session = FakeSession()
+    with ble_runtime.BLE_SESSIONS_LOCK:
+        ble_runtime.BLE_SESSIONS["reboot-session"] = session
+    try:
+        result = ble_runtime.run_ble_visual_case({
+            "caseId": "restore.reboot",
+            "sessionId": "reboot-session",
+            "timeout": 1,
+            "ble": {"headerMode": "none"},
+        })
+    finally:
+        with ble_runtime.BLE_SESSIONS_LOCK:
+            ble_runtime.BLE_SESSIONS.pop("reboot-session", None)
+
+    assert session.reconnects == [(90.0, "设备重启")]
+    assert result["steps"][0]["label"] == "设备重启后重新扫描连接并认证"
+    assert BLE_PRESETS["restore.reboot"]["reconnectAfterCommand"] is True
 
 
 def test_ble_version_from_result_reads_tlv_text():
