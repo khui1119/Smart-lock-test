@@ -28,6 +28,16 @@ from automation.cases import (
     list_ble_cases,
     list_cases,
 )
+from automation.mqtt_runtime import (
+    command_reply_succeeded,
+    contains_expected_event,
+    contains_expected_events,
+    event_data_matches,
+    run_mqtt_case as execute_mqtt_case,
+    serial_matches,
+    start_mqtt_batch_session,
+    stop_mqtt_batch_session,
+)
 from automation.ble_profiles import ble_firmware_profiles_payload
 from automation.physical_runtime import (
     physical_session_status,
@@ -83,103 +93,7 @@ def build_message(request: dict[str, Any]) -> protocol.MqttMessage:
 
 def run_mqtt_case(request: dict[str, Any]) -> dict[str, Any]:
     message = build_message(request)
-    broker = request.get("broker") or {}
-    host = broker.get("host")
-    if not host:
-        raise protocol.ProtocolError("请填写 MQTT Host")
-
-    mqtt = import_paho()
-    port = int(broker.get("port") or 1883)
-    keepalive = int(broker.get("keepalive") or 30)
-    timeout = float(request.get("timeout") or 5)
-    client_id = broker.get("clientId") or f"mqtt-visual-{protocol.serial_no()}"
-    username = broker.get("username") or None
-    password = broker.get("password") or None
-    reply_topic = protocol.CMD_REPLY_TOPIC if request.get("direction", "command") == "command" else protocol.event_reply_topic(request["uuid"])
-    received: queue.Queue[dict[str, Any]] = queue.Queue()
-    events: list[dict[str, Any]] = []
-
-    def on_connect(client, userdata, flags, reason_code, properties=None):
-        events.append({"type": "connect", "reason": str(reason_code)})
-        client.subscribe(reply_topic, qos=0)
-        if request.get("waitForEvent") or request.get("waitForEvents"):
-            client.subscribe(protocol.EVENT_TOPIC, qos=0)
-
-    def on_message(client, userdata, mqtt_message):
-        raw = mqtt_message.payload.decode("utf-8", errors="replace")
-        try:
-            payload = json.loads(raw)
-        except json.JSONDecodeError:
-            payload = raw
-        received.put(
-            {
-                "topic": mqtt_message.topic,
-                "payload": payload,
-                "raw": raw,
-                "retain": bool(getattr(mqtt_message, "retain", False)),
-            }
-        )
-
-    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=client_id)
-    if username:
-        client.username_pw_set(username, password)
-    client.on_connect = on_connect
-    client.on_message = on_message
-
-    started = time.time()
-    try:
-        client.connect(host, port, keepalive=keepalive)
-        client.loop_start()
-        time.sleep(0.25)
-        publish_info = client.publish(message.topic, message.json(), qos=0)
-        publish_info.wait_for_publish(timeout=timeout)
-        replies = collect_command_replies(received, timeout, message.payload.get("serialNo"))
-        during_upgrade_result = None
-        during_upgrade = request.get("duringUpgrade")
-        if during_upgrade and command_reply_succeeded(replies, message.payload.get("serialNo")):
-            during_message = protocol.cmd_request(
-                str(during_upgrade.get("cmd") or "getConfig"),
-                request["uuid"],
-                during_upgrade.get("data"),
-            )
-            during_publish = client.publish(during_message.topic, during_message.json(), qos=0)
-            during_publish.wait_for_publish(timeout=timeout)
-            during_replies = collect_command_replies(received, timeout, during_message.payload.get("serialNo"))
-            replies.extend(
-                item
-                for item in during_replies
-                if item.get("topic") == protocol.EVENT_TOPIC and item not in replies
-            )
-            during_upgrade_result = {
-                "ok": True,
-                "published": {"topic": during_message.topic, "payload": during_message.payload},
-                "replyTopic": protocol.CMD_REPLY_TOPIC,
-                "received": during_replies,
-            }
-        expected_events = request.get("waitForEvents") or ([request["waitForEvent"]] if request.get("waitForEvent") else [])
-        if expected_events and command_reply_succeeded(replies, message.payload.get("serialNo")) and not contains_expected_events(replies, request["uuid"], expected_events):
-            replies.extend(
-                collect_expected_events(
-                    received,
-                    float(request.get("eventTimeout") or timeout),
-                    request["uuid"],
-                    expected_events,
-                    existing_items=replies,
-                )
-            )
-    finally:
-        client.loop_stop()
-        client.disconnect()
-
-    return {
-        "ok": True,
-        "elapsedMs": int((time.time() - started) * 1000),
-        "published": {"topic": message.topic, "payload": message.payload},
-        "replyTopic": reply_topic,
-        "received": replies,
-        "events": events,
-        "duringUpgrade": during_upgrade_result,
-    }
+    return execute_mqtt_case(request, message, import_paho())
 
 
 def run_mqtt_listen(request: dict[str, Any]) -> dict[str, Any]:
@@ -345,97 +259,6 @@ def collect_messages(messages: queue.Queue[dict[str, Any]], timeout: float) -> l
     return items
 
 
-def collect_command_replies(messages: queue.Queue[dict[str, Any]], timeout: float, serial_no: str | None) -> list[dict[str, Any]]:
-    deadline = time.time() + timeout
-    items = []
-    while time.time() < deadline:
-        try:
-            item = messages.get(timeout=0.2)
-        except queue.Empty:
-            continue
-        items.append(item)
-        payload = item.get("payload")
-        if (
-            serial_no
-            and isinstance(payload, dict)
-            and serial_matches(serial_no, payload.get("serialNo"))
-            and "code" in payload
-        ):
-            break
-    return items
-
-
-def command_reply_succeeded(items: list[dict[str, Any]], serial_no: str | None) -> bool:
-    return any(
-        isinstance(item.get("payload"), dict)
-        and serial_matches(serial_no, item["payload"].get("serialNo"))
-        and item["payload"].get("code") == protocol.SUCCESS_CODE
-        for item in items
-    )
-
-
-def contains_expected_event(items: list[dict[str, Any]], device_uuid: str, expected: dict[str, Any]) -> bool:
-    return any(
-        item.get("topic") == protocol.EVENT_TOPIC
-        and not item.get("retain")
-        and isinstance(item.get("payload"), dict)
-        and item["payload"].get("uuid") == device_uuid
-        and item["payload"].get("cmd") == expected.get("cmd")
-        and event_data_matches(item["payload"].get("data"), expected.get("data"))
-        for item in items
-    )
-
-
-def contains_expected_events(items: list[dict[str, Any]], device_uuid: str, expected_events: list[dict[str, Any]]) -> bool:
-    return all(contains_expected_event(items, device_uuid, expected) for expected in expected_events)
-
-
-def event_data_matches(actual: Any, expected: Any) -> bool:
-    if expected is None:
-        return True
-    if isinstance(expected, dict):
-        return isinstance(actual, dict) and all(
-            key in actual and event_data_matches(actual[key], value)
-            for key, value in expected.items()
-        )
-    if actual == expected:
-        return True
-    try:
-        return float(actual) == float(expected)
-    except (TypeError, ValueError):
-        return str(actual) == str(expected)
-
-
-def collect_expected_event(messages: queue.Queue[dict[str, Any]], timeout: float, device_uuid: str, expected: dict[str, Any]) -> list[dict[str, Any]]:
-    return collect_expected_events(messages, timeout, device_uuid, [expected])
-
-
-def collect_expected_events(
-    messages: queue.Queue[dict[str, Any]],
-    timeout: float,
-    device_uuid: str,
-    expected_events: list[dict[str, Any]],
-    existing_items: list[dict[str, Any]] | None = None,
-) -> list[dict[str, Any]]:
-    deadline = time.time() + timeout
-    items: list[dict[str, Any]] = []
-    observed = list(existing_items or [])
-    while time.time() < deadline:
-        try:
-            item = messages.get(timeout=0.2)
-        except queue.Empty:
-            continue
-        items.append(item)
-        observed.append(item)
-        if contains_expected_events(observed, device_uuid, expected_events):
-            break
-    return items
-
-
-def serial_matches(request_serial: str | None, reply_serial: Any) -> bool:
-    return protocol.serial_matches(request_serial, reply_serial)
-
-
 def import_paho():
     try:
         import paho.mqtt.client as mqtt
@@ -496,6 +319,12 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.path == "/api/run":
                 self.write_json(run_mqtt_case(body))
+                return
+            if self.path == "/api/mqtt/session/start":
+                self.write_json(start_mqtt_batch_session(body, import_paho()))
+                return
+            if self.path == "/api/mqtt/session/stop":
+                self.write_json(stop_mqtt_batch_session(body))
                 return
             if self.path == "/api/ble/run":
                 self.write_json(run_ble_visual_case(body))

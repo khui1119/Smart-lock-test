@@ -8,6 +8,7 @@
 - `automation/ble_physical_cases.py`：BLE 机械臂用例目录、标题、顺序和物理场景元数据。
 - `automation/ble_profiles.py`：BLE 广播型号、设备 ID 别名、固件目标、版本查询和升级后重连能力的唯一后端配置源。
 - `automation/ble_runtime.py`：BLE 扫描、连接、认证、Notify、资源传输和 BLE 会话状态。
+- `automation/mqtt_runtime.py`：MQTT 批次命令长连接、双 Topic SUBACK 就绪、消息收件箱、`serialNo + UUID + cmd` 回复关联和分阶段事件等待。
 - `automation/physical_runtime.py`：机械臂本地 HTTP 适配，以及 MQTT/BLE 密码、配置、远程开关门和 BLE 一键开锁物理闭环会话。开门、关门、自动关锁判断、主动关锁和稳定等待复用同一内部流程；机械臂服务只允许访问 loopback 地址，BLE 连接复用 `automation/ble_runtime.py`。
 - `automation/reporting.py`：MQTT/BLE 的 JSON、Markdown、HTML 报告保存与渲染。
 - `mqtt_protocol.py`：MQTT 消息构造与协议校验，不包含 UI 或网络会话状态。

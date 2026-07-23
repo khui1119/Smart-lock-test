@@ -50,6 +50,7 @@ const state = {
   plannedTotal: 0,
   stopRequested: false,
   currentController: null,
+  mqttSessionId: "",
   physicalRunId: "",
   activePhysicalRequest: null,
   liveListenSessionId: "",
@@ -1284,6 +1285,7 @@ async function runSelectedCases() {
       const item = state.cases.find((caseItem) => caseItem.id === id);
       return item && !isMonitorCase(item);
     });
+    await startMqttBatchSession();
     await ensureSharedPhysicalMqttListener(commandIds);
     sharedPhysicalBatch = createSharedPhysicalCredentialBatch(commandIds);
     state.plannedTotal = commandIds.length;
@@ -1372,8 +1374,43 @@ async function runSelectedCases() {
     if (orphanedRestorations.length) {
       addSharedPhysicalBatchCleanupRecord(sharedPhysicalBatch, orphanedRestorations);
     }
+    await stopMqttBatchSession();
     state.currentController = null;
     setBusy(false);
+  }
+}
+
+async function startMqttBatchSession() {
+  if (state.protocol !== "mqtt") return;
+  setStatus("正在建立批次级 MQTT 命令会话并确认订阅...", "warn");
+  const result = await postJson("/api/mqtt/session/start", {
+    broker: {
+      host: fields.host.value.trim(),
+      port: Number(fields.port.value || 1883),
+      username: fields.username.value.trim(),
+      password: fields.password.value,
+      keepalive: 30,
+    },
+    timeout: 10,
+  });
+  if (!result.ok || result.status !== "ready" || !result.sessionId) {
+    throw new Error(result.error || "批次级 MQTT 命令会话启动失败");
+  }
+  state.mqttSessionId = result.sessionId;
+  appendExecutionLog(
+    `批次级 MQTT 命令会话已就绪：持续订阅 ${result.subscriptions?.join("、") || "命令回复和设备事件"}`,
+    "ok",
+  );
+}
+
+async function stopMqttBatchSession() {
+  const sessionId = state.mqttSessionId;
+  state.mqttSessionId = "";
+  if (!sessionId) return;
+  try {
+    await postJson("/api/mqtt/session/stop", { sessionId });
+  } catch (_error) {
+    // 本地服务退出时无需用会话清理错误覆盖本轮测试结果。
   }
 }
 
@@ -1480,6 +1517,7 @@ async function stopRun() {
   if (state.physicalRunId) {
     await postJson("/api/physical/stop", { runId: state.physicalRunId });
   }
+  await stopMqttBatchSession();
   setStatus("正在终止当前测试...", "warn");
 }
 
@@ -3103,11 +3141,21 @@ function buildPreparationRequests(item, request) {
 async function runVerificationRequestWithPolling(verification) {
   const runUrl = state.protocol === "ble" ? "/api/ble/run" : "/api/run";
   let result = await postJson(runUrl, verification.request, { abortable: true });
-  if (state.protocol !== "ble" || verification.kind !== "bleMqttConnected") return result;
+  const bleReconnectCheck = state.protocol === "ble" && verification.kind === "bleMqttConnected";
+  const mqttUpgradeCheck = state.protocol === "mqtt" && verification.kind === "upgradeVersion";
+  if (!bleReconnectCheck && !mqttUpgradeCheck) return result;
   const deadline = Date.now() + Number(verification.timeoutMs || 60000);
   while (!state.stopRequested && Date.now() < deadline) {
-    const verdict = judgeBleVerificationData({ ...verification, result });
-    if (verdict.passed) return result;
+    const dataVerdict = bleReconnectCheck
+      ? judgeBleVerificationData({ ...verification, result })
+      : judgeVerificationData({ ...verification, result });
+    const replyVerdict = bleReconnectCheck
+      ? { passed: true }
+      : judgeResult(result, result.published?.payload, "000000");
+    if (replyVerdict.passed && dataVerdict.passed) return result;
+    if (mqttUpgradeCheck) {
+      setStatus("设备已上报重新连接，等待 getConfig 就绪并确认升级版本...", "warn");
+    }
     await sleep(Number(verification.intervalMs || 3000));
     result = await postJson(runUrl, verification.request, { abortable: true });
   }
@@ -3137,6 +3185,8 @@ function buildVerificationRequests(item, request) {
       },
       baseline: request.configBeforeAction,
       request: buildAdHocRequest("getConfig", null),
+      timeoutMs: 60000,
+      intervalMs: 3000,
     }];
   }
   if (request.cmd === "setConfig" && request.data && typeof request.data === "object") {
@@ -5121,6 +5171,9 @@ function expectedReplyTopic(request) {
 
 async function postJson(url, body, options = {}) {
   let controller = null;
+  const requestBody = url === "/api/run" && state.mqttSessionId && body && typeof body === "object"
+    ? { ...body, mqttSessionId: state.mqttSessionId }
+    : body;
   if (options.abortable) {
     controller = new AbortController();
     state.currentController = controller;
@@ -5129,7 +5182,7 @@ async function postJson(url, body, options = {}) {
     const response = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+      body: JSON.stringify(requestBody),
       signal: controller?.signal,
     });
     return await response.json();
