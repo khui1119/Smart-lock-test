@@ -939,7 +939,7 @@ def test_robot_preflight_failure_is_visible_in_exported_reports():
 
 def test_wifi_credentials_are_in_ble_config_not_mqtt_config():
     index_html = (Path(__file__).resolve().parents[1] / "web" / "index.html").read_text(encoding="utf-8")
-    mqtt_config = index_html.split('<section class="config mqtt-config panel" id="mqttConfig">', 1)[1].split("</section>", 1)[0]
+    mqtt_config = index_html.split('<section class="mqtt-config panel" id="mqttConfig">', 1)[1].split("</section>", 1)[0]
     ble_config = index_html.split('<section class="ble-config panel hidden" id="bleConfig">', 1)[1].split("</section>", 1)[0]
 
     assert 'id="wifiSsid"' not in mqtt_config
@@ -952,7 +952,7 @@ def test_ble_page_uses_grouped_connection_collapsible_resources_and_shared_robot
     root = Path(__file__).resolve().parents[1]
     index_html = (root / "web" / "index.html").read_text(encoding="utf-8")
     styles = (root / "web" / "styles.css").read_text(encoding="utf-8")
-    mqtt_config = index_html.split('<section class="config mqtt-config panel" id="mqttConfig">', 1)[1].split("</section>", 1)[0]
+    mqtt_config = index_html.split('<section class="mqtt-config panel" id="mqttConfig">', 1)[1].split("</section>", 1)[0]
 
     assert 'class="ble-config-body"' in index_html
     assert 'class="ble-connection-card"' in index_html
@@ -963,6 +963,22 @@ def test_ble_page_uses_grouped_connection_collapsible_resources_and_shared_robot
     assert 'id="robotConfigGroup"' not in mqtt_config
     assert ".ble-config-body" in styles
     assert ".ble-resource-panel[open]" in styles
+
+
+def test_mqtt_page_uses_grouped_connection_and_collapsible_upgrade_panel():
+    root = Path(__file__).resolve().parents[1]
+    index_html = (root / "web" / "index.html").read_text(encoding="utf-8")
+    styles = (root / "web" / "styles.css").read_text(encoding="utf-8")
+    app_js = (root / "web" / "app.js").read_text(encoding="utf-8")
+
+    assert '<section class="mqtt-config panel" id="mqttConfig">' in index_html
+    assert 'class="mqtt-connection-card"' in index_html
+    assert 'class="mqtt-connection-fields"' in index_html
+    assert '<details class="mqtt-upgrade-panel panel" id="mqttUpgradePanel">' in index_html
+    assert 'class="mqtt-upgrade-summary"' in index_html
+    assert ".mqtt-upgrade-panel[open]" in styles
+    assert 'mqttUpgradePanel: el("mqttUpgradePanel")' in app_js
+    assert 'fields.mqttUpgradePanel.classList.toggle("hidden", protocol !== "mqtt")' in app_js
 
 
 def test_frontend_has_realtime_log_and_ordered_mqtt_timeline():

@@ -145,6 +145,7 @@ const fields = {
   mqttRestoreCase: el("mqttRestoreCase"),
   subtitle: el("subtitle"),
   mqttConfig: el("mqttConfig"),
+  mqttUpgradePanel: el("mqttUpgradePanel"),
   bleConfig: el("bleConfig"),
   pageTitle: el("pageTitle"),
   commandPanel: el("commandPanel"),
@@ -678,6 +679,7 @@ async function switchProtocol(protocol) {
   fields.mqttTab.classList.toggle("active", protocol === "mqtt");
   fields.bleTab.classList.toggle("active", protocol === "ble");
   fields.mqttConfig.classList.toggle("hidden", protocol !== "mqtt");
+  fields.mqttUpgradePanel.classList.toggle("hidden", protocol !== "mqtt");
   fields.bleConfig.classList.toggle("hidden", protocol !== "ble");
   fields.bleResourcePanel.classList.toggle("hidden", protocol !== "ble");
   fields.reportPanel.classList.toggle("hidden", false);

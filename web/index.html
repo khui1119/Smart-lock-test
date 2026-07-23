@@ -98,10 +98,23 @@
         </form>
       </dialog>
 
-      <section class="config mqtt-config panel" id="mqttConfig">
-        <div class="config-group">
-          <h2>MQTT 连接</h2>
-          <div class="connection-fields">
+      <section class="mqtt-config panel" id="mqttConfig">
+        <header class="mqtt-config-head">
+          <div>
+            <span class="section-kicker">MQTT BROKER</span>
+            <h2>设备与 MQTT 连接</h2>
+            <p>填写 Broker 和设备 UUID；测试回复按设备主题和消息序列号关联。</p>
+          </div>
+          <span class="mqtt-config-note">连接参数</span>
+        </header>
+        <div class="mqtt-connection-card">
+          <div class="subsection-title">
+            <div>
+              <h3>Broker 连接</h3>
+              <p>用户名和密码按 Broker 实际认证配置填写。</p>
+            </div>
+          </div>
+          <div class="mqtt-connection-fields">
             <label>MQTT 地址<input id="host" value="127.0.0.1" autocomplete="off" /></label>
             <label>端口<input id="port" type="number" value="1883" /></label>
             <label>用户名<input id="username" autocomplete="off" /></label>
@@ -110,9 +123,23 @@
             <label>等待回复秒数<input id="timeout" type="number" min="1" max="60" value="15" /></label>
           </div>
         </div>
-        <div class="config-group upgrade-group">
+      </section>
+
+      <details class="mqtt-upgrade-panel panel" id="mqttUpgradePanel">
+        <summary class="mqtt-upgrade-summary">
+          <div>
+            <span class="section-kicker">FIRMWARE UPGRADE</span>
+            <h2>远程升级设置</h2>
+            <p>执行升级用例时再展开填写，普通 MQTT 用例无需配置。</p>
+          </div>
+          <span class="resource-count">3 类固件</span>
+        </summary>
+        <div class="mqtt-upgrade-body">
           <div class="upgrade-heading">
-            <h2>升级设置</h2>
+            <div>
+              <h3>升级参数</h3>
+              <p>升级 URL 文件名需包含目标版本号，MD5 使用 32 位值。</p>
+            </div>
             <label>升级完成等待秒数<input id="firmwareReconnectTimeout" type="number" min="30" max="1800" value="300" /></label>
           </div>
           <div class="firmware-columns">
@@ -133,7 +160,7 @@
             </div>
           </div>
         </div>
-      </section>
+      </details>
 
       <section class="ble-config panel hidden" id="bleConfig">
         <header class="ble-config-head">

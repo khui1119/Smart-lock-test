@@ -308,31 +308,6 @@ span {
   box-shadow: var(--shadow);
 }
 
-.config {
-  display: grid;
-  grid-template-columns: 1.5fr 0.6fr repeat(5, 1fr);
-  gap: 10px;
-  max-width: 1480px;
-  margin: 0 auto 14px;
-  padding: 16px;
-}
-
-.mqtt-config {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 14px;
-}
-
-.config-group + .config-group {
-  border-top: 1px solid var(--line);
-  padding-top: 14px;
-}
-
-.config-group h2 {
-  margin-bottom: 10px;
-  font-size: 15px;
-}
-
 .connection-fields {
   display: grid;
   grid-template-columns: minmax(220px, 1.4fr) 110px repeat(2, minmax(150px, 1fr)) minmax(150px, 0.9fr) 130px;
@@ -387,8 +362,13 @@ span {
   margin-bottom: 10px;
 }
 
-.upgrade-heading h2 {
-  margin-bottom: 0;
+.upgrade-heading h3 {
+  margin: 0 0 2px;
+  font-size: 14px;
+}
+
+.upgrade-heading p {
+  font-size: 12px;
 }
 
 .upgrade-heading label {
@@ -435,6 +415,7 @@ span {
   letter-spacing: 0.12em;
 }
 
+.mqtt-config,
 .ble-config {
   display: grid;
   gap: 16px;
@@ -443,8 +424,10 @@ span {
   padding: 16px;
 }
 
+.mqtt-config-head,
 .ble-config-head,
 .subsection-title,
+.mqtt-upgrade-summary,
 .ble-resource-summary {
   display: flex;
   align-items: center;
@@ -452,17 +435,22 @@ span {
   gap: 16px;
 }
 
+.mqtt-config-head h2,
 .ble-config-head h2,
+.mqtt-upgrade-summary h2,
 .ble-resource-summary h2 {
   margin-bottom: 3px;
 }
 
+.mqtt-config-head p,
 .ble-config-head p,
 .subsection-title p,
+.mqtt-upgrade-summary p,
 .ble-resource-summary p {
   font-size: 12px;
 }
 
+.mqtt-config-note,
 .ble-config-note,
 .subsection-title > span,
 .resource-count {
@@ -482,6 +470,7 @@ span {
   gap: 14px;
 }
 
+.mqtt-connection-card,
 .ble-connection-card,
 .ble-network-card {
   border: 1px solid var(--line);
@@ -493,6 +482,12 @@ span {
 .ble-network-card {
   border-color: #cfe6ee;
   background: #f4fbfd;
+}
+
+.mqtt-connection-fields {
+  display: grid;
+  grid-template-columns: minmax(220px, 1.4fr) 110px repeat(2, minmax(150px, 1fr)) minmax(150px, 0.9fr) 130px;
+  gap: 10px;
 }
 
 .subsection-title {
@@ -516,6 +511,7 @@ span {
   gap: 10px;
 }
 
+.mqtt-upgrade-panel,
 .ble-resource-panel {
   display: block;
   max-width: 1480px;
@@ -523,16 +519,19 @@ span {
   overflow: hidden;
 }
 
+.mqtt-upgrade-summary,
 .ble-resource-summary {
   padding: 15px 16px;
   cursor: pointer;
   list-style: none;
 }
 
+.mqtt-upgrade-summary::-webkit-details-marker,
 .ble-resource-summary::-webkit-details-marker {
   display: none;
 }
 
+.mqtt-upgrade-summary::after,
 .ble-resource-summary::after {
   content: "展开";
   flex: 0 0 auto;
@@ -540,8 +539,15 @@ span {
   font-size: 12px;
 }
 
+.mqtt-upgrade-panel[open] .mqtt-upgrade-summary::after,
 .ble-resource-panel[open] .ble-resource-summary::after {
   content: "收起";
+}
+
+.mqtt-upgrade-body {
+  padding: 16px;
+  border-top: 1px solid var(--line);
+  background: #fbfcfe;
 }
 
 .ble-resource-grid {
@@ -1055,10 +1061,10 @@ pre {
 }
 
 @media (max-width: 1100px) {
-  .config,
   .ble-config-body,
   .ble-resource-grid,
   .ble-connection-fields,
+  .mqtt-connection-fields,
   .layout,
   .split-sidebar,
   .result-layout,
@@ -1101,8 +1107,11 @@ pre {
 @media (max-width: 620px) {
   .automation-suite-switch,
   .automation-suite-buttons,
+  .mqtt-config-head,
   .ble-config-head,
+  .mqtt-upgrade-summary,
   .ble-resource-summary,
+  .upgrade-heading,
   .physical-heading,
   .mqtt-case-dialog-head,
   .mqtt-case-dialog-foot,
@@ -1116,6 +1125,7 @@ pre {
     margin-left: 0;
   }
 
+  .mqtt-config-note,
   .ble-config-note,
   .resource-count {
     align-self: flex-start;
@@ -1132,6 +1142,10 @@ pre {
 
   .physical-heading p {
     text-align: left;
+  }
+
+  .upgrade-heading label {
+    width: 100%;
   }
 
   .mqtt-case-manager-actions,
