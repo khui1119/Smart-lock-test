@@ -937,15 +937,15 @@ def test_robot_preflight_failure_is_visible_in_exported_reports():
         assert "ROBOT_NOT_SYNCED" in output
 
 
-def test_wifi_credentials_are_in_upgrade_settings_not_mqtt_connection():
+def test_wifi_credentials_are_in_ble_config_not_mqtt_config():
     index_html = (Path(__file__).resolve().parents[1] / "web" / "index.html").read_text(encoding="utf-8")
-    connection = index_html.split('<h2>MQTT 连接</h2>', 1)[1].split('<div class="config-group upgrade-group">', 1)[0]
-    upgrade = index_html.split('<div class="config-group upgrade-group">', 1)[1].split('<div class="config-group physical-group">', 1)[0]
+    mqtt_config = index_html.split('<section class="config mqtt-config panel" id="mqttConfig">', 1)[1].split("</section>", 1)[0]
+    ble_config = index_html.split('<section class="config panel hidden" id="bleConfig">', 1)[1].split("</section>", 1)[0]
 
-    assert 'id="wifiSsid"' not in connection
-    assert 'id="wifiPassword"' not in connection
-    assert 'id="wifiSsid"' in upgrade
-    assert 'id="wifiPassword"' in upgrade
+    assert 'id="wifiSsid"' not in mqtt_config
+    assert 'id="wifiPassword"' not in mqtt_config
+    assert 'id="wifiSsid"' in ble_config
+    assert 'id="wifiPassword"' in ble_config
 
 
 def test_frontend_has_realtime_log_and_ordered_mqtt_timeline():

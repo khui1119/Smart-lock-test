@@ -130,8 +130,6 @@
               <h3>WiFi（type=2）</h3>
               <label>升级 URL<input id="firmwareType2Url" placeholder="文件名需包含版本号" autocomplete="off" /></label>
               <label>升级 MD5<input id="firmwareType2Md5" placeholder="32 位 MD5" autocomplete="off" /></label>
-              <label>WiFi SSID<input id="wifiSsid" autocomplete="off" /></label>
-              <label>WiFi 密码<input id="wifiPassword" type="password" autocomplete="off" /></label>
             </div>
           </div>
         </div>
@@ -157,6 +155,8 @@
         <label>扫描到的设备<select id="bleDeviceSelect"><option value="">未扫描</option></select></label>
         <label>认证秘钥<input id="bleAuthKey" value="01234567890123456789012345678901" placeholder="16字节HEX或16位文本" autocomplete="off" /></label>
         <label>等待回复秒数<input id="bleTimeout" type="number" min="1" max="60" value="5" /></label>
+        <label>WiFi SSID<input id="wifiSsid" autocomplete="off" /></label>
+        <label>WiFi 密码<input id="wifiPassword" type="password" autocomplete="off" /></label>
         <div class="ble-actions">
           <button type="button" id="bleScan">扫描设备</button>
           <button type="button" id="bleSearchConnect">搜索并连接</button>
