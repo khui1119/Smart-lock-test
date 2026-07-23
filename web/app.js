@@ -41,6 +41,7 @@ import {
 const state = {
   protocol: "mqtt",
   mqttSuite: "full",
+  bleSuite: "full",
   reportSuite: "",
   presets: {},
   cases: [],
@@ -113,10 +114,10 @@ const CONFIG_REQUIRED_FIELDS = Object.freeze({
 const fields = {
   mqttTab: el("mqttTab"),
   bleTab: el("bleTab"),
-  mqttSuiteSwitch: el("mqttSuiteSwitch"),
-  mqttProtocolSuite: el("mqttProtocolSuite"),
-  mqttFullSuite: el("mqttFullSuite"),
-  mqttSuiteDescription: el("mqttSuiteDescription"),
+  automationSuiteSwitch: el("automationSuiteSwitch"),
+  protocolSuite: el("protocolSuite"),
+  fullSuite: el("fullSuite"),
+  suiteDescription: el("suiteDescription"),
   mqttOpenCustomCaseDialog: el("mqttOpenCustomCaseDialog"),
   mqttCustomCaseDialog: el("mqttCustomCaseDialog"),
   mqttCloseCustomCaseDialog: el("mqttCloseCustomCaseDialog"),
@@ -231,8 +232,8 @@ async function init() {
 function bindActions() {
   fields.mqttTab.addEventListener("click", () => switchProtocol("mqtt"));
   fields.bleTab.addEventListener("click", () => switchProtocol("ble"));
-  fields.mqttProtocolSuite.addEventListener("click", () => switchMqttSuite("protocol"));
-  fields.mqttFullSuite.addEventListener("click", () => switchMqttSuite("full"));
+  fields.protocolSuite.addEventListener("click", () => switchAutomationSuite("protocol"));
+  fields.fullSuite.addEventListener("click", () => switchAutomationSuite("full"));
   fields.selectAll.addEventListener("click", () => setCaseSelection(() => true));
   fields.selectNormal.addEventListener("click", () => setCaseSelection((item) => !item.allowInvalid && !item.dangerous));
   fields.selectAbnormal.addEventListener("click", () => setCaseSelection((item) => item.allowInvalid && !item.dangerous));
@@ -687,63 +688,69 @@ async function switchProtocol(protocol) {
   renderCases();
   renderSummary();
   renderDetail(null);
-  setStatus(protocol === "ble" ? "已切换到 BLE 自动化" : "已切换到 MQTT 自动化", "ok");
+  setStatus(`已切换到${suiteLabel()}`, "ok");
   updateBleConnectionUi();
 }
 
-function switchMqttSuite(suite) {
-  if (state.protocol !== "mqtt") return;
+function activeSuite() {
+  return state.protocol === "ble" ? state.bleSuite : state.mqttSuite;
+}
+
+function switchAutomationSuite(suite) {
   if (state.running || state.liveListenSessionId) {
-    setStatus("请先停止当前任务再切换 MQTT 测试方案", "warn");
+    setStatus(`请先停止当前任务再切换 ${state.protocol.toUpperCase()} 测试方案`, "warn");
     return;
   }
-  if (!['protocol', 'full'].includes(suite) || state.mqttSuite === suite) return;
-  state.mqttSuite = suite;
+  if (!["protocol", "full"].includes(suite) || activeSuite() === suite) return;
+  if (state.protocol === "ble") {
+    state.bleSuite = suite;
+  } else {
+    state.mqttSuite = suite;
+  }
   resetExecutionLog();
   updateAutomationModeUi();
   renderCases();
-  setStatus(`已切换到${mqttSuiteLabel(suite)}`, "ok");
+  setStatus(`已切换到${suiteLabel(state.protocol, suite)}`, "ok");
 }
 
-function mqttSuiteLabel(suite = state.mqttSuite) {
-  return suite === "full" ? "MQTT 全流程自动化" : "MQTT 纯协议自动化";
+function suiteLabel(protocol = state.protocol, suite = activeSuite()) {
+  const protocolName = protocol === "ble" ? "BLE" : "MQTT";
+  return suite === "full" ? `${protocolName} 全流程自动化` : `${protocolName} 纯协议自动化`;
 }
 
-function mqttSuiteDescription(suite = state.mqttSuite) {
+function suiteDescription(protocol = state.protocol, suite = activeSuite()) {
   if (suite === "full") {
-    return "执行全部非重复 MQTT 协议测试，并整合 MQTT 机械臂物理闭环。";
+    return `执行全部非重复 ${protocol.toUpperCase()} 协议测试，并整合机械臂物理闭环。`;
   }
-  return "执行添加机械臂之前的 MQTT 协议测试，不调用机械臂。";
+  return `执行 ${protocol.toUpperCase()} 纯协议测试，不调用机械臂。`;
 }
 
 function updateAutomationModeUi() {
   const mqttMode = state.protocol === "mqtt";
-  fields.mqttSuiteSwitch.classList.toggle("hidden", !mqttMode);
-  fields.mqttProtocolSuite.classList.toggle("active", mqttMode && state.mqttSuite === "protocol");
-  fields.mqttFullSuite.classList.toggle("active", mqttMode && state.mqttSuite === "full");
-  fields.robotConfigGroup.classList.toggle("hidden", mqttMode && state.mqttSuite !== "full");
-  if (!mqttMode) {
-    const visibleCases = state.cases.filter((item) => !isMonitorCase(item) && bleCaseSupportedForConnectedDevice(item));
-    const physicalCount = visibleCases.filter((item) => item.physicalScenario).length;
-    fields.pageTitle.textContent = "BLE 协议测试面板";
-    fields.subtitle.textContent = `BLE 指令、逻辑闭环和机械臂物理验证；${physicalCount} 项调用机械臂`;
-    fields.commandPanelTitle.textContent = "BLE 自动化测试";
-    fields.commandPanelDescription.textContent = `BLE 指令组包、收发和闭环验证；机械臂项默认不勾选。`;
-    fields.runSelected.textContent = "执行选中测试";
-    return;
-  }
-  const label = mqttSuiteLabel();
-  const description = mqttSuiteDescription();
-  const visibleCases = state.cases.filter((item) => !isMonitorCase(item) && caseSupportsActiveMqttSuite(item));
+  const suite = activeSuite();
+  fields.automationSuiteSwitch.classList.remove("hidden");
+  fields.protocolSuite.textContent = `${state.protocol.toUpperCase()} 纯协议自动化`;
+  fields.fullSuite.textContent = `${state.protocol.toUpperCase()} 全流程自动化`;
+  fields.protocolSuite.classList.toggle("active", suite === "protocol");
+  fields.fullSuite.classList.toggle("active", suite === "full");
+  fields.mqttOpenCustomCaseDialog.classList.toggle("hidden", !mqttMode);
+  fields.robotConfigGroup.classList.toggle("hidden", suite !== "full");
+  const label = suiteLabel();
+  const description = suiteDescription();
+  const visibleCases = state.cases.filter(
+    (item) => !isMonitorCase(item)
+      && caseSupportsActiveSuite(item)
+      && (state.protocol !== "ble" || bleCaseSupportedForConnectedDevice(item)),
+  );
   const physicalCount = visibleCases.filter((item) => item.physicalScenario).length;
   fields.pageTitle.textContent = label;
   fields.subtitle.textContent = description;
   fields.commandPanelTitle.textContent = label;
-  fields.commandPanelDescription.textContent = state.mqttSuite === "full"
+  fields.commandPanelDescription.textContent = suite === "full"
     ? `共 ${visibleCases.length} 项，其中 ${physicalCount} 项调用机械臂；被闭环替代的普通成功用例不会重复执行。`
     : `共 ${visibleCases.length} 项，全部不调用机械臂。`;
-  fields.mqttSuiteDescription.textContent = fields.commandPanelDescription.textContent;
-  fields.runSelected.textContent = state.mqttSuite === "full" ? "执行选中全流程测试" : "执行选中纯协议测试";
+  fields.suiteDescription.textContent = fields.commandPanelDescription.textContent;
+  fields.runSelected.textContent = suite === "full" ? "执行选中全流程测试" : "执行选中纯协议测试";
 }
 
 async function connectBleDevice() {
@@ -1010,7 +1017,7 @@ function bytesToHex(bytes) {
 function renderCases() {
   const commandCases = state.cases.filter(
     (item) => !isMonitorCase(item)
-      && (state.protocol !== "mqtt" || caseSupportsActiveMqttSuite(item))
+      && caseSupportsActiveSuite(item)
       && (state.protocol !== "ble" || bleCaseSupportedForConnectedDevice(item)),
   );
   renderCommandCaseGroups(fields.caseList, commandCases);
@@ -1029,11 +1036,11 @@ function renderCases() {
   );
 }
 
-function caseSupportsActiveMqttSuite(item) {
+function caseSupportsActiveSuite(item) {
   const suites = Array.isArray(item?.suites) && item.suites.length
     ? item.suites
     : ["protocol", "full"];
-  return suites.includes(state.mqttSuite);
+  return suites.includes(activeSuite());
 }
 
 function renderCommandCaseGroups(container, cases) {
@@ -1175,7 +1182,7 @@ async function startLiveListen() {
   state.records = [];
   state.plannedTotal = items.length;
   state.selectedRecordId = "";
-  state.reportSuite = state.protocol === "mqtt" ? `${mqttSuiteLabel()} · 设备主动上报` : "BLE 设备主动上报";
+  state.reportSuite = `${suiteLabel()} · 设备主动上报`;
   state.liveListenItems = items;
   state.seenLiveMessages = new Set();
   resetExecutionLog("开始 MQTT 主动上报监听");
@@ -1280,7 +1287,7 @@ async function runSelectedCases() {
   state.plannedTotal = 0;
   state.selectedRecordId = "";
   state.stopRequested = false;
-  state.reportSuite = state.protocol === "mqtt" ? mqttSuiteLabel() : "BLE 自动化";
+  state.reportSuite = suiteLabel();
   resetExecutionLog(`开始执行${state.reportSuite}：${ids.length} 条已选测试`);
   renderSummary();
   renderDetail(null);
@@ -4305,12 +4312,11 @@ function isBleRecord(record) {
 }
 
 function setDetailMode(ble) {
-  fields.sentTargetLabel.textContent = ble ? "发送帧" : "发送/监听 Topic";
-  fields.replyTargetLabel.textContent = ble ? "返回帧" : "期望回复/判断方式";
-  fields.sentPayloadLabel.textContent = ble ? "发送帧" : "完整执行流程";
-  fields.receivedPayloadLabel.textContent = ble ? "接收帧" : "接收数据";
-  fields.receivedPayloadLabel.classList.toggle("hidden", !ble);
-  fields.receivedPayload.classList.toggle("hidden", !ble);
+  fields.sentTargetLabel.textContent = ble ? "首条发送帧" : "发送/监听 Topic";
+  fields.replyTargetLabel.textContent = ble ? "首条返回帧" : "期望回复/判断方式";
+  fields.sentPayloadLabel.textContent = ble ? "发送帧解析" : "完整执行流程";
+  fields.receivedPayloadLabel.classList.add("hidden");
+  fields.receivedPayload.classList.add("hidden");
 }
 
 function formatMqttTimeline(record) {
@@ -4367,39 +4373,92 @@ function formatMqttTimeline(record) {
   }).join("\n\n────────────────────────────────────────\n\n");
 }
 
-function formatBleSent(record) {
+function cleanBleActionLabel(label, fallback = "BLE 请求") {
+  let text = String(label || fallback).trim();
+  if (text.startsWith("BLE ")) text = text.slice(4).trim();
+  if (text.startsWith("发送")) text = text.slice(2).trim();
+  return text || fallback;
+}
+
+function bleReplyStatusFromFrame(rawHex) {
+  const bytes = hexToBytes(rawHex);
+  if (bytes.length < 11 || bytes[0] !== 0x55 || bytes[1] !== 0xAA || bytes[2] !== 0x0F) return "";
+  return `0x${bytes[10].toString(16).padStart(2, "0").toUpperCase()}`;
+}
+
+function bleFrameExchanges(record) {
   const payload = record?.sent?.payload || {};
-  const lines = [
-    `测试项: ${record?.name || "-"}`,
-    `命令字: ${payload.command || record?.cmd || "-"}`,
-    `内层包头: ${payload.headerHex || "(无)"}`,
-    `数据区: ${payload.dataHex || "(空)"}`,
-    `内层帧: ${payload.innerRawHex || "-"}`,
-    `外层透传帧: ${payload.rawHex || "-"}`,
-    `BCC: ${payload.bcc || "-"}`,
-  ];
+  const exchanges = [];
+  const add = (label, sent, reply) => {
+    if (!sent && !reply) return;
+    const action = cleanBleActionLabel(label, record?.name || "BLE 请求");
+    const status = bleReplyStatusFromFrame(reply);
+    const replyMeaning = !reply
+      ? `设备未返回${action}应答`
+      : status === "0x00"
+        ? `设备返回${action}成功（status=0x00）`
+        : status
+          ? `设备返回${action}失败（status=${status}）`
+          : `设备返回${action}应答`;
+    exchanges.push({
+      label: `发送${action}`,
+      sent: sent || "",
+      reply: reply || "",
+      sentMeaning: `平台向设备发送${action}指令`,
+      replyMeaning,
+    });
+  };
+
+  (payload.preparations || []).forEach((item) => {
+    add(item.label || "准备请求", item.sentFrame, item.receivedFrame);
+  });
+
+  const physicalActions = [];
+  const collectActions = (item) => {
+    if (!item || typeof item !== "object") return;
+    (item.actions || []).forEach((action) => {
+      if (action?.kind === "ble") physicalActions.push(action);
+      (action?.messages || []).forEach(collectActions);
+    });
+    (item.messages || []).forEach(collectActions);
+  };
+  (record?.received || []).forEach(collectActions);
+  const physicalSentFrames = new Set(physicalActions.map((action) => action?.payload?.rawHex).filter(Boolean));
+  if (payload.rawHex && !physicalSentFrames.has(payload.rawHex)) {
+    add(record?.name || "主请求", payload.rawHex, firstBleOuterFrame(record?.received));
+  }
+  physicalActions.forEach((action) => {
+    add(action.name || "BLE 请求", action?.payload?.rawHex, firstBleOuterFrame(action?.received));
+  });
+
   if (Array.isArray(payload.verifications) && payload.verifications.length) {
-    lines.push("", "闭环验证:");
-    payload.verifications.forEach((item, index) => {
-      lines.push(`#${index + 1} ${item.label || ""}`);
-      lines.push(`验证发送帧: ${item.sentFrame || "-"}`);
-      lines.push(`验证返回帧: ${item.receivedFrame || "-"}`);
+    payload.verifications.forEach((item) => {
+      add(item.label || "验证请求", item.sentFrame, item.receivedFrame);
     });
   }
   if (Array.isArray(payload.restorations) && payload.restorations.length) {
-    lines.push("", "后置恢复:");
-    payload.restorations.forEach((item, index) => {
-      lines.push(`#${index + 1} ${item.label || ""}`);
-      lines.push(`恢复发送帧: ${item.sentFrame || "-"}`);
-      lines.push(`恢复返回帧: ${item.receivedFrame || "-"}`);
+    payload.restorations.forEach((item) => {
+      add(item.label || "恢复请求", item.sentFrame, item.receivedFrame);
       if (item.confirmationSentFrame || item.confirmationReceivedFrame) {
-        lines.push(`恢复确认发送帧: ${item.confirmationSentFrame || "-"}`);
-        lines.push(`恢复确认返回帧: ${item.confirmationReceivedFrame || "-"}`);
+        add(`${item.label || "恢复请求"}确认`, item.confirmationSentFrame, item.confirmationReceivedFrame);
       }
     });
   }
+  return exchanges;
+}
+
+function formatBleSent(record) {
+  const payload = record?.sent?.payload || {};
+  const lines = bleFrameExchanges(record).map((item, index) => [
+    `#${index + 1} ${item.label}`,
+    `完整发送帧: ${item.sent || "无"}`,
+    `解析：${item.sentMeaning}`,
+    "",
+    `完整返回帧: ${item.reply || "无"}`,
+    `解析：${item.replyMeaning}`,
+  ].join("\n"));
   if (Array.isArray(payload.steps) && payload.steps.length) {
-    lines.push("", "\u8d44\u6e90\u4f20\u8f93\u6b65\u9aa4:");
+    lines.push("\u8d44\u6e90\u4f20\u8f93\u6b65\u9aa4:");
     payload.steps.forEach((item, index) => {
       const frame = item.payload || item.sentFrame || {};
       lines.push(`#${index + 1} ${item.label || ""}${item.waitReply ? "" : "\uff08\u5141\u8bb8\u65e0\u5e94\u7b54\uff09"}`);
@@ -4409,7 +4468,7 @@ function formatBleSent(record) {
       if (item.expectedVersion || item.actualVersion) lines.push(`\u671f\u671b/\u5b9e\u9645\u7248\u672c: ${item.expectedVersion || "-"} / ${item.actualVersion || "-"}`);
     });
   }
-  return lines.join("\n");
+  return lines.length ? lines.join("\n\n") : "无发送/返回帧";
 }
 
 function formatBleTlv(tlv, payload = null) {
@@ -4552,10 +4611,11 @@ function renderDetail(record) {
   }
   fields.detailTitle.textContent = `${record.status} · ${record.name}${record.replyCode ? ` · code=${record.replyCode}` : ""}`;
   if (bleMode) {
-    fields.sentTopic.textContent = record.sent?.payload?.rawHex || "-";
-    fields.replyTopic.textContent = firstBleOuterFrame(record.received) || "-";
+    const exchanges = bleFrameExchanges(record);
+    fields.sentTopic.textContent = exchanges[0]?.sent || "-";
+    fields.replyTopic.textContent = exchanges[0]?.reply || "-";
     fields.sentPayload.textContent = formatBleSent(record);
-    fields.receivedPayload.textContent = formatBleReceived(record.received);
+    fields.receivedPayload.textContent = "";
     return;
   }
   const stepCount = Array.isArray(record.timeline) && record.timeline.length ? record.timeline.length : 1;
@@ -4583,7 +4643,7 @@ async function exportReport() {
   }
   const response = await postJson("/api/report", {
     protocol: state.protocol,
-    suite: state.reportSuite || (state.protocol === "mqtt" ? mqttSuiteLabel() : "BLE 自动化"),
+    suite: state.reportSuite || suiteLabel(),
     summary: reportSummary(),
     records: state.records,
   });
@@ -5224,9 +5284,9 @@ function setBusy(busy) {
   [fields.runSelected, fields.exportReport, fields.clearReport, fields.selectAll, fields.selectNormal, fields.selectAbnormal, fields.selectAllSafe, fields.selectNone].forEach((button) => {
     button.disabled = busy;
   });
-  fields.mqttProtocolSuite.disabled = busy;
-  fields.mqttFullSuite.disabled = busy;
-  fields.mqttOpenCustomCaseDialog.disabled = busy;
+  fields.protocolSuite.disabled = busy;
+  fields.fullSuite.disabled = busy;
+  fields.mqttOpenCustomCaseDialog.disabled = busy || state.protocol !== "mqtt";
   fields.mqttDeleteCase.disabled = busy || !fields.mqttDeleteCaseSelect.value;
   fields.mqttRestoreCase.disabled = busy || !fields.mqttRestoreCaseSelect.value;
   fields.startLiveListen.disabled = busy || Boolean(state.liveListenSessionId);

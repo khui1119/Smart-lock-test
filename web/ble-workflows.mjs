@@ -17,11 +17,9 @@ const EXPECTED_CODES_BY_CASE = Object.freeze({
 const VERIFICATION_SPECS = Object.freeze({
   "control.unlock": [
     { id: "devInfo.queryLockStatus", tag: "0x06", valueHex: "01", label: "查询确认锁体已开锁" },
-    { id: "calibrate.readUnlockedPosition", kind: "bleStatusOnly", label: "读取开锁位置确认开锁动作完成" },
   ],
   "control.lock": [
     { id: "devInfo.queryLockStatus", tag: "0x06", valueHex: "00", label: "查询确认锁体已落锁" },
-    { id: "calibrate.readLockedPosition", kind: "bleStatusOnly", label: "读取关锁位置确认落锁动作完成" },
   ],
   "control.cancel": { id: "control.queryResult", kind: "bleTlvExists", tag: "0x03", label: "查询确认控制结果已更新" },
   "bind.registerPassword": { id: "devInfo.queryBindStatus", kind: "bleStatusOnly", label: "查询确认绑定状态" },

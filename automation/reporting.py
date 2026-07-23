@@ -6,6 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import ble_protocol
 import mqtt_protocol as protocol
 
 
@@ -355,12 +356,8 @@ def render_ble_html_report(report: dict[str, Any]) -> str:
                 f"<span class=\"result {status_class}\">{html_text(status)}</span></summary>"
                 f"<p><strong>判定说明：</strong>{html_text(report_reason(record))}</p>"
                 f"<p><strong>设备：</strong>{html_text(record.get('uuid', ''))}</p>"
-                f"<p><strong>发送帧：</strong><code>{html_text(ble_sent_frame(record))}</code></p>"
-                f"<p><strong>返回帧：</strong><code>{html_text(ble_reply_frame(record) or '-')}</code></p>"
                 "<h3>发送帧解析</h3>"
                 f"<pre>{html_text(render_ble_frame_exchange_text(record))}</pre>"
-                "<h3>返回帧解析</h3>"
-                f"<pre>{html_text(render_ble_received_plain_text(record.get('received') or []))}</pre>"
                 "</details>"
             )
         sections.append(
@@ -412,6 +409,7 @@ def render_ble_html_report(report: dict[str, Any]) -> str:
     <h1>BLE 协议自动化测试报告</h1>
     <section class="summary">
       <span>生成时间：{html_text(report.get('generatedAt', ''))}</span>
+      <span>测试方案：{html_text(report.get('suite', 'BLE 自动化'))}</span>
       <span>总用例数：{html_text(summary.get('total', len(records)))}</span>
       <span>成功：{html_text(summary.get('passed', 0))}</span>
       <span>失败：{html_text(summary.get('failed', 0))}</span>
@@ -432,17 +430,18 @@ def render_ble_markdown_report(report: dict[str, Any]) -> str:
         "# BLE 协议自动化测试报告",
         "",
         f"- 生成时间：{report.get('generatedAt', '')}",
+        f"- 测试方案：{report.get('suite', 'BLE 自动化')}",
         f"- 总用例数：{summary.get('total', len(records))}",
         f"- 成功：{summary.get('passed', 0)}",
         f"- 失败：{summary.get('failed', 0)}",
         f"- 未收到：{summary.get('noReply', 0)}",
         "",
-        "| 序号 | 时间 | 用例 | CMD | 设备 | 结果 | 耗时(ms) | 发送帧 | 返回帧 | 接收条数 |",
-        "| --- | --- | --- | --- | --- | --- | ---: | --- | --- | ---: |",
+        "| 序号 | 时间 | 用例 | CMD | 设备 | 结果 | 耗时(ms) | 接收条数 |",
+        "| --- | --- | --- | --- | --- | --- | ---: | ---: |",
     ]
     for index, record in enumerate(records, start=1):
         lines.append(
-            "| {index} | {time} | {name} | {cmd} | {uuid} | {status} | {elapsed} | `{sent}` | `{reply}` | {received} |".format(
+            "| {index} | {time} | {name} | {cmd} | {uuid} | {status} | {elapsed} | {received} |".format(
                 index=index,
                 time=record.get("time", ""),
                 name=record.get("name", ""),
@@ -450,8 +449,6 @@ def render_ble_markdown_report(report: dict[str, Any]) -> str:
                 uuid=record.get("uuid", ""),
                 status=markdown_status(record.get("status", "")),
                 elapsed=record.get("elapsedMs", ""),
-                sent=ble_sent_frame(record),
-                reply=ble_reply_frame(record),
                 received=len(record.get("received") or []),
             )
         )
@@ -465,19 +462,10 @@ def render_ble_markdown_report(report: dict[str, Any]) -> str:
                 f"- 结果：{markdown_status(record.get('status', ''))}",
                 f"- 说明：{record.get('message', '')}",
                 f"- 设备：{record.get('uuid', '')}",
-                f"- 发送帧：`{ble_sent_frame(record)}`",
-                f"- 返回帧：`{ble_reply_frame(record)}`",
-                "",
                 "### 发送帧解析",
                 "",
                 "```text",
                 render_ble_frame_exchange_text(record),
-                "```",
-                "",
-                "### 返回帧解析",
-                "",
-                "```text",
-                render_ble_received_plain_text(record.get("received") or []),
                 "```",
             ]
         )
@@ -501,20 +489,94 @@ def ble_frame_exchanges(record: dict[str, Any]) -> list[dict[str, str]]:
     payload = record.get("sent", {}).get("payload", {})
     exchanges: list[dict[str, str]] = []
 
-    def add(label: str, sent: Any, reply: Any) -> None:
+    def clean_label(label: Any) -> str:
+        text = str(label or record.get("name") or "BLE 请求").strip()
+        if text.startswith("BLE "):
+            text = text[4:].strip()
+        return text[2:].strip() if text.startswith("发送") else text
+
+    def reply_status(raw: str) -> str:
+        if not raw:
+            return ""
+        try:
+            status = ble_protocol.parse_outer_response(raw).status
+        except (ble_protocol.ProtocolError, ValueError):
+            return ""
+        return ble_protocol.byte_hex(status)
+
+    def add(label: Any, sent: Any, reply: Any) -> None:
         sent_text = str(sent or "")
         reply_text = str(reply or "")
-        if sent_text or reply_text:
-            exchanges.append({"label": str(label or "主请求"), "sent": sent_text, "reply": reply_text})
+        if not sent_text and not reply_text:
+            return
+        action = clean_label(label)
+        status = reply_status(reply_text)
+        if not reply_text:
+            reply_meaning = f"设备未返回{action}应答"
+        elif status == "0x00":
+            reply_meaning = f"设备返回{action}成功（status=0x00）"
+        elif status:
+            reply_meaning = f"设备返回{action}失败（status={status}）"
+        else:
+            reply_meaning = f"设备返回{action}应答"
+        exchanges.append(
+            {
+                "label": f"发送{action}",
+                "sent": sent_text,
+                "reply": reply_text,
+                "sentMeaning": f"平台向设备发送{action}指令",
+                "replyMeaning": reply_meaning,
+            }
+        )
+
+    physical_actions: list[dict[str, Any]] = []
+
+    def collect_actions(item: Any) -> None:
+        if not isinstance(item, dict):
+            return
+        for action in item.get("actions") or []:
+            if not isinstance(action, dict):
+                continue
+            if action.get("kind") == "ble":
+                physical_actions.append(action)
+            for message in action.get("messages") or []:
+                collect_actions(message)
+        for message in item.get("messages") or []:
+            collect_actions(message)
+
+    for item in record.get("received") or []:
+        collect_actions(item)
 
     for item in payload.get("preparations") or []:
         add(item.get("label") or "准备请求", item.get("sentFrame"), item.get("receivedFrame"))
-    add("主请求", payload.get("rawHex"), first_ble_reply_frame(record.get("received") or []))
+
+    physical_sent_frames = {
+        str(action.get("payload", {}).get("rawHex") or "")
+        for action in physical_actions
+        if isinstance(action.get("payload"), dict)
+    }
+    main_sent = str(payload.get("rawHex") or "")
+    if main_sent and main_sent not in physical_sent_frames:
+        add(record.get("name") or "主请求", main_sent, first_ble_reply_frame(record.get("received") or []))
+
+    for action in physical_actions:
+        raw_action_payload = action.get("payload")
+        action_payload: dict[str, Any] = raw_action_payload if isinstance(raw_action_payload, dict) else {}
+        add(
+            action.get("name") or "BLE 请求",
+            action_payload.get("rawHex"),
+            first_ble_reply_frame(action.get("received") or []),
+        )
+
     for item in payload.get("verifications") or []:
         add(item.get("label") or "验证请求", item.get("sentFrame"), item.get("receivedFrame"))
     for item in payload.get("restorations") or []:
         add(item.get("label") or "恢复请求", item.get("sentFrame"), item.get("receivedFrame"))
-        add(f"{item.get('label') or '恢复请求'}确认", item.get("confirmationSentFrame"), item.get("confirmationReceivedFrame"))
+        add(
+            f"{item.get('label') or '恢复请求'}确认",
+            item.get("confirmationSentFrame"),
+            item.get("confirmationReceivedFrame"),
+        )
     return exchanges
 
 
@@ -554,16 +616,21 @@ def render_ble_frame_exchange_text(record: dict[str, Any]) -> str:
     exchanges = ble_frame_exchanges(record)
     if not exchanges:
         return "无发送/返回帧"
-    lines = []
+    blocks = []
     for index, item in enumerate(exchanges, start=1):
-        lines.extend(
-            [
-                f"#{index} {item.get('label') or ''}",
-                f"完整发送帧: {item.get('sent') or '无'}",
-                f"完整返回帧: {item.get('reply') or '无'}",
-            ]
+        blocks.append(
+            "\n".join(
+                [
+                    f"#{index} {item.get('label') or ''}",
+                    f"完整发送帧: {item.get('sent') or '无'}",
+                    f"解析：{item.get('sentMeaning') or 'BLE 指令'}",
+                    "",
+                    f"完整返回帧: {item.get('reply') or '无'}",
+                    f"解析：{item.get('replyMeaning') or 'BLE 应答'}",
+                ]
+            )
         )
-    return "\n".join(lines)
+    return "\n\n".join(blocks)
 
 
 def render_ble_received_plain_text(messages: list[Any]) -> str:

@@ -516,7 +516,11 @@ def test_ble_remote_door_owns_unlock_and_lock_commands_and_settles_before_comple
 
     class RemoteBleSession(FakeBleSession):
         def write_and_wait(self, frame, timeout):
+            if frame.command == 0x06:
+                self.current_lock_state = "01" if frame.data == ble_protocol.tlv(0x01, 0x01) else "00"
             result = super().write_and_wait(frame, timeout)
+            if frame.command == 0x01:
+                result["received"][0]["payload"]["tlv"][0]["valueHex"] = self.current_lock_state
             if frame.command == 0x06:
                 value = "1" if frame.data == ble_protocol.tlv(0x01, 0x01) else "0"
                 mqtt.emit(protocol.event_report("alarm", "114C27", {"type": 1, "value": value}).payload)
@@ -544,6 +548,49 @@ def test_ble_remote_door_owns_unlock_and_lock_commands_and_settles_before_comple
     assert robot.key_sequences == []
     assert [item[1] for item in order if item[0] == "ble_write"] == [0x06, 0x01, 0x06, 0x01]
     assert status["events"][-1] == {"type": "ble_session", "status": "retained_for_batch"}
+
+
+def test_ble_remote_door_still_sends_remote_lock_after_device_auto_locks(monkeypatch):
+    monkeypatch.setattr("automation.physical_runtime.AUTO_LOCK_AFTER_CLOSE_OBSERVATION_SECONDS", 0.01)
+    monkeypatch.setattr("automation.physical_runtime.PHYSICAL_CYCLE_SETTLE_SECONDS", 0.01)
+    order = []
+    mqtt = FakeMqttClient(order)
+
+    class RemoteBleSession(FakeBleSession):
+        def write_and_wait(self, frame, timeout):
+            if frame.command == 0x06:
+                self.current_lock_state = "01" if frame.data == ble_protocol.tlv(0x01, 0x01) else "00"
+            result = super().write_and_wait(frame, timeout)
+            if frame.command == 0x01:
+                result["received"][0]["payload"]["tlv"][0]["valueHex"] = self.current_lock_state
+            if frame.command == 0x06:
+                value = "1" if frame.data == ble_protocol.tlv(0x01, 0x01) else "0"
+                mqtt.emit(protocol.event_report("alarm", "114C27", {"type": 1, "value": value}).payload)
+            return result
+
+    robot = FakeRobot(order, mqtt, automatic_lock_report=True)
+    fake_ble = RemoteBleSession(order)
+    session = MqttPasswordDoorSession(
+        physical_request(
+            scenario="bleRemoteDoor",
+            password="",
+            ble={"sessionId": "shared", "timeout": 1},
+        ),
+        mqtt_factory=lambda: mqtt,
+        robot=robot,
+        ble_factory=lambda _config: fake_ble,
+        auto_start=False,
+    )
+
+    session.run()
+    status = session.status()
+
+    assert status["status"] == "passed"
+    assert [item[1] for item in order if item[0] == "ble_write"] == [0x06, 0x01, 0x06, 0x01, 0x06, 0x01]
+    action_names = [item.get("name") for item in status["actions"]]
+    assert "MQTT 自动关锁上报" in action_names
+    assert "BLE 自动关锁后重新远程开锁" in action_names
+    assert "BLE 远程关锁" in action_names
 
 
 def test_ble_one_key_unlock_never_moves_robot_without_successful_ble_reply():
@@ -1623,15 +1670,15 @@ def test_ble_physical_page_reuses_current_authenticated_session():
     assert "buildConnectedPhysicalBleConfig()" in app
 
 
-def test_frontend_exposes_separate_mqtt_protocol_and_full_flow_suites():
+def test_frontend_exposes_protocol_and_full_flow_suites_for_mqtt_and_ble():
     app = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
     index = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
 
     for field_id in {
-        "mqttSuiteSwitch",
-        "mqttProtocolSuite",
-        "mqttFullSuite",
-        "mqttSuiteDescription",
+        "automationSuiteSwitch",
+        "protocolSuite",
+        "fullSuite",
+        "suiteDescription",
         "robotConfigGroup",
         "commandPanelTitle",
         "commandPanelDescription",
@@ -1640,9 +1687,11 @@ def test_frontend_exposes_separate_mqtt_protocol_and_full_flow_suites():
     assert "MQTT 纯协议自动化" in index
     assert "MQTT 全流程自动化" in index
     assert 'mqttSuite: "full"' in app
-    assert 'id="mqttFullSuite" class="active"' in index
+    assert 'bleSuite: "full"' in app
+    assert 'id="fullSuite" class="active"' in index
     assert "执行全部非重复 MQTT 协议测试，并整合 MQTT 机械臂物理闭环" in index
-    assert "function switchMqttSuite(suite)" in app
-    assert "function caseSupportsActiveMqttSuite(item)" in app
-    assert 'state.mqttSuite === "full"' in app
+    assert "function switchAutomationSuite(suite)" in app
+    assert "function caseSupportsActiveSuite(item)" in app
+    assert "function activeSuite()" in app
+    assert "function suiteLabel(" in app
     assert 'fields.robotConfigGroup.classList.toggle("hidden"' in app

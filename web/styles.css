@@ -84,7 +84,7 @@ span {
   color: #fff;
 }
 
-.mqtt-suite-switch {
+.automation-suite-switch {
   display: flex;
   align-items: center;
   gap: 14px;
@@ -93,19 +93,19 @@ span {
   padding: 10px 12px;
 }
 
-.mqtt-suite-buttons {
+.automation-suite-buttons {
   display: flex;
   flex: 0 0 auto;
   gap: 6px;
 }
 
-.mqtt-suite-buttons button.active {
+.automation-suite-buttons button.active {
   background: var(--accent);
   border-color: var(--accent);
   color: #fff;
 }
 
-.mqtt-suite-switch p {
+.automation-suite-switch p {
   font-size: 13px;
 }
 
@@ -952,8 +952,8 @@ pre {
 }
 
 @media (max-width: 620px) {
-  .mqtt-suite-switch,
-  .mqtt-suite-buttons,
+  .automation-suite-switch,
+  .automation-suite-buttons,
   .mqtt-case-dialog-head,
   .mqtt-case-dialog-foot,
   .workflow-builder-head {

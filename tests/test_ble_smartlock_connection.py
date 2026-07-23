@@ -96,6 +96,13 @@ def test_ble_case_metadata_matches_mqtt_style_partitions():
         assert physical["physicalScenario"] == "mqttBleOneKeyUnlock"
         assert physical["defaultSelected"] is False
         assert physical["dangerous"] is False
+        assert physical["suites"] == ["full"]
+    assert cases["control.unlock"]["suites"] == ["protocol"]
+    assert cases["control.lock"]["suites"] == ["protocol"]
+    assert cases["control.door.physical"]["suites"] == ["full"]
+    assert cases["whitelist.addPassword"]["suites"] == ["protocol"]
+    assert cases["whitelist.addPassword.physical"]["suites"] == ["full"]
+    assert cases["config.soundOn"]["suites"] == ["protocol", "full"]
     assert cases["event.any"]["direction"] == "event"
     assert cases["event.any"]["cmd"] == "*"
 
@@ -166,6 +173,14 @@ def test_ble_physical_cases_cover_remote_password_configuration_and_digits():
     assert all(case["category"] != "机械臂物理闭环" for case in cases.values())
     digit_orders = [cases[f"control.oneKeyUnlock.digit{digit}.physical"]["runOrder"] for digit in range(10)]
     assert digit_orders == sorted(digit_orders)
+    assert cases["control.lock"]["runOrder"] < digit_orders[0]
+    following_order = min(
+        case["runOrder"]
+        for case in cases.values()
+        if case["runOrder"] > cases["control.lock"]["runOrder"]
+        and not case.get("physicalScenario")
+    )
+    assert digit_orders[-1] < following_order
     assert all(
         cases[f"control.oneKeyUnlock.digit{digit}.physical"]["category"] == "远程控制"
         for digit in range(10)
@@ -198,8 +213,8 @@ def test_ble_frontend_defines_closure_for_state_changing_operations():
     assert "0x00|0x1F" in workflows_js
     assert "0x00|0x13|0x21" in workflows_js
     assert "0x00|0x13|0x26" in workflows_js
-    assert "calibrate.readUnlockedPosition" in workflows_js
-    assert "calibrate.readLockedPosition" in workflows_js
+    assert "calibrate.readUnlockedPosition" not in workflows_js
+    assert "calibrate.readLockedPosition" not in workflows_js
     assert "verificationDelayMs" in app_js
 
 
@@ -219,7 +234,8 @@ def test_ble_frontend_restores_disabled_features_after_negative_switch_cases():
     assert "buildBleRestorationRequests" in app_js
     assert "result.restorations" in app_js
     assert "judgeRestorations" in app_js
-    assert "后置恢复" in app_js
+    assert "payload.restorations" in app_js
+    assert "恢复请求" in app_js
     for disabled_case, restore_case in expected_restore_pairs.items():
         assert f'"{disabled_case}"' in workflows_js
         assert f'restoreId: "{restore_case}"' in workflows_js
@@ -478,6 +494,42 @@ def test_ble_report_lists_all_closure_frames_and_no_reply():
     exchange = reporting.render_ble_frame_exchange_text(record)
     assert "完整发送帧: PREP_TX" in exchange
     assert "完整返回帧: 无" in exchange
+    assert "解析：平台向设备发送prepare指令" in exchange
+
+
+def test_ble_report_includes_physical_action_frames_and_deduplicates_main_request():
+    unlock_tx = "55 AA 0F 0A 00 00 00 30 06 03 00 01 01 01 04 CA"
+    unlock_rx = "55 AA 0F 00 0B 00 00 00 30 06 00 03 00 01 01 01 04 CB"
+    lock_tx = "55 AA 0F 0A 00 00 00 30 06 03 00 01 01 02 07 CA"
+    lock_rx = "55 AA 0F 00 0B 00 00 00 30 06 00 03 00 01 01 02 07 CB"
+    record = {
+        "name": "远程开关门",
+        "sent": {"payload": {"rawHex": unlock_tx}},
+        "received": [{
+            "actions": [
+                {
+                    "kind": "ble",
+                    "name": "BLE 远程开锁",
+                    "payload": {"rawHex": unlock_tx},
+                    "received": [{"payload": {"outerRawHex": unlock_rx}}],
+                },
+                {
+                    "kind": "ble",
+                    "name": "BLE 远程关锁",
+                    "payload": {"rawHex": lock_tx},
+                    "received": [{"payload": {"outerRawHex": lock_rx}}],
+                },
+            ]
+        }],
+    }
+
+    exchanges = reporting.ble_frame_exchanges(record)
+    assert [item["sent"] for item in exchanges] == [unlock_tx, lock_tx]
+    rendered = reporting.render_ble_frame_exchange_text(record)
+    assert "发送远程开锁" in rendered
+    assert "设备返回远程开锁成功（status=0x00）" in rendered
+    assert "发送远程关锁" in rendered
+    assert f"完整返回帧: {lock_rx}" in rendered
 
 
 def test_ble_connect_rescans_when_sn_is_provided_even_with_stale_address(monkeypatch):

@@ -1367,33 +1367,16 @@ class MqttPasswordDoorSession:
         self._finish_ble_physical_cycle(ble_session)
 
     def _run_ble_remote_door_cycle(self, client: Any, ble_session: Any) -> None:
-        unlock_boundary = time.time()
-        self._set_phase("ble_remote_unlock", "发送 BLE 远程开锁并等待成功回复")
-        self._run_ble_command(
-            ble_session,
-            ble_protocol.BleFrame(command=0x06, data=ble_protocol.tlv(0x01, 0x01), header=b""),
-            action_name="BLE 远程开锁",
-            error_code="BLE_REMOTE_UNLOCK_FAILED",
-        )
-        unlock_event = self._wait_alarm_event(
-            client,
-            alarm_type=LOCK_STATE_ALARM_TYPE,
-            value=STATE_OPEN,
-            error_code="BLE_REMOTE_UNLOCK_REPORT_TIMEOUT",
-            phase="unlock_report",
-            description="BLE 远程开锁",
-            not_before=unlock_boundary,
-        )
-        self._record_report_action("MQTT 开锁上报", unlock_event)
-        self._query_ble_lock_status(ble_session, "01", "BLE 查询确认锁体已开锁")
+        self._send_ble_remote_unlock(client, ble_session)
         self.safe_recovery_required = True
         close_boundary = self._run_ble_robot_open_close_cycle(
             client,
             open_load_message="BLE 已远程开锁，但机械臂开门负载超限",
             close_load_message="BLE 远程开锁后机械臂关门负载超限",
         )
-        if not self._accept_auto_lock_after_close(client, close_boundary):
-            self._send_ble_remote_lock(client, ble_session)
+        if self._accept_auto_lock_after_close(client, close_boundary):
+            self._send_ble_remote_unlock(client, ble_session, repeated=True)
+        self._send_ble_remote_lock(client, ble_session)
         self._finish_ble_physical_cycle(ble_session)
 
     def _run_ble_robot_open_close_cycle(
@@ -1528,6 +1511,31 @@ class MqttPasswordDoorSession:
             not_before=lock_boundary,
         )
         self._record_report_action("MQTT 关锁上报", event)
+
+    def _send_ble_remote_unlock(self, client: Any, ble_session: Any, *, repeated: bool = False) -> None:
+        unlock_boundary = time.time()
+        phase_text = "自动关锁后重新发送 BLE 远程开锁" if repeated else "发送 BLE 远程开锁并等待成功回复"
+        action_name = "BLE 自动关锁后重新远程开锁" if repeated else "BLE 远程开锁"
+        self._set_phase("ble_remote_unlock", phase_text)
+        self._run_ble_command(
+            ble_session,
+            ble_protocol.BleFrame(command=0x06, data=ble_protocol.tlv(0x01, 0x01), header=b""),
+            action_name=action_name,
+            error_code="BLE_REMOTE_UNLOCK_FAILED",
+        )
+        unlock_event = self._wait_alarm_event(
+            client,
+            alarm_type=LOCK_STATE_ALARM_TYPE,
+            value=STATE_OPEN,
+            error_code="BLE_REMOTE_UNLOCK_REPORT_TIMEOUT",
+            phase="unlock_report",
+            description=action_name,
+            not_before=unlock_boundary,
+        )
+        report_name = "MQTT 重新开锁上报" if repeated else "MQTT 开锁上报"
+        self._record_report_action(report_name, unlock_event)
+        query_name = "BLE 查询确认重新开锁成功" if repeated else "BLE 查询确认锁体已开锁"
+        self._query_ble_lock_status(ble_session, "01", query_name)
 
     def _send_ble_remote_lock(self, client: Any, ble_session: Any) -> None:
         lock_boundary = time.time()

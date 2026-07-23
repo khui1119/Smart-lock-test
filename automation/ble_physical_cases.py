@@ -27,8 +27,8 @@ def build_ble_physical_presets(base_presets: dict[str, dict[str, Any]]) -> dict[
             "category": "远程控制",
             "title": "远程开关门",
             "physicalScenario": "bleRemoteDoor",
+            "orderAfterCaseId": "control.unlock",
             "postDelayMs": 2000,
-            "runOrder": 7000,
         },
         "whitelist.addPassword.physical": {
             "command": 0x10,
@@ -39,7 +39,6 @@ def build_ble_physical_presets(base_presets: dict[str, dict[str, Any]]) -> dict[
             "physicalPasswords": [password],
             "protocolCaseId": "whitelist.addPassword",
             "postDelayMs": 1500,
-            "runOrder": 7010,
         },
         "whitelist.deletePassword.physical": {
             "command": 0x11,
@@ -50,7 +49,6 @@ def build_ble_physical_presets(base_presets: dict[str, dict[str, Any]]) -> dict[
             "physicalPasswords": [password],
             "protocolCaseId": "whitelist.deletePassword",
             "postDelayMs": 1000,
-            "runOrder": 7020,
         },
         "config.autoLockOn.physical": _configuration_case(
             base_presets,
@@ -58,7 +56,6 @@ def build_ble_physical_presets(base_presets: dict[str, dict[str, Any]]) -> dict[
             title="开启自动关锁并验证",
             scenario="mqttAutoLock",
             physical_data={"doorInfo": {"lock": 1, "openTimeout": 10}},
-            run_order=7030,
         ),
         "config.autoLockOff.physical": _configuration_case(
             base_presets,
@@ -66,14 +63,12 @@ def build_ble_physical_presets(base_presets: dict[str, dict[str, Any]]) -> dict[
             title="关闭自动关锁并验证",
             scenario="mqttAutoLock",
             physical_data={"doorInfo": {"lock": 0, "openTimeout": 10}},
-            run_order=7040,
         ),
         "config.keyboardOff.physical": _configuration_case(
             base_presets,
             "config.keyboardOff",
             title="关闭键盘并验证无上报",
             scenario="mqttPasswordSilent",
-            run_order=7050,
             extra={"silencePolicy": "all", "silenceTimeout": 5},
         ),
         "config.keyboardOn.physical": _configuration_case(
@@ -81,7 +76,6 @@ def build_ble_physical_presets(base_presets: dict[str, dict[str, Any]]) -> dict[
             "config.keyboardOn",
             title="开启键盘并验证开关门",
             scenario="mqttPasswordDoor",
-            run_order=7060,
         ),
         "config.openTimeout15s.physical": _configuration_case(
             base_presets,
@@ -89,7 +83,6 @@ def build_ble_physical_presets(base_presets: dict[str, dict[str, Any]]) -> dict[
             title="设置 15 秒开门超时并验证",
             scenario="mqttOpenTimeout",
             physical_data={"doorInfo": {"openTimeout": 15}},
-            run_order=7070,
         ),
     }
     presets.update(_digit_presets())
@@ -102,7 +95,6 @@ def _configuration_case(
     *,
     title: str,
     scenario: str,
-    run_order: int,
     physical_data: dict[str, Any] | None = None,
     extra: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
@@ -113,7 +105,6 @@ def _configuration_case(
         "physicalPasswords": [BLE_PHYSICAL_PASSWORD],
         **({"physicalData": physical_data} if physical_data else {}),
         "protocolCaseId": protocol_case_id,
-        "runOrder": run_order,
         **(extra or {}),
     }
 
@@ -128,8 +119,9 @@ def _digit_presets() -> dict[str, dict[str, Any]]:
             "title": f"数字 {digit} 一键开锁",
             "physicalScenario": "mqttBleOneKeyUnlock",
             "physicalDigit": str(digit),
+            "orderAfterCaseId": "control.lock",
+            "orderOffset": digit + 1,
             "postDelayMs": 2000,
-            "runOrder": 7100 + digit,
         }
         for digit in range(10)
     }

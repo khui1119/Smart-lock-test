@@ -1061,9 +1061,10 @@ def test_ble_report_uses_frames_and_plaintext_without_mqtt_fields():
     assert "MQTT 地址" not in rendered
     assert "发送帧" in markdown
     assert "返回帧" in rendered
-    assert "明文转换" in markdown
-    assert "MAC 11:22:33:44:55:66" in markdown
-    assert "MAC 11:22:33:44:55:66" in rendered
+    assert "返回帧解析" not in markdown
+    assert "返回帧解析" not in rendered
+    assert "解析：平台向设备发送查询 MAC指令" in markdown
+    assert "完整返回帧:" in markdown
 
 
 def test_mqtt_case_manager_uses_modal_and_supports_single_or_workflow_cases():
@@ -1096,7 +1097,7 @@ def test_mqtt_case_manager_uses_modal_and_supports_single_or_workflow_cases():
     }:
         assert f'id="{field_id}"' in index
     assert 'id="mqttCaseManager"' not in index
-    suite_start = index.index('id="mqttSuiteSwitch"')
+    suite_start = index.index('id="automationSuiteSwitch"')
     entry_button = index.index('id="mqttOpenCustomCaseDialog"')
     dialog_start = index.index('id="mqttCustomCaseDialog"')
     delete_select = index.index('id="mqttDeleteCaseSelect"')

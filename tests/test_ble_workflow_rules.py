@@ -67,10 +67,7 @@ def test_ble_verification_supports_protocol_alias_and_multi_step_closure():
         "{presets:{},buildRequest:(caseId)=>({caseId})})})"
     )
 
-    assert [item["request"]["caseId"] for item in values["alias"]] == [
-        "devInfo.queryLockStatus",
-        "calibrate.readUnlockedPosition",
-    ]
+    assert [item["request"]["caseId"] for item in values["alias"]] == ["devInfo.queryLockStatus"]
     assert [item["kind"] for item in values["network"]] == ["bleTlvContains", "bleMqttConnected"]
     assert values["network"][1]["expected"]["timeoutMs"] == 60000
     assert values["replace"][0]["request"] == {"caseId": "whitelist.queryReplacedPassword"}

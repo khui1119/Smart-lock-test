@@ -18,6 +18,20 @@ from automation.ble_profiles import (
     normalize_ble_device_id,
 )
 
+BLE_SUITE_PROTOCOL = "protocol"
+BLE_SUITE_FULL = "full"
+BLE_FULL_FLOW_REPLACEMENTS = {
+    "control.unlock": "control.door.physical",
+    "control.lock": "control.door.physical",
+    "whitelist.addPassword": "whitelist.addPassword.physical",
+    "whitelist.deletePassword": "whitelist.deletePassword.physical",
+    "config.autoLockOn": "config.autoLockOn.physical",
+    "config.autoLockOff": "config.autoLockOff.physical",
+    "config.keyboardOn": "config.keyboardOn.physical",
+    "config.keyboardOff": "config.keyboardOff.physical",
+    "config.openTimeout15s": "config.openTimeout15s.physical",
+}
+
 BLE_RESOURCE_FILE_TYPES: dict[int, str] = {
     0: "0x00 主设备固件",
     2: "0x02 子设备固件",
@@ -1200,10 +1214,14 @@ def list_cases() -> list[dict[str, Any]]:
 
 
 def list_ble_cases() -> list[dict[str, Any]]:
+    visible_presets = [
+        (key, preset)
+        for key, preset in {**BLE_PRESETS, **BLE_EVENT_PRESETS}.items()
+        if not preset.get("internal")
+    ]
+    default_run_orders = {key: index * 100 for index, (key, _preset) in enumerate(visible_presets)}
     cases = []
-    for key, preset in {**BLE_PRESETS, **BLE_EVENT_PRESETS}.items():
-        if preset.get("internal"):
-            continue
+    for key, preset in visible_presets:
         dangerous = is_dangerous_ble_preset(key, preset)
         physical = bool(preset.get("physicalScenario"))
         command = int(preset["command"])
@@ -1213,7 +1231,16 @@ def list_ble_cases() -> list[dict[str, Any]]:
         elif key == "restore.factoryConfig":
             run_order = 999990
         else:
-            run_order = int(preset.get("runOrder") or len(cases) * 10)
+            order_source = str(preset.get("orderAfterCaseId") or preset.get("protocolCaseId") or key)
+            run_order = default_run_orders.get(order_source, default_run_orders[key]) + int(
+                preset.get("orderOffset") or (1 if physical else 0)
+            )
+        if physical:
+            suites = [BLE_SUITE_FULL]
+        elif key in BLE_FULL_FLOW_REPLACEMENTS:
+            suites = [BLE_SUITE_PROTOCOL]
+        else:
+            suites = [BLE_SUITE_PROTOCOL, BLE_SUITE_FULL]
         cases.append(
             {
                 "id": key,
@@ -1221,6 +1248,7 @@ def list_ble_cases() -> list[dict[str, Any]]:
                 "category": preset.get("category", "BLE"),
                 "dangerous": dangerous,
                 "defaultSelected": not dangerous and not allow_invalid and not physical,
+                "suites": suites,
                 "dependencies": [],
                 "runOrder": run_order,
                 "direction": preset.get("direction", "command"),
