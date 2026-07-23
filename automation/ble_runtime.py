@@ -542,7 +542,7 @@ class BleConnectionSession:
         expected_version = str(resource.get("expectedVersion") or "").strip()
         reconnect_timeout = float(resource.get("reconnectTimeout") or 90)
         if version_preset and not expected_version:
-            raise ble_protocol.ProtocolError(f"{version_preset['versionName']}升级需要填写升级后的期望版本")
+            raise ble_protocol.ProtocolError(f"{version_preset['versionName']}固件文件名中未识别到版本号")
         started = time.time()
         steps = []
         received = []

@@ -12,6 +12,7 @@ Work on the Windows 10 MQTT and BLE protocol automation suite in this repository
 
 ## Workflow
 
+0. Use Serena code intelligence for project activation, symbol navigation, reference discovery, diagnostics, and semantic refactoring; use shell commands for tests and ordinary file operations.
 1. Read `README.md` and the relevant protocol module before changing behavior.
 2. For MQTT work, inspect `mqtt_protocol.py` and the matching tests under `tests/`.
 3. For BLE work, inspect `ble_protocol.py`, `tests/test_ble_protocol_contract.py`, and `tests/test_ble_smartlock_connection.py`.

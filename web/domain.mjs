@@ -9,12 +9,19 @@ export function firmwareVersionFromUrl(value) {
       const parameter = parsed.searchParams.get(key);
       if (parameter && /\d+(?:\.\d+)+/.test(parameter)) return normalizeFirmwareVersion(parameter);
     }
-    const filename = decodeURIComponent(parsed.pathname.split("/").filter(Boolean).pop() || "");
-    const stem = filename.replace(/(?:\.(?:tar\.gz|bin|zip|img|ota|fw|gz))+$/i, "");
-    return /\d+(?:\.\d+)+/.test(stem) ? normalizeFirmwareVersion(stem) : "";
+    return firmwareVersionFromFilename(parsed.pathname);
   } catch (_error) {
-    return "";
+    return firmwareVersionFromFilename(raw);
   }
+}
+
+export function firmwareVersionFromFilename(value) {
+  const raw = String(value || "").trim();
+  if (!raw) return "";
+  const filename = decodeURIComponent(raw.split(/[\\/]/).filter(Boolean).pop() || "")
+    .split(/[?#]/, 1)[0];
+  const stem = filename.replace(/(?:\.(?:tar\.gz|bin|zip|img|ota|fw|gz))+$/i, "");
+  return /\d+(?:\.\d+)+/.test(stem) ? normalizeFirmwareVersion(stem) : "";
 }
 
 function normalizeFirmwareVersion(value) {

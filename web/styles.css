@@ -427,6 +427,20 @@ span {
   padding: 12px;
 }
 
+.ble-resource-version {
+  min-height: 18px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.ble-resource-version.detected {
+  color: var(--ok);
+}
+
+.ble-resource-version.invalid {
+  color: var(--danger);
+}
+
 label {
   display: grid;
   gap: 5px;

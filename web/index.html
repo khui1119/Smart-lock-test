@@ -165,10 +165,8 @@
         </div>
       </section>
       <section class="ble-resource-panel panel hidden" id="bleResourcePanel">
-        <label id="bleResourceType0VersionField">主设备固件期望版本<input id="bleResourceType0Version" placeholder="例如 1.2.3，type=0x00 必填" autocomplete="off" /></label>
-        <label id="bleResourceType2VersionField">子设备固件期望版本<input id="bleResourceType2Version" placeholder="例如 1.2.3，type=0x02 必填" autocomplete="off" /></label>
-        <label id="bleResourceType0FileField">0x00 主设备固件<input data-ble-resource-file="0" type="file" /></label>
-        <label id="bleResourceType2FileField">0x02 子设备固件<input data-ble-resource-file="2" type="file" /></label>
+        <label id="bleResourceType0FileField">0x00 主设备固件<input data-ble-resource-file="0" type="file" /><small class="ble-resource-version" data-ble-resource-version="0">选择固件后自动识别版本</small></label>
+        <label id="bleResourceType2FileField">0x02 子设备固件<input data-ble-resource-file="2" type="file" /><small class="ble-resource-version" data-ble-resource-version="2">选择固件后自动识别版本</small></label>
         <label>0x03 开机音频<input data-ble-resource-file="3" type="file" /></label>
         <label>0x04 开锁音频<input data-ble-resource-file="4" type="file" /></label>
         <label>0x05 关锁音频<input data-ble-resource-file="5" type="file" /></label>

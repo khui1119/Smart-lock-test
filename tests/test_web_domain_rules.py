@@ -52,6 +52,20 @@ def test_firmware_version_is_derived_from_real_package_names():
     ]
 
 
+def test_firmware_version_is_derived_from_uploaded_filenames():
+    values = run_domain("["
+        "domain.firmwareVersionFromFilename('Debug_L001_V11_V2.3.1_1783653342.bin'),"
+        "domain.firmwareVersionFromFilename('C:\\\\\\\\firmware\\\\\\\\Release_L002_DB_V20_V2.0.38_1784541334.bin'),"
+        "domain.firmwareVersionFromFilename('firmware_without_version.bin')"
+        "]")
+
+    assert values == [
+        "Debug_L001_V11_2.3.1",
+        "L002_DB_V20_2.0.38",
+        "",
+    ]
+
+
 def test_upgrade_config_comparison_ignores_runtime_and_target_version_fields():
     changes = run_domain("domain.upgradeConfigChanges("
         "{sysInfo:{version:'old',deviceName:'lock',battery:90,sysTime:1},doorInfo:{sound:1,lockStatus:0}},"

@@ -109,9 +109,12 @@ def test_ble_resource_file_inputs_cover_firmware_audio_and_cert_types():
     assert 'data-ble-resource-file="1"' not in index_html
     assert 'id="wifiSsid"' in index_html
     assert 'id="wifiPassword"' in index_html
-    assert 'id="bleResourceType0Version"' in index_html
-    assert 'id="bleResourceType2Version"' in index_html
-    assert "expectedVersion: bleResourceExpectedVersion(fileType)" in app_js
+    assert 'id="bleResourceType0Version"' not in index_html
+    assert 'id="bleResourceType2Version"' not in index_html
+    assert 'data-ble-resource-version="0"' in index_html
+    assert 'data-ble-resource-version="2"' in index_html
+    assert "firmwareVersionFromFilename(file.name)" in app_js
+    assert 'expectedVersion: file?.expectedVersion || ""' in app_js
 
 
 def test_ble_state_changing_cases_expose_closure_pacing_metadata():
@@ -305,9 +308,10 @@ def test_ble_firmware_resource_flow_defines_version_closure_and_reconnect():
     runtime_py = (Path(__file__).resolve().parents[1] / "automation" / "ble_runtime.py").read_text(encoding="utf-8")
     assert "reconnect_after_upgrade" in runtime_py
     assert "升级后重新扫描连接并认证" in runtime_py
-    assert "bleResourceExpectedVersion(fileType)" in app_js
-    assert "bleResourceType0Version" in app_js
-    assert "bleResourceType2Version" in app_js
+    assert "firmwareVersionFromFilename(file.name)" in app_js
+    assert "bleResourceExpectedVersion" not in app_js
+    assert "bleResourceType0Version" not in app_js
+    assert "bleResourceType2Version" not in app_js
 
 
 def test_ble_firmware_types_follow_connected_device_id():

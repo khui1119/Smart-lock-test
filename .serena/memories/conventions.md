@@ -1,0 +1,11 @@
+# Conventions
+- Keep topic/frame construction, validation, transport, UI, reporting, and physical automation separate.
+- Preserve public imports used by runner/tests.
+- Python uses type hints and module-level runtime helpers; device-specific behavior belongs in focused automation modules.
+- BLE device/firmware mapping has one backend source: `automation/ble_profiles.py`; BLE case flow mapping belongs in `web/ble-workflows.mjs`.
+- Pure frontend business rules belong in `.mjs` modules with Node-backed tests; `web/app.js` coordinates DOM and workflows.
+- Add offline contract tests for protocol/UI behavior changes.
+- No hardcoded production credentials; redact MQTT passwords and BLE keys in logs/reports.
+- Firmware upgrade, reboot/reset, permission clearing, unlock/lock are dangerous; do not run real hardware operations without exact authorization.
+- User-visible changes require concise dated `CHANGELOG.md` entry.
+- User-facing communication defaults to `/caveman full`.

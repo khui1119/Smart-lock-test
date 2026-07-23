@@ -3,6 +3,7 @@ import {
   combinedCaseElapsedMs,
   configSectionData,
   extractConfigValue,
+  firmwareVersionFromFilename,
   firmwareVersionFromUrl,
   hasOwn,
   isTransientLocalFetchError,
@@ -28,6 +29,7 @@ import { md5Bytes } from "./crypto.mjs";
 import {
   bleCaseSupportedForDevice,
   bleResourceFileType,
+  prioritizeBlePhysicalCases,
   resolveBleFirmwareProfile,
 } from "./ble-domain.mjs";
 import {
@@ -177,10 +179,6 @@ const fields = {
   bleAuthKey: el("bleAuthKey"),
   bleTimeout: el("bleTimeout"),
   bleResourcePanel: el("bleResourcePanel"),
-  bleResourceType0Version: el("bleResourceType0Version"),
-  bleResourceType2Version: el("bleResourceType2Version"),
-  bleResourceType0VersionField: el("bleResourceType0VersionField"),
-  bleResourceType2VersionField: el("bleResourceType2VersionField"),
   bleResourceType0FileField: el("bleResourceType0FileField"),
   bleResourceType2FileField: el("bleResourceType2FileField"),
   bleScan: el("bleScan"),
@@ -925,19 +923,12 @@ function bleFirmwareLabels() {
 
 function updateBleUpgradeUi() {
   const labels = bleFirmwareLabels();
-  if (fields.bleResourceType0VersionField?.firstChild) {
-    fields.bleResourceType0VersionField.firstChild.textContent = `${labels.type0}期望版本`;
-  }
-  if (fields.bleResourceType2VersionField?.firstChild) {
-    fields.bleResourceType2VersionField.firstChild.textContent = `${labels.type2}期望版本`;
-  }
   if (fields.bleResourceType0FileField?.firstChild) {
     fields.bleResourceType0FileField.firstChild.textContent = `0x00 ${labels.type0}`;
   }
   if (fields.bleResourceType2FileField?.firstChild) {
     fields.bleResourceType2FileField.firstChild.textContent = `0x02 ${labels.type2}`;
   }
-  fields.bleResourceType2VersionField?.classList.toggle("hidden", !labels.supportsType2);
   fields.bleResourceType2FileField?.classList.toggle("hidden", !labels.supportsType2);
   const type0Case = state.cases.find((item) => item.id === "resource.type0.full");
   const type2Case = state.cases.find((item) => item.id === "resource.type2.full");
@@ -959,25 +950,49 @@ async function loadBleResourceFile(input) {
   const file = input.files?.[0];
   if (!file) {
     delete state.bleResources[fileType];
+    updateBleResourceVersionHint(fileType, null);
     return;
   }
   const buffer = await file.arrayBuffer();
   const bytes = new Uint8Array(buffer);
+  const firmwareFile = [0, 2].includes(Number(fileType));
+  const expectedVersion = firmwareFile ? firmwareVersionFromFilename(file.name) : "";
   state.bleResources[fileType] = {
     name: file.name,
     fileType: Number(fileType),
     size: file.size,
     md5: md5Bytes(bytes),
     bytes,
+    expectedVersion,
   };
-  setStatus(`资源 0x${Number(fileType).toString(16).padStart(2, "0").toUpperCase()} 已选择：${file.name}，${file.size} 字节`, "ok");
+  updateBleResourceVersionHint(fileType, expectedVersion);
+  const resourceLabel = `资源 0x${Number(fileType).toString(16).padStart(2, "0").toUpperCase()}`;
+  if (firmwareFile && !expectedVersion) {
+    setStatus(`${resourceLabel} 已选择，但未从文件名识别到版本号：${file.name}`, "bad");
+    return;
+  }
+  setStatus(
+    `${resourceLabel} 已选择：${file.name}，${file.size} 字节${expectedVersion ? `，识别版本 ${expectedVersion}` : ""}`,
+    "ok",
+  );
+}
+
+function updateBleResourceVersionHint(fileType, expectedVersion) {
+  const hint = document.querySelector(`[data-ble-resource-version="${String(fileType)}"]`);
+  if (!hint) return;
+  const selected = expectedVersion !== null;
+  hint.textContent = expectedVersion
+    ? `已识别版本：${expectedVersion}`
+    : selected ? "文件名中未识别到版本号" : "选择固件后自动识别版本";
+  hint.classList.toggle("detected", Boolean(expectedVersion));
+  hint.classList.toggle("invalid", selected && !expectedVersion);
 }
 
 function buildBleResourcePayload(caseId) {
   const preset = state.presets[caseId] || {};
   const fileType = bleResourceFileType(caseId, preset);
   const file = state.bleResources[String(fileType)];
-  const payload = { fileType, chunkSize: 128, reconnectTimeout: 90, expectedVersion: bleResourceExpectedVersion(fileType) };
+  const payload = { fileType, chunkSize: 128, reconnectTimeout: 90, expectedVersion: file?.expectedVersion || "" };
   if (!file) return payload;
   return {
     ...payload,
@@ -986,12 +1001,6 @@ function buildBleResourcePayload(caseId) {
     md5: file.md5,
     fileHex: bytesToHex(file.bytes),
   };
-}
-
-function bleResourceExpectedVersion(fileType) {
-  if (Number(fileType) === 0) return fields.bleResourceType0Version?.value.trim() || "";
-  if (Number(fileType) === 2) return fields.bleResourceType2Version?.value.trim() || "";
-  return "";
 }
 
 function bytesToHex(bytes) {
@@ -1031,7 +1040,13 @@ function caseSupportsActiveMqttSuite(item) {
 function renderCommandCaseGroups(container, cases) {
   container.innerHTML = "";
   const ordered = [...cases].sort((left, right) => caseRunOrder(left.id) - caseRunOrder(right.id));
-  appendCasePartition(container, "正常测试", ordered.filter((item) => !item.allowInvalid), "normal");
+  const normalCases = ordered.filter((item) => !item.allowInvalid);
+  appendCasePartition(
+    container,
+    "正常测试",
+    state.protocol === "ble" ? prioritizeBlePhysicalCases(normalCases) : normalCases,
+    "normal",
+  );
   appendCasePartition(container, "异常测试", ordered.filter((item) => item.allowInvalid), "abnormal");
   bindCaseGroupActions(container);
 }
@@ -3383,7 +3398,7 @@ function validateFirmwareInputs(item) {
       return { ok: false, message: `\u8bf7\u5148\u9009\u62e9\u8d44\u6e90\u7c7b\u578b 0x${resource.fileType.toString(16).padStart(2, "0").toUpperCase()} \u5bf9\u5e94\u7684\u6587\u4ef6` };
     }
     if ([0, 2].includes(Number(resource.fileType)) && !resource.expectedVersion) {
-      return { ok: false, message: `\u8bf7\u5148\u586b\u5199\u8d44\u6e90\u7c7b\u578b 0x${resource.fileType.toString(16).padStart(2, "0").toUpperCase()} \u5347\u7ea7\u540e\u7684\u671f\u671b\u7248\u672c` };
+      return { ok: false, message: `资源类型 0x${resource.fileType.toString(16).padStart(2, "0").toUpperCase()} 的固件文件名中未识别到版本号` };
     }
     if (Number(resource.fileType) === 2 && !bleFirmwareLabels().supportsType2) {
       return { ok: false, message: "004_FP 设备不支持 type=2 固件升级" };
