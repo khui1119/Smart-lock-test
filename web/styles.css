@@ -466,7 +466,7 @@ span {
 
 .ble-config-body {
   display: grid;
-  grid-template-columns: minmax(0, 1.7fr) minmax(320px, 0.8fr);
+  grid-template-columns: minmax(0, 0.9fr) minmax(460px, 1.35fr);
   gap: 14px;
 }
 
@@ -506,8 +506,22 @@ span {
   gap: 10px;
 }
 
-.ble-network-fields {
+.ble-network-section + .ble-network-section {
+  margin-top: 14px;
+  border-top: 1px solid #cfe6ee;
+  padding-top: 14px;
+}
+
+.ble-network-section h4 {
+  margin: 0 0 8px;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.ble-network-fields,
+.ble-mqtt-fields {
   display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
 }
 
@@ -1025,13 +1039,6 @@ button:disabled {
   min-width: 0;
 }
 
-.topic-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
-  margin-top: 10px;
-}
-
 code,
 pre {
   font-family: Consolas, "Courier New", monospace;
@@ -1064,11 +1071,12 @@ pre {
   .ble-config-body,
   .ble-resource-grid,
   .ble-connection-fields,
+  .ble-network-fields,
+  .ble-mqtt-fields,
   .mqtt-connection-fields,
   .layout,
   .split-sidebar,
   .result-layout,
-  .topic-grid,
   .mqtt-case-common-fields,
   .mqtt-case-fields,
   .workflow-step-grid {

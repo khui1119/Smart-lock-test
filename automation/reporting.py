@@ -495,30 +495,31 @@ def ble_frame_exchanges(record: dict[str, Any]) -> list[dict[str, str]]:
             text = text[4:].strip()
         return text[2:].strip() if text.startswith("发送") else text
 
-    def reply_status(raw: str) -> str:
+    def describe_reply(action: str, raw: str) -> str:
         if not raw:
-            return ""
+            return f"设备未返回{action}应答"
         try:
-            status = ble_protocol.parse_outer_response(raw).status
+            payload = ble_protocol.parse_outer_response(raw).as_dict()
         except (ble_protocol.ProtocolError, ValueError):
-            return ""
-        return ble_protocol.byte_hex(status)
+            return f"设备返回{action}应答，但帧解析失败"
+        status = str(payload.get("status") or "")
+        if status == "0x00":
+            meaning = f"设备返回{action}成功（status=0x00）"
+        elif status:
+            meaning = f"设备返回{action}失败（status={status}）"
+        else:
+            meaning = f"设备返回{action}应答"
+        plain_lines = ble_plain_lines(payload)
+        return f"{meaning}；{'；'.join(plain_lines)}" if plain_lines else meaning
 
     def add(label: Any, sent: Any, reply: Any) -> None:
         sent_text = str(sent or "")
-        reply_text = str(reply or "")
+        replies = [str(value or "") for value in (reply if isinstance(reply, list) else [reply]) if value]
+        reply_text = "\n".join(replies)
         if not sent_text and not reply_text:
             return
         action = clean_label(label)
-        status = reply_status(reply_text)
-        if not reply_text:
-            reply_meaning = f"设备未返回{action}应答"
-        elif status == "0x00":
-            reply_meaning = f"设备返回{action}成功（status=0x00）"
-        elif status:
-            reply_meaning = f"设备返回{action}失败（status={status}）"
-        else:
-            reply_meaning = f"设备返回{action}应答"
+        reply_meaning = "；".join(describe_reply(action, value) for value in replies) if replies else describe_reply(action, "")
         exchanges.append(
             {
                 "label": f"发送{action}",
@@ -557,7 +558,11 @@ def ble_frame_exchanges(record: dict[str, Any]) -> list[dict[str, str]]:
     }
     main_sent = str(payload.get("rawHex") or "")
     if main_sent and main_sent not in physical_sent_frames:
-        add(record.get("name") or "主请求", main_sent, first_ble_reply_frame(record.get("received") or []))
+        add(
+            record.get("name") or "主请求",
+            main_sent,
+            ble_stage_reply_frames(record.get("received") or [], "主请求回复"),
+        )
 
     for action in physical_actions:
         raw_action_payload = action.get("payload")
@@ -565,7 +570,7 @@ def ble_frame_exchanges(record: dict[str, Any]) -> list[dict[str, str]]:
         add(
             action.get("name") or "BLE 请求",
             action_payload.get("rawHex"),
-            first_ble_reply_frame(action.get("received") or []),
+            ble_reply_frames(action.get("received") or []),
         )
 
     for item in payload.get("verifications") or []:
@@ -586,6 +591,29 @@ def first_ble_reply_frame(messages: list[Any]) -> str:
         if isinstance(payload, dict):
             return str(payload.get("outerRawHex") or payload.get("rawHex") or "")
     return ""
+
+
+def ble_reply_frames(messages: list[Any]) -> list[str]:
+    frames = []
+    for message in flatten_ble_report_messages(messages):
+        payload = message.get("payload") if isinstance(message, dict) else {}
+        if isinstance(payload, dict):
+            raw = str(payload.get("outerRawHex") or payload.get("rawHex") or "")
+            if raw:
+                frames.append(raw)
+    return frames
+
+
+def ble_stage_reply_frames(messages: list[Any], stage: str) -> list[str]:
+    staged = [
+        item
+        for item in messages
+        if isinstance(item, dict) and str(item.get("阶段") or "") == stage
+    ]
+    if staged:
+        return ble_reply_frames(staged)
+    direct = [item for item in messages if not (isinstance(item, dict) and item.get("阶段"))]
+    return ble_reply_frames(direct)
 
 
 def flatten_ble_report_messages(messages: list[Any]) -> list[dict[str, Any]]:
@@ -709,22 +737,25 @@ def ble_structured_plain_lines(payload: dict[str, Any]) -> list[str]:
     wifi_list = payload.get("wifiList")
     if isinstance(wifi_list, list):
         if not wifi_list:
-            return ["WiFi list is empty"]
+            return ["WiFi 列表为空"]
         return [
             (
                 f"{index}. SSID={item.get('ssid') or '-'} "
                 f"BSSID={item.get('bssid') or '-'} "
                 f"RSSI={item.get('rssi', '-')}dBm "
-                f"security={item.get('securityText') or item.get('security')}"
+                f"安全={item.get('securityText') or item.get('security')}"
             )
             for index, item in enumerate(wifi_list, start=1)
             if isinstance(item, dict)
         ]
+    event = payload.get("networkEvent")
+    if isinstance(event, dict):
+        return [f"网络状态上报：{event.get('text') or event.get('code') or '-'}"]
     state = payload.get("networkState")
     if isinstance(state, dict):
         lines = [
-            f"Network state: {state.get('text') or state.get('code') or '-'}",
-            f"MQTT connected: {'yes' if state.get('mqttConnected') else 'no'}",
+            f"网络状态：{state.get('text') or state.get('code') or '-'}",
+            f"MQTT 已连接：{'是' if state.get('mqttConnected') else '否'}",
         ]
         for key in ("ip", "gateway", "dns0", "dns1"):
             if state.get(key):
@@ -743,10 +774,36 @@ def ble_plain_text(payload: dict[str, Any], tlv: dict[str, Any]) -> str:
         return ""
     tag = str(tlv.get("tag") or "")
     command = str(payload.get("command") or "")
+    if command == "0x01" and tag == "0x02" and all(32 <= value <= 126 for value in raw):
+        return f"设备版本：{raw.decode('ascii', errors='ignore')}"
+    if command == "0x01" and tag in {"0x08", "0x09"} and all(32 <= value <= 126 for value in raw):
+        label = "子设备版本" if tag == "0x08" else "子设备版本 2"
+        return f"{label}：{raw.decode('ascii', errors='ignore')}"
+    if command == "0x01" and tag == "0x10" and all(32 <= value <= 126 for value in raw):
+        return f"固件发布时间：{raw.decode('ascii', errors='ignore')}"
     if command == "0x01" and tag == "0x07" and len(raw) == 6:
         return "MAC " + ":".join(f"{value:02X}" for value in raw)
-    if command == "0x01" and tag == "0x08" and len(raw) == 1:
+    if command == "0x01" and tag == "0x0B" and len(raw) == 1:
         return f"电量 {raw[0]}%"
+    if command == "0x17":
+        labels = {
+            "0x02": "WiFi SSID",
+            "0x03": "WiFi 密码",
+            "0x05": "MQTT 地址",
+            "0x06": "MQTT 端口",
+            "0x08": "MQTT 用户名",
+            "0x09": "MQTT 密码",
+            "0x0A": "MQTT QoS",
+            "0x0B": "Keep Alive 秒数",
+            "0x0C": "TLS",
+        }
+        label = labels.get(tag)
+        if tag in {"0x03", "0x09"}:
+            return f"{label}：******"
+        if tag in {"0x06", "0x0A", "0x0B", "0x0C"}:
+            return f"{label}：{int.from_bytes(raw, 'little')}"
+        if label and all(32 <= value <= 126 for value in raw):
+            return f"{label}：{raw.decode('ascii', errors='ignore')}"
     if len(raw) == 1:
         return f"十进制 {raw[0]}"
     if len(raw) in {2, 4}:

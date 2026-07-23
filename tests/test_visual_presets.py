@@ -938,7 +938,9 @@ def test_robot_preflight_failure_is_visible_in_exported_reports():
 
 
 def test_wifi_credentials_are_in_ble_config_not_mqtt_config():
-    index_html = (Path(__file__).resolve().parents[1] / "web" / "index.html").read_text(encoding="utf-8")
+    root = Path(__file__).resolve().parents[1]
+    index_html = (root / "web" / "index.html").read_text(encoding="utf-8")
+    app_js = (root / "web" / "app.js").read_text(encoding="utf-8")
     mqtt_config = index_html.split('<section class="mqtt-config panel" id="mqttConfig">', 1)[1].split("</section>", 1)[0]
     ble_config = index_html.split('<section class="ble-config panel hidden" id="bleConfig">', 1)[1].split("</section>", 1)[0]
 
@@ -946,6 +948,20 @@ def test_wifi_credentials_are_in_ble_config_not_mqtt_config():
     assert 'id="wifiPassword"' not in mqtt_config
     assert 'id="wifiSsid"' in ble_config
     assert 'id="wifiPassword"' in ble_config
+    assert '<input id="wifiPassword" type="text"' in ble_config
+    for field_id in [
+        "bleMqttHost",
+        "bleMqttPort",
+        "bleMqttUsername",
+        "bleMqttPassword",
+        "bleMqttQos",
+        "bleMqttKeepAlive",
+        "bleMqttTls",
+    ]:
+        assert f'id="{field_id}"' in ble_config
+    assert "const host = fields.bleMqttHost.value.trim()" in app_js
+    assert "mqttPort: Number(fields.bleMqttPort.value || 1883)" in app_js
+    assert "mqttUsername: fields.bleMqttUsername.value.trim()" in app_js
 
 
 def test_ble_page_uses_grouped_connection_collapsible_resources_and_shared_robot_panel():
@@ -996,6 +1012,27 @@ def test_frontend_has_realtime_log_and_ordered_mqtt_timeline():
     assert "primaryReplyOwnedByPhysical: true" in app_js
     assert "selectCaseBaseVerdict(" in app_js
     assert "result.mainRequestExecuted !== false && !physicalOwnsPrimary" in app_js
+
+
+def test_result_detail_omits_redundant_first_frames_and_topic_summary_cards():
+    root = Path(__file__).resolve().parents[1]
+    index_html = (root / "web" / "index.html").read_text(encoding="utf-8")
+    app_js = (root / "web" / "app.js").read_text(encoding="utf-8")
+
+    for removed in [
+        'id="sentTargetLabel"',
+        'id="replyTargetLabel"',
+        'id="sentTopic"',
+        'id="replyTopic"',
+        "首条发送帧",
+        "首条返回帧",
+        "发送/监听 Topic",
+        "期望回复/判断方式",
+    ]:
+        assert removed not in index_html
+        assert removed not in app_js
+    assert 'id="sentPayloadLabel"' in index_html
+    assert 'fields.sentPayloadLabel.textContent = ble ? "发送帧解析" : "完整执行流程"' in app_js
 
 
 def test_html_report_is_read_only_static_preview():

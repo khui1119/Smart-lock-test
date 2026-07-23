@@ -3,7 +3,7 @@ from __future__ import annotations
 import queue
 import threading
 import time
-from typing import Any
+from typing import Any, Callable
 
 import ble_protocol
 import mqtt_protocol as protocol
@@ -498,8 +498,13 @@ class BleConnectionSession:
     def _on_notify(self, sender: int, data: bytearray) -> None:
         self.messages.put(bytes(data))
 
-    def write_and_wait(self, frame: ble_protocol.BleFrame, timeout: float) -> dict[str, Any]:
-        result = self.write_and_collect(frame, timeout)
+    def write_and_wait(
+        self,
+        frame: ble_protocol.BleFrame,
+        timeout: float,
+        completion_predicate: Callable[[list[bytes]], bool] | None = None,
+    ) -> dict[str, Any]:
+        result = self.write_and_collect(frame, timeout, completion_predicate)
         return {
             "ok": True,
             "elapsedMs": result["elapsedMs"],
@@ -509,12 +514,17 @@ class BleConnectionSession:
             "events": self.events,
         }
 
-    def write_and_collect(self, frame: ble_protocol.BleFrame, timeout: float) -> dict[str, Any]:
+    def write_and_collect(
+        self,
+        frame: ble_protocol.BleFrame,
+        timeout: float,
+        completion_predicate: Callable[[list[bytes]], bool] | None = None,
+    ) -> dict[str, Any]:
         with self.command_lock:
             self._drain_messages()
             started = time.time()
             self._submit(self._write(frame))
-            raw_messages = collect_ble_messages(self.messages, timeout)
+            raw_messages = collect_ble_messages(self.messages, timeout, completion_predicate)
         parsed = []
         for item in coalesce_ble_notify_frames(raw_messages):
             try:
@@ -893,7 +903,26 @@ def run_ble_visual_case(request: dict[str, Any]) -> dict[str, Any]:
         raise ble_protocol.ProtocolError("BLE 未连接，请先连接设备")
     if preset.get("resourceFlow"):
         return session.run_resource_flow(preset, request.get("resource") or {}, request.get("ble") or {}, float(request.get("timeout") or 5))
-    result = session.write_and_wait(frame, float(request.get("timeout") or 5))
+    timeout = float(request.get("timeout") or 5)
+    wait_for_mqtt = case_id == "net.configWifiMqtt"
+    if wait_for_mqtt:
+        timeout = max(timeout, float(preset.get("networkConnectTimeout") or 60))
+    result = (
+        session.write_and_wait(frame, timeout, ble_mqtt_connected_received)
+        if wait_for_mqtt
+        else session.write_and_wait(frame, timeout)
+    )
+    if wait_for_mqtt:
+        progress = []
+        for message in result.get("received") or []:
+            payload = message.get("payload") if isinstance(message, dict) else None
+            event = payload.get("networkEvent") if isinstance(payload, dict) else None
+            if isinstance(event, dict):
+                progress.append(event)
+        result["networkProgress"] = progress
+        if not any(item.get("mqttConnected") for item in progress):
+            result["ok"] = False
+            result["error"] = f"{int(timeout)} 秒内未收到“MQTT连接成功”上报，未执行配置回查"
     if preset.get("reconnectAfterCommand"):
         reconnect_started = time.time()
         session.reconnect_after_device_restart(
@@ -911,23 +940,36 @@ def run_ble_visual_case(request: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def collect_ble_messages(messages: queue.Queue[bytes], timeout: float) -> list[bytes]:
+def collect_ble_messages(
+    messages: queue.Queue[bytes],
+    timeout: float,
+    completion_predicate: Callable[[list[bytes]], bool] | None = None,
+    quiet_period: float = 0.15,
+) -> list[bytes]:
     deadline = time.time() + timeout
-    items = []
+    items: list[bytes] = []
+    last_received_at = 0.0
     while time.time() < deadline:
         try:
-            items.append(messages.get(timeout=0.1))
-            break
+            wait_time = min(0.1, max(0.001, deadline - time.time()))
+            items.append(messages.get(timeout=wait_time))
+            last_received_at = time.time()
+            if completion_predicate and completion_predicate(items):
+                return items
         except queue.Empty:
-            continue
-    while True:
-        try:
-            items.append(messages.get_nowait())
-        except queue.Empty:
-            return items
+            frames, remainder = split_ble_notify_frames(items)
+            if (
+                items
+                and not completion_predicate
+                and frames
+                and not remainder
+                and time.time() - last_received_at >= quiet_period
+            ):
+                return items
+    return items
 
 
-def coalesce_ble_notify_frames(raw_messages: list[bytes]) -> list[bytes]:
+def split_ble_notify_frames(raw_messages: list[bytes]) -> tuple[list[bytes], bytes]:
     frames: list[bytes] = []
     buffer = b""
     for item in raw_messages:
@@ -947,9 +989,27 @@ def coalesce_ble_notify_frames(raw_messages: list[bytes]) -> list[bytes]:
                 break
             frames.append(buffer[:frame_len])
             buffer = buffer[frame_len:]
+    return frames, buffer
+
+
+def coalesce_ble_notify_frames(raw_messages: list[bytes]) -> list[bytes]:
+    frames, buffer = split_ble_notify_frames(raw_messages)
     if buffer:
         frames.append(buffer)
     return frames or raw_messages
+
+
+def ble_mqtt_connected_received(raw_messages: list[bytes]) -> bool:
+    frames, _remainder = split_ble_notify_frames(raw_messages)
+    for item in frames:
+        try:
+            payload = ble_protocol.parse_outer_response(item).as_dict()
+        except ble_protocol.ProtocolError:
+            continue
+        event = payload.get("networkEvent")
+        if isinstance(event, dict) and event.get("mqttConnected"):
+            return True
+    return False
 
 
 def ble_version_from_result(result: dict[str, Any], tag: str) -> str:

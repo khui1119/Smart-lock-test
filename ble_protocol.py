@@ -73,6 +73,10 @@ class BleResponse:
             state = decode_network_state(tlv_items)
             if state:
                 result["networkState"] = state
+        if self.command == 0x70:
+            event = decode_network_event(tlv_items)
+            if event:
+                result["networkEvent"] = event
         return result
 
 
@@ -217,17 +221,7 @@ def decode_network_state(tlv_items: list[dict[str, Any]]) -> dict[str, Any]:
         return {}
     if not raw:
         return {}
-    names = {
-        0x00: "WiFi disabled",
-        0x02: "WiFi connecting",
-        0x04: "WiFi connected",
-        0x07: "MQTT connected",
-    }
-    result = {
-        "code": byte_hex(raw[0]),
-        "text": names.get(raw[0], f"Unknown state {byte_hex(raw[0])}"),
-        "mqttConnected": raw[0] == 0x07,
-    }
+    result = decode_network_status(raw[0])
     if len(raw) >= 21:
         result.update(
             {
@@ -239,6 +233,39 @@ def decode_network_state(tlv_items: list[dict[str, Any]]) -> dict[str, Any]:
             }
         )
     return result
+
+
+def decode_network_event(tlv_items: list[dict[str, Any]]) -> dict[str, Any]:
+    item = next((entry for entry in tlv_items if entry.get("tag") == "0x01"), None)
+    if not item:
+        return {}
+    try:
+        raw = bytes_from_hex(str(item.get("valueHex") or ""))
+    except ProtocolError:
+        return {}
+    return decode_network_status(raw[0]) if len(raw) == 1 else {}
+
+
+def decode_network_status(value: int) -> dict[str, Any]:
+    names = {
+        0x00: "未使能网络",
+        0x01: "网络已使能",
+        0x02: "网络已断开",
+        0x03: "网络连接中",
+        0x04: "网络连接成功，已成功分配ip",
+        0x05: "MQTT未连接",
+        0x06: "MQTT连接中",
+        0x07: "MQTT连接成功",
+        0xF0: "未找到网络",
+        0xF1: "网络连接超时",
+        0xF2: "WiFi密码错误",
+    }
+    return {
+        "code": byte_hex(value),
+        "text": names.get(value, f"未知网络状态 {byte_hex(value)}"),
+        "wifiConnected": value in {0x04, 0x05, 0x06, 0x07},
+        "mqttConnected": value == 0x07,
+    }
 
 
 def ipv4_text(value: bytes) -> str:

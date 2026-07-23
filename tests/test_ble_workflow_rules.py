@@ -38,6 +38,7 @@ def test_ble_password_preparation_uses_protocol_case_requests():
     )
 
     assert preparation["request"] == {"caseId": "whitelist.addPassword"}
+    assert preparation["acceptableCodes"] == ["0x00", "0x1E", "0x1F"]
     assert preparation["confirmation"]["request"] == {"caseId": "whitelist.queryPassword"}
     assert preparation["confirmation"]["expected"] == {"valueText": "TESTPWD001"}
 
@@ -68,8 +69,8 @@ def test_ble_verification_supports_protocol_alias_and_multi_step_closure():
     )
 
     assert [item["request"]["caseId"] for item in values["alias"]] == ["devInfo.queryLockStatus"]
-    assert [item["kind"] for item in values["network"]] == ["bleTlvContains", "bleMqttConnected"]
-    assert values["network"][1]["expected"]["timeoutMs"] == 60000
+    assert [item["kind"] for item in values["network"]] == ["bleTlvContains"]
+    assert values["network"][0]["label"] == "MQTT 连接成功后查询确认 WiFi/MQTT 配置"
     assert values["replace"][0]["request"] == {"caseId": "whitelist.queryReplacedPassword"}
     assert values["replace"][0]["expected"]["valueText"] == "TESTPWD003"
 

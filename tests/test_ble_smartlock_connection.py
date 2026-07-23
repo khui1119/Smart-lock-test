@@ -1,6 +1,9 @@
 from pathlib import Path
 
 import asyncio
+import queue
+import threading
+import time
 import pytest
 
 import ble_protocol
@@ -131,6 +134,7 @@ def test_ble_state_changing_cases_expose_closure_pacing_metadata():
     assert cases["control.lock"]["verificationDelayMs"] >= 8000
     assert cases["config.soundOn"]["verificationDelayMs"] >= 500
     assert cases["net.configWifiMqtt"]["verificationDelayMs"] >= 1000
+    assert BLE_PRESETS["net.configWifiMqtt"]["networkConnectTimeout"] == 60
     assert cases["control.unlock"]["postDelayMs"] >= 1000
     for removed_id in [
         "bind.unbindAll",
@@ -190,6 +194,7 @@ def test_ble_physical_cases_cover_remote_password_configuration_and_digits():
 def test_ble_frontend_defines_closure_for_state_changing_operations():
     app_js = (Path(__file__).resolve().parents[1] / "web" / "app.js").read_text(encoding="utf-8")
     workflows_js = (Path(__file__).resolve().parents[1] / "web" / "ble-workflows.mjs").read_text(encoding="utf-8")
+    runtime_py = (Path(__file__).resolve().parents[1] / "automation" / "ble_runtime.py").read_text(encoding="utf-8")
 
     for case_id in [
         "control.unlock",
@@ -205,8 +210,10 @@ def test_ble_frontend_defines_closure_for_state_changing_operations():
 
     assert "bleTlvExists" in workflows_js
     assert "bleTlvContains" in workflows_js
-    assert "bleMqttConnected" in workflows_js
-    assert "bleWifiListEmpty" in workflows_js
+    assert "MQTT 连接成功后查询确认 WiFi/MQTT 配置" in workflows_js
+    assert "bleMqttConnected" not in workflows_js
+    assert "bleWifiListEmpty" not in workflows_js
+    assert "ble_mqtt_connected_received" in runtime_py
     assert "runVerificationRequestWithPolling" in app_js
     assert "blePayloadContainsExpected" in app_js
     assert "normalizeHexText" in app_js
@@ -385,6 +392,59 @@ def test_ble_reboot_reconnects_same_session_after_command(monkeypatch):
     assert BLE_PRESETS["restore.reboot"]["reconnectAfterCommand"] is True
 
 
+@pytest.mark.parametrize("mqtt_connected", [True, False])
+def test_ble_wifi_mqtt_config_waits_for_terminal_event_before_query(mqtt_connected):
+    class FakeSession:
+        def __init__(self):
+            self.events = []
+            self.timeout = 0
+            self.predicate = None
+
+        def write_and_wait(self, frame, timeout, completion_predicate):
+            self.timeout = timeout
+            self.predicate = completion_predicate
+            progress = [{
+                "topic": "BLE Notify",
+                "payload": {
+                    "command": "0x70",
+                    "status": "0x00",
+                    "networkEvent": {
+                        "code": "0x07" if mqtt_connected else "0x04",
+                        "text": "MQTT连接成功" if mqtt_connected else "网络连接成功，已成功分配ip",
+                        "mqttConnected": mqtt_connected,
+                    },
+                },
+            }]
+            return {
+                "ok": True,
+                "elapsedMs": 10,
+                "published": {"topic": "BLE GATT Write", "payload": ble_protocol.frame_summary(frame)},
+                "replyTopic": "BLE Notify",
+                "received": progress,
+            }
+
+    session = FakeSession()
+    with ble_runtime.BLE_SESSIONS_LOCK:
+        ble_runtime.BLE_SESSIONS["net-session"] = session
+    try:
+        result = ble_runtime.run_ble_visual_case({
+            "caseId": "net.configWifiMqtt",
+            "sessionId": "net-session",
+            "timeout": 1,
+            "ble": {"headerMode": "none"},
+            "netMqtt": {"wifiSsid": "LAB", "mqttHost": "192.168.1.20"},
+        })
+    finally:
+        with ble_runtime.BLE_SESSIONS_LOCK:
+            ble_runtime.BLE_SESSIONS.pop("net-session", None)
+
+    assert session.timeout == 60
+    assert session.predicate is ble_runtime.ble_mqtt_connected_received
+    assert result["ok"] is mqtt_connected
+    if not mqtt_connected:
+        assert "未收到“MQTT连接成功”上报" in result["error"]
+
+
 def test_ble_version_from_result_reads_tlv_text():
     result = {
         "received": [{
@@ -423,7 +483,18 @@ def test_ble_response_decodes_wifi_list_and_network_state():
 
     assert network_payload["networkState"]["mqttConnected"] is True
     assert network_payload["networkState"]["code"] == "0x07"
+    assert network_payload["networkState"]["text"] == "MQTT连接成功"
     assert network_payload["networkState"]["ip"] == "192.168.1.10"
+
+    event = ble_protocol.build_response(0x70, 0, ble_protocol.tlv(0x01, 0x07), b"")
+    event_payload = ble_protocol.parse_response(event, b"").as_dict()
+
+    assert event_payload["networkEvent"] == {
+        "code": "0x07",
+        "text": "MQTT连接成功",
+        "wifiConnected": True,
+        "mqttConnected": True,
+    }
 
 
 def test_ble_presets_match_v12_document_payload_shapes():
@@ -477,6 +548,57 @@ def test_ble_notify_fragments_are_coalesced_before_bcc_parse():
     assert ble_runtime.coalesce_ble_notify_frames(chunks) == [outer]
 
 
+def test_ble_message_collection_waits_for_delayed_notify_fragments():
+    inner = ble_protocol.build_response(0x1A, 0, bytes(range(96)), b"")
+    outer = ble_protocol.build_response(
+        0x0F,
+        0,
+        ble_protocol.OUTER_P3_TRANSPARENT + inner,
+        ble_protocol.HEADER_55AA,
+    )
+    messages: queue.Queue[bytes] = queue.Queue()
+    messages.put(outer[:40])
+
+    def publish_tail():
+        time.sleep(0.04)
+        messages.put(outer[40:80])
+        time.sleep(0.04)
+        messages.put(outer[80:])
+
+    publisher = threading.Thread(target=publish_tail)
+    publisher.start()
+    collected = ble_runtime.collect_ble_messages(messages, 1)
+    publisher.join()
+
+    assert ble_runtime.coalesce_ble_notify_frames(collected) == [outer]
+
+
+def test_ble_message_collection_waits_until_mqtt_connected_event():
+    accepted_inner = ble_protocol.build_response(0x17, 0, ble_protocol.tlv(0x02, "LAB"), b"")
+    wifi_inner = ble_protocol.build_response(0x70, 0, ble_protocol.tlv(0x01, 0x04), b"")
+    mqtt_inner = ble_protocol.build_response(0x70, 0, ble_protocol.tlv(0x01, 0x07), b"")
+    frames = [
+        ble_protocol.build_response(0x0F, 0, ble_protocol.OUTER_P3_TRANSPARENT + inner, ble_protocol.HEADER_55AA)
+        for inner in (accepted_inner, wifi_inner, mqtt_inner)
+    ]
+    messages: queue.Queue[bytes] = queue.Queue()
+    messages.put(frames[0])
+
+    def publish_progress():
+        time.sleep(0.03)
+        messages.put(frames[1])
+        time.sleep(0.03)
+        messages.put(frames[2])
+
+    publisher = threading.Thread(target=publish_progress)
+    publisher.start()
+    collected = ble_runtime.collect_ble_messages(messages, 1, ble_runtime.ble_mqtt_connected_received)
+    publisher.join()
+
+    assert ble_runtime.coalesce_ble_notify_frames(collected) == frames
+    assert ble_runtime.ble_mqtt_connected_received(collected) is True
+
+
 def test_ble_report_lists_all_closure_frames_and_no_reply():
     record = {
         "sent": {
@@ -495,6 +617,36 @@ def test_ble_report_lists_all_closure_frames_and_no_reply():
     assert "完整发送帧: PREP_TX" in exchange
     assert "完整返回帧: 无" in exchange
     assert "解析：平台向设备发送prepare指令" in exchange
+
+
+def test_ble_report_reply_meaning_includes_plain_device_version():
+    reply_inner = ble_protocol.build_response(
+        0x01,
+        0,
+        ble_protocol.tlv(0x02, "K002_V20_2.0.26"),
+        b"",
+    )
+    reply_outer = ble_protocol.build_response(
+        0x0F,
+        0,
+        ble_protocol.OUTER_P3_TRANSPARENT + reply_inner,
+        ble_protocol.HEADER_55AA,
+    )
+    record = {
+        "name": "查询设备版本",
+        "sent": {"payload": {"rawHex": "55 AA 0F 07 00 00 00 30 01 02 00 02 00 01 C9"}},
+        "received": [{
+            "payload": {
+                **ble_protocol.parse_outer_response(reply_outer).as_dict(),
+                "outerRawHex": ble_protocol.bytes_to_hex(reply_outer),
+            },
+        }],
+    }
+
+    rendered = reporting.render_ble_frame_exchange_text(record)
+
+    assert "设备版本：K002_V20_2.0.26" in rendered
+    assert "设备返回查询设备版本成功（status=0x00）" in rendered
 
 
 def test_ble_report_includes_physical_action_frames_and_deduplicates_main_request():

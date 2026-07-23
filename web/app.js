@@ -158,6 +158,13 @@ const fields = {
   password: el("password"),
   wifiSsid: el("wifiSsid"),
   wifiPassword: el("wifiPassword"),
+  bleMqttHost: el("bleMqttHost"),
+  bleMqttPort: el("bleMqttPort"),
+  bleMqttUsername: el("bleMqttUsername"),
+  bleMqttPassword: el("bleMqttPassword"),
+  bleMqttQos: el("bleMqttQos"),
+  bleMqttKeepAlive: el("bleMqttKeepAlive"),
+  bleMqttTls: el("bleMqttTls"),
   timeout: el("timeout"),
   firmwareReconnectTimeout: el("firmwareReconnectTimeout"),
   firmwareType0Url: el("firmwareType0Url"),
@@ -205,10 +212,6 @@ const fields = {
   clearEventLog: el("clearEventLog"),
   resultRows: el("resultRows"),
   detailTitle: el("detailTitle"),
-  sentTopic: el("sentTopic"),
-  replyTopic: el("replyTopic"),
-  sentTargetLabel: el("sentTargetLabel"),
-  replyTargetLabel: el("replyTargetLabel"),
   sentPayloadLabel: el("sentPayloadLabel"),
   receivedPayloadLabel: el("receivedPayloadLabel"),
   sentPayload: el("sentPayload"),
@@ -1685,19 +1688,19 @@ function buildPhysicalMqttRequest(request, cmd, data) {
 
 function buildBleNetMqttConfig() {
   const ssid = fields.wifiSsid.value.trim();
-  const host = fields.host.value.trim();
+  const host = fields.bleMqttHost.value.trim();
   if (!ssid) throw new Error("配置 WiFi 和 MQTT 前请填写 WiFi SSID");
   if (!host) throw new Error("配置 WiFi 和 MQTT 前请填写 MQTT 地址");
   return {
     wifiSsid: ssid,
     wifiPassword: fields.wifiPassword.value,
     mqttHost: host,
-    mqttPort: Number(fields.port.value || 1883),
-    mqttUsername: fields.username.value.trim(),
-    mqttPassword: fields.password.value,
-    qos: 0,
-    keepAlive: 60,
-    tls: 0,
+    mqttPort: Number(fields.bleMqttPort.value || 1883),
+    mqttUsername: fields.bleMqttUsername.value.trim(),
+    mqttPassword: fields.bleMqttPassword.value,
+    qos: Number(fields.bleMqttQos.value || 0),
+    keepAlive: Number(fields.bleMqttKeepAlive.value || 60),
+    tls: Number(fields.bleMqttTls.value || 0),
   };
 }
 
@@ -3158,17 +3161,12 @@ function buildPreparationRequests(item, request) {
 async function runVerificationRequestWithPolling(verification) {
   const runUrl = state.protocol === "ble" ? "/api/ble/run" : "/api/run";
   let result = await postJson(runUrl, verification.request, { abortable: true });
-  const bleReconnectCheck = state.protocol === "ble" && verification.kind === "bleMqttConnected";
   const mqttUpgradeCheck = state.protocol === "mqtt" && verification.kind === "upgradeVersion";
-  if (!bleReconnectCheck && !mqttUpgradeCheck) return result;
+  if (!mqttUpgradeCheck) return result;
   const deadline = Date.now() + Number(verification.timeoutMs || 60000);
   while (!state.stopRequested && Date.now() < deadline) {
-    const dataVerdict = bleReconnectCheck
-      ? judgeBleVerificationData({ ...verification, result })
-      : judgeVerificationData({ ...verification, result });
-    const replyVerdict = bleReconnectCheck
-      ? { passed: true }
-      : judgeResult(result, result.published?.payload, "000000");
+    const dataVerdict = judgeVerificationData({ ...verification, result });
+    const replyVerdict = judgeResult(result, result.published?.payload, "000000");
     if (replyVerdict.passed && dataVerdict.passed) return result;
     if (mqttUpgradeCheck) {
       setStatus("设备已上报重新连接，等待 getConfig 就绪并确认升级版本...", "warn");
@@ -4314,8 +4312,6 @@ function isBleRecord(record) {
 }
 
 function setDetailMode(ble) {
-  fields.sentTargetLabel.textContent = ble ? "首条发送帧" : "发送/监听 Topic";
-  fields.replyTargetLabel.textContent = ble ? "首条返回帧" : "期望回复/判断方式";
   fields.sentPayloadLabel.textContent = ble ? "发送帧解析" : "完整执行流程";
   fields.receivedPayloadLabel.classList.add("hidden");
   fields.receivedPayload.classList.add("hidden");
@@ -4391,28 +4387,50 @@ function bleReplyStatusFromFrame(rawHex) {
 function bleFrameExchanges(record) {
   const payload = record?.sent?.payload || {};
   const exchanges = [];
-  const add = (label, sent, reply) => {
-    if (!sent && !reply) return;
+  const describeReply = (action, replyPayload, raw) => {
+    if (!replyPayload || typeof replyPayload !== "object") {
+      const status = bleReplyStatusFromFrame(raw);
+      return !raw
+        ? `设备未返回${action}应答`
+        : status === "0x00"
+          ? `设备返回${action}成功（status=0x00）`
+          : status
+            ? `设备返回${action}失败（status=${status}）`
+            : `设备返回${action}应答`;
+    }
+    const status = String(replyPayload.status || bleReplyStatusFromFrame(raw));
+    const meaning = status === "0x00"
+      ? `设备返回${action}成功（status=0x00）`
+      : status
+        ? `设备返回${action}失败（status=${status}）`
+        : `设备返回${action}应答`;
+    const plain = formatBlePlain(replyPayload)
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line && line !== "(无)")
+      .join("；");
+    return plain ? `${meaning}；${plain}` : meaning;
+  };
+  const add = (label, sent, reply, replyPayloads = []) => {
+    const replies = (Array.isArray(reply) ? reply : [reply]).filter(Boolean);
+    if (!sent && !replies.length) return;
     const action = cleanBleActionLabel(label, record?.name || "BLE 请求");
-    const status = bleReplyStatusFromFrame(reply);
-    const replyMeaning = !reply
-      ? `设备未返回${action}应答`
-      : status === "0x00"
-        ? `设备返回${action}成功（status=0x00）`
-        : status
-          ? `设备返回${action}失败（status=${status}）`
-          : `设备返回${action}应答`;
+    const payloads = Array.isArray(replyPayloads) ? replyPayloads : [replyPayloads];
+    const replyMeaning = replies.length
+      ? replies.map((raw, index) => describeReply(action, payloads[index], raw)).join("；")
+      : describeReply(action, null, "");
     exchanges.push({
       label: `发送${action}`,
       sent: sent || "",
-      reply: reply || "",
+      reply: replies.join("\n完整返回帧: "),
       sentMeaning: `平台向设备发送${action}指令`,
       replyMeaning,
     });
   };
 
   (payload.preparations || []).forEach((item) => {
-    add(item.label || "准备请求", item.sentFrame, item.receivedFrame);
+    const stagePayloads = bleStageReplyPayloads(record?.received, item.label);
+    add(item.label || "准备请求", item.sentFrame, item.receivedFrame, stagePayloads);
   });
 
   const physicalActions = [];
@@ -4427,22 +4445,49 @@ function bleFrameExchanges(record) {
   (record?.received || []).forEach(collectActions);
   const physicalSentFrames = new Set(physicalActions.map((action) => action?.payload?.rawHex).filter(Boolean));
   if (payload.rawHex && !physicalSentFrames.has(payload.rawHex)) {
-    add(record?.name || "主请求", payload.rawHex, firstBleOuterFrame(record?.received));
+    const mainPayloads = bleStageReplyPayloads(record?.received, "主请求回复");
+    add(
+      record?.name || "主请求",
+      payload.rawHex,
+      mainPayloads.map((item) => item.outerRawHex || item.rawHex).filter(Boolean),
+      mainPayloads,
+    );
   }
   physicalActions.forEach((action) => {
-    add(action.name || "BLE 请求", action?.payload?.rawHex, firstBleOuterFrame(action?.received));
+    const actionPayloads = bleReplyPayloads(action?.received);
+    add(
+      action.name || "BLE 请求",
+      action?.payload?.rawHex,
+      actionPayloads.map((item) => item.outerRawHex || item.rawHex).filter(Boolean),
+      actionPayloads,
+    );
   });
 
   if (Array.isArray(payload.verifications) && payload.verifications.length) {
     payload.verifications.forEach((item) => {
-      add(item.label || "验证请求", item.sentFrame, item.receivedFrame);
+      add(
+        item.label || "验证请求",
+        item.sentFrame,
+        item.receivedFrame,
+        bleStageReplyPayloads(record?.received, item.label),
+      );
     });
   }
   if (Array.isArray(payload.restorations) && payload.restorations.length) {
     payload.restorations.forEach((item) => {
-      add(item.label || "恢复请求", item.sentFrame, item.receivedFrame);
+      add(
+        item.label || "恢复请求",
+        item.sentFrame,
+        item.receivedFrame,
+        bleStageReplyPayloads(record?.received, item.label),
+      );
       if (item.confirmationSentFrame || item.confirmationReceivedFrame) {
-        add(`${item.label || "恢复请求"}确认`, item.confirmationSentFrame, item.confirmationReceivedFrame);
+        add(
+          `${item.label || "恢复请求"}确认`,
+          item.confirmationSentFrame,
+          item.confirmationReceivedFrame,
+          bleStageReplyPayloads(record?.received, `${item.label || "恢复请求"}后回查确认`),
+        );
       }
     });
   }
@@ -4502,6 +4547,10 @@ function formatBleStructuredPlain(payload) {
       .map((item, index) => `  ${index + 1}. SSID=${item.ssid || "-"}  BSSID=${item.bssid || "-"}  RSSI=${item.rssi ?? "-"}dBm  安全=${item.securityText || item.security}`)
       .join("\n");
   }
+  if (payload?.networkEvent) {
+    const event = payload.networkEvent;
+    return `  网络状态上报: ${event.text || event.code || "-"}`;
+  }
   if (payload?.networkState) {
     const state = payload.networkState;
     return [
@@ -4520,19 +4569,48 @@ function blePlainText(payload, tlv) {
   if (!bytes.length) return "";
   const tag = tlv?.tag || "";
   const command = payload?.command || "";
+  const ascii = bytes.every((value) => value >= 32 && value <= 126)
+    ? String.fromCharCode(...bytes)
+    : "";
+  if (command === "0x01" && tag === "0x02" && ascii) {
+    return `设备版本: ${ascii}`;
+  }
+  if (command === "0x01" && (tag === "0x08" || tag === "0x09") && ascii) {
+    return `${tag === "0x08" ? "子设备版本" : "子设备版本 2"}: ${ascii}`;
+  }
+  if (command === "0x01" && tag === "0x10" && ascii) {
+    return `固件发布时间: ${ascii}`;
+  }
   if ((command === "0x01" || !command) && tag === "0x07" && bytes.length === 6) {
     return `MAC ${bytes.map((value) => value.toString(16).padStart(2, "0").toUpperCase()).join(":")}`;
   }
-  if ((command === "0x01" || !command) && tag === "0x08" && bytes.length === 1) {
+  if ((command === "0x01" || !command) && tag === "0x0B" && bytes.length === 1) {
     return `电量 ${bytes[0]}%`;
+  }
+  if (command === "0x17") {
+    const labels = {
+      "0x02": "WiFi SSID",
+      "0x03": "WiFi 密码",
+      "0x05": "MQTT 地址",
+      "0x06": "MQTT 端口",
+      "0x08": "MQTT 用户名",
+      "0x09": "MQTT 密码",
+      "0x0A": "MQTT QoS",
+      "0x0B": "Keep Alive 秒数",
+      "0x0C": "TLS",
+    };
+    const label = labels[tag];
+    if (tag === "0x03" || tag === "0x09") return `${label}: ******`;
+    if (["0x06", "0x0A", "0x0B", "0x0C"].includes(tag)) {
+      return `${label}: ${bytes.reduce((sum, value, index) => sum + value * (256 ** index), 0)}`;
+    }
+    if (label && ascii) return `${label}: ${ascii}`;
   }
   if (bytes.length === 1) return `十进制 ${bytes[0]}`;
   if (bytes.length === 2 || bytes.length === 4) {
     return `小端整数 ${bytes.reduce((sum, value, index) => sum + value * (256 ** index), 0)}`;
   }
-  if (bytes.every((value) => value >= 32 && value <= 126)) {
-    return String.fromCharCode(...bytes);
-  }
+  if (ascii) return ascii;
   return "";
 }
 
@@ -4574,6 +4652,19 @@ function flattenBleReceived(received) {
   return output;
 }
 
+function bleReplyPayloads(received) {
+  return flattenBleReceived(received)
+    .map((item) => item?.payload)
+    .filter((payload) => payload && typeof payload === "object");
+}
+
+function bleStageReplyPayloads(received, stage) {
+  const staged = (received || []).filter((item) => item?.阶段 === stage);
+  if (staged.length) return bleReplyPayloads(staged);
+  const direct = (received || []).filter((item) => !item?.阶段);
+  return bleReplyPayloads(direct);
+}
+
 function formatBleReceived(received) {
   const messages = flattenBleReceived(received);
   if (!messages.length) return "未收到 BLE Notify";
@@ -4605,24 +4696,16 @@ function renderDetail(record) {
   setDetailMode(bleMode);
   if (!record) {
     fields.detailTitle.textContent = "暂无结果";
-    fields.sentTopic.textContent = "-";
-    fields.replyTopic.textContent = "-";
     fields.sentPayload.textContent = "{}";
     fields.receivedPayload.textContent = "[]";
     return;
   }
   fields.detailTitle.textContent = `${record.status} · ${record.name}${record.replyCode ? ` · code=${record.replyCode}` : ""}`;
   if (bleMode) {
-    const exchanges = bleFrameExchanges(record);
-    fields.sentTopic.textContent = exchanges[0]?.sent || "-";
-    fields.replyTopic.textContent = exchanges[0]?.reply || "-";
     fields.sentPayload.textContent = formatBleSent(record);
     fields.receivedPayload.textContent = "";
     return;
   }
-  const stepCount = Array.isArray(record.timeline) && record.timeline.length ? record.timeline.length : 1;
-  fields.sentTopic.textContent = `共 ${stepCount} 步，Topic 在每一步中显示`;
-  fields.replyTopic.textContent = "每一步发送后紧跟实际接收数据";
   fields.sentPayload.textContent = formatMqttTimeline(record);
   fields.receivedPayload.textContent = "";
 }
@@ -4882,6 +4965,26 @@ function judgeBleCaseData(item, request, result) {
   if (request.allowInvalid) return { passed: true };
   const payload = firstBlePayload(result.received || []);
   if (!payload) return { passed: false, code: "", message: "BLE 成功回复缺少解析数据" };
+  if (item?.id === "wifi.scanOn" || item?.id === "wifi.scanOff") {
+    const expected = item.id === "wifi.scanOn" ? "01" : "00";
+    const actual = normalizeHexText(payload.dataHex);
+    return actual === expected
+      ? { passed: true, code: payload.status || "0x00", message: `status=0x00，WiFi 扫描已${expected === "01" ? "开启" : "关闭"}` }
+      : { passed: false, code: payload.status || "0x00", message: `WiFi 扫描状态期望 ${expected}，实际 ${actual || "(空)"}` };
+  }
+  if (item?.id === "wifi.list" || item?.id === "wifi.listStrong") {
+    const list = payload.wifiList;
+    if (!Array.isArray(list)) {
+      return { passed: false, code: payload.status || "0x00", message: "WiFi 列表回复未完成解析" };
+    }
+    if (item.id === "wifi.listStrong") {
+      const belowThreshold = list.filter((entry) => Number(entry?.rssi) < -60);
+      if (belowThreshold.length) {
+        return { passed: false, code: payload.status || "0x00", message: `返回 ${belowThreshold.length} 条 RSSI 小于 -60dBm 的 WiFi` };
+      }
+    }
+    return { passed: true, code: payload.status || "0x00", message: `status=0x00，已解析 ${list.length} 条 WiFi` };
+  }
   const expectedTags = expectedBleTags(item);
   if (!expectedTags.length) {
     return { passed: true, code: payload.status || "0x00", message: "status=0x00，业务回复已解析" };
@@ -4994,19 +5097,6 @@ function judgeBleVerificationData(verification) {
   const payload = received.find((item) => item?.payload && typeof item.payload === "object")?.payload;
   if (!payload) return { passed: false, message: "验证回复为空" };
   if (verification.kind === "bleStatusOnly") return { passed: true };
-  if (verification.kind === "bleMqttConnected") {
-    const state = payload.networkState || {};
-    return state.mqttConnected
-      ? { passed: true }
-      : { passed: false, message: `MQTT 未连接，当前状态 ${state.text || state.code || "未知"}` };
-  }
-  if (verification.kind === "bleWifiListEmpty") {
-    const dataHex = normalizeHexText(payload.dataHex);
-    const list = Array.isArray(payload.wifiList) ? payload.wifiList : [];
-    return !dataHex || list.length === 0
-      ? { passed: true }
-      : { passed: false, message: `关闭扫描后仍返回 ${list.length || 1} 条 WiFi 数据` };
-  }
   if (verification.kind === "bleContainsHex") {
     return blePayloadContainsExpected(payload, verification.expected)
       ? { passed: true }

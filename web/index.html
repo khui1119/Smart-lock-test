@@ -194,9 +194,24 @@
               </div>
               <span>按需填写</span>
             </div>
-            <div class="ble-network-fields">
-              <label>WiFi SSID<input id="wifiSsid" placeholder="门锁需要连接的 WiFi" autocomplete="off" /></label>
-              <label>WiFi 密码<input id="wifiPassword" type="password" placeholder="WiFi 认证密码" autocomplete="off" /></label>
+            <div class="ble-network-section">
+              <h4>WiFi 配置</h4>
+              <div class="ble-network-fields">
+                <label>WiFi SSID<input id="wifiSsid" placeholder="门锁需要连接的 WiFi" autocomplete="off" /></label>
+                <label>WiFi 密码<input id="wifiPassword" type="text" placeholder="WiFi 认证密码" autocomplete="off" /></label>
+              </div>
+            </div>
+            <div class="ble-network-section">
+              <h4>MQTT 配置</h4>
+              <div class="ble-mqtt-fields">
+                <label class="ble-mqtt-host">MQTT 地址<input id="bleMqttHost" value="127.0.0.1" autocomplete="off" /></label>
+                <label>端口<input id="bleMqttPort" type="number" min="1" max="65535" value="1883" /></label>
+                <label>用户名<input id="bleMqttUsername" autocomplete="off" /></label>
+                <label>密码<input id="bleMqttPassword" type="password" autocomplete="off" /></label>
+                <label>QoS<select id="bleMqttQos"><option value="0">0</option><option value="1">1</option><option value="2">2</option></select></label>
+                <label>Keep Alive 秒数<input id="bleMqttKeepAlive" type="number" min="1" max="65535" value="60" /></label>
+                <label>TLS<select id="bleMqttTls"><option value="0">关闭</option><option value="1">开启</option></select></label>
+              </div>
             </div>
           </div>
         </div>
@@ -309,16 +324,6 @@
             <div id="resultRows" class="result-list"></div>
             <article class="detail">
               <h2 id="detailTitle">暂无结果</h2>
-              <div class="topic-grid">
-                <div>
-                  <span id="sentTargetLabel">发送/监听 Topic</span>
-                  <code id="sentTopic">-</code>
-                </div>
-                <div>
-                  <span id="replyTargetLabel">期望回复/判断方式</span>
-                  <code id="replyTopic">-</code>
-                </div>
-              </div>
               <h3 id="sentPayloadLabel">完整执行流程</h3>
               <pre id="sentPayload">{}</pre>
               <h3 id="receivedPayloadLabel">接收数据</h3>

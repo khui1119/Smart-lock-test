@@ -45,12 +45,8 @@ const VERIFICATION_SPECS = Object.freeze({
   "whitelist.updatePassword": { id: "whitelist.queryPassword", kind: "bleContainsHex", valueText: UPDATED_PASSWORD_LABEL, label: "查询确认密码白名单已更新" },
   "whitelist.replacePassword": { id: "whitelist.queryReplacedPassword", kind: "bleContainsHex", valueText: REPLACED_PASSWORD_LABEL, label: "查询确认密码白名单已替换" },
   "access.deleteRecords": { id: "access.queryRecords", kind: "bleStatusOnly", code: "0x00|0x13|0x26", label: "查询确认通行记录删除后可正常查询" },
-  "net.configWifiMqtt": [
-    { id: "net.queryWifiMqtt", kind: "bleTlvContains", expectedTags: ["0x02", "0x05", "0x06"], label: "查询确认 WiFi/MQTT 配置已写入" },
-    { id: "devInfo.queryNetworkState", kind: "bleMqttConnected", timeoutMs: 60000, intervalMs: 3000, label: "查询确认设备已连接 MQTT" },
-  ],
+  "net.configWifiMqtt": { id: "net.queryWifiMqtt", kind: "bleTlvContains", expectedTags: ["0x02", "0x05", "0x06"], label: "MQTT 连接成功后查询确认 WiFi/MQTT 配置" },
   "wifi.scanOn": { id: "wifi.list", kind: "bleStatusOnly", label: "查询确认 WiFi 扫描开启后可获取列表" },
-  "wifi.scanOff": { id: "wifi.list", kind: "bleWifiListEmpty", label: "查询确认关闭扫描后 WiFi 列表为空" },
   "whitelist.addPassword.physical": { id: "whitelist.queryPhysicalPassword", kind: "bleContainsHex", valueText: "123456", label: "查询确认机械臂测试密码已新增" },
   "whitelist.deletePassword.physical": { id: "whitelist.queryPhysicalPassword", kind: "bleNotContainsHex", code: "0x00|0x13|0x21", valueText: "123456", label: "查询确认机械臂测试密码已删除" },
 });
@@ -97,7 +93,7 @@ export function buildBlePreparationRequests(item, options = {}) {
   if (item?.physicalScenario && physicalPasswords.length && id !== "whitelist.addPassword.physical") {
     return [{
       label: "准备机械臂测试密码 123456",
-      acceptableCodes: ["0x00", "0x1F"],
+      acceptableCodes: ["0x00", "0x1E", "0x1F"],
       request: buildRequest("whitelist.addPassword.physical"),
       confirmation: {
         label: "查询确认机械臂测试密码",
@@ -109,8 +105,8 @@ export function buildBlePreparationRequests(item, options = {}) {
   }
   if (!["whitelist.deletePassword", "whitelist.updatePassword", "whitelist.replacePassword"].includes(id)) return [];
   return [{
-    label: "准备密码白名单 123456",
-    acceptableCodes: ["0x00", "0x1F"],
+    label: "确认旧密码白名单 123456 存在",
+    acceptableCodes: ["0x00", "0x1E", "0x1F"],
     request: buildRequest("whitelist.addPassword"),
     confirmation: {
       label: "查询确认准备密码白名单",
