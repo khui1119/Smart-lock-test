@@ -3,9 +3,12 @@
 ## 后端
 
 - `mqtt_visual_runner.py`：HTTP 路由、MQTT 执行和 MQTT 监听会话，只负责服务入口与模块组装。
-- `automation/cases.py`：MQTT/BLE 用例目录、分类、标题、危险标记和执行顺序。新增或调整测试项只改这里。
+- `automation/cases.py`：MQTT 用例目录与 BLE 用例总装入口，保留旧公开导入兼容；不再承载设备映射、BLE 数据编码或机械臂用例展开逻辑。
+- `automation/ble_case_data.py`：BLE 白名单、查询和通行记录用例的数据编码，只生成协议数据，不负责执行。
+- `automation/ble_physical_cases.py`：BLE 机械臂用例目录、标题、顺序和物理场景元数据。
+- `automation/ble_profiles.py`：BLE 广播型号、设备 ID 别名、固件目标、版本查询和升级后重连能力的唯一后端配置源。
 - `automation/ble_runtime.py`：BLE 扫描、连接、认证、Notify、资源传输和 BLE 会话状态。
-- `automation/physical_runtime.py`：机械臂本地 HTTP 适配，以及 MQTT/BLE 密码、配置、远程开关门和 BLE 一键开锁物理闭环会话。机械臂服务只允许访问 loopback 地址；BLE 连接复用 `automation/ble_runtime.py`，不复制传输实现。
+- `automation/physical_runtime.py`：机械臂本地 HTTP 适配，以及 MQTT/BLE 密码、配置、远程开关门和 BLE 一键开锁物理闭环会话。开门、关门、自动关锁判断、主动关锁和稳定等待复用同一内部流程；机械臂服务只允许访问 loopback 地址，BLE 连接复用 `automation/ble_runtime.py`。
 - `automation/reporting.py`：MQTT/BLE 的 JSON、Markdown、HTML 报告保存与渲染。
 - `mqtt_protocol.py`：MQTT 消息构造与协议校验，不包含 UI 或网络会话状态。
 - `ble_protocol.py`：BLE 帧、TLV、BCC 和纯协议解析，不包含页面状态。
@@ -14,19 +17,22 @@
 
 - `web/app.js`：页面状态、DOM 渲染和测试流程编排。
 - `web/domain.mjs`：固件版本提取、配置取值、升级/重启配置比较、权限结果和序列号匹配等纯业务规则。
+- `web/ble-domain.mjs`：BLE 设备 ID 归一化、服务端固件能力解析和资源类型判断。
+- `web/ble-workflows.mjs`：BLE 用例的准备、预期状态、验证和恢复请求映射；通过注入的请求构造器生成流程，不读取 DOM 或全局页面状态。
 - `web/crypto.mjs`：BLE 资源文件 MD5 计算。
 - `web/index.html` / `web/styles.css`：页面结构和样式。
 
 ## 修改原则
 
-1. 新增测试项放入 `automation/cases.py`，不要把用例字典写回 HTTP 入口。
+1. MQTT 用例放入 `automation/cases.py`；BLE 物理用例放入 `automation/ble_physical_cases.py`；BLE 数据编码放入 `automation/ble_case_data.py`。不要把用例字典写回 HTTP 入口。
 2. 设备回复的业务判断优先写成 `web/domain.mjs` 中的纯函数，并补输入输出测试。
-3. BLE 连接或资源流程只修改 `automation/ble_runtime.py`；帧格式只修改 `ble_protocol.py`。
+3. BLE 设备/固件能力只修改 `automation/ble_profiles.py`；连接或资源流程只修改 `automation/ble_runtime.py`；帧格式只修改 `ble_protocol.py`。
 4. 报告格式只修改 `automation/reporting.py`，不要在接口处理器里拼接 Markdown 或 HTML。
 5. `mqtt_visual_runner.py` 不重新承载用例目录、BLE 会话类或报告模板。
 6. 机械臂保持独立服务和独立标定数据；协议自动化只通过 `automation/physical_runtime.py` 调用公开 HTTP 接口，不复制机械臂运动控制代码。
 7. MQTT 与 BLE 普通用例分别编排；跨协议只用于物理结果观察。数字 `0~9` 和 BLE 远程开关门归 BLE 用例目录，复用页面当前已认证且带心跳的 BLE 会话；MQTT 常驻监听只作为开锁、门状态、关锁和通行结果判据。每条用例必须确认门关、锁关、机械臂空闲并经过稳定期后才能进入下一条；失败恢复未完整确认时停止批次。
 8. MQTT 用例归属由 `automation/cases.py` 的 `suites` 元数据和 `MQTT_FULL_FLOW_REPLACEMENTS` 统一生成：纯协议方案不含物理用例；全流程方案保留共享协议用例，并用物理闭环替代重复的普通成功项。前端只按元数据筛选，不维护第二份用例清单。
+9. BLE 前端工作流映射只修改 `web/ble-workflows.mjs`，设备能力只修改后端 `automation/ble_profiles.py`；页面 `web/app.js` 只注入当前用例目录和请求构造器，不复制映射表。
 
 ## MQTT 密码物理闭环边界
 

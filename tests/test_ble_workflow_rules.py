@@ -1,0 +1,89 @@
+import json
+import subprocess
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def run_ble_workflow(expression: str):
+    module_uri = (ROOT / "web" / "ble-workflows.mjs").as_uri()
+    script = f'import * as workflow from {json.dumps(module_uri)}; console.log(JSON.stringify({expression}));'
+    result = subprocess.run(
+        ["node", "--input-type=module", "--eval", script],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    return json.loads(result.stdout)
+
+
+def test_ble_expected_codes_are_centralized_by_case():
+    values = run_ble_workflow("["
+        "workflow.bleExpectedCodeForCase('whitelist.addPassword'),"
+        "workflow.bleExpectedCodeForCase('whitelist.deletePassword'),"
+        "workflow.bleExpectedCodeForCase('access.deleteRecords'),"
+        "workflow.bleExpectedCodeForCase('config.soundOn')"
+        "]")
+
+    assert values == ["0x00|0x1F", "0x00|0x13|0x21", "0x00|0x13|0x26", ""]
+
+
+def test_ble_password_preparation_uses_protocol_case_requests():
+    preparation = run_ble_workflow(
+        "workflow.buildBlePreparationRequests({id:'whitelist.updatePassword'},"
+        "{presets:{},buildRequest:(caseId)=>({caseId})})[0]"
+    )
+
+    assert preparation["request"] == {"caseId": "whitelist.addPassword"}
+    assert preparation["confirmation"]["request"] == {"caseId": "whitelist.queryPassword"}
+    assert preparation["confirmation"]["expected"] == {"valueText": "TESTPWD001"}
+
+
+def test_ble_physical_preparation_and_cleanup_share_same_password_case():
+    value = run_ble_workflow(
+        "({prepare:workflow.buildBlePreparationRequests("
+        "{id:'config.keyboardOn.physical',physicalScenario:'mqttPasswordDoor'},"
+        "{presets:{'config.keyboardOn.physical':{physicalPasswords:['123456']}},buildRequest:(caseId)=>({caseId})}),"
+        "restore:workflow.buildBleRestorationRequests("
+        "{id:'config.keyboardOn.physical',physicalScenario:'mqttPasswordDoor'},"
+        "{presets:{'config.keyboardOn.physical':{physicalPasswords:['123456']}},buildRequest:(caseId)=>({caseId})})})"
+    )
+
+    assert value["prepare"][0]["request"] == {"caseId": "whitelist.addPassword.physical"}
+    assert value["restore"][0]["request"] == {"caseId": "whitelist.deletePassword.physical"}
+    assert value["restore"][0]["acceptableCodes"] == ["0x00", "0x13", "0x21"]
+
+
+def test_ble_verification_supports_protocol_alias_and_multi_step_closure():
+    values = run_ble_workflow(
+        "({alias:workflow.buildBleVerificationRequests({id:'alias.unlock'},"
+        "{presets:{'alias.unlock':{protocolCaseId:'control.unlock'}},buildRequest:(caseId)=>({caseId})}),"
+        "network:workflow.buildBleVerificationRequests({id:'net.configWifiMqtt'},"
+        "{presets:{},buildRequest:(caseId)=>({caseId})}),"
+        "replace:workflow.buildBleVerificationRequests({id:'whitelist.replacePassword'},"
+        "{presets:{},buildRequest:(caseId)=>({caseId})})})"
+    )
+
+    assert [item["request"]["caseId"] for item in values["alias"]] == [
+        "devInfo.queryLockStatus",
+        "calibrate.readUnlockedPosition",
+    ]
+    assert [item["kind"] for item in values["network"]] == ["bleTlvContains", "bleMqttConnected"]
+    assert values["network"][1]["expected"]["timeoutMs"] == 60000
+    assert values["replace"][0]["request"] == {"caseId": "whitelist.queryReplacedPassword"}
+    assert values["replace"][0]["expected"]["valueText"] == "TESTPWD003"
+
+
+def test_ble_disabled_switch_restoration_keeps_query_confirmation():
+    restoration = run_ble_workflow(
+        "workflow.buildBleRestorationRequests({id:'config.keyboardOff'},"
+        "{presets:{},buildRequest:(caseId)=>({caseId})})[0]"
+    )
+
+    assert restoration["request"] == {"caseId": "config.keyboardOn"}
+    assert restoration["confirmation"]["request"] == {"caseId": "config.queryKeyboard"}
+    assert restoration["confirmation"]["expected"]["valueHex"] == "01"
+    assert restoration["confirmationDelayMs"] == 600

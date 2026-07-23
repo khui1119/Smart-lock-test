@@ -25,6 +25,17 @@ import {
   verificationConfigValue,
 } from "./domain.mjs";
 import { md5Bytes } from "./crypto.mjs";
+import {
+  bleCaseSupportedForDevice,
+  bleResourceFileType,
+  resolveBleFirmwareProfile,
+} from "./ble-domain.mjs";
+import {
+  bleExpectedCodeForCase,
+  buildBlePreparationRequests,
+  buildBleRestorationRequests,
+  buildBleVerificationRequests,
+} from "./ble-workflows.mjs";
 
 const state = {
   protocol: "mqtt",
@@ -49,6 +60,7 @@ const state = {
   bleSessionId: "",
   bleDevices: [],
   bleResources: {},
+  bleFirmwareProfiles: {},
   executionLog: [],
 };
 
@@ -268,6 +280,7 @@ async function loadCases() {
   }
   state.presets = data.presets || {};
   state.cases = data.cases || [];
+  state.bleFirmwareProfiles = data.firmwareProfiles || {};
   updateBleUpgradeUi();
   renderMqttCaseManager();
 }
@@ -902,20 +915,11 @@ function connectedBleDevice() {
   return state.bleDevices.find((item) => item.address === address) || null;
 }
 
-function normalizedBleDeviceId() {
-  const raw = String(connectedBleDevice()?.deviceType || "").trim().toUpperCase().replaceAll("-", "_");
-  if (raw === "L001" || raw === "001") return "001";
-  if (raw === "L002" || raw === "002") return "002";
-  if (raw === "K004_FP" || raw === "004_FP") return "004_FP";
-  return raw;
-}
-
 function bleFirmwareLabels() {
-  const deviceId = normalizedBleDeviceId();
-  if (deviceId === "001") return { type0: "蓝牙固件", type2: "英飞凌固件", supportsType2: true };
-  if (deviceId === "002") return { type0: "前锁固件", type2: "后锁固件", supportsType2: true };
-  if (deviceId === "004_FP") return { type0: "蓝牙固件", type2: "子设备固件", supportsType2: false };
-  return { type0: "主设备固件", type2: "子设备固件", supportsType2: true };
+  return resolveBleFirmwareProfile(
+    connectedBleDevice()?.deviceType || "",
+    state.bleFirmwareProfiles,
+  );
 }
 
 function updateBleUpgradeUi() {
@@ -942,7 +946,11 @@ function updateBleUpgradeUi() {
 }
 
 function bleCaseSupportedForConnectedDevice(item) {
-  return !(item?.id === "resource.type2.full" && !bleFirmwareLabels().supportsType2);
+  return bleCaseSupportedForDevice(
+    item,
+    connectedBleDevice()?.deviceType || "",
+    state.bleFirmwareProfiles,
+  );
 }
 
 async function loadBleResourceFile(input) {
@@ -966,8 +974,7 @@ async function loadBleResourceFile(input) {
 
 function buildBleResourcePayload(caseId) {
   const preset = state.presets[caseId] || {};
-  const matchedType = String(caseId).match(/^resource\.type(\d+)\.full$/)?.[1];
-  const fileType = Number(Object.hasOwn(preset, "fileType") ? preset.fileType : matchedType ?? 0);
+  const fileType = bleResourceFileType(caseId, preset);
   const file = state.bleResources[String(fileType)];
   const payload = { fileType, chunkSize: 128, reconnectTimeout: 90, expectedVersion: bleResourceExpectedVersion(fileType) };
   if (!file) return payload;
@@ -1639,22 +1646,6 @@ function buildBleNetMqttConfig() {
   };
 }
 
-function bleExpectedCodeForCase(caseId) {
-  const map = {
-    "whitelist.addPassword": "0x00|0x1F",
-    "whitelist.deletePassword": "0x00|0x13|0x21",
-    "whitelist.updatePassword": "0x00|0x1F",
-    "whitelist.replacePassword": "0x00|0x1F",
-    "whitelist.queryPassword": "0x00|0x13|0x21",
-    "whitelist.queryUpdatedPassword": "0x00|0x13|0x21",
-    "whitelist.queryReplacedPassword": "0x00|0x13|0x21",
-    "access.queryRecords": "0x00|0x13|0x26",
-    "access.deleteRecords": "0x00|0x13|0x26",
-  };
-  if (map[caseId]) return map[caseId];
-  return "";
-}
-
 async function runCaseWithClosure(caseId, item, sharedPhysicalBatch = null) {
   const context = {
     request: null,
@@ -1844,7 +1835,9 @@ async function executeCaseWithClosure(caseId, item, context, sharedPhysicalBatch
   const expectedEventReceived = !expectedMqttEvents(request).length || hasExpectedMqttEvent(result, request);
   if (primaryVerdict.passed && isSuccessExpectedCode(request.expectedCode) && !request.allowInvalid && expectedEventReceived) {
     if (!state.stopRequested) {
-      const verificationRequests = state.protocol === "ble" ? buildBleVerificationRequests(item) : buildVerificationRequests(item, request);
+      const verificationRequests = state.protocol === "ble"
+        ? buildBleVerificationRequests(item, { presets: state.presets, buildRequest })
+        : buildVerificationRequests(item, request);
       const verificationDelayMs = request.cmd === "upgradeFirmware"
         ? 1000
         : verificationRequests.length ? bleCaseDelayMs(item, "verificationDelayMs", 0) : 0;
@@ -1869,7 +1862,9 @@ async function executeCaseWithClosure(caseId, item, context, sharedPhysicalBatch
         });
       }
     }
-    pendingBleRestorations = state.protocol === "ble" ? buildBleRestorationRequests(item) : [];
+    pendingBleRestorations = state.protocol === "ble"
+      ? buildBleRestorationRequests(item, { presets: state.presets, buildRequest })
+      : [];
   }
 
   if (request.physicalScenario && request.physicalScenario !== "mqttRemoteDoor") {
@@ -3026,7 +3021,9 @@ async function queryAllPhysicalPermissions(
 }
 
 function buildPreparationRequests(item, request) {
-  if (state.protocol === "ble") return buildBlePreparationRequests(item);
+  if (state.protocol === "ble") {
+    return buildBlePreparationRequests(item, { presets: state.presets, buildRequest });
+  }
   const actionName = request.cmd === "upgradeFirmware" ? "升级" : "";
   if (actionName && !request.allowInvalid) {
     return [{
@@ -3117,40 +3114,6 @@ async function runVerificationRequestWithPolling(verification) {
   return result;
 }
 
-function buildBlePreparationRequests(item) {
-  const id = item?.id || "";
-  const primaryPassword = "TESTPWD001";
-  const physicalPasswords = Array.isArray(state.presets[id]?.physicalPasswords)
-    ? state.presets[id].physicalPasswords
-    : [];
-  if (item?.physicalScenario && physicalPasswords.length && id !== "whitelist.addPassword.physical") {
-    return [{
-      label: "准备机械臂测试密码 123456",
-      acceptableCodes: ["0x00", "0x1F"],
-      request: buildRequest("whitelist.addPassword.physical"),
-      confirmation: {
-        label: "查询确认机械臂测试密码",
-        kind: "bleContainsHex",
-        expected: { valueText: "123456" },
-        request: buildRequest("whitelist.queryPhysicalPassword"),
-      },
-    }];
-  }
-  const needsPassword = ["whitelist.deletePassword", "whitelist.updatePassword", "whitelist.replacePassword"].includes(id);
-  if (!needsPassword) return [];
-  return [{
-    label: "准备密码白名单 123456",
-    acceptableCodes: ["0x00", "0x1F"],
-    request: buildRequest("whitelist.addPassword"),
-    confirmation: {
-      label: "查询确认准备密码白名单",
-      kind: "bleContainsHex",
-      expected: { valueText: primaryPassword },
-      request: buildRequest("whitelist.queryPassword"),
-    },
-  }];
-}
-
 function isSuccessExpectedCode(code) {
   return String(code || "")
     .split(/[|,]/)
@@ -3160,124 +3123,6 @@ function isSuccessExpectedCode(code) {
       .split(/[|,]/)
       .map((item) => normalizeBleStatus(item).toLowerCase())
       .includes("0x00");
-}
-
-function buildBleVerificationRequests(item) {
-  const primaryPassword = "TESTPWD001";
-  const updatedPasswordLabel = "Upd";
-  const replacedPassword = "TESTPWD003";
-  const map = {
-    "control.unlock": { id: "devInfo.queryLockStatus", tag: "0x06", valueHex: "01", label: "查询确认锁体已开锁" },
-    "control.lock": { id: "devInfo.queryLockStatus", tag: "0x06", valueHex: "00", label: "查询确认锁体已落锁" },
-    "control.cancel": { id: "control.queryResult", kind: "bleTlvExists", tag: "0x03", label: "查询确认控制结果已更新" },
-    "bind.registerPassword": { id: "devInfo.queryBindStatus", kind: "bleStatusOnly", label: "查询确认绑定状态" },
-    "config.soundOn": { id: "config.querySound", tag: "0x02", valueHex: "01", label: "查询确认锁声音开启" },
-    "config.soundOff": { id: "config.querySound", tag: "0x02", valueHex: "00", label: "查询确认锁声音关闭" },
-    "config.autoUnlockOn": { id: "config.queryAutoUnlock", tag: "0x03", valueHex: "01", label: "查询确认自动开锁开启" },
-    "config.autoUnlockOff": { id: "config.queryAutoUnlock", tag: "0x03", valueHex: "00", label: "查询确认自动开锁关闭" },
-    "config.autoLockOn": { id: "config.queryAutoLock", tag: "0x04", valueHex: "01", label: "查询确认自动落锁开启" },
-    "config.autoLockOff": { id: "config.queryAutoLock", tag: "0x04", valueHex: "00", label: "查询确认自动落锁关闭" },
-    "config.autoLockDelay30s": { id: "config.queryAutoLock", tag: "0x04", valueHex: "0130750000", label: "查询确认自动落锁延时" },
-    "config.keyboardOn": { id: "config.queryKeyboard", tag: "0x05", valueHex: "01", label: "查询确认键盘启用" },
-    "config.keyboardOff": { id: "config.queryKeyboard", tag: "0x05", valueHex: "00", label: "查询确认键盘禁用" },
-    "config.alertsOn": { id: "config.queryAlerts", tag: "0x14", valueHex: "01", label: "查询确认告警开启" },
-    "config.alertsOff": { id: "config.queryAlerts", tag: "0x14", valueHex: "00", label: "查询确认告警关闭" },
-    "config.openTimeout15s": { id: "config.queryOpenTimeout", tag: "0x15", valueHex: "0F00", label: "查询确认开门超时" },
-    "config.setTime": { id: "config.queryTime", kind: "bleTlvExists", tag: "0x06", label: "查询确认设备时间已返回" },
-    "config.setTimezoneEast8": { id: "config.queryTimezone", tag: "0x07", valueHex: "08", label: "查询确认设备时区" },
-    "whitelist.addPassword": { id: "whitelist.queryPassword", kind: "bleContainsHex", valueText: "123456", label: "查询确认密码白名单已新增" },
-    "whitelist.addBluetooth": { id: "whitelist.queryBluetooth", kind: "bleContainsHex", valueText: "1234567890", label: "查询确认蓝牙白名单已新增" },
-    "whitelist.deletePassword": { id: "whitelist.queryPassword", kind: "bleNotContainsHex", valueText: "123456", label: "查询确认密码白名单已删除" },
-    "whitelist.deleteFingerprint": { id: "whitelist.queryFingerprint", kind: "bleStatusOnly", label: "查询确认指纹白名单删除后可正常查询" },
-    "whitelist.deleteAll": { id: "whitelist.queryAll", kind: "bleNotContainsHex", valueText: "123456", label: "查询确认白名单已清空" },
-    "whitelist.updatePassword": { id: "whitelist.queryPassword", kind: "bleContainsHex", valueText: "654321", label: "查询确认密码白名单已更新" },
-    "whitelist.replacePassword": { id: "whitelist.queryPassword", kind: "bleContainsHex", valueText: "135790", label: "查询确认密码白名单已替换" },
-    "access.deleteRecords": { id: "access.queryRecords", kind: "bleStatusOnly", code: "0x00|0x13|0x26", label: "查询确认通行记录删除后可正常查询" },
-    "net.configWifiMqtt": { id: "net.queryWifiMqtt", kind: "bleTlvContains", expectedTags: ["0x02", "0x05", "0x06"], label: "查询确认 WiFi/MQTT 配置已返回" },
-    "wifi.scanOn": { id: "wifi.list", kind: "bleStatusOnly", label: "查询确认 WiFi 扫描开启后可获取列表" },
-    "wifi.scanOff": { id: "wifi.list", kind: "bleWifiListEmpty", label: "查询确认关闭扫描后 WiFi 列表为空" },
-  };
-  map["control.unlock"] = [
-    { id: "devInfo.queryLockStatus", tag: "0x06", valueHex: "01", label: "查询确认锁体已开锁" },
-    { id: "calibrate.readUnlockedPosition", kind: "bleStatusOnly", label: "读取开锁位置确认开锁动作完成" },
-  ];
-  map["control.lock"] = [
-    { id: "devInfo.queryLockStatus", tag: "0x06", valueHex: "00", label: "查询确认锁体已落锁" },
-    { id: "calibrate.readLockedPosition", kind: "bleStatusOnly", label: "读取关锁位置确认落锁动作完成" },
-  ];
-  map["whitelist.addPassword"] = { id: "whitelist.queryPassword", kind: "bleContainsHex", valueText: primaryPassword, label: "查询确认密码白名单已新增" };
-  map["whitelist.deletePassword"] = { id: "whitelist.queryPassword", kind: "bleNotContainsHex", code: "0x00|0x13|0x21", valueText: primaryPassword, label: "查询确认密码白名单已删除" };
-  map["whitelist.updatePassword"] = { id: "whitelist.queryPassword", kind: "bleContainsHex", valueText: updatedPasswordLabel, label: "查询确认密码白名单已更新" };
-  map["whitelist.replacePassword"] = { id: "whitelist.queryReplacedPassword", kind: "bleContainsHex", valueText: replacedPassword, label: "查询确认密码白名单已替换" };
-  map["net.configWifiMqtt"] = [
-    { id: "net.queryWifiMqtt", kind: "bleTlvContains", expectedTags: ["0x02", "0x05", "0x06"], label: "查询确认 WiFi/MQTT 配置已写入" },
-    { id: "devInfo.queryNetworkState", kind: "bleMqttConnected", timeoutMs: 60000, intervalMs: 3000, label: "查询确认设备已连接 MQTT" },
-  ];
-  map["whitelist.addPassword.physical"] = {
-    id: "whitelist.queryPhysicalPassword",
-    kind: "bleContainsHex",
-    valueText: "123456",
-    label: "查询确认机械臂测试密码已新增",
-  };
-  map["whitelist.deletePassword.physical"] = {
-    id: "whitelist.queryPhysicalPassword",
-    kind: "bleNotContainsHex",
-    code: "0x00|0x13|0x21",
-    valueText: "123456",
-    label: "查询确认机械臂测试密码已删除",
-  };
-
-  const protocolCaseId = state.presets[item?.id]?.protocolCaseId || item?.id;
-  const spec = map[item?.id] || map[protocolCaseId];
-  if (!spec) return [];
-  return (Array.isArray(spec) ? spec : [spec]).map((entry) => ({
-    label: entry.label,
-    kind: entry.kind || "bleTlvEquals",
-    expected: entry,
-    request: buildRequest(entry.id),
-  }));
-}
-
-function buildBleRestorationRequests(item) {
-  const map = {
-    "config.soundOff": { restoreId: "config.soundOn", queryId: "config.querySound", tag: "0x02", valueHex: "01", label: "恢复锁声音开启" },
-    "config.autoUnlockOff": { restoreId: "config.autoUnlockOn", queryId: "config.queryAutoUnlock", tag: "0x03", valueHex: "01", label: "恢复自动开锁开启" },
-    "config.autoLockOff": { restoreId: "config.autoLockOn", queryId: "config.queryAutoLock", tag: "0x04", valueHex: "01", label: "恢复自动落锁开启" },
-    "config.keyboardOff": { restoreId: "config.keyboardOn", queryId: "config.queryKeyboard", tag: "0x05", valueHex: "01", label: "恢复键盘启用" },
-    "config.alertsOff": { restoreId: "config.alertsOn", queryId: "config.queryAlerts", tag: "0x14", valueHex: "01", label: "恢复告警开启" },
-    "wifi.scanOff": { restoreId: "wifi.scanOn", queryId: "wifi.list", kind: "bleStatusOnly", label: "恢复 WiFi 扫描开启" },
-    "config.keyboardOff.physical": { restoreId: "config.keyboardOn", queryId: "config.queryKeyboard", tag: "0x05", valueHex: "01", label: "恢复键盘启用" },
-  };
-  const specs = [];
-  if (map[item?.id]) specs.push(map[item.id]);
-  const needsPhysicalPasswordCleanup = item?.physicalScenario
-    && Array.isArray(state.presets[item.id]?.physicalPasswords)
-    && item.id !== "whitelist.deletePassword.physical";
-  if (needsPhysicalPasswordCleanup) {
-    specs.push({
-      restoreId: "whitelist.deletePassword.physical",
-      queryId: "whitelist.queryPhysicalPassword",
-      kind: "bleNotContainsHex",
-      code: "0x00|0x13|0x21",
-      valueText: "123456",
-      label: "清理机械臂测试密码 123456",
-    });
-  }
-  return specs.map((spec) => {
-    const confirmation = spec.queryId ? {
-      label: `${spec.label}后回查确认`,
-      kind: spec.kind || "bleTlvEquals",
-      expected: spec,
-      request: buildRequest(spec.queryId),
-    } : null;
-    return {
-      label: spec.label,
-      acceptableCodes: ["0x00", ...(spec.restoreId === "whitelist.deletePassword.physical" ? ["0x13", "0x21"] : [])],
-      request: buildRequest(spec.restoreId),
-      confirmation,
-      confirmationDelayMs: 600,
-    };
-  });
 }
 
 function buildVerificationRequests(item, request) {

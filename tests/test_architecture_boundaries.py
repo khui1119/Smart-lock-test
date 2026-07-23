@@ -24,11 +24,18 @@ def test_frontend_loads_pure_rule_modules():
 
     assert 'from "./domain.mjs"' in app
     assert 'from "./crypto.mjs"' in app
+    assert 'from "./ble-domain.mjs"' in app
+    assert 'from "./ble-workflows.mjs"' in app
     assert '<script type="module" src="/app.js"></script>' in index
     assert "function firmwareVersionFromUrl" not in app
     assert "function md5Bytes" not in app
+    assert "function buildBlePreparationRequests" not in app
+    assert "function buildBleVerificationRequests" not in app
+    assert "function buildBleRestorationRequests" not in app
 
 
 def test_javascript_modules_have_browser_compatible_mime_types():
     assert static_content_type(Path("app.js")) == "text/javascript; charset=utf-8"
     assert static_content_type(Path("domain.mjs")) == "text/javascript; charset=utf-8"
+    assert static_content_type(Path("ble-domain.mjs")) == "text/javascript; charset=utf-8"
+    assert static_content_type(Path("ble-workflows.mjs")) == "text/javascript; charset=utf-8"

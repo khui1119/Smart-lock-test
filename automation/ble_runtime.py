@@ -7,12 +7,8 @@ from typing import Any
 
 import ble_protocol
 import mqtt_protocol as protocol
-from automation.cases import (
-    BLE_PRESETS,
-    BLE_RESOURCE_FILE_TYPES,
-    ble_firmware_resource_label,
-    ble_firmware_resource_supported,
-)
+from automation.cases import BLE_PRESETS, BLE_RESOURCE_FILE_TYPES
+from automation.ble_profiles import BLE_MANUFACTURER_MODELS, ble_firmware_target
 
 
 BLE_SESSIONS: dict[str, "BleConnectionSession"] = {}
@@ -127,25 +123,20 @@ def build_ble_resource_flow_frames(preset: dict[str, Any], resource: dict[str, A
 
 
 def ble_resource_version_query_preset(file_type: int, device_type: str = "") -> dict[str, Any] | None:
-    if file_type == 0:
-        return {
-            "command": 0x01,
-            "dataHex": "0200",
-            "versionTag": "0x02",
-            "versionName": f"{ble_firmware_resource_label(file_type, device_type)}版本",
-        }
-    if file_type == 2:
-        return {
-            "command": 0x01,
-            "dataHex": "0800",
-            "versionTag": "0x08",
-            "versionName": f"{ble_firmware_resource_label(file_type, device_type)}版本",
-        }
-    return None
+    target = ble_firmware_target(file_type, device_type)
+    if not target:
+        return None
+    return {
+        "command": 0x01,
+        "dataHex": target.version_data_hex,
+        "versionTag": target.version_tag,
+        "versionName": f"{target.label}版本",
+    }
 
 
-def ble_resource_requires_reconnect(file_type: int) -> bool:
-    return int(file_type) == 0
+def ble_resource_requires_reconnect(file_type: int, device_type: str = "") -> bool:
+    target = ble_firmware_target(file_type, device_type)
+    return bool(target and target.reconnect_after_upgrade)
 
 
 def normalize_hex_string(value: str) -> str:
@@ -253,16 +244,9 @@ def parse_smartlock_manufacturer_data(manufacturer_data: Any) -> dict[str, Any]:
     if not raw or len(raw) < 8:
         return result | {"isKoodle": bool(raw)}
     model = raw[0] | (raw[1] << 8)
-    model_map = {
-        0x0002: ("L001", 0x30),
-        0x0003: ("K004", 0x30),
-        0x0004: ("L002", 0x30),
-        0x0013: ("L006", 0x31),
-        0x0015: ("K004_FP", 0x30),
-    }
-    if model not in model_map:
+    if model not in BLE_MANUFACTURER_MODELS:
         return result | {"isKoodle": True}
-    device_type, version = model_map[model]
+    device_type, version = BLE_MANUFACTURER_MODELS[model]
     return {
         "isKoodle": True,
         "isSmartLock": True,
@@ -551,10 +535,10 @@ class BleConnectionSession:
     def run_resource_flow(self, preset: dict[str, Any], resource: dict[str, Any], ble_config: dict[str, Any], timeout: float) -> dict[str, Any]:
         frames = build_ble_resource_flow_frames(preset, resource, ble_config)
         file_type = int(preset["fileType"]) if "fileType" in preset else int(resource.get("fileType") or 0)
-        if not ble_firmware_resource_supported(file_type, self.device_type):
+        if file_type in {0, 2} and not ble_firmware_target(file_type, self.device_type):
             raise ble_protocol.ProtocolError(f"设备 {self.device_type or '未知'} 不支持 type=2 固件升级")
         version_preset = ble_resource_version_query_preset(file_type, self.device_type)
-        reconnect_required = ble_resource_requires_reconnect(file_type)
+        reconnect_required = ble_resource_requires_reconnect(file_type, self.device_type)
         expected_version = str(resource.get("expectedVersion") or "").strip()
         reconnect_timeout = float(resource.get("reconnectTimeout") or 90)
         if version_preset and not expected_version:

@@ -1,0 +1,52 @@
+from automation.ble_profiles import (
+    BLE_MANUFACTURER_MODELS,
+    ble_firmware_profiles_payload,
+    ble_firmware_resource_supported,
+    ble_firmware_target,
+    normalize_ble_device_id,
+)
+from automation.ble_runtime import ble_resource_requires_reconnect
+
+
+def test_ble_device_aliases_and_manufacturer_models_remain_consistent():
+    assert normalize_ble_device_id("L001") == "001"
+    assert normalize_ble_device_id("l002") == "002"
+    assert normalize_ble_device_id("K004-FP") == "004_FP"
+    assert normalize_ble_device_id("L006") == "L006"
+    assert BLE_MANUFACTURER_MODELS[0x0002] == ("L001", 0x30)
+    assert BLE_MANUFACTURER_MODELS[0x0004] == ("L002", 0x30)
+    assert BLE_MANUFACTURER_MODELS[0x0015] == ("K004_FP", 0x30)
+
+
+def test_ble_firmware_targets_follow_connected_device_contract():
+    expected = {
+        "001": {0: ("蓝牙固件", "0200", "0x02", True), 2: ("英飞凌固件", "0800", "0x08", False)},
+        "002": {0: ("前锁固件", "0200", "0x02", True), 2: ("后锁固件", "0800", "0x08", False)},
+        "004_FP": {0: ("蓝牙固件", "0200", "0x02", True)},
+    }
+    for device_id, targets in expected.items():
+        for file_type, contract in targets.items():
+            target = ble_firmware_target(file_type, device_id)
+            assert target is not None
+            assert (
+                target.label,
+                target.version_data_hex,
+                target.version_tag,
+                target.reconnect_after_upgrade,
+            ) == contract
+
+    assert ble_firmware_target(2, "004_FP") is None
+    assert ble_firmware_resource_supported(2, "004_FP") is False
+    assert ble_firmware_resource_supported(2, "002") is True
+    assert ble_resource_requires_reconnect(0, "001") is True
+    assert ble_resource_requires_reconnect(0, "004_FP") is True
+    assert ble_resource_requires_reconnect(2, "002") is False
+
+
+def test_ble_firmware_profiles_payload_is_frontend_ready():
+    assert ble_firmware_profiles_payload() == {
+        "default": {"type0": "主设备固件", "type2": "子设备固件", "supportsType2": True},
+        "001": {"type0": "蓝牙固件", "type2": "英飞凌固件", "supportsType2": True},
+        "002": {"type0": "前锁固件", "type2": "后锁固件", "supportsType2": True},
+        "004_FP": {"type0": "蓝牙固件", "type2": "子设备固件", "supportsType2": False},
+    }

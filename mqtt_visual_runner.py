@@ -28,6 +28,7 @@ from automation.cases import (
     list_ble_cases,
     list_cases,
 )
+from automation.ble_profiles import ble_firmware_profiles_payload
 from automation.physical_runtime import (
     physical_session_status,
     start_shared_physical_mqtt_listener,
@@ -455,7 +456,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         if parsed.path == "/api/ble/presets":
             safe_batch = [key for key, value in BLE_PRESETS.items() if not is_dangerous_ble_preset(key, value) and not value.get("allowInvalid")]
-            self.write_json({"presets": BLE_PRESETS, "safeBatch": safe_batch, "cases": list_ble_cases()})
+            self.write_json({
+                "presets": BLE_PRESETS,
+                "safeBatch": safe_batch,
+                "cases": list_ble_cases(),
+                "firmwareProfiles": ble_firmware_profiles_payload(),
+            })
             return
         if parsed.path.startswith("/reports/"):
             self.serve_file(REPORT_ROOT, parsed.path.removeprefix("/reports/"))

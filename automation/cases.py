@@ -2,6 +2,22 @@ from __future__ import annotations
 
 from typing import Any
 
+from automation.ble_case_data import (
+    BLE_PASSWORD_PRIMARY,
+    BLE_PASSWORD_REPLACED,
+    BLE_PASSWORD_UPDATED,
+    ble_access_record_filter,
+    ble_query_credential,
+    ble_whitelist_record,
+    hex_text,
+)
+from automation.ble_physical_cases import build_ble_physical_presets
+from automation.ble_profiles import (
+    ble_firmware_resource_label,
+    ble_firmware_resource_supported,
+    normalize_ble_device_id,
+)
+
 BLE_RESOURCE_FILE_TYPES: dict[int, str] = {
     0: "0x00 主设备固件",
     2: "0x02 子设备固件",
@@ -15,79 +31,6 @@ BLE_RESOURCE_FILE_TYPES: dict[int, str] = {
     10: "0x0A HTTPS Client Cert",
     11: "0x0B HTTPS Private Key",
 }
-
-
-def normalize_ble_device_id(device_type: str) -> str:
-    normalized = str(device_type or "").strip().upper().replace("-", "_")
-    aliases = {
-        "001": "001",
-        "L001": "001",
-        "002": "002",
-        "L002": "002",
-        "004_FP": "004_FP",
-        "K004_FP": "004_FP",
-    }
-    return aliases.get(normalized, normalized)
-
-
-def ble_firmware_resource_label(file_type: int, device_type: str) -> str:
-    device_id = normalize_ble_device_id(device_type)
-    labels = {
-        ("001", 0): "蓝牙固件",
-        ("001", 2): "英飞凌固件",
-        ("002", 0): "前锁固件",
-        ("002", 2): "后锁固件",
-        ("004_FP", 0): "蓝牙固件",
-    }
-    return labels.get((device_id, int(file_type)), "主设备固件" if int(file_type) == 0 else "子设备固件")
-
-
-def ble_firmware_resource_supported(file_type: int, device_type: str) -> bool:
-    return not (normalize_ble_device_id(device_type) == "004_FP" and int(file_type) == 2)
-
-
-def hex_text(value: str) -> str:
-    return value.encode("utf-8").hex().upper()
-
-
-def ble_whitelist_record(credential: str, credential_type: int = 0, source: int = 0, name: str = "") -> str:
-    credential_hex = hex_text(credential)
-    name_hex = hex_text(name)
-    return (
-        "0000000000"  # 生效时间：任意
-        "0000000000"  # 失效时间：任意
-        "00"  # 周重复：不限制
-        "000000000000"  # 时段1：任意
-        "000000000000"  # 时段2：任意
-        "000000000000"  # 时段3：任意
-        "0000"  # 次数：不限
-        "00"  # 循环使能：不启用
-        f"{credential_type:02X}"
-        f"{source:02X}"
-        f"{len(bytes.fromhex(credential_hex)):02X}{credential_hex}"
-        f"{len(bytes.fromhex(name_hex)):02X}{name_hex}"
-    )
-
-
-def ble_query_credential(credential: str = "", credential_type: int = 0xFF) -> str:
-    credential_hex = hex_text(credential)
-    return f"0000{credential_type:02X}{len(bytes.fromhex(credential_hex)):02X}{credential_hex}"
-
-
-def ble_access_record_filter(credential: str = "", credential_type: int = 0xFF, name: str = "") -> str:
-    credential_hex = hex_text(credential)
-    name_hex = hex_text(name)
-    return (
-        f"0000{credential_type:02X}{len(bytes.fromhex(credential_hex)):02X}{credential_hex}"
-        f"{len(bytes.fromhex(name_hex)):02X}{name_hex}"
-        "0000000000"
-        "0000000000"
-    )
-
-
-BLE_PASSWORD_PRIMARY = "TESTPWD001"
-BLE_PASSWORD_UPDATED = "TESTPWD002"
-BLE_PASSWORD_REPLACED = "TESTPWD003"
 
 
 BLE_PRESETS: dict[str, dict[str, Any]] = {
@@ -250,106 +193,7 @@ BLE_PRESETS["whitelist.replacePassword"].update(
     }
 )
 
-BLE_PHYSICAL_PASSWORD = "123456"
-BLE_PRESETS["whitelist.queryPhysicalPassword"] = {
-    "command": 0x13,
-    "dataHex": ble_query_credential(BLE_PHYSICAL_PASSWORD, 0x00),
-    "category": "机械臂物理闭环",
-    "title": "查询机械臂测试密码",
-    "internal": True,
-}
-BLE_PRESETS["control.door.physical"] = {
-    "command": 0x06,
-    "tlv": [{"tag": 0x01, "value": 0x01}],
-    "category": "机械臂物理闭环",
-    "title": "远程开关门",
-    "physicalScenario": "bleRemoteDoor",
-    "postDelayMs": 2000,
-    "runOrder": 7000,
-}
-BLE_PRESETS["whitelist.addPassword.physical"] = {
-    "command": 0x10,
-    "dataHex": ble_whitelist_record(BLE_PHYSICAL_PASSWORD, 0x00, 0x00, "Robot"),
-    "category": "机械臂物理闭环",
-    "title": "新增密码并验证",
-    "physicalScenario": "mqttPasswordDoor",
-    "physicalPasswords": [BLE_PHYSICAL_PASSWORD],
-    "protocolCaseId": "whitelist.addPassword",
-    "postDelayMs": 1500,
-    "runOrder": 7010,
-}
-BLE_PRESETS["whitelist.deletePassword.physical"] = {
-    "command": 0x11,
-    "dataHex": f"00{len(hex_text(BLE_PHYSICAL_PASSWORD)) // 2:02X}{hex_text(BLE_PHYSICAL_PASSWORD)}",
-    "category": "机械臂物理闭环",
-    "title": "删除密码并验证失效",
-    "physicalScenario": "mqttPasswordRejected",
-    "physicalPasswords": [BLE_PHYSICAL_PASSWORD],
-    "protocolCaseId": "whitelist.deletePassword",
-    "postDelayMs": 1000,
-    "runOrder": 7020,
-}
-BLE_PRESETS["config.autoLockOn.physical"] = {
-    **BLE_PRESETS["config.autoLockOn"],
-    "category": "机械臂物理闭环",
-    "title": "开启自动关锁并验证",
-    "physicalScenario": "mqttAutoLock",
-    "physicalPasswords": [BLE_PHYSICAL_PASSWORD],
-    "physicalData": {"doorInfo": {"lock": 1, "openTimeout": 10}},
-    "protocolCaseId": "config.autoLockOn",
-    "runOrder": 7030,
-}
-BLE_PRESETS["config.autoLockOff.physical"] = {
-    **BLE_PRESETS["config.autoLockOff"],
-    "category": "机械臂物理闭环",
-    "title": "关闭自动关锁并验证",
-    "physicalScenario": "mqttAutoLock",
-    "physicalPasswords": [BLE_PHYSICAL_PASSWORD],
-    "physicalData": {"doorInfo": {"lock": 0, "openTimeout": 10}},
-    "protocolCaseId": "config.autoLockOff",
-    "runOrder": 7040,
-}
-BLE_PRESETS["config.keyboardOff.physical"] = {
-    **BLE_PRESETS["config.keyboardOff"],
-    "category": "机械臂物理闭环",
-    "title": "关闭键盘并验证无上报",
-    "physicalScenario": "mqttPasswordSilent",
-    "physicalPasswords": [BLE_PHYSICAL_PASSWORD],
-    "silencePolicy": "all",
-    "silenceTimeout": 5,
-    "protocolCaseId": "config.keyboardOff",
-    "runOrder": 7050,
-}
-BLE_PRESETS["config.keyboardOn.physical"] = {
-    **BLE_PRESETS["config.keyboardOn"],
-    "category": "机械臂物理闭环",
-    "title": "开启键盘并验证开关门",
-    "physicalScenario": "mqttPasswordDoor",
-    "physicalPasswords": [BLE_PHYSICAL_PASSWORD],
-    "protocolCaseId": "config.keyboardOn",
-    "runOrder": 7060,
-}
-BLE_PRESETS["config.openTimeout15s.physical"] = {
-    **BLE_PRESETS["config.openTimeout15s"],
-    "category": "机械臂物理闭环",
-    "title": "设置 15 秒开门超时并验证",
-    "physicalScenario": "mqttOpenTimeout",
-    "physicalPasswords": [BLE_PHYSICAL_PASSWORD],
-    "physicalData": {"doorInfo": {"openTimeout": 15}},
-    "protocolCaseId": "config.openTimeout15s",
-    "runOrder": 7070,
-}
-for _digit in range(10):
-    BLE_PRESETS[f"control.oneKeyUnlock.digit{_digit}.physical"] = {
-        "command": 0x06,
-        "dataHex": "02020500040B426C6554657374546F6F6C",
-        "category": "机械臂物理闭环",
-        "title": f"数字 {_digit} 一键开锁",
-        "physicalScenario": "mqttBleOneKeyUnlock",
-        "physicalDigit": str(_digit),
-        "postDelayMs": 2000,
-        "runOrder": 7100 + _digit,
-    }
+BLE_PRESETS.update(build_ble_physical_presets(BLE_PRESETS))
 
 for _resource_type, _resource_label in BLE_RESOURCE_FILE_TYPES.items():
     BLE_PRESETS[f"resource.type{_resource_type}.full"] = {

@@ -113,11 +113,14 @@ MQTT 页面详情和导出报告按实际执行顺序合并展示完整流程。
 - `tests/test_protocol_contract.py`：离线协议契约测试，默认可直接跑。
 - `tests/test_broker_roundtrip.py`：真实 MQTT Broker 收发测试。
 - `mqtt_visual_runner.py`：可视化服务入口、HTTP 路由和 MQTT 运行时。
-- `automation/cases.py`：MQTT/BLE 测试用例目录和执行元数据。
+- `automation/cases.py`：MQTT 用例目录和 BLE 用例总装入口。
+- `automation/ble_case_data.py`：BLE 白名单、查询和通行记录用例数据编码。
+- `automation/ble_physical_cases.py`：BLE 机械臂测试用例目录与执行元数据。
+- `automation/ble_profiles.py`：BLE 设备 ID、广播型号和固件能力配置。
 - `automation/ble_runtime.py`：BLE 扫描、连接、认证、会话和资源传输。
 - `automation/physical_runtime.py`：MQTT 密码通行、BLE 一键开锁和机械臂开关门物理闭环会话。
 - `automation/reporting.py`：MQTT/BLE 报告生成。
-- `web/app.js`：页面流程编排；`web/domain.mjs` 和 `web/crypto.mjs` 保存可独立测试的纯规则。
+- `web/app.js`：页面状态、DOM 和流程编排；`web/domain.mjs`、`web/ble-domain.mjs`、`web/ble-workflows.mjs` 和 `web/crypto.mjs` 保存可独立测试的纯规则。
 - `ble_protocol.py`：BLE 透传协议组包、TLV、BCC 校验与应答解析。
 - `tests/test_ble_protocol_contract.py`：BLE 离线协议契约测试。
 - `ARCHITECTURE.md`：模块边界和后续修改原则。

@@ -165,6 +165,7 @@ def test_ble_physical_cases_cover_remote_password_configuration_and_digits():
 
 def test_ble_frontend_defines_closure_for_state_changing_operations():
     app_js = (Path(__file__).resolve().parents[1] / "web" / "app.js").read_text(encoding="utf-8")
+    workflows_js = (Path(__file__).resolve().parents[1] / "web" / "ble-workflows.mjs").read_text(encoding="utf-8")
 
     for case_id in [
         "control.unlock",
@@ -176,25 +177,26 @@ def test_ble_frontend_defines_closure_for_state_changing_operations():
         "wifi.scanOn",
         "wifi.scanOff",
     ]:
-        assert f'"{case_id}"' in app_js
+        assert f'"{case_id}"' in workflows_js
 
-    assert "bleTlvExists" in app_js
-    assert "bleTlvContains" in app_js
-    assert "bleMqttConnected" in app_js
-    assert "bleWifiListEmpty" in app_js
+    assert "bleTlvExists" in workflows_js
+    assert "bleTlvContains" in workflows_js
+    assert "bleMqttConnected" in workflows_js
+    assert "bleWifiListEmpty" in workflows_js
     assert "runVerificationRequestWithPolling" in app_js
     assert "blePayloadContainsExpected" in app_js
     assert "normalizeHexText" in app_js
-    assert "0x00|0x1F" in app_js
-    assert "0x00|0x13|0x21" in app_js
-    assert "0x00|0x13|0x26" in app_js
-    assert "calibrate.readUnlockedPosition" in app_js
-    assert "calibrate.readLockedPosition" in app_js
+    assert "0x00|0x1F" in workflows_js
+    assert "0x00|0x13|0x21" in workflows_js
+    assert "0x00|0x13|0x26" in workflows_js
+    assert "calibrate.readUnlockedPosition" in workflows_js
+    assert "calibrate.readLockedPosition" in workflows_js
     assert "verificationDelayMs" in app_js
 
 
 def test_ble_frontend_restores_disabled_features_after_negative_switch_cases():
     app_js = (Path(__file__).resolve().parents[1] / "web" / "app.js").read_text(encoding="utf-8")
+    workflows_js = (Path(__file__).resolve().parents[1] / "web" / "ble-workflows.mjs").read_text(encoding="utf-8")
 
     expected_restore_pairs = {
         "config.soundOff": "config.soundOn",
@@ -210,8 +212,8 @@ def test_ble_frontend_restores_disabled_features_after_negative_switch_cases():
     assert "judgeRestorations" in app_js
     assert "后置恢复" in app_js
     for disabled_case, restore_case in expected_restore_pairs.items():
-        assert f'"{disabled_case}"' in app_js
-        assert f'restoreId: "{restore_case}"' in app_js
+        assert f'"{disabled_case}"' in workflows_js
+        assert f'restoreId: "{restore_case}"' in workflows_js
 
 
 def test_ble_resource_start_uses_fast_update_start_metadata():
