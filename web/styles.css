@@ -1,14 +1,16 @@
 :root {
-  --bg: #f5f7fa;
+  --bg: #f1f4f8;
   --panel: #ffffff;
-  --line: #d9e0ea;
-  --text: #1e2633;
-  --muted: #667386;
-  --accent: #0b74a5;
-  --accent-dark: #075d85;
+  --line: #dce4ee;
+  --text: #182230;
+  --muted: #647286;
+  --accent: #087ea4;
+  --accent-dark: #056582;
+  --accent-soft: #eaf6fa;
   --ok: #12844a;
   --bad: #bd2c22;
   --warn: #9a6100;
+  --shadow: 0 8px 24px rgba(25, 42, 70, 0.06);
 }
 
 * {
@@ -20,6 +22,7 @@ body {
   background: var(--bg);
   color: var(--text);
   font-family: "Segoe UI", "Microsoft YaHei", Arial, sans-serif;
+  line-height: 1.45;
 }
 
 .shell {
@@ -29,11 +32,11 @@ body {
 
 .topbar {
   display: flex;
-  align-items: end;
+  align-items: center;
   justify-content: space-between;
   gap: 14px;
   max-width: 1480px;
-  margin: 0 auto 12px;
+  margin: 0 auto 14px;
 }
 
 h1,
@@ -70,6 +73,8 @@ span {
   padding: 8px 12px;
   text-align: center;
   font-size: 13px;
+  border-radius: 999px;
+  box-shadow: 0 3px 12px rgba(25, 42, 70, 0.04);
 }
 
 .protocol-switch {
@@ -89,8 +94,8 @@ span {
   align-items: center;
   gap: 14px;
   max-width: 1480px;
-  margin: 0 auto 12px;
-  padding: 10px 12px;
+  margin: 0 auto 14px;
+  padding: 12px 14px;
 }
 
 .automation-suite-buttons {
@@ -299,7 +304,8 @@ span {
 .panel {
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: 12px;
+  box-shadow: var(--shadow);
 }
 
 .config {
@@ -307,8 +313,8 @@ span {
   grid-template-columns: 1.5fr 0.6fr repeat(5, 1fr);
   gap: 10px;
   max-width: 1480px;
-  margin: 0 auto 12px;
-  padding: 12px;
+  margin: 0 auto 14px;
+  padding: 16px;
 }
 
 .mqtt-config {
@@ -335,10 +341,10 @@ span {
 
 .physical-heading {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
-  margin-bottom: 10px;
+  margin-bottom: 14px;
 }
 
 .physical-heading h2 {
@@ -349,6 +355,13 @@ span {
   margin: 0;
   color: var(--muted);
   font-size: 12px;
+  text-align: right;
+}
+
+.physical-group {
+  max-width: 1480px;
+  margin: 0 auto 14px;
+  padding: 16px;
 }
 
 .robot-preflight-alert {
@@ -413,18 +426,131 @@ span {
   font-size: 13px;
 }
 
-#bleConfig {
-  grid-template-columns: minmax(180px, 1fr) minmax(260px, 1.3fr) minmax(260px, 1.35fr) minmax(100px, 0.5fr) minmax(430px, 2.2fr);
-  align-items: end;
+.section-kicker {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
+
+.ble-config {
+  display: grid;
+  gap: 16px;
+  max-width: 1480px;
+  margin: 0 auto 14px;
+  padding: 16px;
+}
+
+.ble-config-head,
+.subsection-title,
+.ble-resource-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.ble-config-head h2,
+.ble-resource-summary h2 {
+  margin-bottom: 3px;
+}
+
+.ble-config-head p,
+.subsection-title p,
+.ble-resource-summary p {
+  font-size: 12px;
+}
+
+.ble-config-note,
+.subsection-title > span,
+.resource-count {
+  flex: 0 0 auto;
+  border: 1px solid #c6e3ed;
+  border-radius: 999px;
+  padding: 5px 9px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ble-config-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(320px, 0.8fr);
+  gap: 14px;
+}
+
+.ble-connection-card,
+.ble-network-card {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 14px;
+  background: #fbfcfe;
+}
+
+.ble-network-card {
+  border-color: #cfe6ee;
+  background: #f4fbfd;
+}
+
+.subsection-title {
+  margin-bottom: 12px;
+}
+
+.subsection-title h3 {
+  margin: 0 0 2px;
+  color: var(--text);
+  font-size: 14px;
+}
+
+.ble-connection-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.ble-network-fields {
+  display: grid;
+  gap: 10px;
 }
 
 .ble-resource-panel {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(180px, 1fr));
-  gap: 10px;
+  display: block;
   max-width: 1480px;
-  margin: -2px auto 12px;
-  padding: 12px;
+  margin: 0 auto 14px;
+  overflow: hidden;
+}
+
+.ble-resource-summary {
+  padding: 15px 16px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.ble-resource-summary::-webkit-details-marker {
+  display: none;
+}
+
+.ble-resource-summary::after {
+  content: "展开";
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.ble-resource-panel[open] .ble-resource-summary::after {
+  content: "收起";
+}
+
+.ble-resource-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  padding: 16px;
+  border-top: 1px solid var(--line);
+  background: #fbfcfe;
 }
 
 .ble-resource-version {
@@ -453,9 +579,10 @@ select,
 textarea {
   width: 100%;
   border: 1px solid var(--line);
-  border-radius: 4px;
-  padding: 8px 9px;
+  border-radius: 8px;
+  padding: 9px 10px;
   color: var(--text);
+  background: #fff;
   font: inherit;
 }
 
@@ -480,16 +607,34 @@ textarea {
 }
 
 .ble-actions {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(82px, 1fr));
+  display: flex;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 6px;
-  min-height: 58px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
 }
 
 .ble-actions button {
-  padding: 0 9px;
+  min-width: 108px;
+  padding: 0 13px;
   white-space: nowrap;
+}
+
+input[type="file"] {
+  padding: 5px;
+  background: #fff;
+}
+
+input[type="file"]::file-selector-button {
+  margin-right: 8px;
+  border: 0;
+  border-radius: 6px;
+  padding: 7px 10px;
+  color: var(--accent-dark);
+  background: var(--accent-soft);
+  cursor: pointer;
 }
 
 .checkline input {
@@ -498,7 +643,7 @@ textarea {
 
 button {
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: 8px;
   background: #fff;
   color: var(--text);
   min-height: 36px;
@@ -509,6 +654,7 @@ button {
 
 button:hover {
   border-color: var(--accent);
+  box-shadow: 0 4px 12px rgba(8, 126, 164, 0.08);
 }
 
 button.primary {
@@ -875,7 +1021,7 @@ button:disabled {
 
 .topic-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   margin-top: 10px;
 }
@@ -910,8 +1056,9 @@ pre {
 
 @media (max-width: 1100px) {
   .config,
-  #bleConfig,
-  .ble-resource-panel,
+  .ble-config-body,
+  .ble-resource-grid,
+  .ble-connection-fields,
   .layout,
   .split-sidebar,
   .result-layout,
@@ -954,6 +1101,9 @@ pre {
 @media (max-width: 620px) {
   .automation-suite-switch,
   .automation-suite-buttons,
+  .ble-config-head,
+  .ble-resource-summary,
+  .physical-heading,
   .mqtt-case-dialog-head,
   .mqtt-case-dialog-foot,
   .workflow-builder-head {
@@ -964,6 +1114,24 @@ pre {
   .mqtt-case-entry {
     width: 100%;
     margin-left: 0;
+  }
+
+  .ble-config-note,
+  .resource-count {
+    align-self: flex-start;
+  }
+
+  .ble-actions {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+
+  .ble-actions button {
+    width: 100%;
+  }
+
+  .physical-heading p {
+    text-align: left;
   }
 
   .mqtt-case-manager-actions,

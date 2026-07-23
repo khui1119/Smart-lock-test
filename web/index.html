@@ -133,30 +133,46 @@
             </div>
           </div>
         </div>
-        <div class="config-group physical-group hidden" id="robotConfigGroup">
-          <div class="physical-heading">
-            <h2>机械臂物理闭环</h2>
-            <p>密码按用例数据动态输入；负载阈值使用机械臂服务当前安全配置。</p>
-          </div>
-          <div id="robotPreflightAlert" class="robot-preflight-alert hidden" role="alert" aria-live="assertive"></div>
-          <div class="connection-fields physical-fields">
-            <label>机械臂服务地址<input id="robotBaseUrl" value="http://127.0.0.1:8877" autocomplete="off" /></label>
-            <label>开门流程<input id="robotOpenWorkflow" value="开门轨迹" autocomplete="off" /></label>
-            <label>关门流程<input id="robotCloseWorkflow" value="关门轨迹" autocomplete="off" /></label>
-            <label>通行上报超时秒数<input id="robotEventTimeout" type="number" min="1" max="180" value="30" /></label>
-            <label>单键动作超时秒数<input id="robotStepTimeout" type="number" min="5" max="180" value="45" /></label>
-            <label>开关门动作超时秒数<input id="robotWorkflowTimeout" type="number" min="10" max="600" value="180" /></label>
-          </div>
-        </div>
       </section>
 
-      <section class="config panel hidden" id="bleConfig">
-        <label>搜索 SN/名称<input id="bleSearchSn" placeholder="输入 SN 后可搜索连接" autocomplete="off" /></label>
-        <label>扫描到的设备<select id="bleDeviceSelect"><option value="">未扫描</option></select></label>
-        <label>认证秘钥<input id="bleAuthKey" value="01234567890123456789012345678901" placeholder="16字节HEX或16位文本" autocomplete="off" /></label>
-        <label>等待回复秒数<input id="bleTimeout" type="number" min="1" max="60" value="5" /></label>
-        <label>WiFi SSID<input id="wifiSsid" autocomplete="off" /></label>
-        <label>WiFi 密码<input id="wifiPassword" type="password" autocomplete="off" /></label>
+      <section class="ble-config panel hidden" id="bleConfig">
+        <header class="ble-config-head">
+          <div>
+            <span class="section-kicker">BLE DEVICE</span>
+            <h2>设备连接与配网</h2>
+            <p>先扫描并认证门锁；WiFi 参数只在执行“配置 WiFi 和 MQTT”用例时使用。</p>
+          </div>
+          <span class="ble-config-note">认证成功后可执行用例</span>
+        </header>
+        <div class="ble-config-body">
+          <div class="ble-connection-card">
+            <div class="subsection-title">
+              <div>
+                <h3>设备连接</h3>
+                <p>支持按广播列表选择，也可按 SN 或名称搜索。</p>
+              </div>
+            </div>
+            <div class="ble-connection-fields">
+              <label>搜索 SN/名称<input id="bleSearchSn" placeholder="输入 SN 后可搜索连接" autocomplete="off" /></label>
+              <label>扫描到的设备<select id="bleDeviceSelect"><option value="">未扫描</option></select></label>
+              <label>认证秘钥<input id="bleAuthKey" value="01234567890123456789012345678901" placeholder="16字节 HEX 或 16 位文本" autocomplete="off" /></label>
+              <label>等待回复秒数<input id="bleTimeout" type="number" min="1" max="60" value="5" /></label>
+            </div>
+          </div>
+          <div class="ble-network-card">
+            <div class="subsection-title">
+              <div>
+                <h3>设备入网参数</h3>
+                <p>仅用于 BLE 配网指令，不参与 MQTT 测试连接。</p>
+              </div>
+              <span>按需填写</span>
+            </div>
+            <div class="ble-network-fields">
+              <label>WiFi SSID<input id="wifiSsid" placeholder="门锁需要连接的 WiFi" autocomplete="off" /></label>
+              <label>WiFi 密码<input id="wifiPassword" type="password" placeholder="WiFi 认证密码" autocomplete="off" /></label>
+            </div>
+          </div>
+        </div>
         <div class="ble-actions">
           <button type="button" id="bleScan">扫描设备</button>
           <button type="button" id="bleSearchConnect">搜索并连接</button>
@@ -164,18 +180,47 @@
           <button type="button" id="bleDisconnect" class="danger" disabled>断开连接</button>
         </div>
       </section>
-      <section class="ble-resource-panel panel hidden" id="bleResourcePanel">
-        <label id="bleResourceType0FileField">0x00 主设备固件<input data-ble-resource-file="0" type="file" /><small class="ble-resource-version" data-ble-resource-version="0">选择固件后自动识别版本</small></label>
-        <label id="bleResourceType2FileField">0x02 子设备固件<input data-ble-resource-file="2" type="file" /><small class="ble-resource-version" data-ble-resource-version="2">选择固件后自动识别版本</small></label>
-        <label>0x03 开机音频<input data-ble-resource-file="3" type="file" /></label>
-        <label>0x04 开锁音频<input data-ble-resource-file="4" type="file" /></label>
-        <label>0x05 关锁音频<input data-ble-resource-file="5" type="file" /></label>
-        <label>0x06 Root CA<input data-ble-resource-file="6" type="file" /></label>
-        <label>0x07 Client Cert<input data-ble-resource-file="7" type="file" /></label>
-        <label>0x08 Private Key<input data-ble-resource-file="8" type="file" /></label>
-        <label>0x09 HTTPS Root CA<input data-ble-resource-file="9" type="file" /></label>
-        <label>0x0A HTTPS Client Cert<input data-ble-resource-file="10" type="file" /></label>
-        <label>0x0B HTTPS Private Key<input data-ble-resource-file="11" type="file" /></label>
+      <details class="ble-resource-panel panel hidden" id="bleResourcePanel">
+        <summary class="ble-resource-summary">
+          <div>
+            <span class="section-kicker">RESOURCE TRANSFER</span>
+            <h2>固件、音频与证书资源</h2>
+            <p>升级或资源传输时再展开选择文件，普通 BLE 用例无需配置。</p>
+          </div>
+          <span class="resource-count">11 类资源</span>
+        </summary>
+        <div class="ble-resource-grid">
+          <label id="bleResourceType0FileField">0x00 主设备固件<input data-ble-resource-file="0" type="file" /><small class="ble-resource-version" data-ble-resource-version="0">选择固件后自动识别版本</small></label>
+          <label id="bleResourceType2FileField">0x02 子设备固件<input data-ble-resource-file="2" type="file" /><small class="ble-resource-version" data-ble-resource-version="2">选择固件后自动识别版本</small></label>
+          <label>0x03 开机音频<input data-ble-resource-file="3" type="file" /></label>
+          <label>0x04 开锁音频<input data-ble-resource-file="4" type="file" /></label>
+          <label>0x05 关锁音频<input data-ble-resource-file="5" type="file" /></label>
+          <label>0x06 Root CA<input data-ble-resource-file="6" type="file" /></label>
+          <label>0x07 Client Cert<input data-ble-resource-file="7" type="file" /></label>
+          <label>0x08 Private Key<input data-ble-resource-file="8" type="file" /></label>
+          <label>0x09 HTTPS Root CA<input data-ble-resource-file="9" type="file" /></label>
+          <label>0x0A HTTPS Client Cert<input data-ble-resource-file="10" type="file" /></label>
+          <label>0x0B HTTPS Private Key<input data-ble-resource-file="11" type="file" /></label>
+        </div>
+      </details>
+
+      <section class="panel physical-group hidden" id="robotConfigGroup">
+        <div class="physical-heading">
+          <div>
+            <span class="section-kicker">ROBOT ARM</span>
+            <h2>机械臂物理闭环</h2>
+          </div>
+          <p>密码按用例数据动态输入；负载阈值使用机械臂服务当前安全配置。</p>
+        </div>
+        <div id="robotPreflightAlert" class="robot-preflight-alert hidden" role="alert" aria-live="assertive"></div>
+        <div class="connection-fields physical-fields">
+          <label>机械臂服务地址<input id="robotBaseUrl" value="http://127.0.0.1:8877" autocomplete="off" /></label>
+          <label>开门流程<input id="robotOpenWorkflow" value="开门轨迹" autocomplete="off" /></label>
+          <label>关门流程<input id="robotCloseWorkflow" value="关门轨迹" autocomplete="off" /></label>
+          <label>通行上报超时秒数<input id="robotEventTimeout" type="number" min="1" max="180" value="30" /></label>
+          <label>单键动作超时秒数<input id="robotStepTimeout" type="number" min="5" max="180" value="45" /></label>
+          <label>开关门动作超时秒数<input id="robotWorkflowTimeout" type="number" min="10" max="600" value="180" /></label>
+        </div>
       </section>
 
       <section class="layout">
