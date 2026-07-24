@@ -586,6 +586,56 @@ span {
   background: #fbfcfe;
 }
 
+.ble-resource-file-field {
+  display: grid;
+  align-self: start;
+  gap: 5px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.ble-resource-file-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: stretch;
+  min-height: 42px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.ble-resource-file-name {
+  align-self: center;
+  overflow: hidden;
+  padding: 0 10px;
+  color: var(--text);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ble-resource-file-button {
+  min-height: 40px;
+  border: 0;
+  border-left: 1px solid var(--line);
+  border-radius: 0;
+  padding: 0 12px;
+  color: var(--accent-dark);
+  background: var(--accent-soft);
+  white-space: nowrap;
+}
+
+.ble-resource-file-button:hover {
+  border-color: var(--line);
+  color: #fff;
+  background: var(--accent);
+}
+
+.ble-resource-file-input {
+  display: none;
+}
+
 .ble-resource-version {
   min-height: 18px;
   color: var(--muted);
@@ -651,21 +701,6 @@ textarea {
   min-width: 96px;
   padding: 0 12px;
   white-space: nowrap;
-}
-
-input[type="file"] {
-  padding: 5px;
-  background: #fff;
-}
-
-input[type="file"]::file-selector-button {
-  margin-right: 8px;
-  border: 0;
-  border-radius: 6px;
-  padding: 7px 10px;
-  color: var(--accent-dark);
-  background: var(--accent-soft);
-  cursor: pointer;
 }
 
 .checkline input {

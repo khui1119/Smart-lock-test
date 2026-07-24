@@ -39,6 +39,10 @@ BLE_FIRMWARE_TARGETS = {
         0: BleFirmwareTarget("蓝牙固件", "0200", "0x02", True),
         2: BleFirmwareTarget("英飞凌固件", "0800", "0x08", False),
     },
+    "K004": {
+        0: BleFirmwareTarget("蓝牙固件", "0200", "0x02", True),
+        2: BleFirmwareTarget("英触摸固件", "0800", "0x08", False),
+    },
     "002": {
         0: BleFirmwareTarget("前锁固件", "0200", "0x02", True),
         2: BleFirmwareTarget("后锁固件", "0800", "0x08", False),

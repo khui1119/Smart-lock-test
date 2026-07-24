@@ -270,6 +270,13 @@ function bindActions() {
   document.querySelectorAll("[data-ble-resource-file]").forEach((input) => {
     input.addEventListener("change", () => loadBleResourceFile(input));
   });
+  document.querySelectorAll("[data-ble-resource-file-trigger]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const fileType = String(button.dataset.bleResourceFileTrigger || "");
+      const input = document.querySelector(`[data-ble-resource-file="${fileType}"]`);
+      input?.click();
+    });
+  });
 }
 
 async function loadCases() {
@@ -934,11 +941,13 @@ function bleFirmwareLabels() {
 
 function updateBleUpgradeUi() {
   const labels = bleFirmwareLabels();
-  if (fields.bleResourceType0FileField?.firstChild) {
-    fields.bleResourceType0FileField.firstChild.textContent = `0x00 ${labels.type0}`;
+  const type0Label = fields.bleResourceType0FileField?.querySelector("[data-ble-resource-label]");
+  const type2Label = fields.bleResourceType2FileField?.querySelector("[data-ble-resource-label]");
+  if (type0Label) {
+    type0Label.textContent = `0x00 ${labels.type0}`;
   }
-  if (fields.bleResourceType2FileField?.firstChild) {
-    fields.bleResourceType2FileField.firstChild.textContent = `0x02 ${labels.type2}`;
+  if (type2Label) {
+    type2Label.textContent = `0x02 ${labels.type2}`;
   }
   fields.bleResourceType2FileField?.classList.toggle("hidden", !labels.supportsType2);
   const type0Case = state.cases.find((item) => item.id === "resource.type0.full");
@@ -961,6 +970,7 @@ async function loadBleResourceFile(input) {
   const file = input.files?.[0];
   if (!file) {
     delete state.bleResources[fileType];
+    updateBleResourceFileName(fileType, "");
     updateBleResourceVersionHint(fileType, null);
     return;
   }
@@ -976,6 +986,7 @@ async function loadBleResourceFile(input) {
     bytes,
     expectedVersion,
   };
+  updateBleResourceFileName(fileType, file.name);
   updateBleResourceVersionHint(fileType, expectedVersion);
   const resourceLabel = `资源 0x${Number(fileType).toString(16).padStart(2, "0").toUpperCase()}`;
   if (firmwareFile && !expectedVersion) {
@@ -986,6 +997,13 @@ async function loadBleResourceFile(input) {
     `${resourceLabel} 已选择：${file.name}，${file.size} 字节${expectedVersion ? `，识别版本 ${expectedVersion}` : ""}`,
     "ok",
   );
+}
+
+function updateBleResourceFileName(fileType, fileName) {
+  const name = document.querySelector(`[data-ble-resource-file-name="${String(fileType)}"]`);
+  if (!name) return;
+  name.textContent = fileName || "未选择任何文件";
+  name.title = fileName || "";
 }
 
 function updateBleResourceVersionHint(fileType, expectedVersion) {

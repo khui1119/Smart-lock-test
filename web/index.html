@@ -232,17 +232,96 @@
           <span class="resource-count">11 类资源</span>
         </summary>
         <div class="ble-resource-grid">
-          <label id="bleResourceType0FileField">0x00 主设备固件<input data-ble-resource-file="0" type="file" /><small class="ble-resource-version" data-ble-resource-version="0">选择固件后自动识别版本</small></label>
-          <label id="bleResourceType2FileField">0x02 子设备固件<input data-ble-resource-file="2" type="file" /><small class="ble-resource-version" data-ble-resource-version="2">选择固件后自动识别版本</small></label>
-          <label>0x03 开机音频<input data-ble-resource-file="3" type="file" /></label>
-          <label>0x04 开锁音频<input data-ble-resource-file="4" type="file" /></label>
-          <label>0x05 关锁音频<input data-ble-resource-file="5" type="file" /></label>
-          <label>0x06 Root CA<input data-ble-resource-file="6" type="file" /></label>
-          <label>0x07 Client Cert<input data-ble-resource-file="7" type="file" /></label>
-          <label>0x08 Private Key<input data-ble-resource-file="8" type="file" /></label>
-          <label>0x09 HTTPS Root CA<input data-ble-resource-file="9" type="file" /></label>
-          <label>0x0A HTTPS Client Cert<input data-ble-resource-file="10" type="file" /></label>
-          <label>0x0B HTTPS Private Key<input data-ble-resource-file="11" type="file" /></label>
+          <div class="ble-resource-file-field" id="bleResourceType0FileField">
+            <span class="ble-resource-file-label" data-ble-resource-label="0">0x00 主设备固件</span>
+            <div class="ble-resource-file-picker">
+              <span class="ble-resource-file-name" data-ble-resource-file-name="0">未选择任何文件</span>
+              <button type="button" class="ble-resource-file-button" data-ble-resource-file-trigger="0">选择文件</button>
+            </div>
+            <input class="ble-resource-file-input" data-ble-resource-file="0" type="file" tabindex="-1" />
+            <small class="ble-resource-version" data-ble-resource-version="0">选择固件后自动识别版本</small>
+          </div>
+          <div class="ble-resource-file-field" id="bleResourceType2FileField">
+            <span class="ble-resource-file-label" data-ble-resource-label="2">0x02 子设备固件</span>
+            <div class="ble-resource-file-picker">
+              <span class="ble-resource-file-name" data-ble-resource-file-name="2">未选择任何文件</span>
+              <button type="button" class="ble-resource-file-button" data-ble-resource-file-trigger="2">选择文件</button>
+            </div>
+            <input class="ble-resource-file-input" data-ble-resource-file="2" type="file" tabindex="-1" />
+            <small class="ble-resource-version" data-ble-resource-version="2">选择固件后自动识别版本</small>
+          </div>
+          <div class="ble-resource-file-field">
+            <span class="ble-resource-file-label">0x03 开机音频</span>
+            <div class="ble-resource-file-picker">
+              <span class="ble-resource-file-name" data-ble-resource-file-name="3">未选择任何文件</span>
+              <button type="button" class="ble-resource-file-button" data-ble-resource-file-trigger="3">选择文件</button>
+            </div>
+            <input class="ble-resource-file-input" data-ble-resource-file="3" type="file" tabindex="-1" />
+          </div>
+          <div class="ble-resource-file-field">
+            <span class="ble-resource-file-label">0x04 开锁音频</span>
+            <div class="ble-resource-file-picker">
+              <span class="ble-resource-file-name" data-ble-resource-file-name="4">未选择任何文件</span>
+              <button type="button" class="ble-resource-file-button" data-ble-resource-file-trigger="4">选择文件</button>
+            </div>
+            <input class="ble-resource-file-input" data-ble-resource-file="4" type="file" tabindex="-1" />
+          </div>
+          <div class="ble-resource-file-field">
+            <span class="ble-resource-file-label">0x05 关锁音频</span>
+            <div class="ble-resource-file-picker">
+              <span class="ble-resource-file-name" data-ble-resource-file-name="5">未选择任何文件</span>
+              <button type="button" class="ble-resource-file-button" data-ble-resource-file-trigger="5">选择文件</button>
+            </div>
+            <input class="ble-resource-file-input" data-ble-resource-file="5" type="file" tabindex="-1" />
+          </div>
+          <div class="ble-resource-file-field">
+            <span class="ble-resource-file-label">0x06 Root CA</span>
+            <div class="ble-resource-file-picker">
+              <span class="ble-resource-file-name" data-ble-resource-file-name="6">未选择任何文件</span>
+              <button type="button" class="ble-resource-file-button" data-ble-resource-file-trigger="6">选择文件</button>
+            </div>
+            <input class="ble-resource-file-input" data-ble-resource-file="6" type="file" tabindex="-1" />
+          </div>
+          <div class="ble-resource-file-field">
+            <span class="ble-resource-file-label">0x07 Client Cert</span>
+            <div class="ble-resource-file-picker">
+              <span class="ble-resource-file-name" data-ble-resource-file-name="7">未选择任何文件</span>
+              <button type="button" class="ble-resource-file-button" data-ble-resource-file-trigger="7">选择文件</button>
+            </div>
+            <input class="ble-resource-file-input" data-ble-resource-file="7" type="file" tabindex="-1" />
+          </div>
+          <div class="ble-resource-file-field">
+            <span class="ble-resource-file-label">0x08 Private Key</span>
+            <div class="ble-resource-file-picker">
+              <span class="ble-resource-file-name" data-ble-resource-file-name="8">未选择任何文件</span>
+              <button type="button" class="ble-resource-file-button" data-ble-resource-file-trigger="8">选择文件</button>
+            </div>
+            <input class="ble-resource-file-input" data-ble-resource-file="8" type="file" tabindex="-1" />
+          </div>
+          <div class="ble-resource-file-field">
+            <span class="ble-resource-file-label">0x09 HTTPS Root CA</span>
+            <div class="ble-resource-file-picker">
+              <span class="ble-resource-file-name" data-ble-resource-file-name="9">未选择任何文件</span>
+              <button type="button" class="ble-resource-file-button" data-ble-resource-file-trigger="9">选择文件</button>
+            </div>
+            <input class="ble-resource-file-input" data-ble-resource-file="9" type="file" tabindex="-1" />
+          </div>
+          <div class="ble-resource-file-field">
+            <span class="ble-resource-file-label">0x0A HTTPS Client Cert</span>
+            <div class="ble-resource-file-picker">
+              <span class="ble-resource-file-name" data-ble-resource-file-name="10">未选择任何文件</span>
+              <button type="button" class="ble-resource-file-button" data-ble-resource-file-trigger="10">选择文件</button>
+            </div>
+            <input class="ble-resource-file-input" data-ble-resource-file="10" type="file" tabindex="-1" />
+          </div>
+          <div class="ble-resource-file-field">
+            <span class="ble-resource-file-label">0x0B HTTPS Private Key</span>
+            <div class="ble-resource-file-picker">
+              <span class="ble-resource-file-name" data-ble-resource-file-name="11">未选择任何文件</span>
+              <button type="button" class="ble-resource-file-button" data-ble-resource-file-trigger="11">选择文件</button>
+            </div>
+            <input class="ble-resource-file-input" data-ble-resource-file="11" type="file" tabindex="-1" />
+          </div>
         </div>
       </details>
 

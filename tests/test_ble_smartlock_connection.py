@@ -116,7 +116,14 @@ def test_ble_resource_file_inputs_cover_firmware_audio_and_cert_types():
 
     for file_type in [0, *range(2, 12)]:
         assert f'data-ble-resource-file="{file_type}"' in index_html
+        assert f'data-ble-resource-file-trigger="{file_type}"' in index_html
+        assert f'data-ble-resource-file-name="{file_type}"' in index_html
     assert 'data-ble-resource-file="1"' not in index_html
+    assert 'class="ble-resource-file-input"' in index_html
+    assert '<label>0x03 开机音频' not in index_html
+    assert "button.dataset.bleResourceFileTrigger" in app_js
+    assert "input?.click()" in app_js
+    assert "updateBleResourceFileName(fileType, file.name)" in app_js
     assert 'id="wifiSsid"' in index_html
     assert 'id="wifiPassword"' in index_html
     assert 'id="bleResourceType0Version"' not in index_html
@@ -346,6 +353,8 @@ def test_ble_firmware_resource_flow_defines_version_closure_and_reconnect():
 def test_ble_firmware_types_follow_connected_device_id():
     assert ble_firmware_resource_label(0, "L001") == "蓝牙固件"
     assert ble_firmware_resource_label(2, "001") == "英飞凌固件"
+    assert ble_firmware_resource_label(0, "K004") == "蓝牙固件"
+    assert ble_firmware_resource_label(2, "K004") == "英触摸固件"
     assert ble_firmware_resource_label(0, "L002") == "前锁固件"
     assert ble_firmware_resource_label(2, "002") == "后锁固件"
     assert ble_firmware_resource_label(0, "K004_FP") == "蓝牙固件"
