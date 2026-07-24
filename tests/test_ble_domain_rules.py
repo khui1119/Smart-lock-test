@@ -29,8 +29,18 @@ def test_strong_wifi_list_accepts_successful_parsed_device_reply():
     assert verdict == {
         "passed": True,
         "code": "0x00",
-        "message": "status=0x00，已解析 3 条 WiFi",
+        "message": "status=0x00，已解析 3 条 WiFi，其中 1 条 RSSI 低于 -60dBm",
     }
+
+
+def test_strong_wifi_list_uses_strictly_below_threshold_for_notice():
+    verdict = run_ble_domain(
+        "domain.judgeBleWifiList('wifi.listStrong',"
+        "{status:'0x00',wifiList:[{rssi:-29},{rssi:-60}]})"
+    )
+
+    assert verdict["passed"] is True
+    assert verdict["message"] == "status=0x00，已解析 2 条 WiFi"
 
 
 def test_wifi_list_still_fails_when_reply_cannot_be_parsed():

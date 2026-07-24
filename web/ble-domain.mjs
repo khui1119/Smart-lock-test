@@ -46,9 +46,14 @@ export function judgeBleWifiList(caseId, payload = {}) {
       message: "WiFi 列表回复未完成解析",
     };
   }
+  const belowThreshold = caseId === "wifi.listStrong"
+    ? list.filter((entry) => Number(entry?.rssi) < -60).length
+    : 0;
   return {
     passed: true,
     code: payload?.status || "0x00",
-    message: `status=0x00，已解析 ${list.length} 条 WiFi`,
+    message: belowThreshold
+      ? `status=0x00，已解析 ${list.length} 条 WiFi，其中 ${belowThreshold} 条 RSSI 低于 -60dBm`
+      : `status=0x00，已解析 ${list.length} 条 WiFi`,
   };
 }
