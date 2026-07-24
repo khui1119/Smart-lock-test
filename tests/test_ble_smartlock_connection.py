@@ -74,6 +74,37 @@ def test_ble_keepalive_retries_immediately_when_business_command_temporarily_own
     assert session.events == [{"type": "keepalive", "status": "ok"}]
 
 
+def test_ble_notify_events_survive_command_reply_queue_consumption():
+    session = ble_runtime.BleConnectionSession.__new__(ble_runtime.BleConnectionSession)
+    session.messages = queue.Queue()
+    session.event_messages = queue.Queue()
+    session._event_notify_buffer = b""
+    session.notify_uuid = "notify"
+    inner = ble_protocol.build_response(
+        0x70,
+        status=0,
+        data=ble_protocol.tlv(0x05, 0x01),
+        header=b"",
+    )
+    outer = ble_protocol.build_response(
+        ble_protocol.OUTER_BLE_CMD,
+        status=0,
+        data=ble_protocol.OUTER_P3_TRANSPARENT + inner,
+        header=ble_protocol.HEADER_55AA,
+    )
+
+    session._on_notify(0, bytearray(outer[:8]))
+    assert session.poll_events() == []
+    session._on_notify(0, bytearray(outer[8:]))
+
+    event = session.poll_events()
+    assert len(event) == 1
+    assert event[0]["payload"]["command"] == "0x70"
+    assert event[0]["payload"]["tlv"][0]["tag"] == "0x05"
+    assert event[0]["payload"]["tlv"][0]["valueHex"] == "01"
+    assert session.messages.qsize() == 2
+
+
 def test_ble_case_metadata_matches_mqtt_style_partitions():
     cases = {case["id"]: case for case in list_ble_cases()}
 

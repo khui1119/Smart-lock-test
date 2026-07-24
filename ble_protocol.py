@@ -451,6 +451,30 @@ def _decode_event_tlv(tag: int, raw: bytes) -> str:
             0x04: "繁忙，校准中",
         }.get(raw[0], f"未知校准状态 {byte_hex(raw[0])}")
         return f"校准事件：{state}"
+    if tag == 0x03 and len(raw) == 1:
+        state = {
+            0x00: "关门",
+            0x01: "开门",
+            0x02: "开门超时",
+            0x03: "关门超时",
+            0x04: "虚掩报警",
+        }.get(raw[0], f"未知门状态 {byte_hex(raw[0])}")
+        return f"门状态事件：{state}"
+    if tag == 0x04 and len(raw) == 1:
+        return f"电量上报：{raw[0]}%"
+    if tag == 0x05 and len(raw) == 1:
+        state = {0x00: "锁关", 0x01: "锁开"}.get(raw[0], f"未知锁状态 {byte_hex(raw[0])}")
+        return f"锁状态事件：{state}"
+    if tag == 0x07 and len(raw) == 1:
+        return f"键盘连续输错事件：{raw[0]} 次"
+    if tag == 0x0A and len(raw) == 1:
+        return f"固件升级进度：{raw[0]}%"
+    if tag == 0x0B and len(raw) == 1:
+        return f"电机堵转事件：状态 {byte_hex(raw[0])}"
+    if tag == 0x0E and len(raw) == 1:
+        return f"指纹连续输错事件：{raw[0]} 次"
+    if tag == 0x80:
+        return f"指纹录入事件：{bytes_to_hex(raw) or '(空)'}"
     return ""
 
 

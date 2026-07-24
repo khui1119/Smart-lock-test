@@ -1453,6 +1453,7 @@ async function stopMqttBatchSession() {
 }
 
 async function ensureSharedPhysicalMqttListener(commandIds) {
+  if (state.protocol === "ble") return;
   const physicalSelected = commandIds.some((id) => (
     state.cases.find((item) => item.id === id)?.physicalScenario
   ));
@@ -1590,9 +1591,8 @@ function buildRequest(caseId) {
       silenceTimeout: Number(preset.silenceTimeout || 5),
       eventTimeout: preset.physicalScenario ? physicalEventTimeoutSeconds(preset, physicalData) : 0,
       robot: preset.physicalScenario ? buildRobotConfig() : null,
-      physicalBle: ["mqttBleOneKeyUnlock", "bleRemoteDoor"].includes(preset.physicalScenario)
-        ? buildConnectedPhysicalBleConfig()
-        : null,
+      eventTransport: preset.physicalScenario ? "ble" : "",
+      physicalBle: preset.physicalScenario ? buildConnectedPhysicalBleConfig() : null,
       broker: {
         host: fields.host.value.trim(),
         port: Number(fields.port.value || 1883),
@@ -2521,6 +2521,7 @@ async function runMqttPhysicalScenario(request) {
     silencePolicy: request.silencePolicy,
     openTimeoutSeconds: Number(request.data?.doorInfo?.openTimeout || 5),
     autoLockEnabled: Number(request.data?.doorInfo?.lock || 0),
+    eventTransport: request.eventTransport || "mqtt",
     broker: request.broker,
     robot: request.robot,
     ble: request.physicalBle,
@@ -3368,6 +3369,9 @@ function replacePlaceholders(value) {
 
 function validateFirmwareInputs(item) {
   if (item?.physicalScenario) {
+    if (state.protocol === "ble" && !state.bleSessionId) {
+      return { ok: false, message: "请先连接并认证 BLE 设备，机械臂闭环将监听当前连接的 BLE Notify 上报" };
+    }
     const passwords = state.presets[item.id]?.physicalPasswords || [];
     const passwordScenario = !["mqttRemoteDoor", "mqttBleOneKeyUnlock", "bleRemoteDoor"].includes(item.physicalScenario);
     if (passwordScenario && (!passwords.length || passwords.some((password) => !/^\d{6}$/.test(String(password))))) {
@@ -3391,7 +3395,7 @@ function validateFirmwareInputs(item) {
         return { ok: false, message: "请先连接并认证 BLE 设备" };
       }
       if (!String(connectedBleDevice()?.sn || fields.uuid.value || "").trim()) {
-        return { ok: false, message: "未识别设备 UUID/SN，无法匹配 MQTT 物理上报" };
+        return { ok: false, message: "未识别设备 UUID/SN，无法执行 BLE 物理闭环" };
       }
       const bleTimeout = Number(fields.bleTimeout.value);
       if (!Number.isFinite(bleTimeout) || bleTimeout < 1 || bleTimeout > 60) {

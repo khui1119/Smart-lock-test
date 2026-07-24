@@ -339,6 +339,8 @@ class BleConnectionSession:
         self.authenticated = False
         self.timeout = float(config.get("timeout") or 8)
         self.messages: queue.Queue[bytes] = queue.Queue()
+        self.event_messages: queue.Queue[dict[str, Any]] = queue.Queue()
+        self._event_notify_buffer = b""
         self.events: list[dict[str, Any]] = []
         self.keepalive_interval = 15
         self.keepalive_frame = bytes.fromhex("55AA0F0700000030FF0000FFC7")
@@ -496,7 +498,27 @@ class BleConnectionSession:
         return self.client.services
 
     def _on_notify(self, sender: int, data: bytearray) -> None:
-        self.messages.put(bytes(data))
+        fragment = bytes(data)
+        self.messages.put(fragment)
+        self._event_notify_buffer += fragment
+        frames, self._event_notify_buffer = split_ble_notify_frames([self._event_notify_buffer])
+        for raw in frames:
+            try:
+                response = ble_protocol.parse_outer_response(raw)
+            except ble_protocol.ProtocolError:
+                continue
+            if response.command not in {0x16, 0x70}:
+                continue
+            payload = response.as_dict()
+            payload["outerRawHex"] = ble_protocol.bytes_to_hex(raw)
+            payload["outerBcc"] = ble_protocol.byte_hex(raw[-1])
+            self.event_messages.put(
+                {
+                    "topic": self.notify_uuid,
+                    "payload": payload,
+                    "receivedAt": time.time(),
+                }
+            )
 
     def write_and_wait(
         self,
@@ -796,6 +818,21 @@ class BleConnectionSession:
             except ble_protocol.ProtocolError as exc:
                 parsed.append({"topic": self.notify_uuid, "payload": {"rawHex": ble_protocol.bytes_to_hex(item), "error": str(exc)}})
         return parsed
+
+    def poll_events(self) -> list[dict[str, Any]]:
+        events = []
+        while True:
+            try:
+                events.append(self.event_messages.get_nowait())
+            except queue.Empty:
+                return events
+
+    def clear_events(self) -> None:
+        while True:
+            try:
+                self.event_messages.get_nowait()
+            except queue.Empty:
+                return
 
     def stop(self) -> None:
         try:

@@ -520,6 +520,12 @@ class MqttPasswordDoorSession:
         self.password = str(request.get("password") or "").strip()
         self.physical_digit = str(request.get("physicalDigit") or "").strip()
         self.ble_config = dict(request.get("ble") or {})
+        default_event_transport = (
+            "ble" if self.scenario in {SCENARIO_BLE_ONE_KEY_UNLOCK, SCENARIO_BLE_REMOTE_DOOR} else "mqtt"
+        )
+        self.event_transport = str(request.get("eventTransport") or default_event_transport).strip().lower()
+        self.uses_ble_events = self.event_transport == "ble"
+        self.active_ble_session: Any | None = None
         self.rejection_reason = str(request.get("rejectionReason") or "").strip()
         self.open_workflow = str((request.get("robot") or {}).get("openWorkflow") or "开门轨迹").strip()
         self.close_workflow = str((request.get("robot") or {}).get("closeWorkflow") or "关门轨迹").strip()
@@ -583,7 +589,7 @@ class MqttPasswordDoorSession:
             raise PhysicalScenarioError("SILENCE_POLICY_INVALID", "无上报判定策略仅支持 all 或 success", "preflight")
         if self.auto_lock_enabled not in {0, 1}:
             raise PhysicalScenarioError("AUTO_LOCK_VALUE_INVALID", "自动关锁开关仅支持 0 或 1", "preflight")
-        if self.scenario in {SCENARIO_BLE_ONE_KEY_UNLOCK, SCENARIO_BLE_REMOTE_DOOR}:
+        if self.uses_ble_events:
             borrowed_session = bool(str(self.ble_config.get("sessionId") or "").strip())
             if self.physical_digit not in set("0123456789"):
                 if self.scenario == SCENARIO_BLE_ONE_KEY_UNLOCK:
@@ -596,8 +602,10 @@ class MqttPasswordDoorSession:
                 )
             if not borrowed_session and not str(self.ble_config.get("authKey") or "").strip():
                 raise PhysicalScenarioError("BLE_AUTH_KEY_MISSING", "请填写物理闭环 BLE 认证秘钥", "preflight")
+        if self.event_transport not in {"mqtt", "ble"}:
+            raise PhysicalScenarioError("EVENT_TRANSPORT_INVALID", "物理闭环上报通道仅支持 MQTT 或 BLE", "preflight")
         broker = self.request.get("broker") or {}
-        if not str(broker.get("host") or "").strip():
+        if not self.uses_ble_events and not str(broker.get("host") or "").strip():
             raise PhysicalScenarioError("MQTT_HOST_MISSING", "请填写 MQTT Host", "preflight")
         if not self.open_workflow or not self.close_workflow:
             raise PhysicalScenarioError("ROBOT_WORKFLOW_MISSING", "请配置开门和关门流程名称", "preflight")
@@ -667,7 +675,7 @@ class MqttPasswordDoorSession:
 
     def _access_matches(self, item: dict[str, Any]) -> bool:
         payload = item.get("payload")
-        if item.get("topic") != protocol.EVENT_TOPIC or not isinstance(payload, dict):
+        if not self._event_topic_matches(item) or not isinstance(payload, dict):
             return False
         data = payload.get("data")
         return (
@@ -681,7 +689,7 @@ class MqttPasswordDoorSession:
 
     def _access_failure_matches(self, item: dict[str, Any]) -> bool:
         payload = item.get("payload")
-        if item.get("topic") != protocol.EVENT_TOPIC or not isinstance(payload, dict):
+        if not self._event_topic_matches(item) or not isinstance(payload, dict):
             return False
         data = payload.get("data")
         result = self._integer_field(data.get("result")) if isinstance(data, dict) else None
@@ -700,7 +708,7 @@ class MqttPasswordDoorSession:
 
     def _alarm_matches(self, item: dict[str, Any], alarm_type: int, value: str) -> bool:
         payload = item.get("payload")
-        if item.get("topic") != protocol.EVENT_TOPIC or not isinstance(payload, dict):
+        if not self._event_topic_matches(item) or not isinstance(payload, dict):
             return False
         data = payload.get("data")
         return (
@@ -713,7 +721,7 @@ class MqttPasswordDoorSession:
 
     def _alarm_type_matches(self, item: dict[str, Any], alarm_type: int) -> bool:
         payload = item.get("payload")
-        if item.get("topic") != protocol.EVENT_TOPIC or not isinstance(payload, dict):
+        if not self._event_topic_matches(item) or not isinstance(payload, dict):
             return False
         data = payload.get("data")
         return (
@@ -726,11 +734,110 @@ class MqttPasswordDoorSession:
     def _same_device_event(self, item: dict[str, Any]) -> bool:
         payload = item.get("payload")
         return (
-            item.get("topic") == protocol.EVENT_TOPIC
+            self._event_topic_matches(item)
             and isinstance(payload, dict)
             and self._uuid_matches(payload)
             and payload.get("cmd") in {"access", "alarm"}
         )
+
+    @staticmethod
+    def _event_topic_matches(item: dict[str, Any]) -> bool:
+        return item.get("topic") == protocol.EVENT_TOPIC or item.get("transport") == "ble"
+
+    def _event_source_label(self) -> str:
+        return "BLE Notify" if self.uses_ble_events else "MQTT"
+
+    def _report_name(self, text: str) -> str:
+        return f"{self._event_source_label()} {text}"
+
+    def _normalize_ble_event(self, event: dict[str, Any]) -> list[dict[str, Any]]:
+        ble_payload = event.get("payload")
+        if not isinstance(ble_payload, dict):
+            return []
+        command = str(ble_payload.get("command") or "").lower()
+        received_at = float(event.get("receivedAt") or time.time())
+        source_topic = event.get("topic") or "BLE Notify"
+        normalized: list[dict[str, Any]] = []
+
+        def append_event(command_name: str, data: dict[str, Any]) -> None:
+            normalized.append(
+                {
+                    "transport": "ble",
+                    "topic": source_topic,
+                    "receivedAt": received_at,
+                    "payload": {
+                        "cmd": command_name,
+                        "uuid": self.device_uuid,
+                        "data": data,
+                    },
+                    "blePayload": ble_payload,
+                }
+            )
+
+        if command == "0x70":
+            for item in ble_payload.get("tlv") or []:
+                if not isinstance(item, dict):
+                    continue
+                tag = str(item.get("tag") or "").lower()
+                value_hex = str(item.get("valueHex") or "").replace(" ", "").upper()
+                if len(value_hex) < 2:
+                    continue
+                value = value_hex[:2]
+                if tag == "0x05" and value in {"00", "01"}:
+                    append_event("alarm", {"type": LOCK_STATE_ALARM_TYPE, "value": str(int(value, 16))})
+                elif tag == "0x03" and value in {"00", "01"}:
+                    append_event("alarm", {"type": DOOR_STATE_ALARM_TYPE, "value": str(int(value, 16))})
+                elif tag == "0x03" and value == "02":
+                    append_event("alarm", {"type": OPEN_TIMEOUT_ALARM_TYPE, "value": "1"})
+            return normalized
+
+        if command != "0x16":
+            return []
+        try:
+            raw = bytes.fromhex(str(ble_payload.get("dataHex") or "").replace(" ", ""))
+        except ValueError:
+            return []
+        offset = 0
+        while offset < len(raw):
+            remaining = raw[offset:]
+            if len(remaining) < 9:
+                break
+            credential_length = remaining[1]
+            credential_end = 2 + credential_length
+            if len(remaining) <= credential_end:
+                break
+            username_length = remaining[credential_end]
+            record_end = credential_end + 1 + username_length + 6
+            if len(remaining) < record_end:
+                break
+            username_start = credential_end + 1
+            username_end = username_start + username_length
+            append_event(
+                "access",
+                {
+                    "type": remaining[0],
+                    "code": remaining[2:credential_end].decode("utf-8", errors="replace"),
+                    "name": remaining[username_start:username_end].decode("utf-8", errors="replace"),
+                    "result": remaining[username_end + 5],
+                },
+            )
+            offset += record_end
+        return normalized
+
+    def _pump_ble_events(self) -> None:
+        if not self.uses_ble_events or self.active_ble_session is None:
+            return
+        poll_events = getattr(self.active_ble_session, "poll_events", None)
+        if not callable(poll_events):
+            return
+        events = poll_events()
+        if not isinstance(events, list):
+            return
+        for event in events:
+            if not isinstance(event, dict):
+                continue
+            for normalized in self._normalize_ble_event(event):
+                self.messages.put(normalized)
 
     def _command_reply_matches(self, item: dict[str, Any], serial_no: str, command: str = "control") -> bool:
         payload = item.get("payload")
@@ -749,6 +856,7 @@ class MqttPasswordDoorSession:
                 raise PhysicalScenarioError("CANCELLED", "用户终止了机械臂物理闭环", "cancelled")
             if self.pending_messages:
                 return self.pending_messages.popleft()
+            self._pump_ble_events()
             try:
                 return self.messages.get_nowait()
             except queue.Empty:
@@ -757,7 +865,8 @@ class MqttPasswordDoorSession:
             if remaining <= 0:
                 return None
             try:
-                return self.messages.get(timeout=min(0.2, max(0.01, remaining)))
+                interval = 0.05 if self.uses_ble_events else 0.2
+                return self.messages.get(timeout=min(interval, max(0.01, remaining)))
             except queue.Empty:
                 continue
 
@@ -765,6 +874,8 @@ class MqttPasswordDoorSession:
         self.pending_messages.extendleft(reversed(deferred))
 
     def _ack_event(self, client: Any, item: dict[str, Any]) -> None:
+        if item.get("transport") == "ble" or client is None:
+            return
         if item.get("_acknowledged"):
             return
         payload = item.get("payload")
@@ -823,7 +934,7 @@ class MqttPasswordDoorSession:
         if "unlock" not in matched:
             raise PhysicalScenarioError(
                 "LOCK_OPEN_REPORT_TIMEOUT",
-                f"密码通行成功后 {self.event_timeout:g} 秒内未收到开锁上报 alarm(type=1,value=1)",
+                f"密码通行成功后 {self.event_timeout:g} 秒内未收到 {self._event_source_label()} 开锁上报",
                 "password_reports",
             )
         return ordered
@@ -866,9 +977,9 @@ class MqttPasswordDoorSession:
         raise PhysicalScenarioError(
             error_code,
             (
-                f"{description}后未在{timing_expectation}收到对应上报 alarm(type={alarm_type},value={value})"
+                f"{description}后未在{timing_expectation}收到对应{self._event_source_label()}上报"
                 if timing_expectation
-                else f"{description}后 {wait_seconds:g} 秒内未收到对应上报 alarm(type={alarm_type},value={value})"
+                else f"{description}后 {wait_seconds:g} 秒内未收到对应{self._event_source_label()}上报"
             ),
             phase,
         )
@@ -1033,7 +1144,7 @@ class MqttPasswordDoorSession:
                     "silence_observation",
                 )
             if payload.get("cmd") == "access":
-                self._record_report_action("MQTT 密码拒绝上报", item)
+                self._record_report_action(self._report_name("密码拒绝上报"), item)
         self.actions.append(
             {
                 "name": f"观察 {self.silence_timeout:g} 秒未收到密码成功或开锁上报",
@@ -1296,27 +1407,6 @@ class MqttPasswordDoorSession:
 
     def _run_ble_one_key_unlock_cycle(self, client: Any, ble_session: Any) -> None:
         digit = self.physical_digit
-        self._set_phase("mqtt_unlock_config", "MQTT 开启开锁开关并查询确认")
-        self._publish_mqtt_command_and_wait(
-            client,
-            command="setConfig",
-            data={"doorInfo": {"unlock": 1}},
-            action_name="MQTT 开启开锁开关",
-        )
-        query_reply = self._publish_mqtt_command_and_wait(
-            client,
-            command="getConfig",
-            data="doorInfo",
-            action_name="MQTT 查询确认开锁开关",
-        )
-        actual_unlock = self._door_unlock_config_value(query_reply)
-        if str(actual_unlock) != "1":
-            raise PhysicalScenarioError(
-                "MQTT_UNLOCK_CONFIG_MISMATCH",
-                f"开锁开关回查不符，期望 1，实际 {actual_unlock!r}",
-                "mqtt_unlock_config",
-            )
-
         self._set_phase("ble_one_key_unlock", f"发送数字 {digit} 对应的一键开锁 BLE 指令并等待成功回复")
         self._run_ble_command(
             ble_session,
@@ -1344,7 +1434,7 @@ class MqttPasswordDoorSession:
         self.actions.append(press_action)
         self.safe_recovery_required = True
 
-        self._set_phase("unlock_report", f"等待数字 {digit} 触发的 MQTT 开锁上报")
+        self._set_phase("unlock_report", f"等待数字 {digit} 触发的 BLE Notify 开锁上报")
         unlock_event = self._wait_alarm_event(
             client,
             alarm_type=LOCK_STATE_ALARM_TYPE,
@@ -1354,7 +1444,7 @@ class MqttPasswordDoorSession:
             description=f"机械臂按数字 {digit}",
             not_before=press_boundary,
         )
-        self._record_report_action("MQTT 开锁上报", unlock_event)
+        self._record_report_action("BLE Notify 开锁上报", unlock_event)
         self._query_ble_lock_status(ble_session, "01", "BLE 查询确认锁体已开锁")
         self.safe_recovery_required = True
         close_boundary = self._run_ble_robot_open_close_cycle(
@@ -1400,7 +1490,7 @@ class MqttPasswordDoorSession:
             error_code="DOOR_OPEN_REPORT_TIMEOUT",
             phase="door_open_report",
             description="机械臂开门完成",
-            report_name="MQTT 开门上报",
+            report_name=self._report_name("开门上报"),
         )
         close_boundary = self._run_robot_workflow(
             workflow=self.close_workflow,
@@ -1416,7 +1506,7 @@ class MqttPasswordDoorSession:
             error_code="DOOR_CLOSE_REPORT_TIMEOUT",
             phase="door_close_report",
             description="机械臂关门完成",
-            report_name="MQTT 关门上报",
+            report_name=self._report_name("关门上报"),
         )
         return close_boundary
 
@@ -1479,7 +1569,7 @@ class MqttPasswordDoorSession:
         event = self._wait_optional_auto_lock_after_close(client, not_before=close_boundary)
         if event is None:
             return False
-        self._record_report_action("MQTT 自动关锁上报", event)
+        self._record_report_action(self._report_name("自动关锁上报"), event)
         if skip_action:
             self.actions.append({"kind": "decision", "name": skip_action, "status": "passed"})
         return True
@@ -1510,7 +1600,7 @@ class MqttPasswordDoorSession:
             description="机械臂点击锁定键",
             not_before=lock_boundary,
         )
-        self._record_report_action("MQTT 关锁上报", event)
+        self._record_report_action(self._report_name("关锁上报"), event)
 
     def _send_ble_remote_unlock(self, client: Any, ble_session: Any, *, repeated: bool = False) -> None:
         unlock_boundary = time.time()
@@ -1532,7 +1622,7 @@ class MqttPasswordDoorSession:
             description=action_name,
             not_before=unlock_boundary,
         )
-        report_name = "MQTT 重新开锁上报" if repeated else "MQTT 开锁上报"
+        report_name = self._report_name("重新开锁上报" if repeated else "开锁上报")
         self._record_report_action(report_name, unlock_event)
         query_name = "BLE 查询确认重新开锁成功" if repeated else "BLE 查询确认锁体已开锁"
         self._query_ble_lock_status(ble_session, "01", query_name)
@@ -1555,7 +1645,7 @@ class MqttPasswordDoorSession:
             description="BLE 远程关锁",
             not_before=lock_boundary,
         )
-        self._record_report_action("MQTT 关锁上报", event)
+        self._record_report_action(self._report_name("关锁上报"), event)
 
     def _finish_ble_physical_cycle(self, ble_session: Any) -> None:
         self.safe_recovery_required = False
@@ -1569,7 +1659,8 @@ class MqttPasswordDoorSession:
                 "name": name,
                 "status": "passed",
                 "topic": event.get("topic"),
-                "payload": event.get("payload"),
+                "payload": event.get("blePayload") if event.get("transport") == "ble" else event.get("payload"),
+                "kind": "bleEvent" if event.get("transport") == "ble" else "mqttEvent",
             }
         )
 
@@ -1619,16 +1710,21 @@ class MqttPasswordDoorSession:
             )
             self._append_safety_recovery_action(
                 {
-                    "name": "失败恢复：MQTT 关门上报",
+                    "name": f"失败恢复：{self._report_name('关门上报')}",
                     "status": "passed",
+                    "kind": "bleEvent" if door_close_event.get("transport") == "ble" else "mqttEvent",
                     "topic": door_close_event.get("topic"),
-                    "payload": door_close_event.get("payload"),
+                    "payload": (
+                        door_close_event.get("blePayload")
+                        if door_close_event.get("transport") == "ble"
+                        else door_close_event.get("payload")
+                    ),
                 }
             )
             confirmations.append("关门")
         except PhysicalScenarioError as exc:
             self._append_safety_recovery_action(
-                {"name": "失败恢复：MQTT 关门上报", "status": "warning", "error": str(exc)}
+                {"name": f"失败恢复：{self._report_name('关门上报')}", "status": "warning", "error": str(exc)}
             )
 
         try:
@@ -1657,16 +1753,21 @@ class MqttPasswordDoorSession:
             )
             self._append_safety_recovery_action(
                 {
-                    "name": "失败恢复：MQTT 关锁上报",
+                    "name": f"失败恢复：{self._report_name('关锁上报')}",
                     "status": "passed",
+                    "kind": "bleEvent" if lock_close_event.get("transport") == "ble" else "mqttEvent",
                     "topic": lock_close_event.get("topic"),
-                    "payload": lock_close_event.get("payload"),
+                    "payload": (
+                        lock_close_event.get("blePayload")
+                        if lock_close_event.get("transport") == "ble"
+                        else lock_close_event.get("payload")
+                    ),
                 }
             )
             confirmations.append("关锁")
         except PhysicalScenarioError as exc:
             self._append_safety_recovery_action(
-                {"name": "失败恢复：MQTT 关锁上报", "status": "warning", "error": str(exc)}
+                {"name": f"失败恢复：{self._report_name('关锁上报')}", "status": "warning", "error": str(exc)}
             )
 
         if len(confirmations) == 2:
@@ -1737,38 +1838,39 @@ class MqttPasswordDoorSession:
                 }
             )
 
-            self._set_phase("mqtt_subscribe", "订阅 MQTT 命令回复及物理闭环上报")
             broker = self.request.get("broker") or {}
-            if self.use_shared_mqtt_hub:
-                shared_hub = self.mqtt_hub or get_shared_physical_mqtt_hub(broker)
-                shared_listener_token = shared_hub.add_listener(self._accept_mqtt_item)
-                shared_hub.wait_ready(self.cancel_event, timeout=10)
-                self.events.append(
-                    {
-                        "type": "shared_mqtt_listener",
-                        "listenerId": shared_hub.listener_id,
-                        "subscriptions": [protocol.EVENT_TOPIC, protocol.CMD_REPLY_TOPIC],
-                    }
-                )
-                client = shared_hub
-            else:
-                owns_client = True
-                client = self.mqtt_factory()
-                username = broker.get("username") or None
-                if username:
-                    client.username_pw_set(username, broker.get("password") or None)
-                client.on_connect = self._on_connect
-                client.on_subscribe = self._on_subscribe
-                client.on_message = self._on_message
-                client.connect(
-                    str(broker.get("host")),
-                    int(broker.get("port") or 1883),
-                    keepalive=int(broker.get("keepalive") or 30),
-                )
-                client.loop_start()
-                self._wait_subscription()
+            if not self.uses_ble_events:
+                self._set_phase("mqtt_subscribe", "订阅 MQTT 命令回复及物理闭环上报")
+                if self.use_shared_mqtt_hub:
+                    shared_hub = self.mqtt_hub or get_shared_physical_mqtt_hub(broker)
+                    shared_listener_token = shared_hub.add_listener(self._accept_mqtt_item)
+                    shared_hub.wait_ready(self.cancel_event, timeout=10)
+                    self.events.append(
+                        {
+                            "type": "shared_mqtt_listener",
+                            "listenerId": shared_hub.listener_id,
+                            "subscriptions": [protocol.EVENT_TOPIC, protocol.CMD_REPLY_TOPIC],
+                        }
+                    )
+                    client = shared_hub
+                else:
+                    owns_client = True
+                    client = self.mqtt_factory()
+                    username = broker.get("username") or None
+                    if username:
+                        client.username_pw_set(username, broker.get("password") or None)
+                    client.on_connect = self._on_connect
+                    client.on_subscribe = self._on_subscribe
+                    client.on_message = self._on_message
+                    client.connect(
+                        str(broker.get("host")),
+                        int(broker.get("port") or 1883),
+                        keepalive=int(broker.get("keepalive") or 30),
+                    )
+                    client.loop_start()
+                    self._wait_subscription()
 
-            if self.scenario in {SCENARIO_BLE_ONE_KEY_UNLOCK, SCENARIO_BLE_REMOTE_DOOR}:
+            if self.uses_ble_events:
                 self._set_phase(
                     "ble_connect",
                     "复用批次 BLE 连接并检查心跳" if borrowed_ble_session else "连接 BLE、订阅 Notify、完成认证并启动 15 秒心跳",
@@ -1806,10 +1908,16 @@ class MqttPasswordDoorSession:
                         "heartbeatIntervalSeconds": ble_status.get("heartbeatIntervalSeconds") or 15,
                     }
                 )
+                self.active_ble_session = ble_session
+                clear_events = getattr(ble_session, "clear_events", None)
+                if callable(clear_events):
+                    clear_events()
+
+            if self.scenario in {SCENARIO_BLE_ONE_KEY_UNLOCK, SCENARIO_BLE_REMOTE_DOOR}:
                 if self.scenario == SCENARIO_BLE_ONE_KEY_UNLOCK:
                     self._run_ble_one_key_unlock_cycle(client, ble_session)
                     completed_message = (
-                        f"数字 {self.physical_digit}：BLE 一键开锁、MQTT 上报和机械臂开门关门关锁全部通过"
+                        f"数字 {self.physical_digit}：BLE 一键开锁、BLE Notify 上报和机械臂开门关门关锁全部通过"
                     )
                 else:
                     self._run_ble_remote_door_cycle(client, ble_session)
@@ -1896,9 +2004,14 @@ class MqttPasswordDoorSession:
 
             if self.scenario == SCENARIO_PASSWORD_REJECTED:
                 context = self.rejection_reason or "密码已删除并回查不存在"
-                self._set_phase("password_rejected_report", f"等待权限拒绝对应的 MQTT 通行失败上报：{context}")
+                self._set_phase(
+                    "password_rejected_report",
+                    f"等待权限拒绝对应的 {self._event_source_label()} 通行失败上报：{context}",
+                )
                 rejected_event = self._wait_password_rejected(client)
-                report_name = "MQTT 权限限制通行失败上报" if self.rejection_reason else "MQTT 已删除密码通行失败上报"
+                report_name = self._report_name(
+                    "权限限制通行失败上报" if self.rejection_reason else "已删除密码通行失败上报"
+                )
                 self._record_report_action(report_name, rejected_event)
                 self.status_name = "passed"
                 self._set_phase("completed", f"{context}，机械臂输入密码并收到匹配的通行失败上报")
@@ -1916,19 +2029,22 @@ class MqttPasswordDoorSession:
                 self._set_phase("completed", message)
                 return
 
-            self._set_phase("password_reports", "等待 MQTT 密码通行成功和开锁上报")
+            self._set_phase(
+                "password_reports",
+                f"等待 {self._event_source_label()} 密码通行成功和开锁上报",
+            )
             password_reports = self._wait_password_success_events(client)
             unlock_event = next(event for report_type, event in password_reports if report_type == "unlock")
             for report_type, event in password_reports:
                 self._record_report_action(
-                    "MQTT 密码通行上报" if report_type == "access" else "MQTT 开锁上报",
+                    self._report_name("密码通行上报" if report_type == "access" else "开锁上报"),
                     event,
                 )
 
             if self.scenario == SCENARIO_OPEN_TIMEOUT:
                 self._set_phase(
                     "open_timeout_report",
-                    f"保持门关闭并等待开锁后 {self.open_timeout_seconds:g} 秒的 MQTT 开门超时上报",
+                    f"保持门关闭并等待开锁后 {self.open_timeout_seconds:g} 秒的 {self._event_source_label()} 开门超时上报",
                 )
                 try:
                     timeout_deadline = float(unlock_event["receivedAt"]) + self.open_timeout_seconds + 1.0
@@ -1950,7 +2066,7 @@ class MqttPasswordDoorSession:
                 elapsed = validate_open_timeout_timing(unlock_event, timeout_event, self.open_timeout_seconds)
                 self.actions.append(
                     {
-                        "name": "MQTT 开门超时上报",
+                        "name": self._report_name("开门超时上报"),
                         "status": "passed",
                         "topic": timeout_event.get("topic"),
                         "payload": timeout_event.get("payload"),
@@ -1975,7 +2091,7 @@ class MqttPasswordDoorSession:
                 lock_action["name"] = "开门超时后按锁定键"
                 self.actions.append(lock_action)
 
-                self._set_phase("door_lock_report", "等待 MQTT 关锁上报")
+                self._set_phase("door_lock_report", f"等待 {self._event_source_label()} 关锁上报")
                 lock_close_event = self._wait_alarm_event(
                     client,
                     alarm_type=LOCK_STATE_ALARM_TYPE,
@@ -1984,7 +2100,7 @@ class MqttPasswordDoorSession:
                     phase="door_lock_report",
                     description="开门超时后机械臂点击锁定键",
                 )
-                self._record_report_action("MQTT 关锁上报", lock_close_event)
+                self._record_report_action(self._report_name("关锁上报"), lock_close_event)
                 self.status_name = "passed"
                 self._set_phase(
                     "completed",
@@ -2008,7 +2124,7 @@ class MqttPasswordDoorSession:
                 raise
             self.actions.append({"status": "passed", **open_result.as_dict()})
 
-            self._set_phase("door_open_report", "等待 MQTT 开门上报")
+            self._set_phase("door_open_report", f"等待 {self._event_source_label()} 开门上报")
             door_open_event = self._wait_alarm_event(
                 client,
                 alarm_type=DOOR_STATE_ALARM_TYPE,
@@ -2017,7 +2133,7 @@ class MqttPasswordDoorSession:
                 phase="door_open_report",
                 description="机械臂开门完成",
             )
-            self._record_report_action("MQTT 开门上报", door_open_event)
+            self._record_report_action(self._report_name("开门上报"), door_open_event)
 
             self._set_phase("door_close", "机械臂正在执行关门轨迹并监控负载")
             try:
@@ -2033,7 +2149,7 @@ class MqttPasswordDoorSession:
                 raise
             self.actions.append({"status": "passed", **close_result.as_dict()})
 
-            self._set_phase("door_close_report", "等待 MQTT 关门上报")
+            self._set_phase("door_close_report", f"等待 {self._event_source_label()} 关门上报")
             door_close_event = self._wait_alarm_event(
                 client,
                 alarm_type=DOOR_STATE_ALARM_TYPE,
@@ -2042,7 +2158,7 @@ class MqttPasswordDoorSession:
                 phase="door_close_report",
                 description="机械臂关门完成",
             )
-            self._record_report_action("MQTT 关门上报", door_close_event)
+            self._record_report_action(self._report_name("关门上报"), door_close_event)
 
             if self.scenario == SCENARIO_AUTO_LOCK:
                 if self.auto_lock_enabled:
@@ -2094,7 +2210,7 @@ class MqttPasswordDoorSession:
                     )
                     self.actions.append(
                         {
-                            "name": "MQTT 自动关锁上报",
+                            "name": self._report_name("自动关锁上报"),
                             "status": "passed",
                             "topic": lock_close_event.get("topic"),
                             "payload": lock_close_event.get("payload"),
@@ -2153,7 +2269,7 @@ class MqttPasswordDoorSession:
             lock_action["name"] = "关门后按锁定键"
             self.actions.append(lock_action)
 
-            self._set_phase("door_lock_report", "等待 MQTT 关锁上报")
+            self._set_phase("door_lock_report", f"等待 {self._event_source_label()} 关锁上报")
             lock_close_event = self._wait_alarm_event(
                 client,
                 alarm_type=LOCK_STATE_ALARM_TYPE,
@@ -2162,7 +2278,7 @@ class MqttPasswordDoorSession:
                 phase="door_lock_report",
                 description="机械臂点击锁定键",
             )
-            self._record_report_action("MQTT 关锁上报", lock_close_event)
+            self._record_report_action(self._report_name("关锁上报"), lock_close_event)
 
             self.safe_recovery_required = False
             self.status_name = "passed"
@@ -2174,7 +2290,9 @@ class MqttPasswordDoorSession:
             else:
                 self._set_phase("completed", "密码真实通行，开锁、开门、关门、关锁上报与机械臂动作全部闭环成功")
         except PhysicalScenarioError as exc:
-            if self.safe_recovery_required and exc.code != "CANCELLED" and client is not None:
+            if self.safe_recovery_required and exc.code != "CANCELLED" and (
+                client is not None or self.active_ble_session is not None
+            ):
                 self._run_safety_recovery(client)
             self.status_name = "cancelled" if exc.code == "CANCELLED" else "failed"
             self.phase = exc.phase
@@ -2184,7 +2302,7 @@ class MqttPasswordDoorSession:
             recovery_message = self.safety_recovery.get("message") if self.safety_recovery.get("attempted") else ""
             self.message = f"{exc}；{recovery_message}" if recovery_message else str(exc)
         except Exception as exc:
-            if self.safe_recovery_required and client is not None:
+            if self.safe_recovery_required and (client is not None or self.active_ble_session is not None):
                 self._run_safety_recovery(client)
             self.status_name = "failed"
             self.error_code = "PHYSICAL_SCENARIO_ERROR"

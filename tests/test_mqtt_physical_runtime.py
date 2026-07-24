@@ -1,5 +1,6 @@
 import json
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -217,6 +218,7 @@ class FakeBleSession:
         self.one_key_reply = one_key_reply
         self.lock_queries = 0
         self.stopped = False
+        self.event_messages = []
 
     def status(self):
         return {
@@ -228,6 +230,61 @@ class FakeBleSession:
 
     def ensure_healthy(self):
         self.order.append(("ble_healthy",))
+
+    def emit(self, payload):
+        command = payload.get("cmd")
+        data = payload.get("data") or {}
+        self.order.append(
+            ("event", command, data.get("type"), data.get("value"), data.get("result"))
+        )
+        if command == "alarm":
+            alarm_type = int(data.get("type"))
+            if alarm_type == 1:
+                tag = "0x05"
+                value = f"{int(data.get('value', 0)):02X}"
+            elif alarm_type == 0:
+                tag = "0x03"
+                value = f"{int(data.get('value', 0)):02X}"
+            else:
+                tag = "0x03"
+                value = "02"
+            ble_payload = {
+                "command": "0x70",
+                "status": "0x00",
+                "tlv": [{"tag": tag, "length": 1, "valueHex": value, "valueText": ""}],
+                "businessLines": [],
+                "outerRawHex": "",
+            }
+        else:
+            code = str(data.get("code") or "").encode()
+            name = b"test"
+            record = (
+                bytes([int(data.get("type", 0)), len(code)])
+                + code
+                + bytes([len(name)])
+                + name
+                + b"\x00\x00\x00\x00\x00"
+                + bytes([int(data.get("result", 0))])
+            )
+            ble_payload = {
+                "command": "0x16",
+                "status": "0x00",
+                "dataHex": record.hex().upper(),
+                "tlv": [],
+                "businessLines": [],
+                "outerRawHex": "",
+            }
+        self.event_messages.append(
+            {"topic": "BLE Notify", "payload": ble_payload, "receivedAt": time.time()}
+        )
+
+    def poll_events(self):
+        events = list(self.event_messages)
+        self.event_messages.clear()
+        return events
+
+    def clear_events(self):
+        self.event_messages.clear()
 
     def write_and_wait(self, frame, timeout):
         self.order.append(("ble_write", frame.command, frame.data.hex().upper()))
@@ -408,8 +465,8 @@ def test_dynamic_password_waits_for_suback_and_locks_after_door_close():
 def test_ble_one_key_unlock_waits_for_ble_success_before_digit_and_completes_physical_cycle():
     order = []
     mqtt = FakeMqttClient(order, auto_config=True)
-    robot = FakeRobot(order, mqtt, one_key_digit="7")
     fake_ble = FakeBleSession(order)
+    robot = FakeRobot(order, fake_ble, one_key_digit="7")
     session = MqttPasswordDoorSession(
         physical_request(
             scenario="mqttBleOneKeyUnlock",
@@ -430,13 +487,7 @@ def test_ble_one_key_unlock_waits_for_ble_success_before_digit_and_completes_phy
     assert robot.key_sequences == [["7"], ["锁定"]]
     assert robot.workflows == ["开门轨迹", "关门轨迹"]
     assert fake_ble.stopped is True
-    assert [item[1] for item in order if item[0] == "subscribe"] == [
-        protocol.EVENT_TOPIC,
-        protocol.CMD_REPLY_TOPIC,
-    ]
-    assert order.index(("ble_connect",)) < next(
-        index for index, item in enumerate(order) if item[:2] == ("event", "setConfig")
-    )
+    assert [item[1] for item in order if item[0] == "subscribe"] == []
     one_key_write = next(index for index, item in enumerate(order) if item[:2] == ("ble_write", 0x06))
     one_key_reply = next(index for index, item in enumerate(order) if item[:2] == ("ble_reply", 0x06))
     digit_press = order.index(("keys", ["7"]))
@@ -448,11 +499,80 @@ def test_ble_one_key_unlock_waits_for_ble_success_before_digit_and_completes_phy
     assert status["events"][-1] == {"type": "ble_session", "status": "disconnected"}
 
 
+def test_ble_password_physical_cycle_uses_only_ble_notify_events():
+    order = []
+    mqtt = FakeMqttClient(order)
+    fake_ble = FakeBleSession(order)
+    robot = FakeRobot(order, fake_ble)
+    session = MqttPasswordDoorSession(
+        physical_request(
+            scenario="mqttPasswordDoor",
+            eventTransport="ble",
+            ble={"sessionId": "shared", "timeout": 1},
+        ),
+        mqtt_factory=lambda: mqtt,
+        robot=robot,
+        ble_factory=lambda _config: fake_ble,
+        auto_start=False,
+    )
+
+    session.run()
+    status = session.status()
+
+    assert status["status"] == "passed"
+    assert not [item for item in order if item[0] == "subscribe"]
+    assert not mqtt.published
+    assert [action["name"] for action in status["actions"] if action.get("kind") == "bleEvent"] == [
+        "BLE Notify 密码通行上报",
+        "BLE Notify 开锁上报",
+        "BLE Notify 开门上报",
+        "BLE Notify 关门上报",
+        "BLE Notify 关锁上报",
+    ]
+
+
+def test_ble_physical_failure_recovery_confirms_close_and_lock_via_ble_notify():
+    order = []
+    mqtt = FakeMqttClient(order)
+    fake_ble = FakeBleSession(order)
+    robot = FakeRobot(
+        order,
+        fake_ble,
+        open_error=PhysicalScenarioError(
+            "ROBOT_LOAD_EXCEEDED",
+            "负载超限",
+            "door_open",
+            peak_load=300,
+        ),
+    )
+    session = MqttPasswordDoorSession(
+        physical_request(
+            scenario="mqttPasswordDoor",
+            eventTransport="ble",
+            ble={"sessionId": "shared", "timeout": 1},
+        ),
+        mqtt_factory=lambda: mqtt,
+        robot=robot,
+        ble_factory=lambda _config: fake_ble,
+        auto_start=False,
+    )
+
+    session.run()
+    status = session.status()
+
+    assert status["status"] == "failed"
+    assert status["safetyRecovery"]["status"] == "passed"
+    recovery_names = [action["name"] for action in status["safetyRecovery"]["actions"]]
+    assert "失败恢复：BLE Notify 关门上报" in recovery_names
+    assert "失败恢复：BLE Notify 关锁上报" in recovery_names
+    assert not mqtt.published
+
+
 def test_ble_one_key_unlock_reuses_batch_session_without_disconnecting_after_case():
     order = []
     mqtt = FakeMqttClient(order, auto_config=True)
-    robot = FakeRobot(order, mqtt, one_key_digit="8")
     fake_ble = FakeBleSession(order)
+    robot = FakeRobot(order, fake_ble, one_key_digit="8")
     session = MqttPasswordDoorSession(
         physical_request(
             scenario="mqttBleOneKeyUnlock",
@@ -484,8 +604,8 @@ def test_ble_one_key_unlock_accepts_auto_lock_after_close_without_pressing_lock_
     monkeypatch.setattr("automation.physical_runtime.PHYSICAL_CYCLE_SETTLE_SECONDS", 0.01)
     order = []
     mqtt = FakeMqttClient(order, auto_config=True)
-    robot = FakeRobot(order, mqtt, one_key_digit="4", automatic_lock_report=True)
     fake_ble = FakeBleSession(order)
+    robot = FakeRobot(order, fake_ble, one_key_digit="4", automatic_lock_report=True)
     session = MqttPasswordDoorSession(
         physical_request(
             scenario="mqttBleOneKeyUnlock",
@@ -505,7 +625,7 @@ def test_ble_one_key_unlock_accepts_auto_lock_after_close_without_pressing_lock_
     assert status["status"] == "passed"
     assert robot.key_sequences == [["4"]]
     assert any(action.get("name") == "设备已经自动关锁，跳过锁定键" for action in status["actions"])
-    assert any(action.get("name") == "MQTT 自动关锁上报" for action in status["actions"])
+    assert any(action.get("name") == "BLE Notify 自动关锁上报" for action in status["actions"])
 
 
 def test_ble_remote_door_owns_unlock_and_lock_commands_and_settles_before_completion(monkeypatch):
@@ -523,11 +643,11 @@ def test_ble_remote_door_owns_unlock_and_lock_commands_and_settles_before_comple
                 result["received"][0]["payload"]["tlv"][0]["valueHex"] = self.current_lock_state
             if frame.command == 0x06:
                 value = "1" if frame.data == ble_protocol.tlv(0x01, 0x01) else "0"
-                mqtt.emit(protocol.event_report("alarm", "114C27", {"type": 1, "value": value}).payload)
+                self.emit(protocol.event_report("alarm", "114C27", {"type": 1, "value": value}).payload)
             return result
 
-    robot = FakeRobot(order, mqtt)
     fake_ble = RemoteBleSession(order)
+    robot = FakeRobot(order, fake_ble)
     session = MqttPasswordDoorSession(
         physical_request(
             scenario="bleRemoteDoor",
@@ -565,11 +685,11 @@ def test_ble_remote_door_still_sends_remote_lock_after_device_auto_locks(monkeyp
                 result["received"][0]["payload"]["tlv"][0]["valueHex"] = self.current_lock_state
             if frame.command == 0x06:
                 value = "1" if frame.data == ble_protocol.tlv(0x01, 0x01) else "0"
-                mqtt.emit(protocol.event_report("alarm", "114C27", {"type": 1, "value": value}).payload)
+                self.emit(protocol.event_report("alarm", "114C27", {"type": 1, "value": value}).payload)
             return result
 
-    robot = FakeRobot(order, mqtt, automatic_lock_report=True)
     fake_ble = RemoteBleSession(order)
+    robot = FakeRobot(order, fake_ble, automatic_lock_report=True)
     session = MqttPasswordDoorSession(
         physical_request(
             scenario="bleRemoteDoor",
@@ -588,7 +708,7 @@ def test_ble_remote_door_still_sends_remote_lock_after_device_auto_locks(monkeyp
     assert status["status"] == "passed"
     assert [item[1] for item in order if item[0] == "ble_write"] == [0x06, 0x01, 0x06, 0x01, 0x06, 0x01]
     action_names = [item.get("name") for item in status["actions"]]
-    assert "MQTT 自动关锁上报" in action_names
+    assert "BLE Notify 自动关锁上报" in action_names
     assert "BLE 自动关锁后重新远程开锁" in action_names
     assert "BLE 远程关锁" in action_names
 
@@ -596,8 +716,8 @@ def test_ble_remote_door_still_sends_remote_lock_after_device_auto_locks(monkeyp
 def test_ble_one_key_unlock_never_moves_robot_without_successful_ble_reply():
     order = []
     mqtt = FakeMqttClient(order, auto_config=True)
-    robot = FakeRobot(order, mqtt, one_key_digit="3")
     fake_ble = FakeBleSession(order, one_key_reply=False)
+    robot = FakeRobot(order, fake_ble, one_key_digit="3")
     session = MqttPasswordDoorSession(
         physical_request(
             scenario="mqttBleOneKeyUnlock",
@@ -1668,6 +1788,10 @@ def test_ble_physical_page_reuses_current_authenticated_session():
     assert "physicalBleSessionId" not in app
     assert "ensurePhysicalBleBatchSession" not in app
     assert "buildConnectedPhysicalBleConfig()" in app
+    assert 'eventTransport: preset.physicalScenario ? "ble" : ""' in app
+    assert "physicalBle: preset.physicalScenario ? buildConnectedPhysicalBleConfig() : null" in app
+    assert 'if (state.protocol === "ble") return;' in app
+    assert 'eventTransport: request.eventTransport || "mqtt"' in app
 
 
 def test_frontend_exposes_protocol_and_full_flow_suites_for_mqtt_and_ble():

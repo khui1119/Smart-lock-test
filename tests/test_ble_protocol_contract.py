@@ -188,3 +188,19 @@ def test_header_modes_validate_required_identifiers():
 
     with pytest.raises(ble.ProtocolError):
         ble.header_from_mode("55aa_mac", mac="0102")
+
+
+@pytest.mark.parametrize(
+    ("tag", "value", "expected"),
+    [
+        (0x03, 0x00, "门状态事件：关门"),
+        (0x03, 0x01, "门状态事件：开门"),
+        (0x03, 0x02, "门状态事件：开门超时"),
+        (0x05, 0x00, "锁状态事件：锁关"),
+        (0x05, 0x01, "锁状态事件：锁开"),
+    ],
+)
+def test_ble_event_notify_decodes_physical_state_as_business_text(tag, value, expected):
+    data = ble.tlv(tag, value)
+
+    assert expected in ble.decode_ble_business_lines(0x70, data, ble.decode_tlv(data))
