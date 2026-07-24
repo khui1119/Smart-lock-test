@@ -117,7 +117,9 @@ def test_ble_case_metadata_matches_mqtt_style_partitions():
     assert "wifi.listStrong" in cases
     assert cases["resource.type0.full"]["dangerous"] is True
     assert cases["resource.type8.full"]["cmd"] == "0xA4"
-    assert "resource.type11.full" in cases
+    assert "resource.type9.full" not in cases
+    assert "resource.type10.full" not in cases
+    assert "resource.type11.full" not in cases
     assert cases["restore.reboot"]["dangerous"] is True
     assert cases["restore.reboot"]["runOrder"] < cases["restore.factoryConfig"]["runOrder"]
     assert max(
@@ -145,11 +147,13 @@ def test_ble_resource_file_inputs_cover_firmware_audio_and_cert_types():
     index_html = (Path(__file__).resolve().parents[1] / "web" / "index.html").read_text(encoding="utf-8")
     app_js = (Path(__file__).resolve().parents[1] / "web" / "app.js").read_text(encoding="utf-8")
 
-    for file_type in [0, *range(2, 12)]:
+    for file_type in [0, *range(2, 9)]:
         assert f'data-ble-resource-file="{file_type}"' in index_html
         assert f'data-ble-resource-file-trigger="{file_type}"' in index_html
         assert f'data-ble-resource-file-name="{file_type}"' in index_html
     assert 'data-ble-resource-file="1"' not in index_html
+    for file_type in range(9, 12):
+        assert f'data-ble-resource-file="{file_type}"' not in index_html
     assert 'class="ble-resource-file-input"' in index_html
     assert '<label>0x03 开机音频' not in index_html
     assert "button.dataset.bleResourceFileTrigger" in app_js

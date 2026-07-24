@@ -137,7 +137,7 @@ def test_upgrade_firmware_types(upgrade_type):
     message = cmd_request(
         "upgradeFirmware",
         DEVICE_UUID,
-        {"type": upgrade_type, "url": "https://example.com/firmware.bin", "md5": "521c2bdc835d4f13b5f9d6db164f0881"},
+        {"type": upgrade_type, "url": "http://example.com/firmware.bin", "md5": "521c2bdc835d4f13b5f9d6db164f0881"},
     )
 
     assert message.payload["data"]["type"] == upgrade_type

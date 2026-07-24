@@ -33,7 +33,7 @@ DEVICE_UUID = "device-000001"
         ("delPermission", {"type": 0, "code": "123456"}),
         ("clearPermission", None),
         ("control", {"command": 1}),
-        ("upgradeFirmware", {"type": 0, "url": "https://example.com/firmware.bin", "md5": "521c2bdc835d4f13b5f9d6db164f0881"}),
+        ("upgradeFirmware", {"type": 0, "url": "http://example.com/firmware.bin", "md5": "521c2bdc835d4f13b5f9d6db164f0881"}),
     ],
 )
 def test_platform_command_messages_match_protocol(cmd, data):
@@ -129,6 +129,19 @@ def test_event_reply_uses_device_specific_reply_topic_and_original_serial():
 def test_invalid_command_payloads_are_rejected(cmd, data):
     with pytest.raises(ProtocolError):
         cmd_request(cmd, DEVICE_UUID, data)
+
+
+def test_https_firmware_url_is_rejected():
+    with pytest.raises(ProtocolError, match="必须是 http 地址"):
+        cmd_request(
+            "upgradeFirmware",
+            DEVICE_UUID,
+            {
+                "type": 0,
+                "url": "https://example.com/firmware.bin",
+                "md5": "521c2bdc835d4f13b5f9d6db164f0881",
+            },
+        )
 
 
 @pytest.mark.parametrize(

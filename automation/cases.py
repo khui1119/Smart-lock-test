@@ -41,9 +41,6 @@ BLE_RESOURCE_FILE_TYPES: dict[int, str] = {
     6: "0x06 MQTT Root CA",
     7: "0x07 MQTT Client Cert",
     8: "0x08 MQTT Private Key",
-    9: "0x09 HTTPS Root CA",
-    10: "0x0A HTTPS Client Cert",
-    11: "0x0B HTTPS Private Key",
 }
 
 

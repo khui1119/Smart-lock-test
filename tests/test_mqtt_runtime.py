@@ -163,7 +163,7 @@ def test_upgrade_connect_timeout_restarts_after_success_alarm():
     request = request_payload(
         mqttSessionId=session_id,
         cmd="upgradeFirmware",
-        data={"type": 0, "url": "https://example.com/fw.bin", "md5": "0" * 32},
+        data={"type": 0, "url": "http://example.com/fw.bin", "md5": "0" * 32},
         eventTimeout=0.08,
         waitForEvents=[
             {"cmd": "alarm", "data": {"type": 5, "value": "1"}},

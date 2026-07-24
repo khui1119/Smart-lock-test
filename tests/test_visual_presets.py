@@ -738,7 +738,7 @@ def test_upgrade_busy_command_transport_preserves_connect_and_busy_reply(monkeyp
     result = visual_runner.run_mqtt_case({
         "uuid": "114C27",
         "cmd": "upgradeFirmware",
-        "data": {"type": 0, "url": "https://example.com/fw.bin", "md5": "0" * 32},
+        "data": {"type": 0, "url": "http://example.com/fw.bin", "md5": "0" * 32},
         "timeout": 1,
         "broker": {"host": "127.0.0.1", "port": 1883},
         "waitForEvents": [

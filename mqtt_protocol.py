@@ -352,8 +352,8 @@ def validate_upgrade_firmware(data: Any) -> None:
     require_fields(data, {"type", "url", "md5"})
     if data["type"] not in UPGRADE_TYPES:
         raise ProtocolError("升级 type 必须是 0、1、2 之一")
-    if not isinstance(data["url"], str) or not data["url"].startswith(("http://", "https://")):
-        raise ProtocolError("升级 url 必须是 http 或 https 地址")
+    if not isinstance(data["url"], str) or not data["url"].startswith("http://"):
+        raise ProtocolError("升级 url 必须是 http 地址")
     if not isinstance(data["md5"], str) or len(data["md5"]) != 32:
         raise ProtocolError("升级 md5 必须是 32 位字符串")
 
