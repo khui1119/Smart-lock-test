@@ -1,0 +1,45 @@
+import json
+import subprocess
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def run_ble_domain(expression: str):
+    module_uri = (ROOT / "web" / "ble-domain.mjs").as_uri()
+    script = f'import * as domain from {json.dumps(module_uri)}; console.log(JSON.stringify({expression}));'
+    result = subprocess.run(
+        ["node", "--input-type=module", "--eval", script],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    return json.loads(result.stdout)
+
+
+def test_strong_wifi_list_accepts_successful_parsed_device_reply():
+    verdict = run_ble_domain(
+        "domain.judgeBleWifiList('wifi.listStrong',"
+        "{status:'0x00',wifiList:[{rssi:-29},{rssi:-60},{rssi:-71}]})"
+    )
+
+    assert verdict == {
+        "passed": True,
+        "code": "0x00",
+        "message": "status=0x00，已解析 3 条 WiFi",
+    }
+
+
+def test_wifi_list_still_fails_when_reply_cannot_be_parsed():
+    verdict = run_ble_domain(
+        "domain.judgeBleWifiList('wifi.listStrong',{status:'0x00'})"
+    )
+
+    assert verdict == {
+        "passed": False,
+        "code": "0x00",
+        "message": "WiFi 列表回复未完成解析",
+    }

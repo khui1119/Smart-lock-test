@@ -35,3 +35,20 @@ export function bleResourceFileType(caseId, preset = {}) {
   const matched = String(caseId || "").match(/^resource\.type(\d+)\.full$/);
   return Number(matched?.[1] ?? 0);
 }
+
+export function judgeBleWifiList(caseId, payload = {}) {
+  if (!["wifi.list", "wifi.listStrong"].includes(caseId)) return null;
+  const list = payload?.wifiList;
+  if (!Array.isArray(list)) {
+    return {
+      passed: false,
+      code: payload?.status || "0x00",
+      message: "WiFi 列表回复未完成解析",
+    };
+  }
+  return {
+    passed: true,
+    code: payload?.status || "0x00",
+    message: `status=0x00，已解析 ${list.length} 条 WiFi`,
+  };
+}

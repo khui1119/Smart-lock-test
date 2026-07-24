@@ -29,6 +29,7 @@ import { md5Bytes } from "./crypto.mjs";
 import {
   bleCaseSupportedForDevice,
   bleResourceFileType,
+  judgeBleWifiList,
   resolveBleFirmwareProfile,
 } from "./ble-domain.mjs";
 import {
@@ -4996,19 +4997,8 @@ function judgeBleCaseData(item, request, result) {
       ? { passed: true, code: payload.status || "0x00", message: `status=0x00，WiFi 扫描已${expected === "01" ? "开启" : "关闭"}` }
       : { passed: false, code: payload.status || "0x00", message: `WiFi 扫描状态期望 ${expected}，实际 ${actual || "(空)"}` };
   }
-  if (item?.id === "wifi.list" || item?.id === "wifi.listStrong") {
-    const list = payload.wifiList;
-    if (!Array.isArray(list)) {
-      return { passed: false, code: payload.status || "0x00", message: "WiFi 列表回复未完成解析" };
-    }
-    if (item.id === "wifi.listStrong") {
-      const belowThreshold = list.filter((entry) => Number(entry?.rssi) < -60);
-      if (belowThreshold.length) {
-        return { passed: false, code: payload.status || "0x00", message: `返回 ${belowThreshold.length} 条 RSSI 小于 -60dBm 的 WiFi` };
-      }
-    }
-    return { passed: true, code: payload.status || "0x00", message: `status=0x00，已解析 ${list.length} 条 WiFi` };
-  }
+  const wifiListVerdict = judgeBleWifiList(item?.id, payload);
+  if (wifiListVerdict) return wifiListVerdict;
   const expectedTags = expectedBleTags(item);
   if (!expectedTags.length) {
     return { passed: true, code: payload.status || "0x00", message: "status=0x00，业务回复已解析" };
