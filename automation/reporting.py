@@ -514,6 +514,41 @@ def ble_frame_exchanges(record: dict[str, Any]) -> list[dict[str, str]]:
         plain_lines = ble_plain_lines(payload)
         return f"{meaning}；{'；'.join(plain_lines)}" if plain_lines else meaning
 
+    def describe_reply_sequence(action: str, replies: list[str]) -> str:
+        payloads = []
+        for raw in replies:
+            try:
+                payloads.append(ble_protocol.parse_outer_response(raw).as_dict())
+            except (ble_protocol.ProtocolError, ValueError):
+                continue
+        generic_error = next(
+            (
+                payload
+                for payload in payloads
+                if payload.get("command") == "0xFF" and payload.get("status") not in (None, "0x00")
+            ),
+            None,
+        )
+        successful_business = next(
+            (
+                payload
+                for payload in payloads
+                if payload.get("command") != "0xFF" and payload.get("status") == "0x00"
+            ),
+            None,
+        )
+        if generic_error and successful_business:
+            status = str(generic_error.get("status") or "")
+            status_text = str(generic_error.get("statusText") or "")
+            suffix = f"，{status_text}" if status_text else ""
+            plain_lines = ble_plain_lines(successful_business)
+            detail = f"；{'；'.join(plain_lines)}" if plain_lines else ""
+            return (
+                f"设备先返回通用状态（status={status}{suffix}），随后返回{action}成功"
+                f"（status=0x00）{detail}；以成功业务响应为准，设备支持{action}"
+            )
+        return "；".join(describe_reply(action, value) for value in replies)
+
     def add(label: Any, sent: Any, reply: Any) -> None:
         sent_text = str(sent or "")
         replies = [str(value or "") for value in (reply if isinstance(reply, list) else [reply]) if value]
@@ -521,7 +556,7 @@ def ble_frame_exchanges(record: dict[str, Any]) -> list[dict[str, str]]:
         if not sent_text and not reply_text:
             return
         action = clean_label(label)
-        reply_meaning = "；".join(describe_reply(action, value) for value in replies) if replies else describe_reply(action, "")
+        reply_meaning = describe_reply_sequence(action, replies) if replies else describe_reply(action, "")
         exchanges.append(
             {
                 "label": f"发送{action}",

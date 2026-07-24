@@ -53,3 +53,27 @@ def test_wifi_list_still_fails_when_reply_cannot_be_parsed():
         "code": "0x00",
         "message": "WiFi 列表回复未完成解析",
     }
+
+
+def test_ble_reply_selection_prefers_success_for_requested_command():
+    payload = run_ble_domain(
+        "domain.selectBleReplyPayload(["
+        "{command:'0xFF',status:'0x03'},"
+        "{command:'0x01',status:'0x00',dataHex:'0D050000000000'}"
+        "],'0x01',['0x00'])"
+    )
+
+    assert payload == {
+        "command": "0x01",
+        "status": "0x00",
+        "dataHex": "0D050000000000",
+    }
+
+
+def test_ble_whitelist_absence_status_ignores_echoed_query_credential():
+    verdict = run_ble_domain(
+        "domain.bleAbsenceStatusMeansMissing("
+        "{command:'0x13',status:'0x21',dataHex:'0054455354505744303031'})"
+    )
+
+    assert verdict is True

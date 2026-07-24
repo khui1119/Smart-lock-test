@@ -27,10 +27,12 @@ import {
 } from "./domain.mjs";
 import { md5Bytes } from "./crypto.mjs";
 import {
+  bleAbsenceStatusMeansMissing,
   bleCaseSupportedForDevice,
   bleResourceFileType,
   judgeBleWifiList,
   resolveBleFirmwareProfile,
+  selectBleReplyPayload,
 } from "./ble-domain.mjs";
 import {
   bleExpectedCodeForCase,
@@ -4440,9 +4442,26 @@ function bleFrameExchanges(record) {
     if (!sent && !replies.length) return;
     const action = cleanBleActionLabel(label, record?.name || "BLE 请求");
     const payloads = Array.isArray(replyPayloads) ? replyPayloads : [replyPayloads];
-    const replyMeaning = replies.length
-      ? replies.map((raw, index) => describeReply(action, payloads[index], raw)).join("；")
-      : describeReply(action, null, "");
+    const genericError = payloads.find(
+      (item) => item?.command === "0xFF" && item?.status && item.status !== "0x00",
+    );
+    const successfulBusiness = payloads.find(
+      (item) => item?.command !== "0xFF" && item?.status === "0x00",
+    );
+    let replyMeaning;
+    if (genericError && successfulBusiness) {
+      const statusText = genericError.statusText ? `，${genericError.statusText}` : "";
+      const plain = formatBlePlain(successfulBusiness)
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => line && line !== "(无)")
+        .join("；");
+      replyMeaning = `设备先返回通用状态（status=${genericError.status}${statusText}），随后返回${action}成功（status=0x00）${plain ? `；${plain}` : ""}；以成功业务响应为准，设备支持${action}`;
+    } else {
+      replyMeaning = replies.length
+        ? replies.map((raw, index) => describeReply(action, payloads[index], raw)).join("；")
+        : describeReply(action, null, "");
+    }
     exchanges.push({
       label: `发送${action}`,
       sent: sent || "",
@@ -4801,12 +4820,12 @@ function judgeResult(result, sentPayload, expectedCode = "000000") {
   }
 
   if (state.protocol === "ble") {
-    const parsed = received.find((item) => item?.payload && typeof item.payload === "object" && "status" in item.payload);
-    if (!parsed) {
+    const expected = expectedBleStatuses(expectedCode);
+    const payload = selectBleReplyPayload(bleReplyPayloads(received), sentPayload?.command, expected);
+    if (!payload) {
       return { passed: false, code: "", message: "BLE 回复未解析出 status" };
     }
-    const status = String(parsed.payload.status);
-    const expected = expectedBleStatuses(expectedCode);
+    const status = String(payload.status);
     if (expected.includes(normalizeBleStatus(status))) {
       return { passed: true, code: status, message: `按预期返回 status=${status}` };
     }
@@ -4988,7 +5007,7 @@ function judgeCaseData(item, request, result) {
 
 function judgeBleCaseData(item, request, result) {
   if (request.allowInvalid) return { passed: true };
-  const payload = firstBlePayload(result.received || []);
+  const payload = firstBlePayload(result.received || [], request.cmd);
   if (!payload) return { passed: false, code: "", message: "BLE 成功回复缺少解析数据" };
   if (item?.id === "wifi.scanOn" || item?.id === "wifi.scanOff") {
     const expected = item.id === "wifi.scanOn" ? "01" : "00";
@@ -5031,11 +5050,9 @@ function normalizeBleTag(value) {
   return text;
 }
 
-function firstBlePayload(received) {
-  for (const message of flattenBleReceived(received)) {
-    if (message?.payload && typeof message.payload === "object") return message.payload;
-  }
-  return null;
+function firstBlePayload(received, command = "") {
+  const payloads = bleReplyPayloads(received);
+  return selectBleReplyPayload(payloads, command, ["0x00"]) || payloads[0] || null;
 }
 
 function judgePermissionQueryData(request, payload, data) {
@@ -5108,8 +5125,14 @@ function hasAnyConfigSection(data, sections) {
 
 function judgeBleVerificationData(verification) {
   const received = verification.result?.received || [];
-  const payload = received.find((item) => item?.payload && typeof item.payload === "object")?.payload;
+  const payload = firstBlePayload(received, verification.request?.cmd);
   if (!payload) return { passed: false, message: "验证回复为空" };
+  if (verification.kind === "bleWifiListEmpty") {
+    if (bleAbsenceStatusMeansMissing(payload)) return { passed: true };
+    return Array.isArray(payload.wifiList) && payload.wifiList.length === 0
+      ? { passed: true }
+      : { passed: false, message: `WiFi 扫描关闭后仍返回 ${payload.wifiList?.length ?? "未知"} 条记录` };
+  }
   if (verification.kind === "bleStatusOnly") return { passed: true };
   if (verification.kind === "bleContainsHex") {
     return blePayloadContainsExpected(payload, verification.expected)
@@ -5117,6 +5140,7 @@ function judgeBleVerificationData(verification) {
       : { passed: false, message: `未找到 ${verification.expected.valueText || verification.expected.valueHex || expectedBleHex(verification.expected)}` };
   }
   if (verification.kind === "bleNotContainsHex") {
+    if (bleAbsenceStatusMeansMissing(payload)) return { passed: true };
     const label = verification.expected.valueText || verification.expected.valueHex || expectedBleHex(verification.expected);
     return blePayloadContainsExpected(payload, verification.expected)
       ? { passed: false, message: `${label} 仍存在` }

@@ -47,18 +47,9 @@ const VERIFICATION_SPECS = Object.freeze({
   "access.deleteRecords": { id: "access.queryRecords", kind: "bleStatusOnly", code: "0x00|0x13|0x26", label: "查询确认通行记录删除后可正常查询" },
   "net.configWifiMqtt": { id: "net.queryWifiMqtt", kind: "bleTlvContains", expectedTags: ["0x02", "0x05", "0x06"], label: "MQTT 连接成功后查询确认 WiFi/MQTT 配置" },
   "wifi.scanOn": { id: "wifi.list", kind: "bleStatusOnly", label: "查询确认 WiFi 扫描开启后可获取列表" },
+  "wifi.scanOff": { id: "wifi.list", kind: "bleWifiListEmpty", label: "查询确认 WiFi 扫描关闭后列表为空" },
   "whitelist.addPassword.physical": { id: "whitelist.queryPhysicalPassword", kind: "bleContainsHex", valueText: "123456", label: "查询确认机械臂测试密码已新增" },
   "whitelist.deletePassword.physical": { id: "whitelist.queryPhysicalPassword", kind: "bleNotContainsHex", code: "0x00|0x13|0x21", valueText: "123456", label: "查询确认机械臂测试密码已删除" },
-});
-
-const RESTORATION_SPECS = Object.freeze({
-  "config.soundOff": { restoreId: "config.soundOn", queryId: "config.querySound", tag: "0x02", valueHex: "01", label: "恢复锁声音开启" },
-  "config.autoUnlockOff": { restoreId: "config.autoUnlockOn", queryId: "config.queryAutoUnlock", tag: "0x03", valueHex: "01", label: "恢复自动开锁开启" },
-  "config.autoLockOff": { restoreId: "config.autoLockOn", queryId: "config.queryAutoLock", tag: "0x04", valueHex: "01", label: "恢复自动落锁开启" },
-  "config.keyboardOff": { restoreId: "config.keyboardOn", queryId: "config.queryKeyboard", tag: "0x05", valueHex: "01", label: "恢复键盘启用" },
-  "config.alertsOff": { restoreId: "config.alertsOn", queryId: "config.queryAlerts", tag: "0x14", valueHex: "01", label: "恢复告警开启" },
-  "wifi.scanOff": { restoreId: "wifi.scanOn", queryId: "wifi.list", kind: "bleStatusOnly", label: "恢复 WiFi 扫描开启" },
-  "config.keyboardOff.physical": { restoreId: "config.keyboardOn", queryId: "config.queryKeyboard", tag: "0x05", valueHex: "01", label: "恢复键盘启用" },
 });
 
 function workflowContext(options = {}) {
@@ -137,7 +128,7 @@ export function buildBleVerificationRequests(item, options = {}) {
 export function buildBleRestorationRequests(item, options = {}) {
   const { presets, buildRequest: rawBuildRequest } = workflowContext(options);
   const buildRequest = requireRequestBuilder(rawBuildRequest);
-  const specs = RESTORATION_SPECS[item?.id] ? [cloneSpec(RESTORATION_SPECS[item.id])] : [];
+  const specs = [];
   const needsPhysicalPasswordCleanup = item?.physicalScenario
     && Array.isArray(presets[item.id]?.physicalPasswords)
     && item.id !== "whitelist.deletePassword.physical";

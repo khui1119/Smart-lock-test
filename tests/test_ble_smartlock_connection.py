@@ -250,7 +250,8 @@ def test_ble_frontend_defines_closure_for_state_changing_operations():
     assert "bleTlvContains" in workflows_js
     assert "MQTT 连接成功后查询确认 WiFi/MQTT 配置" in workflows_js
     assert "bleMqttConnected" not in workflows_js
-    assert "bleWifiListEmpty" not in workflows_js
+    assert "bleWifiListEmpty" in workflows_js
+    assert "bleWifiListEmpty" in app_js
     assert "ble_mqtt_connected_received" in runtime_py
     assert "runVerificationRequestWithPolling" in app_js
     assert "blePayloadContainsExpected" in app_js
@@ -263,27 +264,32 @@ def test_ble_frontend_defines_closure_for_state_changing_operations():
     assert "verificationDelayMs" in app_js
 
 
-def test_ble_frontend_restores_disabled_features_after_negative_switch_cases():
+def test_ble_frontend_leaves_each_switch_case_at_its_verified_target_state():
     app_js = (Path(__file__).resolve().parents[1] / "web" / "app.js").read_text(encoding="utf-8")
     workflows_js = (Path(__file__).resolve().parents[1] / "web" / "ble-workflows.mjs").read_text(encoding="utf-8")
-
-    expected_restore_pairs = {
-        "config.soundOff": "config.soundOn",
-        "config.autoUnlockOff": "config.autoUnlockOn",
-        "config.autoLockOff": "config.autoLockOn",
-        "config.keyboardOff": "config.keyboardOn",
-        "config.alertsOff": "config.alertsOn",
-        "wifi.scanOff": "wifi.scanOn",
-    }
 
     assert "buildBleRestorationRequests" in app_js
     assert "result.restorations" in app_js
     assert "judgeRestorations" in app_js
     assert "payload.restorations" in app_js
-    assert "恢复请求" in app_js
-    for disabled_case, restore_case in expected_restore_pairs.items():
-        assert f'"{disabled_case}"' in workflows_js
-        assert f'restoreId: "{restore_case}"' in workflows_js
+    assert "RESTORATION_SPECS" not in workflows_js
+
+
+def test_ble_switch_pairs_run_off_before_on():
+    cases = {item["id"]: item for item in list_ble_cases()}
+    pairs = [
+        ("config.soundOff", "config.soundOn"),
+        ("config.autoUnlockOff", "config.autoUnlockOn"),
+        ("config.autoLockOff", "config.autoLockOn"),
+        ("config.keyboardOff", "config.keyboardOn"),
+        ("config.alertsOff", "config.alertsOn"),
+        ("wifi.scanOff", "wifi.scanOn"),
+        ("config.autoLockOff.physical", "config.autoLockOn.physical"),
+        ("config.keyboardOff.physical", "config.keyboardOn.physical"),
+    ]
+
+    for off_case, on_case in pairs:
+        assert cases[off_case]["runOrder"] < cases[on_case]["runOrder"]
 
 
 def test_ble_resource_start_uses_fast_update_start_metadata():
@@ -718,6 +724,39 @@ def test_ble_report_reply_meaning_shows_binding_state_without_numeric_tlv_noise(
     assert "绑定状态：未绑定" in rendered
     assert "0x05: 十进制 0" not in rendered
     assert "0x05：十进制 0" not in rendered
+
+
+def test_ble_report_marks_command_supported_when_business_success_follows_generic_error():
+    generic_error = ble_protocol.build_response(0xFF, 0x03, b"", b"")
+    door_data = ble_protocol.tlv(0x0D, bytes.fromhex("0000000000"))
+    business_success = ble_protocol.build_response(0x01, 0x00, door_data, b"")
+    replies = [
+        ble_protocol.build_response(
+            0x0F,
+            0x00,
+            ble_protocol.OUTER_P3_TRANSPARENT + inner,
+            ble_protocol.HEADER_55AA,
+        )
+        for inner in (generic_error, business_success)
+    ]
+    record = {
+        "name": "查询门状态",
+        "sent": {"payload": {"rawHex": "DOOR_TX"}},
+        "received": [
+            {
+                "payload": {
+                    **ble_protocol.parse_outer_response(reply).as_dict(),
+                    "outerRawHex": ble_protocol.bytes_to_hex(reply),
+                },
+            }
+            for reply in replies
+        ],
+    }
+
+    rendered = reporting.render_ble_frame_exchange_text(record)
+
+    assert "随后返回查询门状态成功（status=0x00）" in rendered
+    assert "以成功业务响应为准，设备支持查询门状态" in rendered
 
 
 def test_ble_report_includes_physical_action_frames_and_deduplicates_main_request():

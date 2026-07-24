@@ -75,13 +75,25 @@ def test_ble_verification_supports_protocol_alias_and_multi_step_closure():
     assert values["replace"][0]["expected"]["valueText"] == "TESTPWD003"
 
 
-def test_ble_disabled_switch_restoration_keeps_query_confirmation():
-    restoration = run_ble_workflow(
-        "workflow.buildBleRestorationRequests({id:'config.keyboardOff'},"
-        "{presets:{},buildRequest:(caseId)=>({caseId})})[0]"
+def test_ble_wifi_scan_off_queries_an_empty_list_without_restoring_scan():
+    value = run_ble_workflow(
+        "({verify:workflow.buildBleVerificationRequests({id:'wifi.scanOff'},"
+        "{presets:{},buildRequest:(caseId)=>({caseId})}),"
+        "restore:workflow.buildBleRestorationRequests({id:'wifi.scanOff'},"
+        "{presets:{},buildRequest:(caseId)=>({caseId})})})"
     )
 
-    assert restoration["request"] == {"caseId": "config.keyboardOn"}
-    assert restoration["confirmation"]["request"] == {"caseId": "config.queryKeyboard"}
-    assert restoration["confirmation"]["expected"]["valueHex"] == "01"
-    assert restoration["confirmationDelayMs"] == 600
+    assert value["verify"][0]["request"] == {"caseId": "wifi.list"}
+    assert value["verify"][0]["kind"] == "bleWifiListEmpty"
+    assert value["restore"] == []
+
+
+def test_ble_switch_cases_do_not_restore_the_opposite_state():
+    restorations = run_ble_workflow(
+        "['config.soundOff','config.autoUnlockOff','config.autoLockOff',"
+        "'config.keyboardOff','config.alertsOff','wifi.scanOff'].map("
+        "(id)=>workflow.buildBleRestorationRequests({id},"
+        "{presets:{},buildRequest:(caseId)=>({caseId})}))"
+    )
+
+    assert restorations == [[], [], [], [], [], []]

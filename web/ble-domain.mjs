@@ -36,6 +36,37 @@ export function bleResourceFileType(caseId, preset = {}) {
   return Number(matched?.[1] ?? 0);
 }
 
+function normalizeBleCode(value) {
+  const text = String(value ?? "").trim();
+  if (/^0x[0-9a-f]+$/i.test(text)) {
+    return `0x${Number.parseInt(text.slice(2), 16).toString(16).padStart(2, "0").toUpperCase()}`;
+  }
+  if (/^\d+$/.test(text)) {
+    return `0x${Number(text).toString(16).padStart(2, "0").toUpperCase()}`;
+  }
+  return text;
+}
+
+export function selectBleReplyPayload(payloads = [], command = "", acceptableStatuses = []) {
+  const parsed = (payloads || []).filter(
+    (payload) => payload && typeof payload === "object" && "status" in payload,
+  );
+  if (!parsed.length) return null;
+  const expectedCommand = normalizeBleCode(command);
+  const expectedStatuses = new Set((acceptableStatuses || []).map(normalizeBleCode));
+  const commandMatches = expectedCommand
+    ? parsed.filter((payload) => normalizeBleCode(payload.command) === expectedCommand)
+    : [];
+  return commandMatches.find((payload) => expectedStatuses.has(normalizeBleCode(payload.status)))
+    || commandMatches[0]
+    || parsed.find((payload) => expectedStatuses.has(normalizeBleCode(payload.status)))
+    || parsed[0];
+}
+
+export function bleAbsenceStatusMeansMissing(payload = {}) {
+  return ["0x13", "0x21"].includes(normalizeBleCode(payload?.status));
+}
+
 export function judgeBleWifiList(caseId, payload = {}) {
   if (!["wifi.list", "wifi.listStrong"].includes(caseId)) return null;
   const list = payload?.wifiList;

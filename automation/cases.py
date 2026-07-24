@@ -72,16 +72,16 @@ BLE_PRESETS: dict[str, dict[str, Any]] = {
     "config.querySound": {"command": 0x07, "tlv": [{"tag": 0x02, "valueHex": ""}], "category": "设备配置", "title": "查询锁声音"},
     "config.querySn": {"command": 0x07, "tlv": [{"tag": 0x01, "valueHex": ""}], "category": "设备配置", "title": "查询设备 SN"},
     "config.soundOn": {"command": 0x07, "tlv": [{"tag": 0x02, "value": 0x01}], "category": "设备配置", "title": "打开锁声音", "dangerous": True},
-    "config.soundOff": {"command": 0x07, "tlv": [{"tag": 0x02, "value": 0x00}], "category": "设备配置", "title": "关闭锁声音", "dangerous": True},
+    "config.soundOff": {"command": 0x07, "tlv": [{"tag": 0x02, "value": 0x00}], "category": "设备配置", "title": "关闭锁声音", "dangerous": True, "orderBeforeCaseId": "config.soundOn"},
     "config.queryAutoUnlock": {"command": 0x07, "tlv": [{"tag": 0x03, "valueHex": ""}], "category": "设备配置", "title": "查询自动开锁"},
     "config.autoUnlockOn": {"command": 0x07, "tlv": [{"tag": 0x03, "value": 0x01}], "category": "设备配置", "title": "开启自动开锁", "dangerous": True},
-    "config.autoUnlockOff": {"command": 0x07, "tlv": [{"tag": 0x03, "value": 0x00}], "category": "设备配置", "title": "关闭自动开锁", "dangerous": True},
+    "config.autoUnlockOff": {"command": 0x07, "tlv": [{"tag": 0x03, "value": 0x00}], "category": "设备配置", "title": "关闭自动开锁", "dangerous": True, "orderBeforeCaseId": "config.autoUnlockOn"},
     "config.queryAutoLock": {"command": 0x07, "tlv": [{"tag": 0x04, "valueHex": ""}], "category": "设备配置", "title": "查询自动落锁"},
     "config.autoLockOn": {"command": 0x07, "tlv": [{"tag": 0x04, "value": 0x01}], "category": "设备配置", "title": "开启自动落锁", "dangerous": True},
-    "config.autoLockOff": {"command": 0x07, "tlv": [{"tag": 0x04, "value": 0x00}], "category": "设备配置", "title": "关闭自动落锁", "dangerous": True},
+    "config.autoLockOff": {"command": 0x07, "tlv": [{"tag": 0x04, "value": 0x00}], "category": "设备配置", "title": "关闭自动落锁", "dangerous": True, "orderBeforeCaseId": "config.autoLockOn"},
     "config.queryKeyboard": {"command": 0x07, "tlv": [{"tag": 0x05, "valueHex": ""}], "category": "设备配置", "title": "查询键盘启用"},
     "config.keyboardOn": {"command": 0x07, "tlv": [{"tag": 0x05, "value": 0x01}], "category": "设备配置", "title": "启用键盘", "dangerous": True},
-    "config.keyboardOff": {"command": 0x07, "tlv": [{"tag": 0x05, "value": 0x00}], "category": "设备配置", "title": "禁用键盘", "dangerous": True},
+    "config.keyboardOff": {"command": 0x07, "tlv": [{"tag": 0x05, "value": 0x00}], "category": "设备配置", "title": "禁用键盘", "dangerous": True, "orderBeforeCaseId": "config.keyboardOn"},
     "config.setTime": {"command": 0x07, "tlv": [{"tag": 0x06, "valueHex": "00C7A56500"}], "category": "设备配置", "title": "配置设备时间", "dangerous": True},
     "config.queryTime": {"command": 0x07, "tlv": [{"tag": 0x06, "valueHex": ""}], "category": "设备配置", "title": "查询设备时间"},
     "config.setTimezoneEast8": {"command": 0x07, "tlv": [{"tag": 0x07, "value": 0x08}], "category": "设备配置", "title": "配置东八区", "dangerous": True},
@@ -89,7 +89,7 @@ BLE_PRESETS: dict[str, dict[str, Any]] = {
     "config.queryBleAdvertise": {"command": 0x07, "tlv": [{"tag": 0x08, "valueHex": ""}], "category": "设备配置", "title": "查询蓝牙广播间隔"},
     "config.queryAlerts": {"command": 0x07, "tlv": [{"tag": 0x14, "valueHex": ""}], "category": "设备配置", "title": "查询告警开关"},
     "config.alertsOn": {"command": 0x07, "tlv": [{"tag": 0x14, "value": 0x01}], "category": "设备配置", "title": "开启告警", "dangerous": True},
-    "config.alertsOff": {"command": 0x07, "tlv": [{"tag": 0x14, "value": 0x00}], "category": "设备配置", "title": "关闭告警", "dangerous": True},
+    "config.alertsOff": {"command": 0x07, "tlv": [{"tag": 0x14, "value": 0x00}], "category": "设备配置", "title": "关闭告警", "dangerous": True, "orderBeforeCaseId": "config.alertsOn"},
     "config.queryOpenTimeout": {"command": 0x07, "tlv": [{"tag": 0x15, "valueHex": ""}], "category": "设备配置", "title": "查询开门超时时长"},
     "config.openTimeout15s": {"command": 0x07, "tlv": [{"tag": 0x15, "valueHex": "0F00"}], "category": "设备配置", "title": "配置开门超时 15 秒", "dangerous": True},
     "config.autoLockDelay30s": {"command": 0x07, "tlv": [{"tag": 0x04, "valueHex": "0130750000"}], "category": "设备配置", "title": "配置自动落锁 30 秒", "dangerous": True},
@@ -114,7 +114,7 @@ BLE_PRESETS: dict[str, dict[str, Any]] = {
     "net.configWifiMqtt": {"command": 0x17, "tlv": [{"tag": 0x01, "value": 0x00}, {"tag": 0x02, "value": "QA-WIFI"}, {"tag": 0x03, "value": "password"}, {"tag": 0x04, "value": 0x00}, {"tag": 0x05, "value": "broker.example.com"}, {"tag": 0x06, "valueHex": "5B07"}, {"tag": 0x08, "value": "admin"}, {"tag": 0x09, "value": "password"}, {"tag": 0x0A, "value": 0x00}, {"tag": 0x0B, "valueHex": "3C00"}, {"tag": 0x0C, "value": 0x00}], "networkConnectTimeout": 60, "category": "配网/MQTT", "title": "配置 WiFi 和 MQTT", "dangerous": True},
     "net.configMqttHost": {"command": 0x17, "tlv": [{"tag": 0x05, "value": "broker.example.com"}, {"tag": 0x06, "valueHex": "5B07"}, {"tag": 0x08, "value": "admin"}, {"tag": 0x09, "value": "password"}, {"tag": 0x0A, "value": 0x00}], "category": "配网/MQTT", "title": "配置 MQTT 地址", "dangerous": True},
     "wifi.scanOn": {"command": 0x19, "dataHex": "01", "category": "WiFi", "title": "开启 WiFi 扫描"},
-    "wifi.scanOff": {"command": 0x19, "dataHex": "00", "category": "WiFi", "title": "关闭 WiFi 扫描"},
+    "wifi.scanOff": {"command": 0x19, "dataHex": "00", "category": "WiFi", "title": "关闭 WiFi 扫描", "orderBeforeCaseId": "wifi.scanOn"},
     "wifi.list": {"command": 0x1A, "dataHex": "", "category": "WiFi", "title": "获取 WiFi 列表"},
     "wifi.listStrong": {"command": 0x1A, "dataHex": "C4", "category": "WiFi", "title": "获取 RSSI 大于 -60dBm 的 WiFi 列表"},
     "event.ack": {"command": 0x70, "dataHex": "", "category": "事件上报", "title": "事件上报应答"},
@@ -1230,6 +1230,8 @@ def list_ble_cases() -> list[dict[str, Any]]:
             run_order = 999980
         elif key == "restore.factoryConfig":
             run_order = 999990
+        elif preset.get("orderBeforeCaseId"):
+            run_order = default_run_orders[str(preset["orderBeforeCaseId"])] - 2 + (1 if physical else 0)
         else:
             order_source = str(preset.get("orderAfterCaseId") or preset.get("protocolCaseId") or key)
             run_order = default_run_orders.get(order_source, default_run_orders[key]) + int(
