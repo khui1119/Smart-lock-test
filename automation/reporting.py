@@ -503,10 +503,12 @@ def ble_frame_exchanges(record: dict[str, Any]) -> list[dict[str, str]]:
         except (ble_protocol.ProtocolError, ValueError):
             return f"设备返回{action}应答，但帧解析失败"
         status = str(payload.get("status") or "")
+        status_text = str(payload.get("statusText") or "")
         if status == "0x00":
             meaning = f"设备返回{action}成功（status=0x00）"
         elif status:
-            meaning = f"设备返回{action}失败（status={status}）"
+            suffix = f"，{status_text}" if status_text else ""
+            meaning = f"设备返回{action}失败（status={status}{suffix}）"
         else:
             meaning = f"设备返回{action}应答"
         plain_lines = ble_plain_lines(payload)
@@ -728,12 +730,15 @@ def ble_plain_lines(payload: dict[str, Any]) -> list[str]:
     lines = []
     for tlv in payload.get("tlv") or []:
         plain = ble_plain_text(payload, tlv)
-        if plain:
-            lines.append(f"{tlv.get('tag', '-')}: {plain}")
+        value_hex = str(tlv.get("valueHex") or "").strip()
+        lines.append(plain or f"{tlv.get('tag', '-')}：原始值 {value_hex or '(空)'}")
     return lines
 
 
 def ble_structured_plain_lines(payload: dict[str, Any]) -> list[str]:
+    business_lines = payload.get("businessLines")
+    if isinstance(business_lines, list):
+        return [str(line) for line in business_lines if str(line).strip()]
     wifi_list = payload.get("wifiList")
     if isinstance(wifi_list, list):
         if not wifi_list:
@@ -772,42 +777,9 @@ def ble_plain_text(payload: dict[str, Any], tlv: dict[str, Any]) -> str:
         raw = bytes.fromhex(value_hex)
     except ValueError:
         return ""
-    tag = str(tlv.get("tag") or "")
-    command = str(payload.get("command") or "")
-    if command == "0x01" and tag == "0x02" and all(32 <= value <= 126 for value in raw):
-        return f"设备版本：{raw.decode('ascii', errors='ignore')}"
-    if command == "0x01" and tag in {"0x08", "0x09"} and all(32 <= value <= 126 for value in raw):
-        label = "子设备版本" if tag == "0x08" else "子设备版本 2"
-        return f"{label}：{raw.decode('ascii', errors='ignore')}"
-    if command == "0x01" and tag == "0x10" and all(32 <= value <= 126 for value in raw):
-        return f"固件发布时间：{raw.decode('ascii', errors='ignore')}"
-    if command == "0x01" and tag == "0x07" and len(raw) == 6:
-        return "MAC " + ":".join(f"{value:02X}" for value in raw)
-    if command == "0x01" and tag == "0x0B" and len(raw) == 1:
-        return f"电量 {raw[0]}%"
-    if command == "0x17":
-        labels = {
-            "0x02": "WiFi SSID",
-            "0x03": "WiFi 密码",
-            "0x05": "MQTT 地址",
-            "0x06": "MQTT 端口",
-            "0x08": "MQTT 用户名",
-            "0x09": "MQTT 密码",
-            "0x0A": "MQTT QoS",
-            "0x0B": "Keep Alive 秒数",
-            "0x0C": "TLS",
-        }
-        label = labels.get(tag)
-        if tag in {"0x03", "0x09"}:
-            return f"{label}：******"
-        if tag in {"0x06", "0x0A", "0x0B", "0x0C"}:
-            return f"{label}：{int.from_bytes(raw, 'little')}"
-        if label and all(32 <= value <= 126 for value in raw):
-            return f"{label}：{raw.decode('ascii', errors='ignore')}"
-    if len(raw) == 1:
-        return f"十进制 {raw[0]}"
-    if len(raw) in {2, 4}:
-        return f"小端整数 {int.from_bytes(raw, 'little')}"
-    if all(32 <= value <= 126 for value in raw):
-        return raw.decode("ascii", errors="ignore")
-    return ""
+    try:
+        tag = int(str(tlv.get("tag") or "0"), 16)
+        command = int(str(payload.get("command") or "0"), 16)
+    except ValueError:
+        return ""
+    return ble_protocol.decode_ble_tlv_business_text(command, tag, raw)

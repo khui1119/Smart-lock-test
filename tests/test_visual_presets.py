@@ -1143,6 +1143,15 @@ def test_ble_report_uses_frames_and_plaintext_without_mqtt_fields():
     assert "完整返回帧:" in markdown
 
 
+def test_ble_page_prefers_backend_business_lines_for_return_meaning():
+    root = Path(__file__).resolve().parents[1]
+    app = (root / "web" / "app.js").read_text(encoding="utf-8")
+
+    assert "Array.isArray(payload?.businessLines)" in app
+    assert "十进制 ${bytes[0]}" not in app
+    assert "小端整数 ${bytes.reduce" not in app
+
+
 def test_mqtt_case_manager_uses_modal_and_supports_single_or_workflow_cases():
     root = Path(__file__).resolve().parents[1]
     app = (root / "web" / "app.js").read_text(encoding="utf-8")

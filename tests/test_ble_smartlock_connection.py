@@ -658,6 +658,37 @@ def test_ble_report_reply_meaning_includes_plain_device_version():
     assert "设备返回查询设备版本成功（status=0x00）" in rendered
 
 
+def test_ble_report_reply_meaning_shows_binding_state_without_numeric_tlv_noise():
+    reply_inner = ble_protocol.build_response(
+        0x01,
+        0,
+        ble_protocol.tlv(0x05, 0x00),
+        b"",
+    )
+    reply_outer = ble_protocol.build_response(
+        0x0F,
+        0,
+        ble_protocol.OUTER_P3_TRANSPARENT + reply_inner,
+        ble_protocol.HEADER_55AA,
+    )
+    record = {
+        "name": "查询绑定状态",
+        "sent": {"payload": {"rawHex": "55 AA 0F 09 00 00 00 30 01 02 00 05 00 06 C9"}},
+        "received": [{
+            "payload": {
+                **ble_protocol.parse_outer_response(reply_outer).as_dict(),
+                "outerRawHex": ble_protocol.bytes_to_hex(reply_outer),
+            },
+        }],
+    }
+
+    rendered = reporting.render_ble_frame_exchange_text(record)
+
+    assert "绑定状态：未绑定" in rendered
+    assert "0x05: 十进制 0" not in rendered
+    assert "0x05：十进制 0" not in rendered
+
+
 def test_ble_report_includes_physical_action_frames_and_deduplicates_main_request():
     unlock_tx = "55 AA 0F 0A 00 00 00 30 06 03 00 01 01 01 04 CA"
     unlock_rx = "55 AA 0F 00 0B 00 00 00 30 06 00 03 00 01 01 01 04 CB"

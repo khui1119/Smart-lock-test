@@ -83,6 +83,99 @@ def test_tlv_encode_and_decode_round_trip():
     ]
 
 
+def test_device_information_business_meanings_are_plain_language():
+    data = (
+        ble.tlv(0x01, 0x00)
+        + ble.tlv(0x05, 0x00)
+        + ble.tlv(0x06, 0x01)
+        + ble.tlv(0x0D, bytes.fromhex("0166006600"))
+    )
+
+    payload = ble.parse_response(ble.build_response(0x01, 0, data, b""), b"").as_dict()
+
+    assert payload["businessLines"] == [
+        "设备状态：正常状态",
+        "绑定状态：未绑定",
+        "锁体状态：已开锁",
+        "门状态：门已开；陀螺仪角度 10.2°；地磁角度 10.2°",
+    ]
+    assert "十进制" not in "\n".join(payload["businessLines"])
+
+
+def test_device_configuration_business_meanings_include_units_and_switch_states():
+    data = (
+        ble.tlv(0x02, 0x01)
+        + ble.tlv(0x04, bytes.fromhex("0130750000"))
+        + ble.tlv(0x05, 0x00)
+        + ble.tlv(0x07, 0xF8)
+        + ble.tlv(0x08, bytes.fromhex("E803D007"))
+        + ble.tlv(0x15, bytes.fromhex("0F00"))
+    )
+
+    lines = ble.decode_ble_business_lines(0x07, data)
+
+    assert lines == [
+        "锁声音：开启",
+        "自动落锁：开启；延时 30000 ms（30 秒）",
+        "键盘：禁用",
+        "设备时区：UTC-8",
+        "蓝牙广播间隔：最小 1000 ms，最大 2000 ms",
+        "开门超时时长：15 秒",
+    ]
+
+
+def test_raw_response_business_meanings_cover_rssi_wifi_scan_and_voltage_current():
+    assert ble.decode_ble_business_lines(0x08, bytes.fromhex("00CA")) == [
+        "蓝牙位置标识：无位置信息",
+        "RSSI：-54 dBm",
+    ]
+    assert ble.decode_ble_business_lines(0x19, bytes.fromhex("00")) == ["WiFi 扫描：已关闭"]
+    assert ble.decode_ble_business_lines(0xB3, bytes.fromhex("2E24000013000000")) == [
+        "当前电压：9262 mV",
+        "当前电流：19 mA",
+    ]
+
+
+def test_whitelist_and_access_record_business_meanings_decode_record_fields():
+    whitelist_record = bytes.fromhex(
+        "0000000000" "0000000000" "00"
+        "000000000000" "000000000000" "000000000000"
+        "0000" "00" "00" "00" "06" "313233343536" "04" "54657374"
+    )
+    whitelist_lines = ble.decode_ble_business_lines(
+        0x13,
+        bytes.fromhex("01000100") + whitelist_record,
+    )
+    assert whitelist_lines[:2] == ["白名单总数：1", "下一条记录索引：1"]
+    assert "白名单记录 1：密码；凭证=123456；用户=Test" in whitelist_lines
+    assert "剩余次数：不限" in whitelist_lines[-1]
+
+    access_record = bytes.fromhex(
+        "00" "06" "313233343536" "04" "54657374" "00C7A56500" "03"
+    )
+    access_lines = ble.decode_ble_business_lines(
+        0x14,
+        bytes.fromhex("01000100") + access_record,
+    )
+    assert access_lines[:2] == ["通行记录总数：1", "下一条记录索引：1"]
+    assert "类型=密码" in access_lines[2]
+    assert "凭证=123456" in access_lines[2]
+    assert "结果=不在权限时段内" in access_lines[2]
+
+
+def test_unknown_tlv_keeps_tag_and_raw_hex_instead_of_guessing_decimal_value():
+    lines = ble.decode_ble_business_lines(0x01, ble.tlv(0xEE, 0x07))
+
+    assert lines == ["0xEE：原始值 07"]
+
+
+def test_response_status_includes_protocol_business_meaning():
+    payload = ble.parse_response(ble.build_response(0x05, 0x28, b"", b""), b"").as_dict()
+
+    assert payload["status"] == "0x28"
+    assert payload["statusText"] == "锁校准失败"
+
+
 def test_invalid_bcc_is_rejected():
     with pytest.raises(ble.ProtocolError, match="BCC"):
         ble.parse_response("55AA 01 00 0300 010100 FE", ble.HEADER_55AA)

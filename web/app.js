@@ -4417,10 +4417,11 @@ function bleFrameExchanges(record) {
             : `设备返回${action}应答`;
     }
     const status = String(replyPayload.status || bleReplyStatusFromFrame(raw));
+    const statusText = String(replyPayload.statusText || "");
     const meaning = status === "0x00"
       ? `设备返回${action}成功（status=0x00）`
       : status
-        ? `设备返回${action}失败（status=${status}）`
+        ? `设备返回${action}失败（status=${status}${statusText ? `，${statusText}` : ""}）`
         : `设备返回${action}应答`;
     const plain = formatBlePlain(replyPayload)
       .split("\n")
@@ -4552,13 +4553,19 @@ function formatBlePlain(payload) {
   const lines = (payload?.tlv || [])
     .map((item) => {
       const plain = blePlainText(payload, item);
-      return plain ? `  ${item.tag || "-"}: ${plain}` : "";
+      return plain ? `  ${plain}` : `  ${item.tag || "-"}：原始值 ${item.valueHex || "(空)"}`;
     })
     .filter(Boolean);
   return lines.length ? lines.join("\n") : "  (无)";
 }
 
 function formatBleStructuredPlain(payload) {
+  if (Array.isArray(payload?.businessLines)) {
+    return payload.businessLines
+      .filter((line) => String(line || "").trim())
+      .map((line) => `  ${line}`)
+      .join("\n");
+  }
   if (Array.isArray(payload?.wifiList)) {
     if (!payload.wifiList.length) return "  WiFi 列表为空";
     return payload.wifiList
@@ -4624,11 +4631,6 @@ function blePlainText(payload, tlv) {
     }
     if (label && ascii) return `${label}: ${ascii}`;
   }
-  if (bytes.length === 1) return `十进制 ${bytes[0]}`;
-  if (bytes.length === 2 || bytes.length === 4) {
-    return `小端整数 ${bytes.reduce((sum, value, index) => sum + value * (256 ** index), 0)}`;
-  }
-  if (ascii) return ascii;
   return "";
 }
 
