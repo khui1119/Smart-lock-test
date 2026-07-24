@@ -612,6 +612,13 @@ class BleConnectionSession:
         reconnect_required = ble_resource_requires_reconnect(file_type, self.device_type)
         expected_version = str(resource.get("expectedVersion") or "").strip()
         reconnect_timeout = float(resource.get("reconnectTimeout") or 90)
+        resource_metadata = {
+            "name": str(resource.get("name") or ""),
+            "fileType": file_type,
+            "size": int(resource.get("size") or 0),
+            "md5": str(resource.get("md5") or "").upper(),
+            "expectedVersion": expected_version,
+        }
         communication_recovery_delay = max(
             0.0,
             float(
@@ -635,6 +642,7 @@ class BleConnectionSession:
                 "received": received,
                 "events": self.events,
                 "steps": steps,
+                "resourceMetadata": resource_metadata,
             }
 
         if file_type in {0, 2} and not ble_firmware_target(file_type, self.device_type):
@@ -655,6 +663,17 @@ class BleConnectionSession:
                     "elapsedMs": before_result["result"]["elapsedMs"],
                 })
                 received.extend(dict(message, stage=steps[-1]["label"]) for message in before_result["result"]["received"])
+                if before_result["version"] == expected_version:
+                    first_published = before_result["result"]["published"]
+                    steps[-1]["status"] = "already_current"
+                    steps[-1]["expectedVersion"] = expected_version
+                    result = flow_result(True)
+                    result.update({
+                        "upgradeSkipped": True,
+                        "currentVersion": before_result["version"],
+                        "expectedVersion": expected_version,
+                    })
+                    return result
 
             push_interval_ms = default_ble_resource_push_interval_ms(file_type)
             with self.command_lock:

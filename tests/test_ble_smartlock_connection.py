@@ -633,6 +633,52 @@ def test_firmware_upgrade_uses_reconnect_only_for_type_zero(
     assert result["steps"][-1]["actualVersion"] == "2.0.38"
 
 
+def test_firmware_upgrade_skips_a4_when_device_already_has_target_version():
+    session = ble_runtime.BleConnectionSession.__new__(ble_runtime.BleConnectionSession)
+    session.command_lock = threading.Lock()
+    session.device_type = "L002"
+    session.write_uuid = "write"
+    session.notify_uuid = "notify"
+    session.events = []
+
+    session._query_resource_version = lambda _preset, _timeout: {
+        "version": "K002_V20_2.0.26",
+        "result": {
+            "published": {"topic": "write", "payload": {"command": "0x01", "rawHex": "VERSION_TX"}},
+            "received": [{"topic": "notify", "payload": {"command": "0x01", "status": "0x00"}}],
+            "elapsedMs": 5,
+        },
+    }
+    session._write_and_collect_unlocked = lambda *_args, **_kwargs: pytest.fail("相同版本不应发送 A4")
+    session._drain_messages = lambda: pytest.fail("相同版本不应进入资源传输")
+
+    result = session.run_resource_flow(
+        {"command": 0xA4, "resourceFlow": True, "fileType": 0},
+        {
+            "name": "Release_K002_V20_V2.0.26_1784702292.bin",
+            "fileType": 0,
+            "size": 163332,
+            "md5": "8A116268D5BCB73323CDFA11F1E11BB2",
+            "fileHex": "AA",
+            "expectedVersion": "K002_V20_2.0.26",
+        },
+        {"headerMode": "none"},
+        1,
+    )
+
+    assert result["ok"] is True
+    assert result["upgradeSkipped"] is True
+    assert result["currentVersion"] == "K002_V20_2.0.26"
+    assert result["steps"][-1]["status"] == "already_current"
+    assert result["resourceMetadata"] == {
+        "name": "Release_K002_V20_V2.0.26_1784702292.bin",
+        "fileType": 0,
+        "size": 163332,
+        "md5": "8A116268D5BCB73323CDFA11F1E11BB2",
+        "expectedVersion": "K002_V20_2.0.26",
+    }
+
+
 def test_ble_firmware_types_follow_connected_device_id():
     assert ble_firmware_resource_label(0, "L001") == "蓝牙固件"
     assert ble_firmware_resource_label(2, "001") == "英飞凌固件"

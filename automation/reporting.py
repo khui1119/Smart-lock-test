@@ -361,7 +361,7 @@ def render_ble_html_report(report: dict[str, Any]) -> str:
                 "</details>"
             )
         sections.append(
-            f'<details class="category" id="category-{group_index}" open>'
+            f'<details class="category" id="category-{group_index}">'
             '<summary class="category-summary">'
             f'<strong>{html_text(category)}</strong>'
             f'<span class="category-counts"><b>{len(group_records)} 项</b><i class="passed">成功 {passed_count}</i><i class="failed">失败 {failed_count}</i></span>'
@@ -504,8 +504,20 @@ def ble_frame_exchanges(record: dict[str, Any]) -> list[dict[str, str]]:
             return f"设备返回{action}应答，但帧解析失败"
         status = str(payload.get("status") or "")
         status_text = str(payload.get("statusText") or "")
+        b0_operation_confirmed = (
+            payload.get("command") == "0xB0"
+            and status == "0x01"
+            and any(
+                str(item.get("tag") or "").upper() == "0X01"
+                and str(item.get("valueHex") or "").replace(" ", "").upper() in {"01", "02"}
+                for item in payload.get("tlv") or []
+                if isinstance(item, dict)
+            )
+        )
         if status == "0x00":
             meaning = f"设备返回{action}成功（status=0x00）"
+        elif b0_operation_confirmed:
+            meaning = f"设备返回{action}操作确认（status=0x01，以操作回显和实际恢复结果判定）"
         elif status:
             suffix = f"，{status_text}" if status_text else ""
             meaning = f"设备返回{action}失败（status={status}{suffix}）"
@@ -639,7 +651,37 @@ def ble_frame_exchanges(record: dict[str, Any]) -> list[dict[str, str]]:
             sent_meaning_override="工具执行 BLE 连接恢复流程",
         )
 
-    resource_steps = payload.get("steps") or []
+    all_execution_steps = payload.get("steps") or []
+    resource_steps = (
+        all_execution_steps
+        if (
+            str(record.get("cmd") or "").upper() == "0XA4"
+            or payload.get("resourceMetadata")
+            or any(
+                isinstance(item, dict) and item.get("sentFrame")
+                for item in all_execution_steps
+            )
+        )
+        else []
+    )
+    connection_steps = [] if resource_steps else all_execution_steps
+    resource_metadata = payload.get("resourceMetadata")
+    if resource_steps and isinstance(resource_metadata, dict):
+        file_type = int(resource_metadata.get("fileType") or 0)
+        add(
+            "资源文件校验",
+            "",
+            "",
+            allow_empty=True,
+            sent_meaning_override=(
+                f"工具读取资源文件 {resource_metadata.get('name') or '(未记录文件名)'}，"
+                f"类型=0x{file_type:02X}，大小={resource_metadata.get('size') or 0} 字节，"
+                f"MD5={resource_metadata.get('md5') or ''}"
+            ),
+            reply_meaning_override=(
+                f"文件目标版本={resource_metadata.get('expectedVersion') or '(非固件资源)'}"
+            ),
+        )
     for item in resource_steps:
         sent_frame = item.get("sentFrame") if isinstance(item, dict) else {}
         sent_hex = sent_frame.get("rawHex") if isinstance(sent_frame, dict) else sent_frame
@@ -666,6 +708,23 @@ def ble_frame_exchanges(record: dict[str, Any]) -> list[dict[str, str]]:
             record.get("name") or "主请求",
             main_sent,
             ble_stage_reply_frames(record.get("received") or [], "主请求回复"),
+        )
+    for item in connection_steps:
+        if not isinstance(item, dict):
+            continue
+        add(
+            item.get("label") or "BLE 后续流程",
+            "",
+            "",
+            status=str(item.get("status") or ""),
+            elapsed_ms=item.get("elapsedMs"),
+            allow_empty=True,
+            sent_meaning_override="工具执行设备恢复后的 BLE 连接流程",
+            reply_meaning_override=(
+                "BLE 已重新扫描、连接、订阅 Notify 并认证"
+                if item.get("status") == "ok"
+                else "BLE 后续流程未完成"
+            ),
         )
 
     for action in physical_actions:

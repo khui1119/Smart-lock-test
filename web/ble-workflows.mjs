@@ -3,6 +3,8 @@ const UPDATED_PASSWORD_LABEL = "Upd";
 const REPLACED_PASSWORD_LABEL = "TESTPWD003";
 
 const EXPECTED_CODES_BY_CASE = Object.freeze({
+  "restore.reboot": "0x00|0x01",
+  "restore.factoryConfig": "0x00|0x01",
   "whitelist.addPassword": "0x00|0x1F",
   "whitelist.deletePassword": "0x00|0x13|0x21",
   "whitelist.updatePassword": "0x00|0x1F",

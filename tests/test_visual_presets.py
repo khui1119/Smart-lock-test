@@ -1164,6 +1164,49 @@ def test_ble_report_uses_frames_and_plaintext_without_mqtt_fields():
     assert "返回帧解析" not in rendered
     assert "解析：平台向设备发送查询 MAC指令" in markdown
     assert "完整返回帧:" in markdown
+    assert '<details class="category" id="category-1" open>' not in rendered
+    assert '<details class="category" id="category-1">' in rendered
+
+
+def test_ble_report_treats_b0_operation_echo_as_confirmation():
+    report = {
+        "protocol": "ble",
+        "summary": {"total": 1, "passed": 1, "failed": 0, "noReply": 0},
+        "records": [{
+            "category": "设备恢复",
+            "name": "设备重启",
+            "cmd": "0xB0",
+            "status": "成功",
+            "message": "设备已重启并重新连接认证",
+            "sent": {
+                "payload": {
+                    "rawHex": "55 AA 0F 0A 00 00 00 30 B0 03 00 01 01 02 B1 CA",
+                    "steps": [{
+                        "label": "设备重启后重新扫描连接并认证",
+                        "status": "ok",
+                        "elapsedMs": 10472,
+                    }],
+                },
+            },
+            "received": [{
+                "payload": {
+                    "command": "0xB0",
+                    "status": "0x01",
+                    "statusText": "数据包错误",
+                    "outerRawHex": "55 AA 0F 00 0B 00 00 00 30 B0 01 03 00 01 01 02 B0 CB",
+                    "tlv": [{"tag": "0x01", "valueHex": "02"}],
+                    "businessLines": ["设备恢复操作：重启设备"],
+                },
+            }],
+        }],
+    }
+
+    rendered = render_html_report(report)
+
+    assert "操作确认（status=0x01，以操作回显和实际恢复结果判定）" in rendered
+    assert "设备返回设备重启失败" not in rendered
+    assert "BLE 已重新扫描、连接、订阅 Notify 并认证" in rendered
+    assert '<details class="category" id="category-1" open>' not in rendered
 
 
 def test_ble_page_prefers_backend_business_lines_for_return_meaning():
@@ -1173,6 +1216,9 @@ def test_ble_page_prefers_backend_business_lines_for_return_meaning():
     assert "Array.isArray(payload?.businessLines)" in app
     assert "十进制 ${bytes[0]}" not in app
     assert "小端整数 ${bytes.reduce" not in app
+    assert 'item?.id === "restore.reboot"' in app
+    assert 'item?.id === "restore.factoryConfig"' in app
+    assert "result?.upgradeSkipped" in app
 
 
 def test_mqtt_case_manager_uses_modal_and_supports_single_or_workflow_cases():

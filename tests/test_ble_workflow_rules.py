@@ -22,13 +22,22 @@ def run_ble_workflow(expression: str):
 
 def test_ble_expected_codes_are_centralized_by_case():
     values = run_ble_workflow("["
+        "workflow.bleExpectedCodeForCase('restore.reboot'),"
+        "workflow.bleExpectedCodeForCase('restore.factoryConfig'),"
         "workflow.bleExpectedCodeForCase('whitelist.addPassword'),"
         "workflow.bleExpectedCodeForCase('whitelist.deletePassword'),"
         "workflow.bleExpectedCodeForCase('access.deleteRecords'),"
         "workflow.bleExpectedCodeForCase('config.soundOn')"
         "]")
 
-    assert values == ["0x00|0x1F", "0x00|0x13|0x21", "0x00|0x13|0x26", ""]
+    assert values == [
+        "0x00|0x01",
+        "0x00|0x01",
+        "0x00|0x1F",
+        "0x00|0x13|0x21",
+        "0x00|0x13|0x26",
+        "",
+    ]
 
 
 def test_ble_password_preparation_uses_protocol_case_requests():
