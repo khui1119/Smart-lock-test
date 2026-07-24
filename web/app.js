@@ -1355,6 +1355,16 @@ async function runSelectedCases() {
           execution.result.restorations.push(...await cleanupSharedPhysicalCredentialBatch(sharedPhysicalBatch));
         }
         addRecord(item, execution.request, execution.built, execution.result);
+        if (execution.result?.connectionRecovery?.status === "ok") {
+          appendExecutionLog(
+            `BLE 自动重连成功，耗时 ${execution.result.connectionRecovery.elapsedMs || 0}ms，继续执行 ${item?.title || id}`,
+            "ok",
+          );
+        }
+        if (execution.result?.stopBatch) {
+          state.stopRequested = true;
+          appendExecutionLog(execution.result.error || "BLE 自动重连失败，已终止剩余 BLE 用例", "bad");
+        }
         state.activePhysicalRequest = null;
       } catch (error) {
         const execution = error?.execution;
@@ -3477,6 +3487,9 @@ function addRecord(item, request, built, result) {
   if (Array.isArray(result.steps) && result.steps.length) {
     primarySent.payload = { ...(primarySent.payload || {}), steps: result.steps };
   }
+  if (result.connectionRecovery) {
+    primarySent.payload = { ...(primarySent.payload || {}), connectionRecovery: result.connectionRecovery };
+  }
   const preparations = result.preparations || [];
   const restorations = result.restorations || [];
   const sent = buildSentSummary(primarySent, preparations, result.verifications || [], result.retryAttempts || [], restorations, result.physical);
@@ -4449,7 +4462,9 @@ function bleFrameExchanges(record) {
       (item) => item?.command !== "0xFF" && item?.status === "0x00",
     );
     let replyMeaning;
-    if (genericError && successfulBusiness) {
+    if (options.replyMeaning) {
+      replyMeaning = options.replyMeaning;
+    } else if (genericError && successfulBusiness) {
       const statusText = genericError.statusText ? `，${genericError.statusText}` : "";
       const plain = formatBlePlain(successfulBusiness)
         .split("\n")
@@ -4476,7 +4491,7 @@ function bleFrameExchanges(record) {
       label: `发送${action}`,
       sent: sent || "",
       reply: replies.join("\n完整返回帧: "),
-      sentMeaning: `平台向设备发送${action}指令`,
+      sentMeaning: options.sentMeaning || `平台向设备发送${action}指令`,
       replyMeaning,
     });
   };
@@ -4485,6 +4500,27 @@ function bleFrameExchanges(record) {
     const stagePayloads = bleStageReplyPayloads(record?.received, item.label);
     add(item.label || "准备请求", item.sentFrame, item.receivedFrame, stagePayloads);
   });
+
+  if (payload.connectionRecovery && typeof payload.connectionRecovery === "object") {
+    const recovery = payload.connectionRecovery;
+    const reason = recovery.reason || recovery.error || "BLE 会话异常";
+    add(
+      "执行前 BLE 自动重连",
+      "",
+      "",
+      [],
+      {
+        allowEmpty: true,
+        status: recovery.status || "",
+        error: recovery.status === "ok" ? "" : reason,
+        elapsedMs: recovery.elapsedMs,
+        replyMeaning: recovery.status === "ok"
+          ? `执行前检测到 ${reason}，BLE 已重新扫描、连接、订阅 Notify 并认证`
+          : "执行前 BLE 自动重连未完成",
+        sentMeaning: "工具执行 BLE 连接恢复流程",
+      },
+    );
+  }
 
   const resourceSteps = Array.isArray(payload.steps) ? payload.steps : [];
   resourceSteps.forEach((item) => {

@@ -698,6 +698,15 @@ def test_password_fields_and_reports_use_plain_text_except_ble_auth_key():
     assert "MQTT 密码：******" not in app_js
 
 
+def test_ble_batch_stops_when_pre_command_auto_reconnect_fails():
+    app_js = (Path(__file__).resolve().parents[1] / "web" / "app.js").read_text(encoding="utf-8")
+
+    assert "execution.result?.connectionRecovery?.status === \"ok\"" in app_js
+    assert "execution.result?.stopBatch" in app_js
+    assert "BLE 自动重连失败，已终止剩余 BLE 用例" in app_js
+    assert "connectionRecovery: result.connectionRecovery" in app_js
+
+
 def test_upgrade_busy_command_transport_preserves_connect_and_busy_reply(monkeypatch):
     published_commands = []
     subscribed_topics = []

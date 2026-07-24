@@ -1096,6 +1096,90 @@ def test_require_ble_session_returns_only_connected_authenticated_healthy_sessio
             ble_runtime.BLE_SESSIONS.pop("shared-session", None)
 
 
+def test_ble_session_auto_reconnects_before_command_and_rechecks_health():
+    class RecoverableSession:
+        def __init__(self):
+            self.health_checks = 0
+            self.reconnects = []
+            self.address = "D8:5F:77:EA:8B:D8"
+
+        def ensure_healthy(self):
+            self.health_checks += 1
+            if self.health_checks == 1:
+                raise ble_protocol.ProtocolError("BLE 连接已断开")
+
+        def reconnect_after_device_restart(self, timeout, action_name):
+            self.reconnects.append((timeout, action_name))
+
+    session = RecoverableSession()
+
+    recovery = ble_runtime.ensure_ble_session_with_reconnect(session, 30)
+
+    assert session.health_checks == 2
+    assert session.reconnects == [(30.0, "自动恢复")]
+    assert recovery["status"] == "ok"
+    assert recovery["reason"] == "BLE 连接已断开"
+    assert recovery["address"] == "D8:5F:77:EA:8B:D8"
+
+
+def test_ble_auto_reconnect_failure_returns_stop_batch_result():
+    class BrokenSession:
+        write_uuid = "write"
+        notify_uuid = "notify"
+        events = []
+
+        def ensure_healthy(self):
+            raise ble_protocol.ProtocolError("BLE 连接已断开")
+
+        def reconnect_after_device_restart(self, timeout, action_name):
+            raise ble_protocol.ProtocolError("重新扫描后仍未找到设备")
+
+    with ble_runtime.BLE_SESSIONS_LOCK:
+        ble_runtime.BLE_SESSIONS["broken-session"] = BrokenSession()
+    try:
+        result = ble_runtime.run_ble_visual_case({
+            "caseId": "config.soundOn",
+            "sessionId": "broken-session",
+            "timeout": 1,
+            "ble": {"headerMode": "none"},
+        })
+    finally:
+        with ble_runtime.BLE_SESSIONS_LOCK:
+            ble_runtime.BLE_SESSIONS.pop("broken-session", None)
+
+    assert result["ok"] is False
+    assert result["stopBatch"] is True
+    assert result["errorCode"] == "BLE_AUTO_RECONNECT_FAILED"
+    assert "BLE 自动重连失败" in result["error"]
+    assert "BLE 连接已断开" in result["error"]
+    assert "重新扫描后仍未找到设备" in result["error"]
+
+
+def test_ble_report_includes_successful_auto_reconnect_step():
+    record = {
+        "name": "查询设备状态",
+        "sent": {
+            "payload": {
+                "rawHex": "MAIN_TX",
+                "connectionRecovery": {
+                    "status": "ok",
+                    "reason": "BLE 心跳失败：连接超时",
+                    "elapsedMs": 1234,
+                    "address": "D8:5F:77:EA:8B:D8",
+                },
+            },
+        },
+        "received": [],
+    }
+
+    rendered = reporting.render_ble_frame_exchange_text(record)
+
+    assert "BLE 自动重连" in rendered
+    assert "重新扫描、连接、订阅 Notify 并认证" in rendered
+    assert "耗时=1234ms" in rendered
+    assert "完整发送帧: MAIN_TX" in rendered
+
+
 def test_require_ble_session_rejects_missing_batch_session():
     with pytest.raises(ble_protocol.ProtocolError, match="批次 BLE 会话不存在"):
         ble_runtime.require_ble_session("missing-session")

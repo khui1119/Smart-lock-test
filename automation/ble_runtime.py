@@ -1026,11 +1026,31 @@ def run_ble_visual_case(request: dict[str, Any]) -> dict[str, Any]:
         session = BLE_SESSIONS.get(session_id)
     if not session:
         raise ble_protocol.ProtocolError("BLE 未连接，请先连接设备")
-    ensure_healthy = getattr(session, "ensure_healthy", None)
-    if callable(ensure_healthy):
-        ensure_healthy()
+    reconnect_timeout = float(request.get("autoReconnectTimeout") or 30)
+    try:
+        connection_recovery = ensure_ble_session_with_reconnect(session, reconnect_timeout)
+    except Exception as exc:
+        error = str(exc) or "BLE 自动重连失败"
+        return {
+            "ok": False,
+            "error": error,
+            "errorCode": "BLE_AUTO_RECONNECT_FAILED",
+            "stopBatch": True,
+            "elapsedMs": 0,
+            "published": {"topic": f"BLE GATT Write {getattr(session, 'write_uuid', '')}", "payload": {}},
+            "replyTopic": f"BLE Notify {getattr(session, 'notify_uuid', '')}",
+            "received": [],
+            "events": getattr(session, "events", []),
+            "connectionRecovery": {
+                "status": "failed",
+                "error": error,
+            },
+        }
     if preset.get("resourceFlow"):
-        return session.run_resource_flow(preset, request.get("resource") or {}, request.get("ble") or {}, float(request.get("timeout") or 5))
+        result = session.run_resource_flow(preset, request.get("resource") or {}, request.get("ble") or {}, float(request.get("timeout") or 5))
+        if connection_recovery:
+            result["connectionRecovery"] = connection_recovery
+        return result
     timeout = float(request.get("timeout") or 5)
     wait_for_mqtt = case_id == "net.configWifiMqtt"
     if wait_for_mqtt:
@@ -1067,7 +1087,38 @@ def run_ble_visual_case(request: dict[str, Any]) -> dict[str, Any]:
             }
         ]
         result["events"] = session.events
+    if connection_recovery:
+        result["connectionRecovery"] = connection_recovery
     return result
+
+
+def ensure_ble_session_with_reconnect(session: Any, timeout: float = 30) -> dict[str, Any] | None:
+    ensure_healthy = getattr(session, "ensure_healthy", None)
+    if not callable(ensure_healthy):
+        return None
+    try:
+        ensure_healthy()
+        return None
+    except Exception as exc:
+        original_error = str(exc) or "BLE 会话异常"
+    reconnect = getattr(session, "reconnect_after_device_restart", None)
+    if not callable(reconnect):
+        raise ble_protocol.ProtocolError(f"BLE 自动重连失败：{original_error}；当前会话不支持重连")
+    started = time.time()
+    try:
+        reconnect(max(float(timeout), 5), "自动恢复")
+        ensure_healthy()
+    except Exception as exc:
+        reconnect_error = str(exc) or "未知重连错误"
+        raise ble_protocol.ProtocolError(
+            f"BLE 自动重连失败：原始状态={original_error}；重连结果={reconnect_error}"
+        ) from exc
+    return {
+        "status": "ok",
+        "reason": original_error,
+        "elapsedMs": int((time.time() - started) * 1000),
+        "address": str(getattr(session, "address", "") or ""),
+    }
 
 
 def default_ble_resource_push_interval_ms(file_type: int) -> int:

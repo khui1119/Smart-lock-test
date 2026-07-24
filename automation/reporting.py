@@ -560,6 +560,8 @@ def ble_frame_exchanges(record: dict[str, Any]) -> list[dict[str, str]]:
         elapsed_ms: Any = None,
         push_interval_ms: Any = None,
         allow_empty: bool = False,
+        reply_meaning_override: str = "",
+        sent_meaning_override: str = "",
     ) -> None:
         sent_text = str(sent or "")
         replies = [str(value or "") for value in (reply if isinstance(reply, list) else [reply]) if value]
@@ -567,7 +569,9 @@ def ble_frame_exchanges(record: dict[str, Any]) -> list[dict[str, str]]:
         if not sent_text and not reply_text and not allow_empty:
             return
         action = clean_label(label)
-        if replies:
+        if reply_meaning_override:
+            reply_meaning = reply_meaning_override
+        elif replies:
             reply_meaning = describe_reply_sequence(action, replies)
         elif wait_reply is False:
             reply_meaning = "该中间数据包按协议允许无应答"
@@ -589,7 +593,7 @@ def ble_frame_exchanges(record: dict[str, Any]) -> list[dict[str, str]]:
                 "label": f"发送{action}",
                 "sent": sent_text,
                 "reply": reply_text,
-                "sentMeaning": f"平台向设备发送{action}指令",
+                "sentMeaning": sent_meaning_override or f"平台向设备发送{action}指令",
                 "replyMeaning": reply_meaning,
             }
         )
@@ -614,6 +618,26 @@ def ble_frame_exchanges(record: dict[str, Any]) -> list[dict[str, str]]:
 
     for item in payload.get("preparations") or []:
         add(item.get("label") or "准备请求", item.get("sentFrame"), item.get("receivedFrame"))
+
+    connection_recovery = payload.get("connectionRecovery")
+    if isinstance(connection_recovery, dict):
+        status = str(connection_recovery.get("status") or "")
+        reason = str(connection_recovery.get("reason") or connection_recovery.get("error") or "")
+        add(
+            "执行前 BLE 自动重连",
+            "",
+            "",
+            status=status,
+            error=reason if status != "ok" else "",
+            elapsed_ms=connection_recovery.get("elapsedMs"),
+            allow_empty=True,
+            reply_meaning_override=(
+                f"执行前检测到 {reason}，BLE 已重新扫描、连接、订阅 Notify 并认证"
+                if status == "ok"
+                else "执行前 BLE 自动重连未完成"
+            ),
+            sent_meaning_override="工具执行 BLE 连接恢复流程",
+        )
 
     resource_steps = payload.get("steps") or []
     for item in resource_steps:
