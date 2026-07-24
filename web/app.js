@@ -40,6 +40,12 @@ import {
   buildBleRestorationRequests,
   buildBleVerificationRequests,
 } from "./ble-workflows.mjs";
+import {
+  bindPersistentFields,
+  loadBleResourceRecords,
+  restorePersistentFields,
+  saveBleResourceRecord,
+} from "./persistence.mjs";
 
 const state = {
   protocol: "mqtt",
@@ -227,6 +233,8 @@ init();
 
 async function init() {
   bindActions();
+  restorePersistentFields(persistentPageFields());
+  const restoredResourceCount = await restoreBleResources();
   await loadCases();
   updateAutomationModeUi();
   renderCases();
@@ -234,6 +242,9 @@ async function init() {
   renderDetail(null);
   renderExecutionLog();
   updateBleConnectionUi();
+  if (restoredResourceCount > 0) {
+    setStatus(`已恢复页面配置和 ${restoredResourceCount} 个 BLE 资源文件`, "ok");
+  }
 }
 
 function bindActions() {
@@ -270,6 +281,7 @@ function bindActions() {
   fields.mqttCustomCaseForm.addEventListener("submit", addCustomMqttCase);
   fields.mqttDeleteCase.addEventListener("click", deleteSelectedMqttCase);
   fields.mqttRestoreCase.addEventListener("click", restoreSelectedMqttCase);
+  bindPersistentFields(persistentPageFields());
   document.querySelectorAll("[data-ble-resource-file]").forEach((input) => {
     input.addEventListener("change", () => loadBleResourceFile(input));
   });
@@ -280,6 +292,57 @@ function bindActions() {
       input?.click();
     });
   });
+}
+
+function persistentPageFields() {
+  return [
+    fields.uuid,
+    fields.firmwareReconnectTimeout,
+    fields.firmwareType0Url,
+    fields.firmwareType0Md5,
+    fields.firmwareType1Url,
+    fields.firmwareType1Md5,
+    fields.firmwareType2Url,
+    fields.firmwareType2Md5,
+    fields.wifiSsid,
+    fields.wifiPassword,
+    fields.bleMqttHost,
+    fields.bleMqttPort,
+    fields.bleMqttUsername,
+    fields.bleMqttPassword,
+    fields.bleMqttQos,
+    fields.bleMqttKeepAlive,
+    fields.bleMqttTls,
+  ].filter(Boolean);
+}
+
+async function restoreBleResources() {
+  try {
+    const resources = await loadBleResourceRecords();
+    let restored = 0;
+    resources.forEach((resource) => {
+      const fileType = String(Number(resource.fileType));
+      const bytes = resource.bytes instanceof Uint8Array
+        ? resource.bytes
+        : new Uint8Array(resource.bytes || []);
+      if (!resource.name || !bytes.length) return;
+      state.bleResources[fileType] = {
+        name: String(resource.name),
+        fileType: Number(resource.fileType),
+        size: Number(resource.size || bytes.length),
+        md5: String(resource.md5 || md5Bytes(bytes)),
+        bytes,
+        expectedVersion: String(resource.expectedVersion || ""),
+      };
+      updateBleResourceFileName(fileType, resource.name);
+      updateBleResourceVersionHint(fileType, String(resource.expectedVersion || ""));
+      restored += 1;
+    });
+    return restored;
+  } catch (error) {
+    console.warn("恢复 BLE 资源文件失败", error);
+    return 0;
+  }
 }
 
 async function loadCases() {
@@ -971,12 +1034,7 @@ function bleCaseSupportedForConnectedDevice(item) {
 async function loadBleResourceFile(input) {
   const fileType = String(input.dataset.bleResourceFile || "");
   const file = input.files?.[0];
-  if (!file) {
-    delete state.bleResources[fileType];
-    updateBleResourceFileName(fileType, "");
-    updateBleResourceVersionHint(fileType, null);
-    return;
-  }
+  if (!file) return;
   const buffer = await file.arrayBuffer();
   const bytes = new Uint8Array(buffer);
   const firmwareFile = [0, 2].includes(Number(fileType));
@@ -989,6 +1047,11 @@ async function loadBleResourceFile(input) {
     bytes,
     expectedVersion,
   };
+  try {
+    await saveBleResourceRecord(state.bleResources[fileType]);
+  } catch (error) {
+    setStatus(`资源已载入，但刷新持久化失败：${error?.message || error}`, "warn");
+  }
   updateBleResourceFileName(fileType, file.name);
   updateBleResourceVersionHint(fileType, expectedVersion);
   const resourceLabel = `资源 0x${Number(fileType).toString(16).padStart(2, "0").toUpperCase()}`;
