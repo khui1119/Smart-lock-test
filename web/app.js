@@ -4437,9 +4437,9 @@ function bleFrameExchanges(record) {
       .join("；");
     return plain ? `${meaning}；${plain}` : meaning;
   };
-  const add = (label, sent, reply, replyPayloads = []) => {
+  const add = (label, sent, reply, replyPayloads = [], options = {}) => {
     const replies = (Array.isArray(reply) ? reply : [reply]).filter(Boolean);
-    if (!sent && !replies.length) return;
+    if (!sent && !replies.length && !options.allowEmpty) return;
     const action = cleanBleActionLabel(label, record?.name || "BLE 请求");
     const payloads = Array.isArray(replyPayloads) ? replyPayloads : [replyPayloads];
     const genericError = payloads.find(
@@ -4460,8 +4460,18 @@ function bleFrameExchanges(record) {
     } else {
       replyMeaning = replies.length
         ? replies.map((raw, index) => describeReply(action, payloads[index], raw)).join("；")
-        : describeReply(action, null, "");
+        : options.waitReply === false
+          ? "该中间数据包按协议允许无应答"
+          : describeReply(action, null, "");
     }
+    const details = [];
+    if (options.status) details.push(`步骤状态=${options.status}`);
+    if (options.elapsedMs !== undefined && options.elapsedMs !== null) details.push(`耗时=${options.elapsedMs}ms`);
+    if (options.pushIntervalMs !== undefined && options.pushIntervalMs !== null) {
+      details.push(`设备要求最小推送间隔=${options.pushIntervalMs}ms`);
+    }
+    if (options.error) details.push(`错误=${options.error}`);
+    if (details.length) replyMeaning = `${replyMeaning}；${details.join("；")}`;
     exchanges.push({
       label: `发送${action}`,
       sent: sent || "",
@@ -4476,6 +4486,26 @@ function bleFrameExchanges(record) {
     add(item.label || "准备请求", item.sentFrame, item.receivedFrame, stagePayloads);
   });
 
+  const resourceSteps = Array.isArray(payload.steps) ? payload.steps : [];
+  resourceSteps.forEach((item) => {
+    const sentFrame = item?.sentFrame || item?.payload || {};
+    const replyPayloads = bleReplyPayloads(item?.received || []);
+    add(
+      item?.label || "资源传输步骤",
+      typeof sentFrame === "object" ? sentFrame.rawHex : sentFrame,
+      replyPayloads.map((entry) => entry.outerRawHex || entry.rawHex).filter(Boolean),
+      replyPayloads,
+      {
+        allowEmpty: true,
+        waitReply: item?.waitReply,
+        status: item?.status || "",
+        error: item?.error || "",
+        elapsedMs: item?.elapsedMs,
+        pushIntervalMs: item?.pushIntervalMs,
+      },
+    );
+  });
+
   const physicalActions = [];
   const collectActions = (item) => {
     if (!item || typeof item !== "object") return;
@@ -4487,7 +4517,7 @@ function bleFrameExchanges(record) {
   };
   (record?.received || []).forEach(collectActions);
   const physicalSentFrames = new Set(physicalActions.map((action) => action?.payload?.rawHex).filter(Boolean));
-  if (payload.rawHex && !physicalSentFrames.has(payload.rawHex)) {
+  if (!resourceSteps.length && payload.rawHex && !physicalSentFrames.has(payload.rawHex)) {
     const mainPayloads = bleStageReplyPayloads(record?.received, "主请求回复");
     add(
       record?.name || "主请求",
@@ -4538,7 +4568,6 @@ function bleFrameExchanges(record) {
 }
 
 function formatBleSent(record) {
-  const payload = record?.sent?.payload || {};
   const lines = bleFrameExchanges(record).map((item, index) => [
     `#${index + 1} ${item.label}`,
     `完整发送帧: ${item.sent || "无"}`,
@@ -4547,17 +4576,6 @@ function formatBleSent(record) {
     `完整返回帧: ${item.reply || "无"}`,
     `解析：${item.replyMeaning}`,
   ].join("\n"));
-  if (Array.isArray(payload.steps) && payload.steps.length) {
-    lines.push("\u8d44\u6e90\u4f20\u8f93\u6b65\u9aa4:");
-    payload.steps.forEach((item, index) => {
-      const frame = item.payload || item.sentFrame || {};
-      lines.push(`#${index + 1} ${item.label || ""}${item.waitReply ? "" : "\uff08\u5141\u8bb8\u65e0\u5e94\u7b54\uff09"}`);
-      lines.push(`\u53d1\u9001\u5e27: ${frame.rawHex || "-"}`);
-      if (item.status) lines.push(`\u72b6\u6001: ${item.status}`);
-      if (item.version) lines.push(`\u7248\u672c: ${item.version}`);
-      if (item.expectedVersion || item.actualVersion) lines.push(`\u671f\u671b/\u5b9e\u9645\u7248\u672c: ${item.expectedVersion || "-"} / ${item.actualVersion || "-"}`);
-    });
-  }
   return lines.length ? lines.join("\n\n") : "无发送/返回帧";
 }
 

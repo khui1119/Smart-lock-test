@@ -342,6 +342,162 @@ def test_ble_resource_full_flow_builds_fast_update_frames_and_auto_packets():
     assert frames[2][1].data == bytes.fromhex("01 00 AA AA")
 
 
+def test_ble_resource_push_interval_uses_a4_reply_and_safe_defaults():
+    messages = [{
+        "payload": {
+            "command": "0xA4",
+            "status": "0x00",
+            "tlv": [{"tag": "0x04", "valueHex": "28 00"}],
+        },
+    }]
+
+    assert ble_runtime.ble_resource_push_interval_ms(messages, 2) == 40
+    assert ble_runtime.default_ble_resource_push_interval_ms(0) == 40
+    assert ble_runtime.default_ble_resource_push_interval_ms(2) == 40
+    assert ble_runtime.default_ble_resource_push_interval_ms(3) == 25
+
+
+def test_ble_resource_reply_matching_ignores_events_and_prefers_exact_command():
+    event = {"payload": {"command": "0x70", "status": "0x00"}}
+    generic = {"payload": {"command": "0xFF", "status": "0xAE"}}
+    exact = {"payload": {"command": "0xA5", "status": "0x00"}}
+
+    assert ble_runtime.ble_matching_command_messages([event], 0xA5) == []
+    assert ble_runtime.ble_matching_command_messages([event, generic, exact], 0xA5) == [exact]
+    assert ble_runtime.ble_matching_command_messages([event, generic], 0xA5) == [generic]
+
+
+def test_ble_resource_flow_is_atomic_and_middle_a5_may_have_no_reply(monkeypatch):
+    session = ble_runtime.BleConnectionSession.__new__(ble_runtime.BleConnectionSession)
+    session.command_lock = threading.Lock()
+    session.device_type = "L002"
+    session.write_uuid = "write"
+    session.notify_uuid = "notify"
+    session.events = []
+    session.drain_calls = 0
+    calls = []
+
+    def drain():
+        session.drain_calls += 1
+
+    def message(command, status="0x00", raw="RX"):
+        return {
+            "topic": "notify",
+            "payload": {
+                "command": command,
+                "status": status,
+                "outerRawHex": raw,
+                **({"tlv": [{"tag": "0x04", "valueHex": "28 00"}]} if command == "0xA4" else {}),
+            },
+        }
+
+    replies = [
+        [message("0xA4", raw="A4_RX")],
+        [],
+        [message("0xA5", raw="A5_LAST_RX")],
+        [message("0xA6", raw="A6_RX")],
+    ]
+
+    def write_and_collect(frame, timeout, completion_predicate=None, drain_messages=True):
+        calls.append({
+            "command": frame.command,
+            "locked": session.command_lock.locked(),
+            "drainMessages": drain_messages,
+            "timeout": timeout,
+        })
+        received = replies[len(calls) - 1]
+        return {
+            "elapsedMs": 5,
+            "published": {"topic": "write", "payload": ble_protocol.frame_summary(frame)},
+            "replyTopic": "notify",
+            "received": received,
+        }
+
+    session._drain_messages = drain
+    session._write_and_collect_unlocked = write_and_collect
+    monkeypatch.setattr(time, "sleep", lambda _seconds: None)
+
+    result = session.run_resource_flow(
+        {"command": 0xA4, "resourceFlow": True, "fileType": 3},
+        {
+            "fileType": 3,
+            "size": 130,
+            "md5": "00112233445566778899AABBCCDDEEFF",
+            "fileHex": "AA" * 130,
+        },
+        {"headerMode": "none"},
+        1,
+    )
+
+    assert result["ok"] is True
+    assert [item["command"] for item in calls] == [0xA4, 0xA5, 0xA5, 0xA6]
+    assert all(item["locked"] for item in calls)
+    assert all(item["drainMessages"] is False for item in calls)
+    assert session.drain_calls == 1
+    assert result["steps"][1]["status"] == "ok"
+    assert result["steps"][1]["received"] == []
+    assert result["steps"][0]["pushIntervalMs"] == 40
+
+
+def test_ble_resource_flow_returns_failed_step_raw_reply_and_elapsed_time(monkeypatch):
+    session = ble_runtime.BleConnectionSession.__new__(ble_runtime.BleConnectionSession)
+    session.command_lock = threading.Lock()
+    session.device_type = "L002"
+    session.write_uuid = "write"
+    session.notify_uuid = "notify"
+    session.events = []
+    calls = 0
+
+    def write_and_collect(frame, timeout, completion_predicate=None, drain_messages=True):
+        nonlocal calls
+        calls += 1
+        payload = (
+            {
+                "command": "0xA4",
+                "status": "0x00",
+                "outerRawHex": "A4_RX",
+                "tlv": [{"tag": "0x04", "valueHex": "28 00"}],
+            }
+            if calls == 1
+            else {
+                "command": "0xFF",
+                "status": "0xAE",
+                "statusText": "设备升级中",
+                "outerRawHex": "55 AA AE",
+            }
+        )
+        return {
+            "elapsedMs": 7,
+            "published": {"topic": "write", "payload": ble_protocol.frame_summary(frame)},
+            "replyTopic": "notify",
+            "received": [{"topic": "notify", "payload": payload}],
+        }
+
+    session._drain_messages = lambda: None
+    session._write_and_collect_unlocked = write_and_collect
+    monkeypatch.setattr(time, "sleep", lambda _seconds: None)
+
+    result = session.run_resource_flow(
+        {"command": 0xA4, "resourceFlow": True, "fileType": 3},
+        {
+            "fileType": 3,
+            "size": 130,
+            "md5": "00112233445566778899AABBCCDDEEFF",
+            "fileHex": "AA" * 130,
+        },
+        {"headerMode": "none"},
+        1,
+    )
+
+    assert result["ok"] is False
+    assert "A5 发送数据包 #0" in result["error"]
+    assert "status=0xAE（设备升级中）" in result["error"]
+    assert result["elapsedMs"] >= 0
+    assert result["steps"][-1]["status"] == "failed"
+    assert result["steps"][-1]["received"][0]["payload"]["outerRawHex"] == "55 AA AE"
+    assert result["steps"][-1]["elapsedMs"] == 7
+
+
 def test_type_zero_firmware_flow_writes_zero_resource_type():
     resource = {
         "fileType": 0,
@@ -792,6 +948,56 @@ def test_ble_report_includes_physical_action_frames_and_deduplicates_main_reques
     assert "设备返回远程开锁成功（status=0x00）" in rendered
     assert "发送远程关锁" in rendered
     assert f"完整返回帧: {lock_rx}" in rendered
+
+
+def test_ble_report_renders_every_resource_step_without_duplicate_main_frame():
+    record = {
+        "name": "资源传输完整流程",
+        "sent": {
+            "payload": {
+                "rawHex": "A4_TX",
+                "steps": [
+                    {
+                        "label": "A4 开始传输",
+                        "waitReply": True,
+                        "status": "ok",
+                        "sentFrame": {"rawHex": "A4_TX"},
+                        "received": [{"payload": {"outerRawHex": "A4_RX"}}],
+                        "elapsedMs": 12,
+                        "pushIntervalMs": 40,
+                    },
+                    {
+                        "label": "A5 发送数据包 #0",
+                        "waitReply": False,
+                        "status": "failed",
+                        "sentFrame": {"rawHex": "A5_TX"},
+                        "received": [{
+                            "payload": {
+                                "command": "0xFF",
+                                "status": "0xAE",
+                                "statusText": "设备升级中",
+                                "outerRawHex": "A5_RX_AE",
+                            },
+                        }],
+                        "elapsedMs": 38,
+                        "error": "资源传输步骤失败：A5 发送数据包 #0 status=0xAE（设备升级中）",
+                    },
+                ],
+            },
+        },
+        "received": [],
+    }
+
+    exchanges = reporting.ble_frame_exchanges(record)
+    rendered = reporting.render_ble_frame_exchange_text(record)
+
+    assert [item["sent"] for item in exchanges] == ["A4_TX", "A5_TX"]
+    assert rendered.count("完整发送帧: A4_TX") == 1
+    assert "完整返回帧: A5_RX_AE" in rendered
+    assert "status=0xAE" in rendered
+    assert "设备升级中" in rendered
+    assert "耗时=38ms" in rendered
+    assert "设备要求最小推送间隔=40ms" in rendered
 
 
 def test_ble_connect_rescans_when_sn_is_provided_even_with_stale_address(monkeypatch):

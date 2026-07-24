@@ -549,14 +549,41 @@ def ble_frame_exchanges(record: dict[str, Any]) -> list[dict[str, str]]:
             )
         return "；".join(describe_reply(action, value) for value in replies)
 
-    def add(label: Any, sent: Any, reply: Any) -> None:
+    def add(
+        label: Any,
+        sent: Any,
+        reply: Any,
+        *,
+        wait_reply: bool | None = None,
+        status: str = "",
+        error: str = "",
+        elapsed_ms: Any = None,
+        push_interval_ms: Any = None,
+        allow_empty: bool = False,
+    ) -> None:
         sent_text = str(sent or "")
         replies = [str(value or "") for value in (reply if isinstance(reply, list) else [reply]) if value]
         reply_text = "\n".join(replies)
-        if not sent_text and not reply_text:
+        if not sent_text and not reply_text and not allow_empty:
             return
         action = clean_label(label)
-        reply_meaning = describe_reply_sequence(action, replies) if replies else describe_reply(action, "")
+        if replies:
+            reply_meaning = describe_reply_sequence(action, replies)
+        elif wait_reply is False:
+            reply_meaning = "该中间数据包按协议允许无应答"
+        else:
+            reply_meaning = describe_reply(action, "")
+        details = []
+        if status:
+            details.append(f"步骤状态={status}")
+        if elapsed_ms is not None:
+            details.append(f"耗时={elapsed_ms}ms")
+        if push_interval_ms is not None:
+            details.append(f"设备要求最小推送间隔={push_interval_ms}ms")
+        if error:
+            details.append(f"错误={error}")
+        if details:
+            reply_meaning = f"{reply_meaning}；{'；'.join(details)}"
         exchanges.append(
             {
                 "label": f"发送{action}",
@@ -588,13 +615,29 @@ def ble_frame_exchanges(record: dict[str, Any]) -> list[dict[str, str]]:
     for item in payload.get("preparations") or []:
         add(item.get("label") or "准备请求", item.get("sentFrame"), item.get("receivedFrame"))
 
+    resource_steps = payload.get("steps") or []
+    for item in resource_steps:
+        sent_frame = item.get("sentFrame") if isinstance(item, dict) else {}
+        sent_hex = sent_frame.get("rawHex") if isinstance(sent_frame, dict) else sent_frame
+        add(
+            item.get("label") or "资源传输步骤",
+            sent_hex,
+            ble_reply_frames(item.get("received") or []),
+            wait_reply=item.get("waitReply"),
+            status=str(item.get("status") or ""),
+            error=str(item.get("error") or ""),
+            elapsed_ms=item.get("elapsedMs"),
+            push_interval_ms=item.get("pushIntervalMs"),
+            allow_empty=True,
+        )
+
     physical_sent_frames = {
         str(action.get("payload", {}).get("rawHex") or "")
         for action in physical_actions
         if isinstance(action.get("payload"), dict)
     }
     main_sent = str(payload.get("rawHex") or "")
-    if main_sent and main_sent not in physical_sent_frames:
+    if not resource_steps and main_sent and main_sent not in physical_sent_frames:
         add(
             record.get("name") or "主请求",
             main_sent,

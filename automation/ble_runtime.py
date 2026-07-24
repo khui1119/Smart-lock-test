@@ -543,10 +543,20 @@ class BleConnectionSession:
         completion_predicate: Callable[[list[bytes]], bool] | None = None,
     ) -> dict[str, Any]:
         with self.command_lock:
+            return self._write_and_collect_unlocked(frame, timeout, completion_predicate)
+
+    def _write_and_collect_unlocked(
+        self,
+        frame: ble_protocol.BleFrame,
+        timeout: float,
+        completion_predicate: Callable[[list[bytes]], bool] | None = None,
+        drain_messages: bool = True,
+    ) -> dict[str, Any]:
+        if drain_messages:
             self._drain_messages()
-            started = time.time()
-            self._submit(self._write(frame))
-            raw_messages = collect_ble_messages(self.messages, timeout, completion_predicate)
+        started = time.time()
+        self._submit(self._write(frame))
+        raw_messages = collect_ble_messages(self.messages, timeout, completion_predicate)
         parsed = []
         for item in coalesce_ble_notify_frames(raw_messages):
             try:
@@ -567,95 +577,143 @@ class BleConnectionSession:
     def run_resource_flow(self, preset: dict[str, Any], resource: dict[str, Any], ble_config: dict[str, Any], timeout: float) -> dict[str, Any]:
         frames = build_ble_resource_flow_frames(preset, resource, ble_config)
         file_type = int(preset["fileType"]) if "fileType" in preset else int(resource.get("fileType") or 0)
-        if file_type in {0, 2} and not ble_firmware_target(file_type, self.device_type):
-            raise ble_protocol.ProtocolError(f"设备 {self.device_type or '未知'} 不支持 type=2 固件升级")
         version_preset = ble_resource_version_query_preset(file_type, self.device_type)
         reconnect_required = ble_resource_requires_reconnect(file_type, self.device_type)
         expected_version = str(resource.get("expectedVersion") or "").strip()
         reconnect_timeout = float(resource.get("reconnectTimeout") or 90)
-        if version_preset and not expected_version:
-            raise ble_protocol.ProtocolError(f"{version_preset['versionName']}固件文件名中未识别到版本号")
         started = time.time()
         steps = []
         received = []
         first_published = None
-        if version_preset:
-            before_result = self._query_resource_version(version_preset, timeout)
-            steps.append({
-                "label": f"升级前查询{version_preset['versionName']}",
-                "waitReply": True,
-                "status": "ok",
-                "version": before_result["version"],
-                "sentFrame": before_result["result"]["published"]["payload"],
-                "received": before_result["result"]["received"],
-                "elapsedMs": before_result["result"]["elapsedMs"],
-            })
-            received.extend(dict(message, stage=steps[-1]["label"]) for message in before_result["result"]["received"])
-        for label, frame, wait_reply in frames:
-            step_timeout = timeout if wait_reply else min(0.25, timeout)
-            step_result = self.write_and_collect(frame, step_timeout)
-            if first_published is None:
-                first_published = step_result["published"]
-            messages = step_result["received"]
-            status = "ok" if messages or not wait_reply else "no_reply"
-            firmware_reboot_step = bool(version_preset and reconnect_required and frame.command == 0xA6)
-            if wait_reply and not messages and not firmware_reboot_step:
-                raise ble_protocol.ProtocolError(f"资源传输步骤无应答：{label}")
-            for message in messages:
-                payload = message.get("payload") if isinstance(message, dict) else None
-                if isinstance(payload, dict) and payload.get("status") not in (None, "0x00"):
-                    raise ble_protocol.ProtocolError(f"资源传输步骤失败：{label} status={payload.get('status')}")
-            if wait_reply and not messages and firmware_reboot_step:
-                status = "wait_reboot"
-            steps.append({
-                "label": label,
-                "waitReply": wait_reply,
-                "status": status,
-                "sentFrame": step_result["published"]["payload"],
-                "received": messages,
-                "elapsedMs": step_result["elapsedMs"],
-            })
-            for message in messages:
-                copied = dict(message)
-                copied["stage"] = label
-                received.append(copied)
-            time.sleep(0.04)
-        if version_preset and reconnect_required:
-            reconnect_started = time.time()
-            self.reconnect_after_device_restart(reconnect_timeout, "升级")
-            steps.append({
-                "label": "升级后重新扫描连接并认证",
-                "waitReply": True,
-                "status": "ok",
-                "elapsedMs": int((time.time() - reconnect_started) * 1000),
+
+        def flow_result(ok: bool, error: str = "") -> dict[str, Any]:
+            return {
+                "ok": ok,
+                "error": error,
+                "elapsedMs": int((time.time() - started) * 1000),
+                "published": first_published or {"topic": f"BLE GATT Write {self.write_uuid}", "payload": {}},
+                "replyTopic": f"BLE Notify {self.notify_uuid}",
+                "received": received,
                 "events": self.events,
-            })
-        if version_preset:
-            after_result = self._query_resource_version(version_preset, timeout)
-            actual_version = after_result["version"]
-            version_status = "ok" if actual_version == expected_version else "mismatch"
-            steps.append({
-                "label": f"升级后查询{version_preset['versionName']}",
-                "waitReply": True,
-                "status": version_status,
-                "expectedVersion": expected_version,
-                "actualVersion": actual_version,
-                "sentFrame": after_result["result"]["published"]["payload"],
-                "received": after_result["result"]["received"],
-                "elapsedMs": after_result["result"]["elapsedMs"],
-            })
-            received.extend(dict(message, stage=steps[-1]["label"]) for message in after_result["result"]["received"])
-            if actual_version != expected_version:
-                raise ble_protocol.ProtocolError(f"{version_preset['versionName']}升级闭环失败：期望 {expected_version}，实际 {actual_version}")
-        return {
-            "ok": True,
-            "elapsedMs": int((time.time() - started) * 1000),
-            "published": first_published or {"topic": f"BLE GATT Write {self.write_uuid}", "payload": {}},
-            "replyTopic": f"BLE Notify {self.notify_uuid}",
-            "received": received,
-            "events": self.events,
-            "steps": steps,
-        }
+                "steps": steps,
+            }
+
+        if file_type in {0, 2} and not ble_firmware_target(file_type, self.device_type):
+            return flow_result(False, f"设备 {self.device_type or '未知'} 不支持 type={file_type} 固件升级")
+        if version_preset and not expected_version:
+            return flow_result(False, f"{version_preset['versionName']}固件文件名中未识别到版本号")
+
+        try:
+            if version_preset:
+                before_result = self._query_resource_version(version_preset, timeout)
+                steps.append({
+                    "label": f"升级前查询{version_preset['versionName']}",
+                    "waitReply": True,
+                    "status": "ok",
+                    "version": before_result["version"],
+                    "sentFrame": before_result["result"]["published"]["payload"],
+                    "received": before_result["result"]["received"],
+                    "elapsedMs": before_result["result"]["elapsedMs"],
+                })
+                received.extend(dict(message, stage=steps[-1]["label"]) for message in before_result["result"]["received"])
+
+            push_interval_ms = default_ble_resource_push_interval_ms(file_type)
+            with self.command_lock:
+                # A heartbeat may have released the lock just before its notify arrived.
+                # Let that tail response arrive, then clear it once before the atomic flow.
+                time.sleep(0.1)
+                self._drain_messages()
+                for label, frame, wait_reply in frames:
+                    is_push = frame.command == 0xA5
+                    step_timeout = timeout if wait_reply else min(push_interval_ms / 1000.0, timeout)
+                    predicate = lambda items, command=frame.command: ble_command_response_received(items, command)
+                    step_result = self._write_and_collect_unlocked(
+                        frame,
+                        step_timeout,
+                        predicate,
+                        drain_messages=False,
+                    )
+                    if first_published is None:
+                        first_published = step_result["published"]
+                    messages = step_result["received"]
+                    matching = ble_matching_command_messages(messages, frame.command)
+                    firmware_reboot_step = bool(version_preset and reconnect_required and frame.command == 0xA6)
+                    step_error = ""
+                    if wait_reply and not matching and not firmware_reboot_step:
+                        step_error = f"资源传输步骤无应答：{label}"
+                    failed_payload = next(
+                        (
+                            message.get("payload")
+                            for message in matching
+                            if isinstance(message.get("payload"), dict)
+                            and message["payload"].get("status") not in (None, "0x00")
+                        ),
+                        None,
+                    )
+                    if failed_payload:
+                        status_text = str(failed_payload.get("statusText") or "")
+                        suffix = f"（{status_text}）" if status_text else ""
+                        step_error = f"资源传输步骤失败：{label} status={failed_payload.get('status')}{suffix}"
+                    status = (
+                        "failed"
+                        if step_error
+                        else "wait_reboot"
+                        if wait_reply and not matching and firmware_reboot_step
+                        else "ok"
+                    )
+                    steps.append({
+                        "label": label,
+                        "waitReply": wait_reply,
+                        "status": status,
+                        "sentFrame": step_result["published"]["payload"],
+                        "received": messages,
+                        "elapsedMs": step_result["elapsedMs"],
+                        **({"error": step_error} if step_error else {}),
+                    })
+                    for message in messages:
+                        copied = dict(message)
+                        copied["stage"] = label
+                        received.append(copied)
+                    if step_error:
+                        return flow_result(False, step_error)
+                    if frame.command == 0xA4:
+                        push_interval_ms = ble_resource_push_interval_ms(messages, file_type)
+                        steps[-1]["pushIntervalMs"] = push_interval_ms
+                    if is_push:
+                        remaining_delay = push_interval_ms / 1000.0 - (step_result["elapsedMs"] / 1000.0)
+                        if remaining_delay > 0:
+                            time.sleep(remaining_delay)
+
+            if version_preset and reconnect_required:
+                reconnect_started = time.time()
+                self.reconnect_after_device_restart(reconnect_timeout, "升级")
+                steps.append({
+                    "label": "升级后重新扫描连接并认证",
+                    "waitReply": True,
+                    "status": "ok",
+                    "elapsedMs": int((time.time() - reconnect_started) * 1000),
+                    "events": self.events,
+                })
+            if version_preset:
+                after_result = self._query_resource_version(version_preset, timeout)
+                actual_version = after_result["version"]
+                version_status = "ok" if actual_version == expected_version else "mismatch"
+                steps.append({
+                    "label": f"升级后查询{version_preset['versionName']}",
+                    "waitReply": True,
+                    "status": version_status,
+                    "expectedVersion": expected_version,
+                    "actualVersion": actual_version,
+                    "sentFrame": after_result["result"]["published"]["payload"],
+                    "received": after_result["result"]["received"],
+                    "elapsedMs": after_result["result"]["elapsedMs"],
+                })
+                received.extend(dict(message, stage=steps[-1]["label"]) for message in after_result["result"]["received"])
+                if actual_version != expected_version:
+                    return flow_result(False, f"{version_preset['versionName']}升级闭环失败：期望 {expected_version}，实际 {actual_version}")
+            return flow_result(True)
+        except Exception as exc:
+            return flow_result(False, str(exc))
 
     def _query_resource_version(self, version_preset: dict[str, Any], timeout: float) -> dict[str, Any]:
         frame = ble_protocol.build_case_request(version_preset, {"headerMode": "none"})
@@ -975,6 +1033,60 @@ def run_ble_visual_case(request: dict[str, Any]) -> dict[str, Any]:
         ]
         result["events"] = session.events
     return result
+
+
+def default_ble_resource_push_interval_ms(file_type: int) -> int:
+    return 40 if int(file_type) in {0, 1, 2} else 25
+
+
+def ble_resource_push_interval_ms(messages: list[dict[str, Any]], file_type: int) -> int:
+    fallback = default_ble_resource_push_interval_ms(file_type)
+    for message in messages:
+        payload = message.get("payload") if isinstance(message, dict) else None
+        if not isinstance(payload, dict) or payload.get("command") != "0xA4" or payload.get("status") != "0x00":
+            continue
+        for item in payload.get("tlv") or []:
+            if str(item.get("tag") or "").upper() != "0X04":
+                continue
+            try:
+                raw = bytes.fromhex(str(item.get("valueHex") or "").replace(" ", ""))
+            except ValueError:
+                continue
+            if len(raw) != 2:
+                continue
+            interval = int.from_bytes(raw, "little")
+            if interval > 0:
+                return min(interval, 5000)
+    return fallback
+
+
+def ble_matching_command_messages(messages: list[dict[str, Any]], command: int) -> list[dict[str, Any]]:
+    expected = f"0x{int(command):02X}".upper()
+    exact = []
+    generic = []
+    for message in messages:
+        payload = message.get("payload") if isinstance(message, dict) else None
+        if not isinstance(payload, dict):
+            continue
+        actual = str(payload.get("command") or "").upper()
+        if actual == expected:
+            exact.append(message)
+        elif actual == "0XFF":
+            generic.append(message)
+    return exact or generic
+
+
+def ble_command_response_received(raw_messages: list[bytes], command: int) -> bool:
+    expected = int(command)
+    frames, _remainder = split_ble_notify_frames(raw_messages)
+    for item in frames:
+        try:
+            response = ble_protocol.parse_outer_response(item)
+        except ble_protocol.ProtocolError:
+            continue
+        if response.command in {expected, 0xFF}:
+            return True
+    return False
 
 
 def collect_ble_messages(
