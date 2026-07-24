@@ -1087,7 +1087,13 @@ function buildBleResourcePayload(caseId) {
   const preset = state.presets[caseId] || {};
   const fileType = bleResourceFileType(caseId, preset);
   const file = state.bleResources[String(fileType)];
-  const payload = { fileType, chunkSize: 128, reconnectTimeout: 90, expectedVersion: file?.expectedVersion || "" };
+  const payload = {
+    fileType,
+    chunkSize: 128,
+    reconnectTimeout: 90,
+    communicationRecoveryDelay: 5,
+    expectedVersion: file?.expectedVersion || "",
+  };
   if (!file) return payload;
   return {
     ...payload,

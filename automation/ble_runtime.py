@@ -16,6 +16,7 @@ BLE_SESSIONS_LOCK = threading.Lock()
 BLE_SCAN_CACHE: dict[str, Any] = {}
 BLE_SCAN_CACHE_LOCK = threading.Lock()
 DEFAULT_BLE_SCAN_TIMEOUT = 8.0
+DEFAULT_BLE_SUBDEVICE_RECOVERY_DELAY = 5.0
 
 def ble_preset_for_request(case_id: str, request: dict[str, Any]) -> dict[str, Any] | None:
     preset = BLE_PRESETS.get(case_id)
@@ -611,6 +612,14 @@ class BleConnectionSession:
         reconnect_required = ble_resource_requires_reconnect(file_type, self.device_type)
         expected_version = str(resource.get("expectedVersion") or "").strip()
         reconnect_timeout = float(resource.get("reconnectTimeout") or 90)
+        communication_recovery_delay = max(
+            0.0,
+            float(
+                resource.get("communicationRecoveryDelay")
+                if resource.get("communicationRecoveryDelay") is not None
+                else DEFAULT_BLE_SUBDEVICE_RECOVERY_DELAY
+            ),
+        )
         started = time.time()
         steps = []
         received = []
@@ -723,6 +732,16 @@ class BleConnectionSession:
                     "status": "ok",
                     "elapsedMs": int((time.time() - reconnect_started) * 1000),
                     "events": self.events,
+                })
+            elif version_preset and file_type == 2 and communication_recovery_delay > 0:
+                recovery_started = time.time()
+                time.sleep(communication_recovery_delay)
+                steps.append({
+                    "label": "0x02 升级后等待设备恢复通讯",
+                    "waitReply": False,
+                    "status": "ok",
+                    "delayMs": int(communication_recovery_delay * 1000),
+                    "elapsedMs": int((time.time() - recovery_started) * 1000),
                 })
             if version_preset:
                 after_result = self._query_resource_version(version_preset, timeout)

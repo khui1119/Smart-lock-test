@@ -547,6 +547,92 @@ def test_ble_firmware_resource_flow_defines_version_closure_and_reconnect():
     assert "bleResourceType2Version" not in app_js
 
 
+@pytest.mark.parametrize(
+    ("file_type", "a6_has_reply", "expected_reconnects", "waits_for_recovery"),
+    [
+        (0, False, [(90.0, "升级")], False),
+        (2, True, [], True),
+    ],
+)
+def test_firmware_upgrade_uses_reconnect_only_for_type_zero(
+    monkeypatch,
+    file_type,
+    a6_has_reply,
+    expected_reconnects,
+    waits_for_recovery,
+):
+    session = ble_runtime.BleConnectionSession.__new__(ble_runtime.BleConnectionSession)
+    session.command_lock = threading.Lock()
+    session.device_type = "L002"
+    session.write_uuid = "write"
+    session.notify_uuid = "notify"
+    session.events = []
+    session._drain_messages = lambda: None
+    reconnects = []
+    sleep_calls = []
+    versions = iter(["2.0.37", "2.0.38"])
+
+    def write_and_collect(frame, _timeout, completion_predicate=None, drain_messages=True):
+        received = (
+            []
+            if frame.command == 0xA6 and not a6_has_reply
+            else [{
+                "topic": "notify",
+                "payload": {"command": f"0x{frame.command:02X}", "status": "0x00"},
+            }]
+        )
+        return {
+            "elapsedMs": 5,
+            "published": {"topic": "write", "payload": ble_protocol.frame_summary(frame)},
+            "replyTopic": "notify",
+            "received": received,
+        }
+
+    def query_version(_preset, _timeout):
+        version = next(versions)
+        return {
+            "version": version,
+            "result": {
+                "published": {"payload": {"rawHex": "VERSION_TX"}},
+                "received": [{"topic": "notify", "payload": {"version": version}}],
+                "elapsedMs": 5,
+            },
+        }
+
+    session._write_and_collect_unlocked = write_and_collect
+    session._query_resource_version = query_version
+    session.reconnect_after_device_restart = lambda *args: reconnects.append(args)
+    monkeypatch.setattr(time, "sleep", lambda seconds: sleep_calls.append(seconds))
+
+    result = session.run_resource_flow(
+        {"command": 0xA4, "resourceFlow": True, "fileType": file_type},
+        {
+            "fileType": file_type,
+            "size": 1,
+            "md5": "00112233445566778899AABBCCDDEEFF",
+            "fileHex": "AA",
+            "expectedVersion": "2.0.38",
+            "communicationRecoveryDelay": 5,
+        },
+        {"headerMode": "none"},
+        1,
+    )
+
+    assert result["ok"] is True
+    assert reconnects == expected_reconnects
+    recovery_steps = [
+        step for step in result["steps"]
+        if step["label"] == "0x02 升级后等待设备恢复通讯"
+    ]
+    assert bool(recovery_steps) is waits_for_recovery
+    if waits_for_recovery:
+        assert recovery_steps[0]["delayMs"] == 5000
+        assert 5 in sleep_calls
+    else:
+        assert any(step["label"] == "升级后重新扫描连接并认证" for step in result["steps"])
+    assert result["steps"][-1]["actualVersion"] == "2.0.38"
+
+
 def test_ble_firmware_types_follow_connected_device_id():
     assert ble_firmware_resource_label(0, "L001") == "蓝牙固件"
     assert ble_firmware_resource_label(2, "001") == "英飞凌固件"
