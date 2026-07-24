@@ -684,6 +684,20 @@ def test_upgrade_busy_command_cases_cover_all_firmware_types():
     assert 'verification.expected?.code || "000000"' in app_js
 
 
+def test_password_fields_and_reports_use_plain_text_except_ble_auth_key():
+    root = Path(__file__).resolve().parents[1]
+    index_html = (root / "web" / "index.html").read_text(encoding="utf-8")
+    app_js = (root / "web" / "app.js").read_text(encoding="utf-8")
+
+    assert '<input id="password" type="text"' in index_html
+    assert '<input id="wifiPassword" type="text"' in index_html
+    assert '<input id="bleMqttPassword" type="text"' in index_html
+    assert 'password: broker.password || ""' in app_js
+    assert 'authKey: broker.authKey ? "******" : ""' in app_js
+    assert "WiFi 密码：******" not in app_js
+    assert "MQTT 密码：******" not in app_js
+
+
 def test_upgrade_busy_command_transport_preserves_connect_and_busy_reply(monkeypatch):
     published_commands = []
     subscribed_topics = []

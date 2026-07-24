@@ -606,7 +606,7 @@ def test_ble_wifi_mqtt_config_waits_for_terminal_event_before_query(mqtt_connect
             self.timeout = 0
             self.predicate = None
 
-        def write_and_wait(self, frame, timeout, completion_predicate):
+        def write_and_collect_with_keepalive(self, frame, timeout, completion_predicate):
             self.timeout = timeout
             self.predicate = completion_predicate
             progress = [{
@@ -649,6 +649,56 @@ def test_ble_wifi_mqtt_config_waits_for_terminal_event_before_query(mqtt_connect
     assert result["ok"] is mqtt_connected
     if not mqtt_connected:
         assert "未收到“MQTT连接成功”上报" in result["error"]
+
+
+def test_ble_network_config_wait_releases_command_lock_for_keepalive(monkeypatch):
+    session = ble_runtime.BleConnectionSession.__new__(ble_runtime.BleConnectionSession)
+    session.command_lock = threading.Lock()
+    session.messages = queue.Queue()
+    session.write_uuid = "write"
+    session.notify_uuid = "notify"
+    lock_states = []
+    session._drain_messages = lambda: None
+    session._write = lambda _frame: None
+    session._submit = lambda _coroutine: lock_states.append(("write", session.command_lock.locked()))
+
+    def collect(_messages, _timeout, _predicate):
+        lock_states.append(("collect", session.command_lock.locked()))
+        return []
+
+    monkeypatch.setattr(ble_runtime, "collect_ble_messages", collect)
+    frame = ble_protocol.build_case_request({"command": 0x17, "dataHex": "010100"}, {"headerMode": "none"})
+
+    session.write_and_collect_with_keepalive(frame, 60, ble_runtime.ble_mqtt_connected_received)
+
+    assert lock_states == [("write", True), ("collect", False)]
+
+
+def test_ble_network_config_filters_only_pre_success_status_events():
+    def message(code, command="0x70"):
+        payload = {"command": command, "status": "0x00"}
+        if command == "0x70":
+            payload["networkEvent"] = {
+                "code": code,
+                "text": code,
+                "mqttConnected": code == "0x07",
+            }
+        return {"topic": "notify", "payload": payload}
+
+    messages = [
+        message("", "0x17"),
+        message("0x05"),
+        message("0x02"),
+        message("0x71"),
+        message("0x77"),
+        message("0x07"),
+    ]
+    filtered = ble_runtime.ble_filter_network_config_messages(messages)
+
+    assert [item["payload"]["command"] for item in filtered] == ["0x17", "0x70"]
+    assert filtered[-1]["payload"]["networkEvent"]["code"] == "0x07"
+    failure_messages = [message("", "0x17"), message("0x02"), message("0xF2")]
+    assert ble_runtime.ble_filter_network_config_messages(failure_messages) == failure_messages
 
 
 def test_ble_version_from_result_reads_tlv_text():

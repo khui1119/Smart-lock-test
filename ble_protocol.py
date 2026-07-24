@@ -423,13 +423,13 @@ def _decode_network_config_tlv(tag: int, raw: bytes) -> str:
     if tag in labels:
         return f"{labels[tag]}：{_decode_text(raw) or '(空)'}"
     if tag == 0x03:
-        return "WiFi 密码：******"
+        return f"WiFi 密码：{_decode_text(raw) or '(空)'}"
     if tag == 0x04 and len(raw) == 1:
         return f"WiFi 隐藏网络：{'是' if raw[0] == 1 else '否' if raw[0] == 0 else byte_hex(raw[0])}"
     if tag == 0x06 and len(raw) == 2:
         return f"MQTT 端口：{int.from_bytes(raw, 'little')}"
     if tag == 0x09:
-        return "MQTT 密码：******"
+        return f"MQTT 密码：{_decode_text(raw) or '(空)'}"
     if tag == 0x0A and len(raw) == 1:
         return f"MQTT QoS：{raw[0]}"
     if tag == 0x0B and len(raw) == 2:

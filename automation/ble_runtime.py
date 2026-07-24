@@ -56,7 +56,7 @@ def build_ble_net_mqtt_tlv(config: dict[str, Any]) -> list[dict[str, Any]]:
 def build_ble_resource_tlv(preset: dict[str, Any], resource: dict[str, Any]) -> list[dict[str, Any]]:
     file_type = int(resource["fileType"]) if "fileType" in resource else 0
     if file_type not in BLE_RESOURCE_FILE_TYPES:
-        raise ble_protocol.ProtocolError("资源文件类型必须是 0、2~11")
+        raise ble_protocol.ProtocolError("资源文件类型必须是 0、2~8")
     size = max(0, int(resource.get("size") or 0))
     md5_hex = normalize_hex_string(str(resource.get("md5") or ""))
     if size <= 0:
@@ -377,9 +377,15 @@ class BleConnectionSession:
 
     def _submit(self, coroutine, wait_timeout: float | None = None):
         import asyncio
+        import concurrent.futures
 
         future = asyncio.run_coroutine_threadsafe(coroutine, self.loop)
-        return future.result(timeout=wait_timeout or max(self.timeout + 2, 5))
+        timeout = wait_timeout or max(self.timeout + 2, 5)
+        try:
+            return future.result(timeout=timeout)
+        except concurrent.futures.TimeoutError as exc:
+            future.cancel()
+            raise ble_protocol.ProtocolError(f"BLE 操作等待 {timeout:g} 秒超时") from exc
 
     async def _connect(self) -> None:
         bleak = ble_protocol.import_bleak()
@@ -557,6 +563,30 @@ class BleConnectionSession:
         started = time.time()
         self._submit(self._write(frame))
         raw_messages = collect_ble_messages(self.messages, timeout, completion_predicate)
+        return self._collected_result(frame, started, raw_messages)
+
+    def write_and_collect_with_keepalive(
+        self,
+        frame: ble_protocol.BleFrame,
+        timeout: float,
+        completion_predicate: Callable[[list[bytes]], bool] | None = None,
+    ) -> dict[str, Any]:
+        # Network provisioning can take up to 60 seconds. Hold the command lock
+        # only for the write so the 15-second BLE heartbeat remains active while
+        # network status notifications are collected.
+        with self.command_lock:
+            self._drain_messages()
+            started = time.time()
+            self._submit(self._write(frame))
+        raw_messages = collect_ble_messages(self.messages, timeout, completion_predicate)
+        return self._collected_result(frame, started, raw_messages)
+
+    def _collected_result(
+        self,
+        frame: ble_protocol.BleFrame,
+        started: float,
+        raw_messages: list[bytes],
+    ) -> dict[str, Any]:
         parsed = []
         for item in coalesce_ble_notify_frames(raw_messages):
             try:
@@ -996,6 +1026,9 @@ def run_ble_visual_case(request: dict[str, Any]) -> dict[str, Any]:
         session = BLE_SESSIONS.get(session_id)
     if not session:
         raise ble_protocol.ProtocolError("BLE 未连接，请先连接设备")
+    ensure_healthy = getattr(session, "ensure_healthy", None)
+    if callable(ensure_healthy):
+        ensure_healthy()
     if preset.get("resourceFlow"):
         return session.run_resource_flow(preset, request.get("resource") or {}, request.get("ble") or {}, float(request.get("timeout") or 5))
     timeout = float(request.get("timeout") or 5)
@@ -1003,11 +1036,13 @@ def run_ble_visual_case(request: dict[str, Any]) -> dict[str, Any]:
     if wait_for_mqtt:
         timeout = max(timeout, float(preset.get("networkConnectTimeout") or 60))
     result = (
-        session.write_and_wait(frame, timeout, ble_mqtt_connected_received)
+        session.write_and_collect_with_keepalive(frame, timeout, ble_mqtt_connected_received)
         if wait_for_mqtt
         else session.write_and_wait(frame, timeout)
     )
     if wait_for_mqtt:
+        result = dict(result, ok=True, events=session.events)
+        result["received"] = ble_filter_network_config_messages(result.get("received") or [])
         progress = []
         for message in result.get("received") or []:
             payload = message.get("payload") if isinstance(message, dict) else None
@@ -1159,6 +1194,32 @@ def ble_mqtt_connected_received(raw_messages: list[bytes]) -> bool:
         if isinstance(event, dict) and event.get("mqttConnected"):
             return True
     return False
+
+
+def ble_filter_network_config_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    milestone_index = next(
+        (
+            index
+            for index, message in enumerate(messages)
+            if isinstance(message, dict)
+            and isinstance(message.get("payload"), dict)
+            and isinstance(message["payload"].get("networkEvent"), dict)
+            and message["payload"]["networkEvent"].get("code") in {"0x04", "0x07"}
+        ),
+        None,
+    )
+    if milestone_index is None:
+        return messages
+    return [
+        message
+        for index, message in enumerate(messages)
+        if not (
+            index < milestone_index
+            and isinstance(message, dict)
+            and isinstance(message.get("payload"), dict)
+            and isinstance(message["payload"].get("networkEvent"), dict)
+        )
+    ]
 
 
 def ble_version_from_result(result: dict[str, Any], tag: str) -> str:

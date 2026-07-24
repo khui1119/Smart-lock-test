@@ -163,6 +163,21 @@ def test_whitelist_and_access_record_business_meanings_decode_record_fields():
     assert "结果=不在权限时段内" in access_lines[2]
 
 
+def test_network_config_passwords_are_rendered_in_plain_text():
+    data = (
+        ble.tlv(0x02, "QA-WIFI")
+        + ble.tlv(0x03, "wifi-pass")
+        + ble.tlv(0x08, "mqtt-user")
+        + ble.tlv(0x09, "mqtt-pass")
+    )
+
+    lines = ble.decode_ble_business_lines(0x17, data)
+
+    assert "WiFi 密码：wifi-pass" in lines
+    assert "MQTT 密码：mqtt-pass" in lines
+    assert all("******" not in line for line in lines)
+
+
 def test_unknown_tlv_keeps_tag_and_raw_hex_instead_of_guessing_decimal_value():
     lines = ble.decode_ble_business_lines(0x01, ble.tlv(0xEE, 0x07))
 

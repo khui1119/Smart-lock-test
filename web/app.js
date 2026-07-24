@@ -4667,7 +4667,7 @@ function blePlainText(payload, tlv) {
       "0x0C": "TLS",
     };
     const label = labels[tag];
-    if (tag === "0x03" || tag === "0x09") return `${label}: ******`;
+    if (tag === "0x03" || tag === "0x09") return `${label}: ${ascii || "(空)"}`;
     if (["0x06", "0x0A", "0x0B", "0x0C"].includes(tag)) {
       return `${label}: ${bytes.reduce((sum, value, index) => sum + value * (256 ** index), 0)}`;
     }
@@ -5375,7 +5375,7 @@ function maskBroker(broker) {
     address: broker.address || "",
     port: broker.port || "",
     username: broker.username || "",
-    password: broker.password ? "******" : "",
+    password: broker.password || "",
     authKey: broker.authKey ? "******" : "",
   };
 }
