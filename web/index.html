@@ -172,20 +172,6 @@
           <span class="ble-config-note">认证成功后可执行用例</span>
         </header>
         <div class="ble-config-body">
-          <div class="ble-connection-card">
-            <div class="subsection-title">
-              <div>
-                <h3>设备连接</h3>
-                <p>支持按广播列表选择，也可按 SN 或名称搜索。</p>
-              </div>
-            </div>
-            <div class="ble-connection-fields">
-              <label>搜索 SN/名称<input id="bleSearchSn" placeholder="输入 SN 后可搜索连接" autocomplete="off" /></label>
-              <label>扫描到的设备<select id="bleDeviceSelect"><option value="">未扫描</option></select></label>
-              <label>认证秘钥<input id="bleAuthKey" value="01234567890123456789012345678901" placeholder="16字节 HEX 或 16 位文本" autocomplete="off" /></label>
-              <label>等待回复秒数<input id="bleTimeout" type="number" min="1" max="60" value="5" /></label>
-            </div>
-          </div>
           <div class="ble-network-card">
             <div class="subsection-title">
               <div>
@@ -214,12 +200,26 @@
               </div>
             </div>
           </div>
-        </div>
-        <div class="ble-actions">
-          <button type="button" id="bleScan">扫描设备</button>
-          <button type="button" id="bleSearchConnect">搜索并连接</button>
-          <button type="button" id="bleConnect" class="primary">连接选中</button>
-          <button type="button" id="bleDisconnect" class="danger" disabled>断开连接</button>
+          <div class="ble-connection-card">
+            <div class="subsection-title ble-connection-title">
+              <div>
+                <h3>设备连接</h3>
+                <p>支持按广播列表选择，也可按 SN 或名称搜索。</p>
+              </div>
+              <div class="ble-actions">
+                <button type="button" id="bleScan">扫描设备</button>
+                <button type="button" id="bleSearchConnect">搜索并连接</button>
+                <button type="button" id="bleConnect" class="primary">连接选中</button>
+                <button type="button" id="bleDisconnect" class="danger" disabled>断开连接</button>
+              </div>
+            </div>
+            <div class="ble-connection-fields">
+              <label>搜索 SN/名称<input id="bleSearchSn" placeholder="输入 SN 后可搜索连接" autocomplete="off" /></label>
+              <label>扫描到的设备<select id="bleDeviceSelect"><option value="">未扫描</option></select></label>
+              <label>认证秘钥<input id="bleAuthKey" value="01234567890123456789012345678901" placeholder="16字节 HEX 或 16 位文本" autocomplete="off" /></label>
+              <label>等待回复秒数<input id="bleTimeout" type="number" min="1" max="60" value="5" /></label>
+            </div>
+          </div>
         </div>
       </section>
       <details class="ble-resource-panel panel hidden" id="bleResourcePanel">

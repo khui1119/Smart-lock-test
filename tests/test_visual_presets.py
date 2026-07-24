@@ -973,6 +973,12 @@ def test_ble_page_uses_grouped_connection_collapsible_resources_and_shared_robot
     assert 'class="ble-config-body"' in index_html
     assert 'class="ble-connection-card"' in index_html
     assert 'class="ble-network-card"' in index_html
+    assert index_html.index('class="ble-network-card"') < index_html.index('class="ble-connection-card"')
+    connection_card = index_html.split('class="ble-connection-card"', 1)[1].split("</div>\n        </div>", 1)[0]
+    assert 'class="subsection-title ble-connection-title"' in connection_card
+    assert 'class="ble-actions"' in connection_card
+    assert 'id="bleScan"' in connection_card
+    assert ".ble-connection-title" in styles
     assert '<details class="ble-resource-panel panel hidden" id="bleResourcePanel">' in index_html
     assert 'class="ble-resource-grid"' in index_html
     assert '<section class="panel physical-group hidden" id="robotConfigGroup">' in index_html

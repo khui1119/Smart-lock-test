@@ -500,6 +500,19 @@ span {
   font-size: 14px;
 }
 
+.ble-connection-title {
+  align-items: flex-start;
+  margin-bottom: 24px;
+}
+
+.ble-connection-title > div:first-child {
+  flex: 0 0 auto;
+}
+
+.ble-connection-title .ble-actions {
+  flex: 1 1 auto;
+}
+
 .ble-connection-fields {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -632,13 +645,11 @@ textarea {
   justify-content: flex-end;
   flex-wrap: wrap;
   gap: 6px;
-  padding-top: 14px;
-  border-top: 1px solid var(--line);
 }
 
 .ble-actions button {
-  min-width: 108px;
-  padding: 0 13px;
+  min-width: 96px;
+  padding: 0 12px;
   white-space: nowrap;
 }
 
@@ -1142,6 +1153,11 @@ pre {
   .ble-actions {
     display: grid;
     grid-template-columns: 1fr;
+  }
+
+  .ble-connection-title {
+    align-items: stretch;
+    flex-direction: column;
   }
 
   .ble-actions button {
