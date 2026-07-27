@@ -1,5 +1,6 @@
 const DEFAULT_FIRMWARE_PROFILE = Object.freeze({
   type0: "主设备固件",
+  type1: "WiFi 固件",
   type2: "子设备固件",
   supportsType2: true,
 });
@@ -20,6 +21,7 @@ export function resolveBleFirmwareProfile(deviceType, profiles = {}) {
   const selected = profiles[deviceId] || fallback;
   return {
     type0: String(selected.type0 || fallback.type0 || DEFAULT_FIRMWARE_PROFILE.type0),
+    type1: String(selected.type1 || fallback.type1 || DEFAULT_FIRMWARE_PROFILE.type1),
     type2: String(selected.type2 || fallback.type2 || DEFAULT_FIRMWARE_PROFILE.type2),
     supportsType2: selected.supportsType2 !== false,
   };
@@ -67,6 +69,31 @@ export function bleAbsenceStatusMeansMissing(payload = {}) {
   return ["0x13", "0x21"].includes(normalizeBleCode(payload?.status));
 }
 
+export function judgeBleVerificationPayloads(payloads = [], request = {}, kind = "", expected = {}) {
+  const command = request?.command ?? request?.cmd ?? "";
+  const payload = selectBleReplyPayload(payloads, command, ["0x00", "0x13", "0x21"]);
+  if (!payload) return { passed: false, message: "验证回复为空" };
+  if (kind === "bleWifiListEmpty") {
+    if (bleAbsenceStatusMeansMissing(payload)) return { passed: true };
+    return Array.isArray(payload.wifiList) && payload.wifiList.length === 0
+      ? { passed: true }
+      : { passed: false, message: `WiFi 扫描关闭后仍返回 ${payload.wifiList?.length ?? "未知"} 条记录` };
+  }
+  if (!["bleContainsHex", "bleNotContainsHex"].includes(kind)) return null;
+  const expectedHex = expected.valueHex
+    ? normalizeHexText(expected.valueHex)
+    : textToHex(expected.valueText);
+  const expectedText = String(expected.valueText || "");
+  const contains = blePayloadHexValues(payload).some((value) => value.includes(expectedHex))
+    || Boolean(expectedText && JSON.stringify(payload).includes(expectedText));
+  const label = expectedText || expected.valueHex || expectedHex;
+  if (kind === "bleContainsHex") {
+    return contains ? { passed: true } : { passed: false, message: `未找到 ${label}` };
+  }
+  if (bleAbsenceStatusMeansMissing(payload)) return { passed: true };
+  return contains ? { passed: false, message: `${label} 仍存在` } : { passed: true };
+}
+
 export function judgeBleWifiList(caseId, payload = {}) {
   if (caseId !== "wifi.list") return null;
   const list = payload?.wifiList;
@@ -82,4 +109,29 @@ export function judgeBleWifiList(caseId, payload = {}) {
     code: payload?.status || "0x00",
     message: `status=0x00，已解析 ${list.length} 条 WiFi`,
   };
+}
+
+function blePayloadHexValues(payload) {
+  const values = [];
+  const pushHex = (value) => {
+    const normalized = normalizeHexText(value);
+    if (normalized) values.push(normalized);
+  };
+  pushHex(payload?.dataHex);
+  pushHex(payload?.rawHex);
+  pushHex(payload?.outerRawHex);
+  (payload?.tlv || []).forEach((item) => pushHex(item?.valueHex));
+  return values;
+}
+
+function normalizeHexText(value) {
+  const normalized = String(value || "").replace(/[^0-9a-fA-F]/g, "").toUpperCase();
+  return normalized.length % 2 === 0 ? normalized : "";
+}
+
+function textToHex(text) {
+  return [...String(text || "")]
+    .map((char) => char.charCodeAt(0).toString(16).padStart(2, "0"))
+    .join("")
+    .toUpperCase();
 }

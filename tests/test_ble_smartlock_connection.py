@@ -147,11 +147,10 @@ def test_ble_resource_file_inputs_cover_firmware_audio_and_cert_types():
     index_html = (Path(__file__).resolve().parents[1] / "web" / "index.html").read_text(encoding="utf-8")
     app_js = (Path(__file__).resolve().parents[1] / "web" / "app.js").read_text(encoding="utf-8")
 
-    for file_type in [0, *range(2, 9)]:
+    for file_type in range(9):
         assert f'data-ble-resource-file="{file_type}"' in index_html
         assert f'data-ble-resource-file-trigger="{file_type}"' in index_html
         assert f'data-ble-resource-file-name="{file_type}"' in index_html
-    assert 'data-ble-resource-file="1"' not in index_html
     for file_type in range(9, 12):
         assert f'data-ble-resource-file="{file_type}"' not in index_html
     assert 'class="ble-resource-file-input"' in index_html
@@ -164,6 +163,7 @@ def test_ble_resource_file_inputs_cover_firmware_audio_and_cert_types():
     assert 'id="bleResourceType0Version"' not in index_html
     assert 'id="bleResourceType2Version"' not in index_html
     assert 'data-ble-resource-version="0"' in index_html
+    assert 'data-ble-resource-version="1"' in index_html
     assert 'data-ble-resource-version="2"' in index_html
     assert "firmwareVersionFromFilename(file.name)" in app_js
     assert 'expectedVersion: file?.expectedVersion || ""' in app_js
@@ -275,10 +275,11 @@ def test_ble_frontend_defines_closure_for_state_changing_operations():
     assert "MQTT 连接成功后查询确认 WiFi/MQTT 配置" in workflows_js
     assert "bleMqttConnected" not in workflows_js
     assert "bleWifiListEmpty" in workflows_js
-    assert "bleWifiListEmpty" in app_js
+    ble_domain_js = (Path(__file__).resolve().parents[1] / "web" / "ble-domain.mjs").read_text(encoding="utf-8")
+    assert "bleWifiListEmpty" in ble_domain_js
     assert "ble_network_config_terminal_received" in runtime_py
     assert "runVerificationRequestWithPolling" in app_js
-    assert "blePayloadContainsExpected" in app_js
+    assert "judgeBleVerificationPayloads" in app_js
     assert "normalizeHexText" in app_js
     assert "0x00|0x1F" in workflows_js
     assert "0x00|0x13|0x21" in workflows_js
@@ -544,6 +545,22 @@ def test_type_zero_firmware_slot_writes_protocol_type_one():
     }
 
 
+def test_wifi_firmware_slot_writes_protocol_type_zero():
+    resource = {
+        "fileType": 1,
+        "size": 1,
+        "md5": "00112233445566778899AABBCCDDEEFF",
+        "fileHex": "AA",
+    }
+    frames = ble_runtime.build_ble_resource_flow_frames(
+        BLE_PRESETS["resource.type1.full"],
+        resource,
+        {"headerMode": "none"},
+    )
+
+    assert ble_protocol.decode_tlv(frames[0][1].data)[0]["valueHex"] == "00"
+
+
 def test_front_lock_a4_frame_maps_ui_type_zero_to_wire_type_one():
     frames = ble_runtime.build_ble_resource_flow_frames(
         BLE_PRESETS["resource.type0.full"],
@@ -574,6 +591,18 @@ def test_ble_firmware_resource_flow_defines_version_closure_and_reconnect():
         "dataHex": "0800",
         "versionTag": "0x08",
         "versionName": "后锁固件版本",
+    }
+    assert ble_runtime.ble_resource_version_query_preset(1, "L002") == {
+        "command": 0x01,
+        "dataHex": "0900",
+        "versionTag": "0x09",
+        "versionName": "WiFi 固件版本",
+    }
+    assert ble_runtime.ble_resource_version_query_preset(2, "L001") == {
+        "command": 0x01,
+        "dataHex": "0900",
+        "versionTag": "0x09",
+        "versionName": "英飞凌固件版本",
     }
     app_js = (Path(__file__).resolve().parents[1] / "web" / "app.js").read_text(encoding="utf-8")
     runtime_py = (Path(__file__).resolve().parents[1] / "automation" / "ble_runtime.py").read_text(encoding="utf-8")
@@ -719,10 +748,12 @@ def test_firmware_upgrade_skips_a4_when_device_already_has_target_version():
 
 def test_ble_firmware_types_follow_connected_device_id():
     assert ble_firmware_resource_label(0, "L001") == "蓝牙固件"
+    assert ble_firmware_resource_label(1, "L001") == "WiFi 固件"
     assert ble_firmware_resource_label(2, "001") == "英飞凌固件"
     assert ble_firmware_resource_label(0, "K004") == "蓝牙固件"
     assert ble_firmware_resource_label(2, "K004") == "英触摸固件"
     assert ble_firmware_resource_label(0, "L002") == "前锁固件"
+    assert ble_firmware_resource_label(1, "L002") == "WiFi 固件"
     assert ble_firmware_resource_label(2, "002") == "后锁固件"
     assert ble_firmware_resource_label(0, "K004_FP") == "蓝牙固件"
     assert ble_firmware_resource_supported(2, "K004_FP") is False

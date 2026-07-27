@@ -67,3 +67,25 @@ def test_ble_whitelist_absence_status_ignores_echoed_query_credential():
     )
 
     assert verdict is True
+
+
+def test_wifi_scan_off_verification_uses_matching_command_and_accepts_empty_list():
+    verdict = run_ble_domain(
+        "domain.judgeBleVerificationPayloads(["
+        "{command:'0x19',status:'0x00',dataHex:'00'},"
+        "{command:'0x1A',status:'0x00',wifiList:[]}"
+        "],{command:0x1A},'bleWifiListEmpty',{})"
+    )
+
+    assert verdict == {"passed": True}
+
+
+def test_replaced_password_verification_uses_matching_query_reply():
+    verdict = run_ble_domain(
+        "domain.judgeBleVerificationPayloads(["
+        "{command:'0x18',status:'0x00',dataHex:''},"
+        "{command:'0x13',status:'0x00',dataHex:'0006313335373930'}"
+        "],{command:0x13},'bleContainsHex',{valueText:'135790'})"
+    )
+
+    assert verdict == {"passed": True}

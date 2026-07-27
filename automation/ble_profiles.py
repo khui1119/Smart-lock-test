@@ -31,24 +31,29 @@ BLE_MANUFACTURER_MODELS = {
 
 DEFAULT_BLE_FIRMWARE_TARGETS = {
     0: BleFirmwareTarget("主设备固件", "0200", "0x02", True),
+    1: BleFirmwareTarget("WiFi 固件", "0900", "0x09", False),
     2: BleFirmwareTarget("子设备固件", "0800", "0x08", False),
 }
 
 BLE_FIRMWARE_TARGETS = {
     "001": {
         0: BleFirmwareTarget("蓝牙固件", "0200", "0x02", True),
-        2: BleFirmwareTarget("英飞凌固件", "0800", "0x08", False),
+        1: BleFirmwareTarget("WiFi 固件", "0800", "0x08", False),
+        2: BleFirmwareTarget("英飞凌固件", "0900", "0x09", False),
     },
     "K004": {
         0: BleFirmwareTarget("蓝牙固件", "0200", "0x02", True),
+        1: BleFirmwareTarget("WiFi 固件", "0900", "0x09", False),
         2: BleFirmwareTarget("英触摸固件", "0800", "0x08", False),
     },
     "002": {
         0: BleFirmwareTarget("前锁固件", "0200", "0x02", True),
+        1: BleFirmwareTarget("WiFi 固件", "0900", "0x09", False),
         2: BleFirmwareTarget("后锁固件", "0800", "0x08", False),
     },
     "004_FP": {
         0: BleFirmwareTarget("蓝牙固件", "0200", "0x02", True),
+        1: BleFirmwareTarget("WiFi 固件", "0900", "0x09", False),
     },
 }
 
@@ -70,7 +75,7 @@ def ble_firmware_resource_label(file_type: int, device_type: str) -> str:
     target = ble_firmware_target(file_type, device_type)
     if target:
         return target.label
-    return "主设备固件" if int(file_type) == 0 else "子设备固件"
+    return {0: "主设备固件", 1: "WiFi 固件", 2: "子设备固件"}.get(int(file_type), "固件")
 
 
 def ble_firmware_resource_supported(file_type: int, device_type: str) -> bool:
@@ -88,9 +93,11 @@ def ble_firmware_profiles_payload() -> dict[str, dict[str, Any]]:
 
 def _frontend_profile(targets: dict[int, BleFirmwareTarget]) -> dict[str, Any]:
     type_zero = targets.get(0, DEFAULT_BLE_FIRMWARE_TARGETS[0])
+    type_one = targets.get(1, DEFAULT_BLE_FIRMWARE_TARGETS[1])
     type_two = targets.get(2)
     return {
         "type0": type_zero.label,
+        "type1": type_one.label,
         "type2": type_two.label if type_two else DEFAULT_BLE_FIRMWARE_TARGETS[2].label,
         "supportsType2": type_two is not None,
     }

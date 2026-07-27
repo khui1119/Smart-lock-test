@@ -41,6 +41,7 @@ BLE_FULL_FLOW_REPLACEMENTS = {
 
 BLE_RESOURCE_FILE_TYPES: dict[int, str] = {
     0: "0x00 主设备固件",
+    1: "0x01 WiFi 固件",
     2: "0x02 子设备固件",
     3: "0x03 开机音频",
     4: "0x04 开锁音频",

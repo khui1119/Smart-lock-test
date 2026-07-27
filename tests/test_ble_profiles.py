@@ -20,10 +20,25 @@ def test_ble_device_aliases_and_manufacturer_models_remain_consistent():
 
 def test_ble_firmware_targets_follow_connected_device_contract():
     expected = {
-        "001": {0: ("蓝牙固件", "0200", "0x02", True), 2: ("英飞凌固件", "0800", "0x08", False)},
-        "K004": {0: ("蓝牙固件", "0200", "0x02", True), 2: ("英触摸固件", "0800", "0x08", False)},
-        "002": {0: ("前锁固件", "0200", "0x02", True), 2: ("后锁固件", "0800", "0x08", False)},
-        "004_FP": {0: ("蓝牙固件", "0200", "0x02", True)},
+        "001": {
+            0: ("蓝牙固件", "0200", "0x02", True),
+            1: ("WiFi 固件", "0800", "0x08", False),
+            2: ("英飞凌固件", "0900", "0x09", False),
+        },
+        "K004": {
+            0: ("蓝牙固件", "0200", "0x02", True),
+            1: ("WiFi 固件", "0900", "0x09", False),
+            2: ("英触摸固件", "0800", "0x08", False),
+        },
+        "002": {
+            0: ("前锁固件", "0200", "0x02", True),
+            1: ("WiFi 固件", "0900", "0x09", False),
+            2: ("后锁固件", "0800", "0x08", False),
+        },
+        "004_FP": {
+            0: ("蓝牙固件", "0200", "0x02", True),
+            1: ("WiFi 固件", "0900", "0x09", False),
+        },
     }
     for device_id, targets in expected.items():
         for file_type, contract in targets.items():
@@ -38,6 +53,7 @@ def test_ble_firmware_targets_follow_connected_device_contract():
 
     assert ble_firmware_target(2, "004_FP") is None
     assert ble_firmware_resource_supported(2, "004_FP") is False
+    assert ble_firmware_resource_supported(1, "004_FP") is True
     assert ble_firmware_resource_supported(2, "002") is True
     assert ble_resource_requires_reconnect(0, "001") is True
     assert ble_resource_requires_reconnect(0, "004_FP") is True
@@ -46,9 +62,9 @@ def test_ble_firmware_targets_follow_connected_device_contract():
 
 def test_ble_firmware_profiles_payload_is_frontend_ready():
     assert ble_firmware_profiles_payload() == {
-        "default": {"type0": "主设备固件", "type2": "子设备固件", "supportsType2": True},
-        "001": {"type0": "蓝牙固件", "type2": "英飞凌固件", "supportsType2": True},
-        "K004": {"type0": "蓝牙固件", "type2": "英触摸固件", "supportsType2": True},
-        "002": {"type0": "前锁固件", "type2": "后锁固件", "supportsType2": True},
-        "004_FP": {"type0": "蓝牙固件", "type2": "子设备固件", "supportsType2": False},
+        "default": {"type0": "主设备固件", "type1": "WiFi 固件", "type2": "子设备固件", "supportsType2": True},
+        "001": {"type0": "蓝牙固件", "type1": "WiFi 固件", "type2": "英飞凌固件", "supportsType2": True},
+        "K004": {"type0": "蓝牙固件", "type1": "WiFi 固件", "type2": "英触摸固件", "supportsType2": True},
+        "002": {"type0": "前锁固件", "type1": "WiFi 固件", "type2": "后锁固件", "supportsType2": True},
+        "004_FP": {"type0": "蓝牙固件", "type1": "WiFi 固件", "type2": "子设备固件", "supportsType2": False},
     }

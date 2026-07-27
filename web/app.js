@@ -27,9 +27,9 @@ import {
 } from "./domain.mjs";
 import { md5Bytes } from "./crypto.mjs";
 import {
-  bleAbsenceStatusMeansMissing,
   bleCaseSupportedForDevice,
   bleResourceFileType,
+  judgeBleVerificationPayloads,
   judgeBleWifiList,
   resolveBleFirmwareProfile,
   selectBleReplyPayload,
@@ -197,6 +197,7 @@ const fields = {
   bleTimeout: el("bleTimeout"),
   bleResourcePanel: el("bleResourcePanel"),
   bleResourceType0FileField: el("bleResourceType0FileField"),
+  bleResourceType1FileField: el("bleResourceType1FileField"),
   bleResourceType2FileField: el("bleResourceType2FileField"),
   bleScan: el("bleScan"),
   bleSearchConnect: el("bleSearchConnect"),
@@ -1020,17 +1021,23 @@ function bleFirmwareLabels() {
 function updateBleUpgradeUi() {
   const labels = bleFirmwareLabels();
   const type0Label = fields.bleResourceType0FileField?.querySelector("[data-ble-resource-label]");
+  const type1Label = fields.bleResourceType1FileField?.querySelector("[data-ble-resource-label]");
   const type2Label = fields.bleResourceType2FileField?.querySelector("[data-ble-resource-label]");
   if (type0Label) {
     type0Label.textContent = `0x00 ${labels.type0}`;
+  }
+  if (type1Label) {
+    type1Label.textContent = `0x01 ${labels.type1}`;
   }
   if (type2Label) {
     type2Label.textContent = `0x02 ${labels.type2}`;
   }
   fields.bleResourceType2FileField?.classList.toggle("hidden", !labels.supportsType2);
   const type0Case = state.cases.find((item) => item.id === "resource.type0.full");
+  const type1Case = state.cases.find((item) => item.id === "resource.type1.full");
   const type2Case = state.cases.find((item) => item.id === "resource.type2.full");
   if (type0Case) type0Case.title = `资源传输完整流程：0x00 ${labels.type0}`;
+  if (type1Case) type1Case.title = `资源传输完整流程：0x01 ${labels.type1}`;
   if (type2Case) type2Case.title = `资源传输完整流程：0x02 ${labels.type2}`;
   if (state.protocol === "ble") renderCases();
 }
@@ -1049,7 +1056,7 @@ async function loadBleResourceFile(input) {
   if (!file) return;
   const buffer = await file.arrayBuffer();
   const bytes = new Uint8Array(buffer);
-  const firmwareFile = [0, 2].includes(Number(fileType));
+  const firmwareFile = [0, 1, 2].includes(Number(fileType));
   const expectedVersion = firmwareFile ? firmwareVersionFromFilename(file.name) : "";
   state.bleResources[fileType] = {
     name: file.name,
@@ -3514,7 +3521,7 @@ function validateFirmwareInputs(item) {
     if (!state.bleResources[String(resource.fileType)]) {
       return { ok: false, message: `\u8bf7\u5148\u9009\u62e9\u8d44\u6e90\u7c7b\u578b 0x${resource.fileType.toString(16).padStart(2, "0").toUpperCase()} \u5bf9\u5e94\u7684\u6587\u4ef6` };
     }
-    if ([0, 2].includes(Number(resource.fileType)) && !resource.expectedVersion) {
+    if ([0, 1, 2].includes(Number(resource.fileType)) && !resource.expectedVersion) {
       return { ok: false, message: `资源类型 0x${resource.fileType.toString(16).padStart(2, "0").toUpperCase()} 的固件文件名中未识别到版本号` };
     }
     if (Number(resource.fileType) === 2 && !bleFirmwareLabels().supportsType2) {
@@ -5319,37 +5326,17 @@ function hasAnyConfigSection(data, sections) {
 
 function judgeBleVerificationData(verification) {
   const received = verification.result?.received || [];
-  const payload = firstBlePayload(received, verification.request?.cmd);
+  const expectedCommand = verification.request?.command ?? verification.request?.cmd ?? "";
+  const payload = firstBlePayload(received, expectedCommand);
   if (!payload) return { passed: false, message: "验证回复为空" };
-  if (verification.kind === "bleWifiListEmpty") {
-    if (bleAbsenceStatusMeansMissing(payload)) return { passed: true };
-    return Array.isArray(payload.wifiList) && payload.wifiList.length === 0
-      ? { passed: true }
-      : { passed: false, message: `WiFi 扫描关闭后仍返回 ${payload.wifiList?.length ?? "未知"} 条记录` };
-  }
+  const domainVerdict = judgeBleVerificationPayloads(
+    bleReplyPayloads(received),
+    verification.request,
+    verification.kind,
+    verification.expected,
+  );
+  if (domainVerdict) return domainVerdict;
   if (verification.kind === "bleStatusOnly") return { passed: true };
-  if (verification.kind === "bleContainsHex") {
-    return blePayloadContainsExpected(payload, verification.expected)
-      ? { passed: true }
-      : { passed: false, message: `未找到 ${verification.expected.valueText || verification.expected.valueHex || expectedBleHex(verification.expected)}` };
-  }
-  if (verification.kind === "bleNotContainsHex") {
-    if (bleAbsenceStatusMeansMissing(payload)) return { passed: true };
-    const label = verification.expected.valueText || verification.expected.valueHex || expectedBleHex(verification.expected);
-    return blePayloadContainsExpected(payload, verification.expected)
-      ? { passed: false, message: `${label} 仍存在` }
-      : { passed: true };
-  }
-  const haystack = JSON.stringify(payload).toUpperCase();
-  if (verification.kind === "bleContainsHex") {
-    const expected = expectedBleHex(verification.expected);
-    return haystack.includes(expected) ? { passed: true } : { passed: false, message: `未找到 ${verification.expected.valueText}` };
-  }
-  if (verification.kind === "bleNotContainsHex") {
-    const expected = expectedBleHex(verification.expected);
-    const label = verification.expected.valueText || verification.expected.valueHex || expected;
-    return haystack.includes(expected) ? { passed: false, message: `${label} 仍存在` } : { passed: true };
-  }
   const tlv = Array.isArray(payload.tlv) ? payload.tlv : [];
   if (verification.kind === "bleTlvContains") {
     const actualTags = new Set(tlv.map((item) => normalizeBleTag(item.tag)));
@@ -5365,41 +5352,9 @@ function judgeBleVerificationData(verification) {
   return actualHex.startsWith(expectedHex) ? { passed: true } : { passed: false, message: `${verification.expected.tag} 期望 ${expectedHex}，实际 ${actualHex}` };
 }
 
-function expectedBleHex(expected) {
-  if (expected.valueHex) return String(expected.valueHex).replace(/\s+/g, "").toUpperCase();
-  return textToHex(expected.valueText);
-}
-
-function blePayloadContainsExpected(payload, expected) {
-  const expectedHex = expectedBleHex(expected);
-  const expectedText = String(expected.valueText || "");
-  return blePayloadHexValues(payload).some((value) => value.includes(expectedHex))
-    || Boolean(expectedText && JSON.stringify(payload).includes(expectedText));
-}
-
-function blePayloadHexValues(payload) {
-  const values = [];
-  const pushHex = (value) => {
-    const normalized = normalizeHexText(value);
-    if (normalized) values.push(normalized);
-  };
-  pushHex(payload?.dataHex);
-  pushHex(payload?.rawHex);
-  pushHex(payload?.outerRawHex);
-  (payload?.tlv || []).forEach((item) => pushHex(item?.valueHex));
-  return values;
-}
-
 function normalizeHexText(value) {
   const normalized = String(value || "").replace(/[^0-9a-fA-F]/g, "").toUpperCase();
   return normalized.length % 2 === 0 ? normalized : "";
-}
-
-function textToHex(text) {
-  return [...String(text || "")]
-    .map((char) => char.charCodeAt(0).toString(16).padStart(2, "0"))
-    .join("")
-    .toUpperCase();
 }
 
 function judgeVerificationData(verification) {

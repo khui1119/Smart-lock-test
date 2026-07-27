@@ -68,13 +68,13 @@ def build_ble_net_mqtt_tlv(config: dict[str, Any]) -> list[dict[str, Any]]:
 
 def ble_resource_wire_file_type(file_type: int) -> int:
     logical_type = int(file_type)
-    return 0x01 if logical_type == 0 else logical_type
+    return {0: 0x01, 1: 0x00}.get(logical_type, logical_type)
 
 
 def build_ble_resource_tlv(preset: dict[str, Any], resource: dict[str, Any]) -> list[dict[str, Any]]:
     file_type = int(resource["fileType"]) if "fileType" in resource else 0
     if file_type not in BLE_RESOURCE_FILE_TYPES:
-        raise ble_protocol.ProtocolError("资源文件类型必须是 0、2~8")
+        raise ble_protocol.ProtocolError("资源文件类型必须是 0~8")
     wire_file_type = ble_resource_wire_file_type(file_type)
     size = max(0, int(resource.get("size") or 0))
     md5_hex = normalize_hex_string(str(resource.get("md5") or ""))
