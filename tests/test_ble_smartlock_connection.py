@@ -992,28 +992,28 @@ def test_ble_presets_match_v12_document_payload_shapes():
     assert ble_runtime.build_ble_message({"caseId": "config.queryAlerts", "ble": {"headerMode": "none"}})["payload"]["dataHex"] == "14 00"
     assert ble_runtime.build_ble_message({"caseId": "wifi.scanOn", "ble": {"headerMode": "none"}})["payload"]["dataHex"] == "01"
     assert ble_runtime.build_ble_message({"caseId": "access.queryRecords", "ble": {"headerMode": "none"}})["payload"]["dataHex"] == "00 00 FF 00 00 00 00 00 00 00 00 00 00 00 00"
-    assert ble_runtime.build_ble_message({"caseId": "whitelist.queryPassword", "ble": {"headerMode": "none"}})["payload"]["dataHex"] == "00 00 00 0A 54 45 53 54 50 57 44 30 30 31"
+    assert ble_runtime.build_ble_message({"caseId": "whitelist.queryPassword", "ble": {"headerMode": "none"}})["payload"]["dataHex"] == "00 00 00 06 31 32 33 34 35 36"
     add_password = ble_runtime.build_ble_message({"caseId": "whitelist.addPassword", "ble": {"headerMode": "none"}})["payload"]["dataHex"]
     assert add_password.startswith("00 00 00 00 00 00 00 00 00 00 00")
-    assert "00 00 0A 54 45 53 54 50 57 44 30 30 31" in add_password
+    assert "00 00 06 31 32 33 34 35 36" in add_password
     update_password = ble_runtime.build_ble_message({"caseId": "whitelist.updatePassword", "ble": {"headerMode": "none"}})["payload"]["dataHex"]
-    assert "54 45 53 54 50 57 44 30 30 31" in update_password
+    assert "31 32 33 34 35 36" in update_password
     assert "03 55 70 64" in update_password
     replace_password = ble_runtime.build_ble_message({"caseId": "whitelist.replacePassword", "ble": {"headerMode": "none"}})["payload"]["dataHex"]
-    assert replace_password.startswith("0A 54 45 53 54 50 57 44 30 30 31")
-    assert "54 45 53 54 50 57 44 30 30 33" in replace_password
+    assert replace_password.startswith("06 31 32 33 34 35 36")
+    assert "31 33 35 37 39 30" in replace_password
 
 
 def test_ble_password_whitelist_limit_variants_are_explicit_cases():
     cases = {case["id"]: case for case in list_ble_cases()}
     expected = {
-        "whitelist.addPassword.effectiveTime": ("TESTPWD004", "新增生效时间密码权限"),
-        "whitelist.addPassword.count": ("TESTPWD005", "新增次数生效密码权限"),
-        "whitelist.addPassword.period": ("TESTPWD006", "新增时段1生效密码权限"),
-        "whitelist.addPassword.period2": ("TESTPWD007", "新增时段2生效密码权限"),
-        "whitelist.addPassword.period3": ("TESTPWD008", "新增时段3生效密码权限"),
-        "whitelist.addPassword.week": ("TESTPWD009", "新增周重复密码权限"),
-        "whitelist.addPassword.combined": ("TESTPWD010", "新增全部周期组合密码权限"),
+        "whitelist.addPassword.effectiveTime": ("246801", "新增生效时间密码权限"),
+        "whitelist.addPassword.count": ("246802", "新增次数生效密码权限"),
+        "whitelist.addPassword.period": ("246803", "新增时段1生效密码权限"),
+        "whitelist.addPassword.period2": ("246804", "新增时段2生效密码权限"),
+        "whitelist.addPassword.period3": ("246805", "新增时段3生效密码权限"),
+        "whitelist.addPassword.week": ("246806", "新增周重复密码权限"),
+        "whitelist.addPassword.combined": ("246807", "新增全部周期组合密码权限"),
     }
 
     for case_id, (password, title) in expected.items():
@@ -1244,8 +1244,8 @@ def test_ble_report_marks_command_supported_when_business_success_follows_generi
 
     rendered = reporting.render_ble_frame_exchange_text(record)
 
-    assert "随后返回查询门状态成功（status=0x00）" in rendered
-    assert "以成功业务响应为准，设备支持查询门状态" in rendered
+    assert "设备返回查询门状态成功（status=0x00）；门状态：门已关" in rendered
+    assert "通用状态" not in rendered
 
 
 def test_ble_report_includes_physical_action_frames_and_deduplicates_main_request():
@@ -1329,8 +1329,8 @@ def test_ble_report_renders_every_resource_step_without_duplicate_main_frame():
     assert "完整返回帧: A5_RX_AE" in rendered
     assert "status=0xAE" in rendered
     assert "设备升级中" in rendered
-    assert "耗时=38ms" in rendered
-    assert "设备要求最小推送间隔=40ms" in rendered
+    assert "耗时=38ms" not in rendered
+    assert "设备要求最小推送间隔=40ms" not in rendered
 
 
 def test_ble_connect_rescans_when_sn_is_provided_even_with_stale_address(monkeypatch):
@@ -1455,7 +1455,7 @@ def test_ble_report_includes_successful_auto_reconnect_step():
 
     assert "BLE 自动重连" in rendered
     assert "重新扫描、连接、订阅 Notify 并认证" in rendered
-    assert "耗时=1234ms" in rendered
+    assert "耗时=1234ms" not in rendered
     assert "完整发送帧: MAIN_TX" in rendered
 
 

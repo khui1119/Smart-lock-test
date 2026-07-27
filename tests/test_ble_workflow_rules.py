@@ -51,7 +51,7 @@ def test_ble_password_preparation_uses_protocol_case_requests():
     assert preparation["request"] == {"caseId": "whitelist.addPassword"}
     assert preparation["acceptableCodes"] == ["0x00", "0x1E", "0x1F"]
     assert preparation["confirmation"]["request"] == {"caseId": "whitelist.queryPassword"}
-    assert preparation["confirmation"]["expected"] == {"valueText": "TESTPWD001"}
+    assert preparation["confirmation"]["expected"] == {"valueText": "123456"}
 
 
 def test_ble_physical_preparation_and_cleanup_share_same_password_case():
@@ -83,7 +83,7 @@ def test_ble_verification_supports_protocol_alias_and_multi_step_closure():
     assert [item["kind"] for item in values["network"]] == ["bleTlvContains"]
     assert values["network"][0]["label"] == "MQTT 连接成功后查询确认 WiFi/MQTT 配置"
     assert values["replace"][0]["request"] == {"caseId": "whitelist.queryReplacedPassword"}
-    assert values["replace"][0]["expected"]["valueText"] == "TESTPWD003"
+    assert values["replace"][0]["expected"]["valueText"] == "135790"
 
 
 def test_ble_password_whitelist_limit_variants_have_query_closure():
@@ -103,13 +103,13 @@ def test_ble_password_whitelist_limit_variants_have_query_closure():
         "whitelist.addPassword.combined.query",
     ]
     assert [item["expected"]["valueText"] for item in values] == [
-        "TESTPWD004",
-        "TESTPWD005",
-        "TESTPWD006",
-        "TESTPWD007",
-        "TESTPWD008",
-        "TESTPWD009",
-        "TESTPWD010",
+        "246801",
+        "246802",
+        "246803",
+        "246804",
+        "246805",
+        "246806",
+        "246807",
     ]
 
 

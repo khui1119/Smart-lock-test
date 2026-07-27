@@ -538,15 +538,9 @@ def ble_frame_exchanges(record: dict[str, Any]) -> list[dict[str, str]]:
             None,
         )
         if generic_error and successful_business:
-            status = str(generic_error.get("status") or "")
-            status_text = str(generic_error.get("statusText") or "")
-            suffix = f"，{status_text}" if status_text else ""
             plain_lines = ble_plain_lines(successful_business)
             detail = f"；{'；'.join(plain_lines)}" if plain_lines else ""
-            return (
-                f"设备先返回通用状态（status={status}{suffix}），随后返回{action}成功"
-                f"（status=0x00）{detail}；以成功业务响应为准，设备支持{action}"
-            )
+            return f"设备返回{action}成功（status=0x00）{detail}"
         return "；".join(describe_reply(action, value) for value in replies)
 
     def add(
@@ -577,17 +571,8 @@ def ble_frame_exchanges(record: dict[str, Any]) -> list[dict[str, str]]:
             reply_meaning = "该中间数据包按协议允许无应答"
         else:
             reply_meaning = describe_reply(action, "")
-        details = []
-        if status:
-            details.append(f"步骤状态={status}")
-        if elapsed_ms is not None:
-            details.append(f"耗时={elapsed_ms}ms")
-        if push_interval_ms is not None:
-            details.append(f"设备要求最小推送间隔={push_interval_ms}ms")
         if error:
-            details.append(f"错误={error}")
-        if details:
-            reply_meaning = f"{reply_meaning}；{'；'.join(details)}"
+            reply_meaning = f"{reply_meaning}；错误={error}"
         exchanges.append(
             {
                 "label": f"发送{action}",
@@ -873,6 +858,9 @@ def render_ble_received_text(messages: list[Any]) -> str:
 
 
 def ble_plain_lines(payload: dict[str, Any]) -> list[str]:
+    business_lines = payload.get("businessLines")
+    if isinstance(business_lines, list):
+        return [str(line) for line in business_lines if str(line).strip()]
     structured = ble_structured_plain_lines(payload)
     if structured:
         return structured
@@ -885,9 +873,6 @@ def ble_plain_lines(payload: dict[str, Any]) -> list[str]:
 
 
 def ble_structured_plain_lines(payload: dict[str, Any]) -> list[str]:
-    business_lines = payload.get("businessLines")
-    if isinstance(business_lines, list):
-        return [str(line) for line in business_lines if str(line).strip()]
     wifi_list = payload.get("wifiList")
     if isinstance(wifi_list, list):
         if not wifi_list:

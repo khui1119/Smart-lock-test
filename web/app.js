@@ -4550,13 +4550,12 @@ function bleFrameExchanges(record) {
     if (options.replyMeaning) {
       replyMeaning = options.replyMeaning;
     } else if (genericError && successfulBusiness) {
-      const statusText = genericError.statusText ? `，${genericError.statusText}` : "";
       const plain = formatBlePlain(successfulBusiness)
         .split("\n")
         .map((line) => line.trim())
         .filter((line) => line && line !== "(无)")
         .join("；");
-      replyMeaning = `设备先返回通用状态（status=${genericError.status}${statusText}），随后返回${action}成功（status=0x00）${plain ? `；${plain}` : ""}；以成功业务响应为准，设备支持${action}`;
+      replyMeaning = `设备返回${action}成功（status=0x00）${plain ? `；${plain}` : ""}`;
     } else {
       replyMeaning = replies.length
         ? replies.map((raw, index) => describeReply(action, payloads[index], raw)).join("；")
@@ -4564,14 +4563,7 @@ function bleFrameExchanges(record) {
           ? "该中间数据包按协议允许无应答"
           : describeReply(action, null, "");
     }
-    const details = [];
-    if (options.status) details.push(`步骤状态=${options.status}`);
-    if (options.elapsedMs !== undefined && options.elapsedMs !== null) details.push(`耗时=${options.elapsedMs}ms`);
-    if (options.pushIntervalMs !== undefined && options.pushIntervalMs !== null) {
-      details.push(`设备要求最小推送间隔=${options.pushIntervalMs}ms`);
-    }
-    if (options.error) details.push(`错误=${options.error}`);
-    if (details.length) replyMeaning = `${replyMeaning}；${details.join("；")}`;
+    if (options.error) replyMeaning = `${replyMeaning}；错误=${options.error}`;
     exchanges.push({
       label: `发送${action}`,
       sent: sent || "",
@@ -4746,6 +4738,13 @@ function formatBleTlv(tlv, payload = null) {
 }
 
 function formatBlePlain(payload) {
+  if (Array.isArray(payload?.businessLines)) {
+    const business = payload.businessLines
+      .filter((line) => String(line || "").trim())
+      .map((line) => `  ${line}`)
+      .join("\n");
+    return business || "  (无)";
+  }
   const structured = formatBleStructuredPlain(payload);
   if (structured) return structured;
   const lines = (payload?.tlv || [])
@@ -4758,12 +4757,6 @@ function formatBlePlain(payload) {
 }
 
 function formatBleStructuredPlain(payload) {
-  if (Array.isArray(payload?.businessLines)) {
-    return payload.businessLines
-      .filter((line) => String(line || "").trim())
-      .map((line) => `  ${line}`)
-      .join("\n");
-  }
   if (Array.isArray(payload?.wifiList)) {
     if (!payload.wifiList.length) return "  WiFi 列表为空";
     return payload.wifiList

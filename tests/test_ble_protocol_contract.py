@@ -97,7 +97,7 @@ def test_device_information_business_meanings_are_plain_language():
         "设备状态：正常状态",
         "绑定状态：未绑定",
         "锁体状态：已开锁",
-        "门状态：门已开；陀螺仪角度 10.2°；地磁角度 10.2°",
+        "门状态：门已开",
     ]
     assert "十进制" not in "\n".join(payload["businessLines"])
 
@@ -116,19 +116,16 @@ def test_device_configuration_business_meanings_include_units_and_switch_states(
 
     assert lines == [
         "锁声音：开启",
-        "自动落锁：开启；延时 30000 ms（30 秒）",
+        "自动落锁：开启；延时 30 秒",
         "键盘：禁用",
         "设备时区：UTC-8",
-        "蓝牙广播间隔：最小 1000 ms，最大 2000 ms",
+        "蓝牙广播间隔：1000～2000 ms",
         "开门超时时长：15 秒",
     ]
 
 
 def test_raw_response_business_meanings_cover_rssi_wifi_scan_and_voltage_current():
-    assert ble.decode_ble_business_lines(0x08, bytes.fromhex("00CA")) == [
-        "蓝牙位置标识：无位置信息",
-        "RSSI：-54 dBm",
-    ]
+    assert ble.decode_ble_business_lines(0x08, bytes.fromhex("00CA")) == ["RSSI：-54 dBm"]
     assert ble.decode_ble_business_lines(0x19, bytes.fromhex("00")) == ["WiFi 扫描：已关闭"]
     assert ble.decode_ble_business_lines(0xB3, bytes.fromhex("2E24000013000000")) == [
         "当前电压：9262 mV",
@@ -136,7 +133,7 @@ def test_raw_response_business_meanings_cover_rssi_wifi_scan_and_voltage_current
     ]
 
 
-def test_whitelist_and_access_record_business_meanings_decode_record_fields():
+def test_whitelist_and_access_record_business_meanings_only_keep_key_results():
     whitelist_record = bytes.fromhex(
         "0000000000" "0000000000" "00"
         "000000000000" "000000000000" "000000000000"
@@ -146,9 +143,7 @@ def test_whitelist_and_access_record_business_meanings_decode_record_fields():
         0x13,
         bytes.fromhex("01000100") + whitelist_record,
     )
-    assert whitelist_lines[:2] == ["白名单总数：1", "下一条记录索引：1"]
-    assert "白名单记录 1：密码；凭证=123456；用户=Test" in whitelist_lines
-    assert "剩余次数：不限" in whitelist_lines[-1]
+    assert whitelist_lines == ["白名单总数：1", "密码1：凭证=123456"]
 
     access_record = bytes.fromhex(
         "00" "06" "313233343536" "04" "54657374" "00C7A56500" "03"
@@ -157,10 +152,61 @@ def test_whitelist_and_access_record_business_meanings_decode_record_fields():
         0x14,
         bytes.fromhex("01000100") + access_record,
     )
-    assert access_lines[:2] == ["通行记录总数：1", "下一条记录索引：1"]
-    assert "类型=密码" in access_lines[2]
-    assert "凭证=123456" in access_lines[2]
-    assert "结果=不在权限时段内" in access_lines[2]
+    assert access_lines == ["通行记录1：密码"]
+
+
+def test_whitelist_summary_lists_each_returned_credential_without_permission_noise():
+    def password_record(password):
+        raw = password.encode()
+        return (
+            bytes(34)
+            + bytes([len(raw)])
+            + raw
+            + b"\x00"
+        )
+
+    lines = ble.decode_ble_business_lines(
+        0x13,
+        bytes.fromhex("02000200") + password_record("123456") + password_record("1247258"),
+    )
+
+    assert lines == [
+        "白名单总数：2",
+        "密码1：凭证=123456",
+        "密码2：凭证=1247258",
+    ]
+
+
+def test_whitelist_summary_keeps_only_enabled_permission_limits():
+    record = bytearray(34)
+    record[11:17] = bytes.fromhex("80700020FD00")
+    record[29:31] = (3).to_bytes(2, "little")
+    record[31] = 0x12
+    raw = b"246803"
+    record += bytes([len(raw)]) + raw + b"\x00"
+
+    lines = ble.decode_ble_business_lines(0x13, bytes.fromhex("01000100") + bytes(record))
+
+    assert lines == [
+        "白名单总数：1",
+        "密码1：凭证=246803；时段1=08:00:00 - 18:00:00；剩余次数=3",
+    ]
+    assert all("不限" not in line for line in lines)
+
+
+def test_wifi_list_summary_only_keeps_count_and_weak_signal_count():
+    def wifi(ssid, rssi):
+        name = ssid.encode()
+        body = bytes.fromhex("001122334455") + int(rssi).to_bytes(1, "little", signed=True) + b"\x03" + name
+        return bytes([len(body)]) + body
+
+    lines = ble.decode_ble_business_lines(
+        0x1A,
+        wifi("strong", -45) + wifi("weak-1", -61) + wifi("weak-2", -80),
+    )
+
+    assert lines == ["WiFi 列表：共 3 条；低于 -60 dBm：2 条"]
+    assert "SSID" not in "\n".join(lines)
 
 
 def test_network_config_passwords_are_rendered_in_plain_text():
@@ -178,10 +224,18 @@ def test_network_config_passwords_are_rendered_in_plain_text():
     assert all("******" not in line for line in lines)
 
 
-def test_unknown_tlv_keeps_tag_and_raw_hex_instead_of_guessing_decimal_value():
+def test_unknown_tlv_is_omitted_from_business_summary():
     lines = ble.decode_ble_business_lines(0x01, ble.tlv(0xEE, 0x07))
 
-    assert lines == ["0xEE：原始值 07"]
+    assert lines == []
+
+
+def test_failed_response_does_not_decode_echo_data_as_business_result():
+    echoed_query = bytes.fromhex("00000006313233343536")
+    payload = ble.parse_response(ble.build_response(0x13, 0x21, echoed_query, b""), b"").as_dict()
+
+    assert payload["statusText"] == "白名单不存在"
+    assert payload["businessLines"] == []
 
 
 def test_response_status_includes_protocol_business_meaning():
@@ -208,11 +262,11 @@ def test_header_modes_validate_required_identifiers():
 @pytest.mark.parametrize(
     ("tag", "value", "expected"),
     [
-        (0x03, 0x00, "门状态事件：关门"),
-        (0x03, 0x01, "门状态事件：开门"),
-        (0x03, 0x02, "门状态事件：开门超时"),
-        (0x05, 0x00, "锁状态事件：锁关"),
-        (0x05, 0x01, "锁状态事件：锁开"),
+        (0x03, 0x00, "门状态：关门"),
+        (0x03, 0x01, "门状态：开门"),
+        (0x03, 0x02, "门状态：开门超时"),
+        (0x05, 0x00, "锁状态：锁关"),
+        (0x05, 0x01, "锁状态：锁开"),
     ],
 )
 def test_ble_event_notify_decodes_physical_state_as_business_text(tag, value, expected):

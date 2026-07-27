@@ -118,7 +118,11 @@ class BleResponse:
             "headerHex": bytes_to_hex(self.header),
             "rawHex": bytes_to_hex(self.raw),
             "tlv": tlv_items,
-            "businessLines": decode_ble_business_lines(self.command, self.data, tlv_items),
+            "businessLines": (
+                decode_ble_business_lines(self.command, self.data, tlv_items)
+                if self.ok
+                else []
+            ),
         }
         if tlv_error:
             result["tlvError"] = tlv_error
@@ -256,7 +260,7 @@ def decode_ble_business_lines(
         try:
             tlv_items = decode_tlv(data)
         except ProtocolError:
-            return [f"原始数据：{bytes_to_hex(data)}"]
+            return ["返回数据格式异常"]
 
     lines = []
     for item in tlv_items:
@@ -266,7 +270,8 @@ def decode_ble_business_lines(
         except (ProtocolError, ValueError):
             continue
         text = decode_ble_tlv_business_text(command, tag, raw)
-        lines.append(text or f"{byte_hex(tag)}：原始值 {bytes_to_hex(raw) or '(空)'}")
+        if text:
+            lines.append(text)
     return lines
 
 
@@ -321,9 +326,7 @@ def _decode_device_info_tlv(tag: int, raw: bytes) -> str:
         state = {0x00: "门已关", 0x01: "门已开", 0x02: "陀螺仪未校准"}.get(
             raw[0], f"未知状态 {byte_hex(raw[0])}"
         )
-        gyro = int.from_bytes(raw[1:3], "little") / 10
-        geomagnetic = int.from_bytes(raw[3:5], "little") / 10
-        return f"门状态：{state}；陀螺仪角度 {gyro:.1f}°；地磁角度 {geomagnetic:.1f}°"
+        return f"门状态：{state}"
     if tag == 0x10 and len(raw) == 5:
         return f"固件发布时间：{_format_timestamp(raw)}"
     return ""
@@ -390,7 +393,7 @@ def _decode_device_config_tlv(tag: int, raw: bytes) -> str:
         state = "开启" if raw[0] == 1 else "关闭" if raw[0] == 0 else f"未知值 {byte_hex(raw[0])}"
         if len(raw) >= 5:
             delay = int.from_bytes(raw[1:5], "little")
-            return f"自动落锁：{state}；延时 {delay} ms（{delay / 1000:g} 秒）"
+            return f"自动落锁：{state}；延时 {delay / 1000:g} 秒"
         return f"自动落锁：{state}"
     if tag == 0x06 and len(raw) == 5:
         return f"设备时间：{_format_timestamp(raw)}"
@@ -400,7 +403,7 @@ def _decode_device_config_tlv(tag: int, raw: bytes) -> str:
     if tag == 0x08 and len(raw) == 4:
         minimum = int.from_bytes(raw[:2], "little")
         maximum = int.from_bytes(raw[2:], "little")
-        return f"蓝牙广播间隔：最小 {minimum} ms，最大 {maximum} ms"
+        return f"蓝牙广播间隔：{minimum}～{maximum} ms"
     if tag == 0x0F:
         return "设备认证秘钥：******"
     if tag == 0x15 and len(raw) == 2:
@@ -459,42 +462,35 @@ def _decode_event_tlv(tag: int, raw: bytes) -> str:
             0x03: "关门超时",
             0x04: "虚掩报警",
         }.get(raw[0], f"未知门状态 {byte_hex(raw[0])}")
-        return f"门状态事件：{state}"
+        return f"门状态：{state}"
     if tag == 0x04 and len(raw) == 1:
         return f"电量上报：{raw[0]}%"
     if tag == 0x05 and len(raw) == 1:
         state = {0x00: "锁关", 0x01: "锁开"}.get(raw[0], f"未知锁状态 {byte_hex(raw[0])}")
-        return f"锁状态事件：{state}"
+        return f"锁状态：{state}"
     if tag == 0x07 and len(raw) == 1:
-        return f"键盘连续输错事件：{raw[0]} 次"
+        return f"键盘连续输错：{raw[0]} 次"
     if tag == 0x0A and len(raw) == 1:
-        return f"固件升级进度：{raw[0]}%"
+        return f"升级进度：{raw[0]}%"
     if tag == 0x0B and len(raw) == 1:
-        return f"电机堵转事件：状态 {byte_hex(raw[0])}"
+        return "电机堵转"
     if tag == 0x0E and len(raw) == 1:
-        return f"指纹连续输错事件：{raw[0]} 次"
+        return f"指纹连续输错：{raw[0]} 次"
     if tag == 0x80:
-        return f"指纹录入事件：{bytes_to_hex(raw) or '(空)'}"
+        return "指纹录入状态已更新"
     return ""
 
 
 def _decode_rssi_business_lines(data: bytes) -> list[str]:
     if len(data) != 2:
-        return [f"RSSI 数据格式异常：{bytes_to_hex(data) or '(空)'}"]
-    location = {
-        0x00: "无位置信息",
-        0x01: "INDOOR",
-        0x02: "OUTDOOR",
-        0x03: "INDOOR IBEACON",
-        0x04: "OUTDOOR IBEACON",
-    }.get(data[0], f"未知位置标识 {byte_hex(data[0])}")
+        return ["RSSI 数据格式异常"]
     rssi = int.from_bytes(data[1:2], "little", signed=True)
-    return [f"蓝牙位置标识：{location}", f"RSSI：{rssi} dBm"]
+    return [f"RSSI：{rssi} dBm"]
 
 
 def _decode_wifi_scan_business_lines(data: bytes) -> list[str]:
     if len(data) != 1:
-        return [f"WiFi 扫描状态格式异常：{bytes_to_hex(data) or '(空)'}"]
+        return ["WiFi 扫描状态格式异常"]
     state = "已开启" if data[0] == 1 else "已关闭" if data[0] == 0 else f"未知值 {byte_hex(data[0])}"
     return [f"WiFi 扫描：{state}"]
 
@@ -502,26 +498,21 @@ def _decode_wifi_scan_business_lines(data: bytes) -> list[str]:
 def _decode_wifi_list_business_lines(data: bytes) -> list[str]:
     items = decode_wifi_list(data)
     if not items:
-        return ["WiFi 列表为空"] if not data else [f"WiFi 列表格式异常：{bytes_to_hex(data)}"]
-    return [
-        (
-            f"{index}. SSID={item['ssid']}；BSSID={item['bssid']}；"
-            f"RSSI={item['rssi']} dBm；安全={item['securityText']}"
-        )
-        for index, item in enumerate(items, start=1)
-    ]
+        return ["WiFi 列表为空"] if not data else ["WiFi 列表格式异常"]
+    weak_count = sum(1 for item in items if item["rssi"] < -60)
+    return [f"WiFi 列表：共 {len(items)} 条；低于 -60 dBm：{weak_count} 条"]
 
 
 def _decode_compensation_business_lines(data: bytes, kind: str) -> list[str]:
     if len(data) != 4:
-        return [f"{kind}补偿系数格式异常：{bytes_to_hex(data) or '(空)'}"]
+        return [f"{kind}补偿系数格式异常"]
     value = int.from_bytes(data, "little")
-    return [f"{kind}补偿系数：{value}（协议值，放大 1000 倍）"]
+    return [f"{kind}补偿系数：{value}"]
 
 
 def _decode_voltage_current_business_lines(data: bytes) -> list[str]:
     if len(data) != 8:
-        return [f"电压电流数据格式异常：{bytes_to_hex(data) or '(空)'}"]
+        return ["电压电流数据格式异常"]
     voltage = int.from_bytes(data[:4], "little")
     current = int.from_bytes(data[4:], "little")
     return [f"当前电压：{voltage} mV", f"当前电流：{current} mA"]
@@ -529,10 +520,9 @@ def _decode_voltage_current_business_lines(data: bytes) -> list[str]:
 
 def _decode_whitelist_business_lines(data: bytes) -> list[str]:
     if len(data) < 4:
-        return [f"白名单查询结果格式异常：{bytes_to_hex(data) or '(空)'}"]
+        return ["白名单查询结果格式异常"]
     total = int.from_bytes(data[:2], "little")
-    next_index = int.from_bytes(data[2:4], "little")
-    lines = [f"白名单总数：{total}", f"下一条记录索引：{next_index}"]
+    lines = [f"白名单总数：{total}"]
     offset = 4
     record_index = 1
     while offset < len(data):
@@ -542,54 +532,49 @@ def _decode_whitelist_business_lines(data: bytes) -> list[str]:
             break
         offset = next_offset
         record_index += 1
-    if offset == 4:
-        lines.append("本次未返回白名单记录")
     return lines
 
 
 def _decode_whitelist_record(data: bytes, offset: int, index: int) -> tuple[list[str], int]:
     remaining = len(data) - offset
     if remaining < 36:
-        return [f"白名单记录 {index} 格式异常：剩余 {remaining} 字节"], len(data)
+        return ["白名单记录格式异常"], len(data)
     record = data[offset:]
     credential_length = record[34]
     credential_end = 35 + credential_length
     if len(record) <= credential_end:
-        return [f"白名单记录 {index} 格式异常：凭证长度超出数据"], len(data)
+        return ["白名单记录格式异常"], len(data)
     username_length = record[credential_end]
     end = credential_end + 1 + username_length
     if len(record) < end:
-        return [f"白名单记录 {index} 格式异常：用户名长度超出数据"], len(data)
+        return ["白名单记录格式异常"], len(data)
 
     credential_type = record[32]
     credential = _decode_text(record[35:credential_end]) or "(空)"
-    username = _decode_text(record[credential_end + 1:end]) or "(空)"
-    valid_from = _format_timestamp(record[0:5])
-    valid_until = _format_timestamp(record[5:10])
-    week = _format_weekdays(record[10])
-    periods = [_format_period(record[start:start + 6]) for start in (11, 17, 23)]
-    count = int.from_bytes(record[29:31], "little")
-    cycle = _format_cycle_permissions(record[31])
     credential_type_text = _credential_type_text(credential_type)
-    source = {0x00: "上位机指令携带", 0x01: "设备本地录入"}.get(
-        record[33], f"未知来源 {byte_hex(record[33])}"
-    )
-    lines = [
-        f"白名单记录 {index}：{credential_type_text}；凭证={credential}；用户={username}",
-        f"生效时间：{valid_from}；失效时间：{valid_until}",
-        f"周重复：{week}；时段 1：{periods[0]}；时段 2：{periods[1]}；时段 3：{periods[2]}",
-        f"剩余次数：{'不限' if count == 0 else count}；权限条件：{cycle}；凭证来源：{source}",
-    ]
+    summary = [f"{credential_type_text}{index}：凭证={credential}"]
+    valid_from = int.from_bytes(record[0:5], "little")
+    valid_until = int.from_bytes(record[5:10], "little")
+    if valid_from or valid_until:
+        summary.append(f"有效期={_format_timestamp(record[0:5])}～{_format_timestamp(record[5:10])}")
+    cycle = record[31]
+    if cycle & 0x01:
+        summary.append(f"周重复={_format_weekdays(record[10])}")
+    for bit, start, period_index in ((0x02, 11, 1), (0x04, 17, 2), (0x08, 23, 3)):
+        if cycle & bit:
+            summary.append(f"时段{period_index}={_format_period(record[start:start + 6])}")
+    if cycle & 0x10:
+        summary.append(f"剩余次数={int.from_bytes(record[29:31], 'little')}")
+    lines = ["；".join(summary)]
     return lines, offset + end
 
 
 def _decode_access_record_business_lines(data: bytes, has_page_header: bool = True) -> list[str]:
     if has_page_header:
         if len(data) < 4:
-            return [f"通行记录查询结果格式异常：{bytes_to_hex(data) or '(空)'}"]
+            return ["通行记录查询结果格式异常"]
         total = int.from_bytes(data[:2], "little")
-        next_index = int.from_bytes(data[2:4], "little")
-        lines = [f"通行记录总数：{total}", f"下一条记录索引：{next_index}"]
+        lines = []
         offset = 4
     else:
         lines = []
@@ -599,40 +584,25 @@ def _decode_access_record_business_lines(data: bytes, has_page_header: bool = Tr
     while offset < len(data):
         remaining = data[offset:]
         if len(remaining) < 9:
-            lines.append(f"通行记录 {record_index} 格式异常：剩余 {len(remaining)} 字节")
+            lines.append("通行记录格式异常")
             break
         credential_length = remaining[1]
         credential_end = 2 + credential_length
         if len(remaining) <= credential_end:
-            lines.append(f"通行记录 {record_index} 格式异常：凭证长度超出数据")
+            lines.append("通行记录格式异常")
             break
         username_length = remaining[credential_end]
         end = credential_end + 1 + username_length + 6
         if len(remaining) < end:
-            lines.append(f"通行记录 {record_index} 格式异常：记录字段不完整")
+            lines.append("通行记录格式异常")
             break
-        credential = _decode_text(remaining[2:credential_end]) or "(空)"
         username_start = credential_end + 1
         username_end = username_start + username_length
-        username = _decode_text(remaining[username_start:username_end]) or "(空)"
-        timestamp = _format_timestamp(remaining[username_end:username_end + 5])
-        result_code = remaining[username_end + 5]
-        result_text = {
-            0x00: "成功",
-            0x01: "未在白名单",
-            0x02: "白名单过期",
-            0x03: "不在权限时段内",
-            0x04: "次数已用完",
-            0xFF: "未知错误",
-        }.get(result_code, f"未知结果 {byte_hex(result_code)}")
-        lines.append(
-            f"通行记录 {record_index}：类型={_access_type_text(remaining[0])}；"
-            f"凭证={credential}；用户={username}；时间={timestamp}；结果={result_text}"
-        )
+        lines.append(f"通行记录{record_index}：{_access_type_text(remaining[0])}")
         offset += end
         record_index += 1
-    if has_page_header and offset == 4:
-        lines.append("本次未返回通行记录")
+    if has_page_header and total == 0 and not lines:
+        lines.append("暂无通行记录")
     return lines
 
 
@@ -646,7 +616,7 @@ def _format_timestamp(raw: bytes) -> str:
         text = datetime.fromtimestamp(value).strftime("%Y-%m-%d %H:%M:%S")
     except (OSError, OverflowError, ValueError):
         return f"时间戳 {value}"
-    return f"{text}（时间戳 {value}）"
+    return text
 
 
 def _format_period(raw: bytes) -> str:
