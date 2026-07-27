@@ -4521,6 +4521,12 @@ function bleFrameExchanges(record) {
             ? `设备返回${action}失败（status=${status}）`
             : `设备返回${action}应答`;
     }
+    if (replyPayload.networkEvent && typeof replyPayload.networkEvent === "object") {
+      const event = replyPayload.networkEvent;
+      const code = String(event.code || "");
+      const text = String(event.text || code || "未知网络状态");
+      return `设备上报${text}${code ? `（code=${code}）` : ""}`;
+    }
     const status = String(replyPayload.status || bleReplyStatusFromFrame(raw));
     const statusText = String(replyPayload.statusText || "");
     const meaning = status === "0x00"

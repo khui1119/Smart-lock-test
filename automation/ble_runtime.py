@@ -1112,7 +1112,7 @@ def run_ble_visual_case(request: dict[str, Any]) -> dict[str, Any]:
     if wait_for_mqtt:
         timeout = max(timeout, float(preset.get("networkConnectTimeout") or 60))
     result = (
-        session.write_and_collect_with_keepalive(frame, timeout, ble_mqtt_connected_received)
+        session.write_and_collect_with_keepalive(frame, timeout, ble_network_config_terminal_received)
         if wait_for_mqtt
         else session.write_and_wait(frame, timeout)
     )
@@ -1126,9 +1126,16 @@ def run_ble_visual_case(request: dict[str, Any]) -> dict[str, Any]:
             if isinstance(event, dict):
                 progress.append(event)
         result["networkProgress"] = progress
-        if not any(item.get("mqttConnected") for item in progress):
+        last_network_event = progress[-1] if progress else {}
+        if not last_network_event.get("mqttConnected"):
             result["ok"] = False
-            result["error"] = f"{int(timeout)} 秒内未收到“MQTT连接成功”上报，未执行配置回查"
+            if last_network_event:
+                code = str(last_network_event.get("code") or "")
+                text = str(last_network_event.get("text") or code or "未知网络状态")
+                prefix = "设备最后上报" if code in {"0xF0", "0xF1", "0xF2"} else f"{int(timeout)} 秒内连接未完成；设备最后上报"
+                result["error"] = f"{prefix}：{text}{f'（{code}）' if code else ''}，未执行配置回查"
+            else:
+                result["error"] = f"{int(timeout)} 秒内未收到网络状态上报，未执行配置回查"
     if preset.get("reconnectAfterCommand"):
         command_messages = ble_matching_command_messages(result.get("received") or [], int(preset["command"]))
         successful_reply = next(
@@ -1308,43 +1315,35 @@ def coalesce_ble_notify_frames(raw_messages: list[bytes]) -> list[bytes]:
     return frames or raw_messages
 
 
-def ble_mqtt_connected_received(raw_messages: list[bytes]) -> bool:
+def ble_network_config_terminal_received(raw_messages: list[bytes]) -> bool:
     frames, _remainder = split_ble_notify_frames(raw_messages)
+    last_event: dict[str, Any] = {}
     for item in frames:
         try:
             payload = ble_protocol.parse_outer_response(item).as_dict()
         except ble_protocol.ProtocolError:
             continue
         event = payload.get("networkEvent")
-        if isinstance(event, dict) and event.get("mqttConnected"):
-            return True
-    return False
+        if isinstance(event, dict):
+            last_event = event
+    return last_event.get("code") in {"0x07", "0xF0", "0xF1", "0xF2"}
 
 
 def ble_filter_network_config_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    milestone_index = next(
-        (
-            index
-            for index, message in enumerate(messages)
-            if isinstance(message, dict)
-            and isinstance(message.get("payload"), dict)
-            and isinstance(message["payload"].get("networkEvent"), dict)
-            and message["payload"]["networkEvent"].get("code") in {"0x04", "0x07"}
-        ),
-        None,
-    )
-    if milestone_index is None:
-        return messages
-    return [
-        message
-        for index, message in enumerate(messages)
-        if not (
-            index < milestone_index
-            and isinstance(message, dict)
-            and isinstance(message.get("payload"), dict)
-            and isinstance(message["payload"].get("networkEvent"), dict)
-        )
-    ]
+    command_indexes = []
+    network_indexes = []
+    for index, message in enumerate(messages):
+        payload = message.get("payload") if isinstance(message, dict) else None
+        if not isinstance(payload, dict):
+            continue
+        if payload.get("command") == "0x17":
+            command_indexes.append(index)
+        if isinstance(payload.get("networkEvent"), dict):
+            network_indexes.append(index)
+    selected = set(command_indexes)
+    if network_indexes:
+        selected.add(network_indexes[-1])
+    return [message for index, message in enumerate(messages) if index in selected]
 
 
 def ble_version_from_result(result: dict[str, Any], tag: str) -> str:

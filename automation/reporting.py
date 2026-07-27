@@ -502,6 +502,11 @@ def ble_frame_exchanges(record: dict[str, Any]) -> list[dict[str, str]]:
             payload = ble_protocol.parse_outer_response(raw).as_dict()
         except (ble_protocol.ProtocolError, ValueError):
             return f"设备返回{action}应答，但帧解析失败"
+        network_event = payload.get("networkEvent")
+        if isinstance(network_event, dict):
+            code = str(network_event.get("code") or "")
+            text = str(network_event.get("text") or code or "未知网络状态")
+            return f"设备上报{text}{f'（code={code}）' if code else ''}"
         status = str(payload.get("status") or "")
         status_text = str(payload.get("statusText") or "")
         if status == "0x00":

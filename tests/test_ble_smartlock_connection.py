@@ -276,7 +276,7 @@ def test_ble_frontend_defines_closure_for_state_changing_operations():
     assert "bleMqttConnected" not in workflows_js
     assert "bleWifiListEmpty" in workflows_js
     assert "bleWifiListEmpty" in app_js
-    assert "ble_mqtt_connected_received" in runtime_py
+    assert "ble_network_config_terminal_received" in runtime_py
     assert "runVerificationRequestWithPolling" in app_js
     assert "blePayloadContainsExpected" in app_js
     assert "normalizeHexText" in app_js
@@ -879,10 +879,80 @@ def test_ble_wifi_mqtt_config_waits_for_terminal_event_before_query(mqtt_connect
             ble_runtime.BLE_SESSIONS.pop("net-session", None)
 
     assert session.timeout == 60
-    assert session.predicate is ble_runtime.ble_mqtt_connected_received
+    assert session.predicate is ble_runtime.ble_network_config_terminal_received
     assert result["ok"] is mqtt_connected
     if not mqtt_connected:
-        assert "未收到“MQTT连接成功”上报" in result["error"]
+        assert "设备最后上报：网络连接成功，已成功分配ip（0x04）" in result["error"]
+
+
+def test_ble_wifi_mqtt_config_uses_last_terminal_network_event():
+    class FakeSession:
+        events = []
+
+        def write_and_collect_with_keepalive(self, frame, timeout, completion_predicate):
+            return {
+                "ok": True,
+                "elapsedMs": 10,
+                "published": {"topic": "BLE GATT Write", "payload": ble_protocol.frame_summary(frame)},
+                "replyTopic": "BLE Notify",
+                "received": [
+                    {"topic": "BLE Notify", "payload": {"command": "0x17", "status": "0x00"}},
+                    {
+                        "topic": "BLE Notify",
+                        "payload": {
+                            "command": "0x70",
+                            "status": "0x00",
+                            "networkEvent": {
+                                "code": "0xF1",
+                                "text": "网络连接超时",
+                                "mqttConnected": False,
+                            },
+                        },
+                    },
+                    {"topic": "BLE Notify", "payload": {"command": "0xFF", "status": "0x03"}},
+                ],
+            }
+
+    with ble_runtime.BLE_SESSIONS_LOCK:
+        ble_runtime.BLE_SESSIONS["net-terminal-session"] = FakeSession()
+    try:
+        result = ble_runtime.run_ble_visual_case({
+            "caseId": "net.configWifiMqtt",
+            "sessionId": "net-terminal-session",
+            "timeout": 1,
+            "ble": {"headerMode": "none"},
+            "netMqtt": {"wifiSsid": "LAB", "mqttHost": "192.168.1.20"},
+        })
+    finally:
+        with ble_runtime.BLE_SESSIONS_LOCK:
+            ble_runtime.BLE_SESSIONS.pop("net-terminal-session", None)
+
+    assert result["ok"] is False
+    assert result["error"] == "设备最后上报：网络连接超时（0xF1），未执行配置回查"
+    assert [message["payload"]["command"] for message in result["received"]] == ["0x17", "0x70"]
+    assert result["networkProgress"] == [{
+        "code": "0xF1",
+        "text": "网络连接超时",
+        "mqttConnected": False,
+    }]
+    failure_inner = ble_protocol.build_response(0x70, 0, ble_protocol.tlv(0x01, 0xF1), b"")
+    failure_outer = ble_protocol.build_response(
+        0x0F,
+        0,
+        ble_protocol.OUTER_P3_TRANSPARENT + failure_inner,
+        ble_protocol.HEADER_55AA,
+    )
+    rendered = reporting.render_ble_frame_exchange_text({
+        "name": "配置 WiFi 和 MQTT",
+        "sent": {"payload": {"rawHex": "CONFIG_TX"}},
+        "received": [{
+            "payload": {
+                **ble_protocol.parse_outer_response(failure_outer).as_dict(),
+                "outerRawHex": ble_protocol.bytes_to_hex(failure_outer),
+            },
+        }],
+    })
+    assert "设备上报网络连接超时（code=0xF1）" in rendered
 
 
 def test_ble_network_config_wait_releases_command_lock_for_keepalive(monkeypatch):
@@ -903,7 +973,7 @@ def test_ble_network_config_wait_releases_command_lock_for_keepalive(monkeypatch
     monkeypatch.setattr(ble_runtime, "collect_ble_messages", collect)
     frame = ble_protocol.build_case_request({"command": 0x17, "dataHex": "010100"}, {"headerMode": "none"})
 
-    session.write_and_collect_with_keepalive(frame, 60, ble_runtime.ble_mqtt_connected_received)
+    session.write_and_collect_with_keepalive(frame, 60, ble_runtime.ble_network_config_terminal_received)
 
     assert lock_states == [("write", True), ("collect", False)]
 
@@ -931,8 +1001,25 @@ def test_ble_network_config_filters_only_pre_success_status_events():
 
     assert [item["payload"]["command"] for item in filtered] == ["0x17", "0x70"]
     assert filtered[-1]["payload"]["networkEvent"]["code"] == "0x07"
-    failure_messages = [message("", "0x17"), message("0x02"), message("0xF2")]
-    assert ble_runtime.ble_filter_network_config_messages(failure_messages) == failure_messages
+    failure_messages = [message("", "0x17"), message("0x02"), message("0xF2"), message("", "0xFF")]
+    filtered_failure = ble_runtime.ble_filter_network_config_messages(failure_messages)
+    assert [item["payload"]["command"] for item in filtered_failure] == ["0x17", "0x70"]
+    assert filtered_failure[-1]["payload"]["networkEvent"]["code"] == "0xF2"
+
+
+def test_ble_network_config_completion_uses_terminal_network_status():
+    def network_frame(code):
+        inner = ble_protocol.build_response(0x70, 0, ble_protocol.tlv(0x01, code), b"")
+        return ble_protocol.build_response(
+            0x0F,
+            0,
+            ble_protocol.OUTER_P3_TRANSPARENT + inner,
+            ble_protocol.HEADER_55AA,
+        )
+
+    assert ble_runtime.ble_network_config_terminal_received([network_frame(0x04)]) is False
+    assert ble_runtime.ble_network_config_terminal_received([network_frame(0x07)]) is True
+    assert ble_runtime.ble_network_config_terminal_received([network_frame(0xF1)]) is True
 
 
 def test_ble_version_from_result_reads_tlv_text():
@@ -1108,7 +1195,7 @@ def test_ble_message_collection_waits_for_delayed_notify_fragments():
     assert ble_runtime.coalesce_ble_notify_frames(collected) == [outer]
 
 
-def test_ble_message_collection_waits_until_mqtt_connected_event():
+def test_ble_message_collection_waits_until_terminal_network_event():
     accepted_inner = ble_protocol.build_response(0x17, 0, ble_protocol.tlv(0x02, "LAB"), b"")
     wifi_inner = ble_protocol.build_response(0x70, 0, ble_protocol.tlv(0x01, 0x04), b"")
     mqtt_inner = ble_protocol.build_response(0x70, 0, ble_protocol.tlv(0x01, 0x07), b"")
@@ -1127,11 +1214,11 @@ def test_ble_message_collection_waits_until_mqtt_connected_event():
 
     publisher = threading.Thread(target=publish_progress)
     publisher.start()
-    collected = ble_runtime.collect_ble_messages(messages, 1, ble_runtime.ble_mqtt_connected_received)
+    collected = ble_runtime.collect_ble_messages(messages, 1, ble_runtime.ble_network_config_terminal_received)
     publisher.join()
 
     assert ble_runtime.coalesce_ble_notify_frames(collected) == frames
-    assert ble_runtime.ble_mqtt_connected_received(collected) is True
+    assert ble_runtime.ble_network_config_terminal_received(collected) is True
 
 
 def test_ble_report_lists_all_closure_frames_and_no_reply():
