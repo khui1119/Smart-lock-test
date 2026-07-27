@@ -499,8 +499,7 @@ def _decode_wifi_list_business_lines(data: bytes) -> list[str]:
     items = decode_wifi_list(data)
     if not items:
         return ["WiFi 列表为空"] if not data else ["WiFi 列表格式异常"]
-    weak_count = sum(1 for item in items if item["rssi"] < -60)
-    return [f"WiFi 列表：共 {len(items)} 条；低于 -60 dBm：{weak_count} 条"]
+    return [f"WiFi 列表：共 {len(items)} 条"]
 
 
 def _decode_compensation_business_lines(data: bytes, kind: str) -> list[str]:

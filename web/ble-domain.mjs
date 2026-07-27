@@ -68,7 +68,7 @@ export function bleAbsenceStatusMeansMissing(payload = {}) {
 }
 
 export function judgeBleWifiList(caseId, payload = {}) {
-  if (!["wifi.list", "wifi.listStrong"].includes(caseId)) return null;
+  if (caseId !== "wifi.list") return null;
   const list = payload?.wifiList;
   if (!Array.isArray(list)) {
     return {
@@ -77,14 +77,9 @@ export function judgeBleWifiList(caseId, payload = {}) {
       message: "WiFi 列表回复未完成解析",
     };
   }
-  const belowThreshold = caseId === "wifi.listStrong"
-    ? list.filter((entry) => Number(entry?.rssi) < -60).length
-    : 0;
   return {
     passed: true,
     code: payload?.status || "0x00",
-    message: belowThreshold
-      ? `status=0x00，已解析 ${list.length} 条 WiFi，其中 ${belowThreshold} 条 RSSI 低于 -60dBm`
-      : `status=0x00，已解析 ${list.length} 条 WiFi`,
+    message: `status=0x00，已解析 ${list.length} 条 WiFi`,
   };
 }

@@ -20,32 +20,22 @@ def run_ble_domain(expression: str):
     return json.loads(result.stdout)
 
 
-def test_strong_wifi_list_accepts_successful_parsed_device_reply():
+def test_wifi_list_accepts_successful_parsed_device_reply_without_rssi_statistics():
     verdict = run_ble_domain(
-        "domain.judgeBleWifiList('wifi.listStrong',"
+        "domain.judgeBleWifiList('wifi.list',"
         "{status:'0x00',wifiList:[{rssi:-29},{rssi:-60},{rssi:-71}]})"
     )
 
     assert verdict == {
         "passed": True,
         "code": "0x00",
-        "message": "status=0x00，已解析 3 条 WiFi，其中 1 条 RSSI 低于 -60dBm",
+        "message": "status=0x00，已解析 3 条 WiFi",
     }
-
-
-def test_strong_wifi_list_uses_strictly_below_threshold_for_notice():
-    verdict = run_ble_domain(
-        "domain.judgeBleWifiList('wifi.listStrong',"
-        "{status:'0x00',wifiList:[{rssi:-29},{rssi:-60}]})"
-    )
-
-    assert verdict["passed"] is True
-    assert verdict["message"] == "status=0x00，已解析 2 条 WiFi"
 
 
 def test_wifi_list_still_fails_when_reply_cannot_be_parsed():
     verdict = run_ble_domain(
-        "domain.judgeBleWifiList('wifi.listStrong',{status:'0x00'})"
+        "domain.judgeBleWifiList('wifi.list',{status:'0x00'})"
     )
 
     assert verdict == {

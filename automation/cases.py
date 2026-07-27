@@ -120,7 +120,6 @@ BLE_PRESETS: dict[str, dict[str, Any]] = {
     "wifi.scanOn": {"command": 0x19, "dataHex": "01", "category": "WiFi", "title": "开启 WiFi 扫描"},
     "wifi.scanOff": {"command": 0x19, "dataHex": "00", "category": "WiFi", "title": "关闭 WiFi 扫描", "orderBeforeCaseId": "wifi.scanOn"},
     "wifi.list": {"command": 0x1A, "dataHex": "", "category": "WiFi", "title": "获取 WiFi 列表"},
-    "wifi.listStrong": {"command": 0x1A, "dataHex": "C4", "category": "WiFi", "title": "获取 RSSI 大于 -60dBm 的 WiFi 列表"},
     "event.ack": {"command": 0x70, "dataHex": "", "category": "事件上报", "title": "事件上报应答"},
     "resource.queryResume": {"command": 0xA3, "category": "资源传输", "title": "资源传输 0：查询续传点", "dangerous": True, "control": 0},
     "resource.init": {"command": 0xA3, "category": "资源传输", "title": "资源传输 1：初始化", "dangerous": True, "control": 1},

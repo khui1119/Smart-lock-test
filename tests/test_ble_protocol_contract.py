@@ -194,7 +194,7 @@ def test_whitelist_summary_keeps_only_enabled_permission_limits():
     assert all("不限" not in line for line in lines)
 
 
-def test_wifi_list_summary_only_keeps_count_and_weak_signal_count():
+def test_wifi_list_summary_only_keeps_total_count():
     def wifi(ssid, rssi):
         name = ssid.encode()
         body = bytes.fromhex("001122334455") + int(rssi).to_bytes(1, "little", signed=True) + b"\x03" + name
@@ -205,8 +205,9 @@ def test_wifi_list_summary_only_keeps_count_and_weak_signal_count():
         wifi("strong", -45) + wifi("weak-1", -61) + wifi("weak-2", -80),
     )
 
-    assert lines == ["WiFi 列表：共 3 条；低于 -60 dBm：2 条"]
+    assert lines == ["WiFi 列表：共 3 条"]
     assert "SSID" not in "\n".join(lines)
+    assert "-60" not in "\n".join(lines)
 
 
 def test_network_config_passwords_are_rendered_in_plain_text():
