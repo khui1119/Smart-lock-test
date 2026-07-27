@@ -5,12 +5,14 @@ from typing import Any
 from automation.ble_case_data import (
     BLE_PASSWORD_PRIMARY,
     BLE_PASSWORD_COMBINED,
-    BLE_PASSWORD_NO_COUNT,
-    BLE_PASSWORD_NO_PERIOD,
-    BLE_PASSWORD_NO_VALIDITY,
-    BLE_PASSWORD_NO_WEEK,
+    BLE_PASSWORD_COUNT,
+    BLE_PASSWORD_EFFECTIVE_TIME,
+    BLE_PASSWORD_PERIOD,
+    BLE_PASSWORD_PERIOD_2,
+    BLE_PASSWORD_PERIOD_3,
     BLE_PASSWORD_REPLACED,
     BLE_PASSWORD_UPDATED,
+    BLE_PASSWORD_WEEK,
     ble_access_record_filter,
     ble_query_credential,
     ble_whitelist_record,
@@ -186,39 +188,50 @@ BLE_PRESETS["whitelist.updatePassword"].update(
 BLE_PRESETS["whitelist.queryPassword"].update(
     {"dataHex": ble_query_credential(BLE_PASSWORD_PRIMARY, 0x00)}
 )
-BLE_WHITELIST_LIMITED_FIELDS = {
-    "begin_time_hex": "0102030405",
-    "end_time_hex": "060708090A",
-    "week_repeat": 0x7F,
-    "period1_hex": "010203040506",
-    "count": 3,
-    "cycle_enabled": 0x13,
-}
 BLE_PASSWORD_VARIANT_CASES = {
-    "whitelist.addPassword.noValidity": (
-        BLE_PASSWORD_NO_VALIDITY,
-        "添加无时效限制密码白名单",
-        {key: value for key, value in BLE_WHITELIST_LIMITED_FIELDS.items() if key not in {"begin_time_hex", "end_time_hex"}},
+    "whitelist.addPassword.effectiveTime": (
+        BLE_PASSWORD_EFFECTIVE_TIME,
+        "新增生效时间密码权限",
+        {"begin_time_hex": "00C7A56500", "end_time_hex": "004C886700"},
     ),
-    "whitelist.addPassword.noPeriod": (
-        BLE_PASSWORD_NO_PERIOD,
-        "添加无时段限制密码白名单",
-        {**{key: value for key, value in BLE_WHITELIST_LIMITED_FIELDS.items() if key != "period1_hex"}, "cycle_enabled": 0x11},
+    "whitelist.addPassword.count": (
+        BLE_PASSWORD_COUNT,
+        "新增次数生效密码权限",
+        {"count": 3, "cycle_enabled": 0x10},
     ),
-    "whitelist.addPassword.noCount": (
-        BLE_PASSWORD_NO_COUNT,
-        "添加无次数限制密码白名单",
-        {**{key: value for key, value in BLE_WHITELIST_LIMITED_FIELDS.items() if key != "count"}, "cycle_enabled": 0x03},
+    "whitelist.addPassword.period": (
+        BLE_PASSWORD_PERIOD,
+        "新增时段1生效密码权限",
+        {"period1_hex": "80700020FD00", "cycle_enabled": 0x02},
     ),
-    "whitelist.addPassword.noWeek": (
-        BLE_PASSWORD_NO_WEEK,
-        "添加无周重复限制密码白名单",
-        {**{key: value for key, value in BLE_WHITELIST_LIMITED_FIELDS.items() if key != "week_repeat"}, "cycle_enabled": 0x12},
+    "whitelist.addPassword.period2": (
+        BLE_PASSWORD_PERIOD_2,
+        "新增时段2生效密码权限",
+        {"period2_hex": "B09A00C0A800", "cycle_enabled": 0x04},
+    ),
+    "whitelist.addPassword.period3": (
+        BLE_PASSWORD_PERIOD_3,
+        "新增时段3生效密码权限",
+        {"period3_hex": "20FD00300B01", "cycle_enabled": 0x08},
+    ),
+    "whitelist.addPassword.week": (
+        BLE_PASSWORD_WEEK,
+        "新增周重复密码权限",
+        {"week_repeat": 0x2A, "cycle_enabled": 0x01},
     ),
     "whitelist.addPassword.combined": (
         BLE_PASSWORD_COMBINED,
-        "添加组合限制密码白名单",
-        BLE_WHITELIST_LIMITED_FIELDS,
+        "新增全部周期组合密码权限",
+        {
+            "begin_time_hex": "00C7A56500",
+            "end_time_hex": "004C886700",
+            "week_repeat": 0x2A,
+            "period1_hex": "80700020FD00",
+            "period2_hex": "B09A00C0A800",
+            "period3_hex": "20FD00300B01",
+            "count": 3,
+            "cycle_enabled": 0x1F,
+        },
     ),
 }
 for _case_id, (_password, _title, _fields) in BLE_PASSWORD_VARIANT_CASES.items():

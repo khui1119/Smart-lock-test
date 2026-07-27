@@ -905,11 +905,13 @@ def test_ble_presets_match_v12_document_payload_shapes():
 def test_ble_password_whitelist_limit_variants_are_explicit_cases():
     cases = {case["id"]: case for case in list_ble_cases()}
     expected = {
-        "whitelist.addPassword.noValidity": ("TESTPWD004", "添加无时效限制密码白名单"),
-        "whitelist.addPassword.noPeriod": ("TESTPWD005", "添加无时段限制密码白名单"),
-        "whitelist.addPassword.noCount": ("TESTPWD006", "添加无次数限制密码白名单"),
-        "whitelist.addPassword.noWeek": ("TESTPWD007", "添加无周重复限制密码白名单"),
-        "whitelist.addPassword.combined": ("TESTPWD008", "添加组合限制密码白名单"),
+        "whitelist.addPassword.effectiveTime": ("TESTPWD004", "新增生效时间密码权限"),
+        "whitelist.addPassword.count": ("TESTPWD005", "新增次数生效密码权限"),
+        "whitelist.addPassword.period": ("TESTPWD006", "新增时段1生效密码权限"),
+        "whitelist.addPassword.period2": ("TESTPWD007", "新增时段2生效密码权限"),
+        "whitelist.addPassword.period3": ("TESTPWD008", "新增时段3生效密码权限"),
+        "whitelist.addPassword.week": ("TESTPWD009", "新增周重复密码权限"),
+        "whitelist.addPassword.combined": ("TESTPWD010", "新增全部周期组合密码权限"),
     }
 
     for case_id, (password, title) in expected.items():
@@ -922,22 +924,27 @@ def test_ble_password_whitelist_limit_variants_are_explicit_cases():
         assert password.encode().hex(" ").upper() in payload
         assert password.encode().hex(" ").upper() in query
 
-    no_validity = ble_runtime.build_ble_message({"caseId": "whitelist.addPassword.noValidity", "ble": {"headerMode": "none"}})["payload"]["dataHex"].replace(" ", "")
-    no_period = ble_runtime.build_ble_message({"caseId": "whitelist.addPassword.noPeriod", "ble": {"headerMode": "none"}})["payload"]["dataHex"].replace(" ", "")
-    no_count = ble_runtime.build_ble_message({"caseId": "whitelist.addPassword.noCount", "ble": {"headerMode": "none"}})["payload"]["dataHex"].replace(" ", "")
-    no_week = ble_runtime.build_ble_message({"caseId": "whitelist.addPassword.noWeek", "ble": {"headerMode": "none"}})["payload"]["dataHex"].replace(" ", "")
+    effective_time = ble_runtime.build_ble_message({"caseId": "whitelist.addPassword.effectiveTime", "ble": {"headerMode": "none"}})["payload"]["dataHex"].replace(" ", "")
+    count = ble_runtime.build_ble_message({"caseId": "whitelist.addPassword.count", "ble": {"headerMode": "none"}})["payload"]["dataHex"].replace(" ", "")
+    period = ble_runtime.build_ble_message({"caseId": "whitelist.addPassword.period", "ble": {"headerMode": "none"}})["payload"]["dataHex"].replace(" ", "")
+    period2 = ble_runtime.build_ble_message({"caseId": "whitelist.addPassword.period2", "ble": {"headerMode": "none"}})["payload"]["dataHex"].replace(" ", "")
+    period3 = ble_runtime.build_ble_message({"caseId": "whitelist.addPassword.period3", "ble": {"headerMode": "none"}})["payload"]["dataHex"].replace(" ", "")
+    week = ble_runtime.build_ble_message({"caseId": "whitelist.addPassword.week", "ble": {"headerMode": "none"}})["payload"]["dataHex"].replace(" ", "")
     combined = ble_runtime.build_ble_message({"caseId": "whitelist.addPassword.combined", "ble": {"headerMode": "none"}})["payload"]["dataHex"].replace(" ", "")
 
-    assert no_validity.startswith("000000000000000000007F010203040506")
-    assert no_period.startswith("0102030405060708090A7F000000000000")
-    assert no_count.startswith("0102030405060708090A7F0102030405060000000000000000000000000000")
-    assert no_week.startswith("0102030405060708090A00010203040506")
-    assert combined.startswith("0102030405060708090A7F010203040506")
-    assert no_period[62:64] == "11"
-    assert no_count[62:64] == "03"
-    assert no_week[62:64] == "12"
+    assert effective_time.startswith("00C7A56500004C88670000000000000000")
+    assert count[58:64] == "030010"
+    assert period[20:34] == "0080700020FD00"
+    assert period[62:64] == "02"
+    assert period2[32:46] == "00B09A00C0A800"
+    assert period2[62:64] == "04"
+    assert period3[44:58] == "0020FD00300B01"
+    assert period3[62:64] == "08"
+    assert week[20:22] == "2A"
+    assert week[62:64] == "01"
+    assert combined.startswith("00C7A56500004C8867002A80700020FD00")
     assert combined[58:62] == "0300"
-    assert combined[62:64] == "13"
+    assert combined[62:64] == "1F"
 
 
 def test_ble_wifi_mqtt_config_uses_request_values():

@@ -1,20 +1,24 @@
 const PRIMARY_PASSWORD_LABEL = "TESTPWD001";
 const UPDATED_PASSWORD_LABEL = "Upd";
 const REPLACED_PASSWORD_LABEL = "TESTPWD003";
-const PASSWORD_NO_VALIDITY_LABEL = "TESTPWD004";
-const PASSWORD_NO_PERIOD_LABEL = "TESTPWD005";
-const PASSWORD_NO_COUNT_LABEL = "TESTPWD006";
-const PASSWORD_NO_WEEK_LABEL = "TESTPWD007";
-const PASSWORD_COMBINED_LABEL = "TESTPWD008";
+const PASSWORD_EFFECTIVE_TIME_LABEL = "TESTPWD004";
+const PASSWORD_COUNT_LABEL = "TESTPWD005";
+const PASSWORD_PERIOD_LABEL = "TESTPWD006";
+const PASSWORD_PERIOD_2_LABEL = "TESTPWD007";
+const PASSWORD_PERIOD_3_LABEL = "TESTPWD008";
+const PASSWORD_WEEK_LABEL = "TESTPWD009";
+const PASSWORD_COMBINED_LABEL = "TESTPWD010";
 
 const EXPECTED_CODES_BY_CASE = Object.freeze({
   "restore.reboot": "0x00|0x01",
   "restore.factoryConfig": "0x00|0x01",
   "whitelist.addPassword": "0x00|0x1F",
-  "whitelist.addPassword.noValidity": "0x00|0x1F",
-  "whitelist.addPassword.noPeriod": "0x00|0x1F",
-  "whitelist.addPassword.noCount": "0x00|0x1F",
-  "whitelist.addPassword.noWeek": "0x00|0x1F",
+  "whitelist.addPassword.effectiveTime": "0x00|0x1F",
+  "whitelist.addPassword.count": "0x00|0x1F",
+  "whitelist.addPassword.period": "0x00|0x1F",
+  "whitelist.addPassword.period2": "0x00|0x1F",
+  "whitelist.addPassword.period3": "0x00|0x1F",
+  "whitelist.addPassword.week": "0x00|0x1F",
   "whitelist.addPassword.combined": "0x00|0x1F",
   "whitelist.deletePassword": "0x00|0x13|0x21",
   "whitelist.updatePassword": "0x00|0x1F",
@@ -22,10 +26,12 @@ const EXPECTED_CODES_BY_CASE = Object.freeze({
   "whitelist.queryPassword": "0x00|0x13|0x21",
   "whitelist.queryUpdatedPassword": "0x00|0x13|0x21",
   "whitelist.queryReplacedPassword": "0x00|0x13|0x21",
-  "whitelist.addPassword.noValidity.query": "0x00|0x13|0x21",
-  "whitelist.addPassword.noPeriod.query": "0x00|0x13|0x21",
-  "whitelist.addPassword.noCount.query": "0x00|0x13|0x21",
-  "whitelist.addPassword.noWeek.query": "0x00|0x13|0x21",
+  "whitelist.addPassword.effectiveTime.query": "0x00|0x13|0x21",
+  "whitelist.addPassword.count.query": "0x00|0x13|0x21",
+  "whitelist.addPassword.period.query": "0x00|0x13|0x21",
+  "whitelist.addPassword.period2.query": "0x00|0x13|0x21",
+  "whitelist.addPassword.period3.query": "0x00|0x13|0x21",
+  "whitelist.addPassword.week.query": "0x00|0x13|0x21",
   "whitelist.addPassword.combined.query": "0x00|0x13|0x21",
   "access.queryRecords": "0x00|0x13|0x26",
   "access.deleteRecords": "0x00|0x13|0x26",
@@ -69,11 +75,13 @@ const VERIFICATION_SPECS = {
   "whitelist.deletePassword.physical": { id: "whitelist.queryPhysicalPassword", kind: "bleNotContainsHex", code: "0x00|0x13|0x21", valueText: "123456", label: "查询确认机械臂测试密码已删除" },
 };
 Object.assign(VERIFICATION_SPECS, {
-  "whitelist.addPassword.noValidity": { id: "whitelist.addPassword.noValidity.query", kind: "bleContainsHex", valueText: PASSWORD_NO_VALIDITY_LABEL, label: "查询确认无时效限制密码白名单已新增" },
-  "whitelist.addPassword.noPeriod": { id: "whitelist.addPassword.noPeriod.query", kind: "bleContainsHex", valueText: PASSWORD_NO_PERIOD_LABEL, label: "查询确认无时段限制密码白名单已新增" },
-  "whitelist.addPassword.noCount": { id: "whitelist.addPassword.noCount.query", kind: "bleContainsHex", valueText: PASSWORD_NO_COUNT_LABEL, label: "查询确认无次数限制密码白名单已新增" },
-  "whitelist.addPassword.noWeek": { id: "whitelist.addPassword.noWeek.query", kind: "bleContainsHex", valueText: PASSWORD_NO_WEEK_LABEL, label: "查询确认无周重复限制密码白名单已新增" },
-  "whitelist.addPassword.combined": { id: "whitelist.addPassword.combined.query", kind: "bleContainsHex", valueText: PASSWORD_COMBINED_LABEL, label: "查询确认组合限制密码白名单已新增" },
+  "whitelist.addPassword.effectiveTime": { id: "whitelist.addPassword.effectiveTime.query", kind: "bleContainsHex", valueText: PASSWORD_EFFECTIVE_TIME_LABEL, label: "查询确认生效时间密码权限已新增" },
+  "whitelist.addPassword.count": { id: "whitelist.addPassword.count.query", kind: "bleContainsHex", valueText: PASSWORD_COUNT_LABEL, label: "查询确认次数生效密码权限已新增" },
+  "whitelist.addPassword.period": { id: "whitelist.addPassword.period.query", kind: "bleContainsHex", valueText: PASSWORD_PERIOD_LABEL, label: "查询确认时段1生效密码权限已新增" },
+  "whitelist.addPassword.period2": { id: "whitelist.addPassword.period2.query", kind: "bleContainsHex", valueText: PASSWORD_PERIOD_2_LABEL, label: "查询确认时段2生效密码权限已新增" },
+  "whitelist.addPassword.period3": { id: "whitelist.addPassword.period3.query", kind: "bleContainsHex", valueText: PASSWORD_PERIOD_3_LABEL, label: "查询确认时段3生效密码权限已新增" },
+  "whitelist.addPassword.week": { id: "whitelist.addPassword.week.query", kind: "bleContainsHex", valueText: PASSWORD_WEEK_LABEL, label: "查询确认周重复密码权限已新增" },
+  "whitelist.addPassword.combined": { id: "whitelist.addPassword.combined.query", kind: "bleContainsHex", valueText: PASSWORD_COMBINED_LABEL, label: "查询确认全部周期组合密码权限已新增" },
 });
 Object.freeze(VERIFICATION_SPECS);
 

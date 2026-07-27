@@ -88,16 +88,18 @@ def test_ble_verification_supports_protocol_alias_and_multi_step_closure():
 
 def test_ble_password_whitelist_limit_variants_have_query_closure():
     values = run_ble_workflow(
-        "['noValidity','noPeriod','noCount','noWeek','combined'].map((suffix)=>"
-        "workflow.buildBleVerificationRequests({id:`whitelist.addPassword.${suffix}`}," 
+        "['effectiveTime','count','period','period2','period3','week','combined'].map((suffix)=>"
+        "workflow.buildBleVerificationRequests({id:`whitelist.addPassword.${suffix}`},"
         "{presets:{},buildRequest:(caseId)=>({caseId})})[0])"
     )
 
     assert [item["request"]["caseId"] for item in values] == [
-        "whitelist.addPassword.noValidity.query",
-        "whitelist.addPassword.noPeriod.query",
-        "whitelist.addPassword.noCount.query",
-        "whitelist.addPassword.noWeek.query",
+        "whitelist.addPassword.effectiveTime.query",
+        "whitelist.addPassword.count.query",
+        "whitelist.addPassword.period.query",
+        "whitelist.addPassword.period2.query",
+        "whitelist.addPassword.period3.query",
+        "whitelist.addPassword.week.query",
         "whitelist.addPassword.combined.query",
     ]
     assert [item["expected"]["valueText"] for item in values] == [
@@ -106,6 +108,8 @@ def test_ble_password_whitelist_limit_variants_have_query_closure():
         "TESTPWD006",
         "TESTPWD007",
         "TESTPWD008",
+        "TESTPWD009",
+        "TESTPWD010",
     ]
 
 
