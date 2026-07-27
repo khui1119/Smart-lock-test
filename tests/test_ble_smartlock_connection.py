@@ -905,16 +905,17 @@ def test_ble_presets_match_v12_document_payload_shapes():
 def test_ble_password_whitelist_limit_variants_are_explicit_cases():
     cases = {case["id"]: case for case in list_ble_cases()}
     expected = {
-        "whitelist.addPassword.noValidity": "TESTPWD004",
-        "whitelist.addPassword.noPeriod": "TESTPWD005",
-        "whitelist.addPassword.noCount": "TESTPWD006",
-        "whitelist.addPassword.noWeek": "TESTPWD007",
-        "whitelist.addPassword.combined": "TESTPWD008",
+        "whitelist.addPassword.noValidity": ("TESTPWD004", "添加无时效限制密码白名单"),
+        "whitelist.addPassword.noPeriod": ("TESTPWD005", "添加无时段限制密码白名单"),
+        "whitelist.addPassword.noCount": ("TESTPWD006", "添加无次数限制密码白名单"),
+        "whitelist.addPassword.noWeek": ("TESTPWD007", "添加无周重复限制密码白名单"),
+        "whitelist.addPassword.combined": ("TESTPWD008", "添加组合限制密码白名单"),
     }
 
-    for case_id, password in expected.items():
+    for case_id, (password, title) in expected.items():
         assert case_id in cases
-        assert cases[case_id]["category"] == "Whitelist"
+        assert cases[case_id]["category"] == "白名单"
+        assert cases[case_id]["title"] == title
         assert cases[case_id]["suites"] == ["protocol", "full"]
         payload = ble_runtime.build_ble_message({"caseId": case_id, "ble": {"headerMode": "none"}})["payload"]["dataHex"]
         query = ble_runtime.build_ble_message({"caseId": f"{case_id}.query", "ble": {"headerMode": "none"}})["payload"]["dataHex"]

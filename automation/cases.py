@@ -197,27 +197,27 @@ BLE_WHITELIST_LIMITED_FIELDS = {
 BLE_PASSWORD_VARIANT_CASES = {
     "whitelist.addPassword.noValidity": (
         BLE_PASSWORD_NO_VALIDITY,
-        "Add password whitelist without validity time",
+        "添加无时效限制密码白名单",
         {key: value for key, value in BLE_WHITELIST_LIMITED_FIELDS.items() if key not in {"begin_time_hex", "end_time_hex"}},
     ),
     "whitelist.addPassword.noPeriod": (
         BLE_PASSWORD_NO_PERIOD,
-        "Add password whitelist without time period",
+        "添加无时段限制密码白名单",
         {**{key: value for key, value in BLE_WHITELIST_LIMITED_FIELDS.items() if key != "period1_hex"}, "cycle_enabled": 0x11},
     ),
     "whitelist.addPassword.noCount": (
         BLE_PASSWORD_NO_COUNT,
-        "Add password whitelist without count limit",
+        "添加无次数限制密码白名单",
         {**{key: value for key, value in BLE_WHITELIST_LIMITED_FIELDS.items() if key != "count"}, "cycle_enabled": 0x03},
     ),
     "whitelist.addPassword.noWeek": (
         BLE_PASSWORD_NO_WEEK,
-        "Add password whitelist without week repeat",
+        "添加无周重复限制密码白名单",
         {**{key: value for key, value in BLE_WHITELIST_LIMITED_FIELDS.items() if key != "week_repeat"}, "cycle_enabled": 0x12},
     ),
     "whitelist.addPassword.combined": (
         BLE_PASSWORD_COMBINED,
-        "Add password whitelist with combined limits",
+        "添加组合限制密码白名单",
         BLE_WHITELIST_LIMITED_FIELDS,
     ),
 }
@@ -225,15 +225,15 @@ for _case_id, (_password, _title, _fields) in BLE_PASSWORD_VARIANT_CASES.items()
     BLE_PRESETS[_case_id] = {
         "command": 0x10,
         "dataHex": ble_whitelist_record(_password, 0x00, 0x00, "Test", **_fields),
-        "category": "Whitelist",
+        "category": "白名单",
         "title": _title,
         "dangerous": True,
     }
     BLE_PRESETS[f"{_case_id}.query"] = {
         "command": 0x13,
         "dataHex": ble_query_credential(_password, 0x00),
-        "category": "Whitelist",
-        "title": f"Query {_title}",
+        "category": "白名单",
+        "title": f"查询{_title}",
         "internal": True,
     }
 BLE_PRESETS["whitelist.queryUpdatedPassword"] = {
