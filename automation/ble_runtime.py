@@ -25,6 +25,18 @@ def ble_preset_for_request(case_id: str, request: dict[str, Any]) -> dict[str, A
     preset = dict(preset)
     if case_id == "net.configWifiMqtt":
         preset["tlv"] = build_ble_net_mqtt_tlv(request.get("netMqtt") or {})
+    if preset.get("requiresDeviceSn"):
+        device_sn = str(request.get("uuid") or "").strip()
+        try:
+            device_sn_bytes = device_sn.encode("ascii")
+        except UnicodeEncodeError as exc:
+            raise ble_protocol.ProtocolError("设备重启/重置要求设备 UUID/SN 为 6 位 ASCII 字符") from exc
+        if len(device_sn_bytes) != 6:
+            raise ble_protocol.ProtocolError("设备重启/重置要求设备 UUID/SN 为 6 位 ASCII 字符")
+        preset["tlv"] = [
+            *list(preset.get("tlv") or []),
+            {"tag": 0x02, "valueHex": device_sn_bytes.hex().upper()},
+        ]
     if preset.get("resourceFlow"):
         return preset
     return preset
@@ -1112,11 +1124,29 @@ def run_ble_visual_case(request: dict[str, Any]) -> dict[str, Any]:
             result["ok"] = False
             result["error"] = f"{int(timeout)} 秒内未收到“MQTT连接成功”上报，未执行配置回查"
     if preset.get("reconnectAfterCommand"):
-        reconnect_started = time.time()
-        session.reconnect_after_device_restart(
-            float(preset.get("reconnectTimeout") or 90),
-            str(preset.get("title") or "设备重启"),
+        command_messages = ble_matching_command_messages(result.get("received") or [], int(preset["command"]))
+        successful_reply = next(
+            (
+                message
+                for message in command_messages
+                if str((message.get("payload") or {}).get("status") or "").upper() == "0X00"
+            ),
+            None,
         )
+        if not successful_reply:
+            return result
+        reconnect_started = time.time()
+        try:
+            session.reconnect_after_device_restart(
+                float(preset.get("reconnectTimeout") or 90),
+                str(preset.get("title") or "设备重启"),
+            )
+        except Exception as exc:
+            result["ok"] = False
+            result["error"] = str(exc) or "设备重启后重新连接认证失败"
+            result["errorCode"] = "BLE_RECONNECT_AFTER_REBOOT_FAILED"
+            result["events"] = session.events
+            return result
         result["steps"] = [
             {
                 "label": "设备重启后重新扫描连接并认证",

@@ -504,20 +504,8 @@ def ble_frame_exchanges(record: dict[str, Any]) -> list[dict[str, str]]:
             return f"设备返回{action}应答，但帧解析失败"
         status = str(payload.get("status") or "")
         status_text = str(payload.get("statusText") or "")
-        b0_operation_confirmed = (
-            payload.get("command") == "0xB0"
-            and status == "0x01"
-            and any(
-                str(item.get("tag") or "").upper() == "0X01"
-                and str(item.get("valueHex") or "").replace(" ", "").upper() in {"01", "02"}
-                for item in payload.get("tlv") or []
-                if isinstance(item, dict)
-            )
-        )
         if status == "0x00":
             meaning = f"设备返回{action}成功（status=0x00）"
-        elif b0_operation_confirmed:
-            meaning = f"设备返回{action}操作确认（status=0x01，以操作回显和实际恢复结果判定）"
         elif status:
             suffix = f"，{status_text}" if status_text else ""
             meaning = f"设备返回{action}失败（status={status}{suffix}）"

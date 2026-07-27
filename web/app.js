@@ -4511,15 +4511,8 @@ function bleFrameExchanges(record) {
     }
     const status = String(replyPayload.status || bleReplyStatusFromFrame(raw));
     const statusText = String(replyPayload.statusText || "");
-    const b0OperationConfirmed = replyPayload.command === "0xB0"
-      && status === "0x01"
-      && (replyPayload.tlv || []).some(
-        (item) => item?.tag === "0x01" && ["01", "02"].includes(normalizeHexText(item?.valueHex)),
-      );
     const meaning = status === "0x00"
       ? `设备返回${action}成功（status=0x00）`
-      : b0OperationConfirmed
-        ? `设备返回${action}操作确认（status=0x01，以操作回显和实际恢复结果判定）`
       : status
         ? `设备返回${action}失败（status=${status}${statusText ? `，${statusText}` : ""}）`
         : `设备返回${action}应答`;
@@ -5190,13 +5183,13 @@ function judgeBleCaseData(item, request, result) {
       (step) => step?.label === "设备重启后重新扫描连接并认证" && step?.status === "ok",
     );
     return reconnected
-      ? { passed: true, code: payload.status || "0x01", message: `设备已重启并重新连接认证，操作回包 status=${payload.status || "0x01"}` }
+      ? { passed: true, code: payload.status || "0x00", message: `设备已重启并重新连接认证，操作回包 status=${payload.status || "0x00"}` }
       : { passed: false, code: payload.status || "", message: "收到设备重启操作回包，但未完成重新连接认证" };
   }
   if (item?.id === "restore.factoryConfig") {
     const operation = (payload.tlv || []).find((entry) => normalizeBleTag(entry.tag) === "0x01");
     return normalizeHexText(operation?.valueHex) === "01"
-      ? { passed: true, code: payload.status || "0x01", message: `设备已返回恢复出厂配置操作确认，status=${payload.status || "0x01"}` }
+      ? { passed: true, code: payload.status || "0x00", message: `设备已返回恢复出厂配置操作确认，status=${payload.status || "0x00"}` }
       : { passed: false, code: payload.status || "", message: "设备重置回包未确认恢复出厂配置操作" };
   }
   if (item?.id === "wifi.scanOn" || item?.id === "wifi.scanOff") {

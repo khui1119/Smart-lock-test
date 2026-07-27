@@ -32,8 +32,8 @@ def test_ble_expected_codes_are_centralized_by_case():
         "]")
 
     assert values == [
-        "0x00|0x01",
-        "0x00|0x01",
+        "0x00",
+        "0x00",
         "0x00|0x1F",
         "0x00|0x1F",
         "0x00|0x13|0x21",

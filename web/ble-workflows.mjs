@@ -10,8 +10,8 @@ const PASSWORD_WEEK_LABEL = "TESTPWD009";
 const PASSWORD_COMBINED_LABEL = "TESTPWD010";
 
 const EXPECTED_CODES_BY_CASE = Object.freeze({
-  "restore.reboot": "0x00|0x01",
-  "restore.factoryConfig": "0x00|0x01",
+  "restore.reboot": "0x00",
+  "restore.factoryConfig": "0x00",
   "whitelist.addPassword": "0x00|0x1F",
   "whitelist.addPassword.effectiveTime": "0x00|0x1F",
   "whitelist.addPassword.count": "0x00|0x1F",

@@ -717,6 +717,7 @@ def test_ble_reboot_reconnects_same_session_after_command(monkeypatch):
     try:
         result = ble_runtime.run_ble_visual_case({
             "caseId": "restore.reboot",
+            "uuid": "123456",
             "sessionId": "reboot-session",
             "timeout": 1,
             "ble": {"headerMode": "none"},
@@ -728,6 +729,69 @@ def test_ble_reboot_reconnects_same_session_after_command(monkeypatch):
     assert session.reconnects == [(90.0, "设备重启")]
     assert result["steps"][0]["label"] == "设备重启后重新扫描连接并认证"
     assert BLE_PRESETS["restore.reboot"]["reconnectAfterCommand"] is True
+
+
+@pytest.mark.parametrize(
+    ("case_id", "expected_raw"),
+    [
+        (
+            "restore.factoryConfig",
+            "55 AA 0F 12 00 00 00 30 B0 0B 00 01 01 01 02 06 31 32 33 34 35 36 B9 D2",
+        ),
+        (
+            "restore.reboot",
+            "55 AA 0F 12 00 00 00 30 B0 0B 00 01 01 02 02 06 31 32 33 34 35 36 BA D2",
+        ),
+    ],
+)
+def test_ble_restore_commands_include_device_sn(case_id, expected_raw):
+    built = ble_runtime.build_ble_message({
+        "caseId": case_id,
+        "uuid": "123456",
+        "ble": {"headerMode": "none"},
+    })
+
+    assert built["payload"]["rawHex"] == expected_raw
+
+
+def test_ble_reboot_packet_error_does_not_trigger_reconnect():
+    class FakeSession:
+        def __init__(self):
+            self.events = []
+            self.reconnects = []
+
+        def write_and_wait(self, frame, timeout):
+            return {
+                "ok": True,
+                "elapsedMs": 10,
+                "published": {"topic": "BLE GATT Write", "payload": ble_protocol.frame_summary(frame)},
+                "replyTopic": "BLE Notify",
+                "received": [{
+                    "topic": "BLE Notify",
+                    "payload": {"command": "0xB0", "status": "0x01", "statusText": "数据包错误"},
+                }],
+            }
+
+        def reconnect_after_device_restart(self, timeout, action_name):
+            self.reconnects.append((timeout, action_name))
+
+    session = FakeSession()
+    with ble_runtime.BLE_SESSIONS_LOCK:
+        ble_runtime.BLE_SESSIONS["failed-reboot-session"] = session
+    try:
+        result = ble_runtime.run_ble_visual_case({
+            "caseId": "restore.reboot",
+            "uuid": "123456",
+            "sessionId": "failed-reboot-session",
+            "timeout": 1,
+            "ble": {"headerMode": "none"},
+        })
+    finally:
+        with ble_runtime.BLE_SESSIONS_LOCK:
+            ble_runtime.BLE_SESSIONS.pop("failed-reboot-session", None)
+
+    assert session.reconnects == []
+    assert result["received"][0]["payload"]["status"] == "0x01"
 
 
 @pytest.mark.parametrize("mqtt_connected", [True, False])

@@ -126,10 +126,11 @@ BLE_PRESETS: dict[str, dict[str, Any]] = {
     "resource.init": {"command": 0xA3, "category": "资源传输", "title": "资源传输 1：初始化", "dangerous": True, "control": 1},
     "resource.pushPacket": {"command": 0xA3, "category": "资源传输", "title": "资源传输 2：发送数据包", "dangerous": True, "control": 2},
     "resource.finish": {"command": 0xA3, "category": "资源传输", "title": "资源传输 3：结束校验", "dangerous": True, "control": 3},
-    "restore.factoryConfig": {"command": 0xB0, "tlv": [{"tag": 0x01, "value": 0x01}], "category": "设备恢复", "title": "设备重置", "dangerous": True},
+    "restore.factoryConfig": {"command": 0xB0, "tlv": [{"tag": 0x01, "value": 0x01}], "requiresDeviceSn": True, "category": "设备恢复", "title": "设备重置", "dangerous": True},
     "restore.reboot": {
         "command": 0xB0,
         "tlv": [{"tag": 0x01, "value": 0x02}],
+        "requiresDeviceSn": True,
         "category": "设备恢复",
         "title": "设备重启",
         "dangerous": True,

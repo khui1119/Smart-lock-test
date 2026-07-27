@@ -1168,16 +1168,16 @@ def test_ble_report_uses_frames_and_plaintext_without_mqtt_fields():
     assert '<details class="category" id="category-1">' in rendered
 
 
-def test_ble_report_treats_b0_operation_echo_as_confirmation():
+def test_ble_report_treats_b0_packet_error_as_failure():
     report = {
         "protocol": "ble",
-        "summary": {"total": 1, "passed": 1, "failed": 0, "noReply": 0},
+        "summary": {"total": 1, "passed": 0, "failed": 1, "noReply": 0},
         "records": [{
             "category": "设备恢复",
             "name": "设备重启",
             "cmd": "0xB0",
-            "status": "成功",
-            "message": "设备已重启并重新连接认证",
+            "status": "失败",
+            "message": "期望 status=0x00，实际 status=0x01",
             "sent": {
                 "payload": {
                     "rawHex": "55 AA 0F 0A 00 00 00 30 B0 03 00 01 01 02 B1 CA",
@@ -1203,9 +1203,8 @@ def test_ble_report_treats_b0_operation_echo_as_confirmation():
 
     rendered = render_html_report(report)
 
-    assert "操作确认（status=0x01，以操作回显和实际恢复结果判定）" in rendered
-    assert "设备返回设备重启失败" not in rendered
-    assert "BLE 已重新扫描、连接、订阅 Notify 并认证" in rendered
+    assert "操作确认（status=0x01，以操作回显和实际恢复结果判定）" not in rendered
+    assert "设备返回设备重启失败（status=0x01，数据包错误）" in rendered
     assert '<details class="category" id="category-1" open>' not in rendered
 
 
