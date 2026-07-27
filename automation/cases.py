@@ -4,6 +4,11 @@ from typing import Any
 
 from automation.ble_case_data import (
     BLE_PASSWORD_PRIMARY,
+    BLE_PASSWORD_COMBINED,
+    BLE_PASSWORD_NO_COUNT,
+    BLE_PASSWORD_NO_PERIOD,
+    BLE_PASSWORD_NO_VALIDITY,
+    BLE_PASSWORD_NO_WEEK,
     BLE_PASSWORD_REPLACED,
     BLE_PASSWORD_UPDATED,
     ble_access_record_filter,
@@ -181,6 +186,56 @@ BLE_PRESETS["whitelist.updatePassword"].update(
 BLE_PRESETS["whitelist.queryPassword"].update(
     {"dataHex": ble_query_credential(BLE_PASSWORD_PRIMARY, 0x00)}
 )
+BLE_WHITELIST_LIMITED_FIELDS = {
+    "begin_time_hex": "0102030405",
+    "end_time_hex": "060708090A",
+    "week_repeat": 0x7F,
+    "period1_hex": "010203040506",
+    "count": 3,
+    "cycle_enabled": 0x13,
+}
+BLE_PASSWORD_VARIANT_CASES = {
+    "whitelist.addPassword.noValidity": (
+        BLE_PASSWORD_NO_VALIDITY,
+        "Add password whitelist without validity time",
+        {key: value for key, value in BLE_WHITELIST_LIMITED_FIELDS.items() if key not in {"begin_time_hex", "end_time_hex"}},
+    ),
+    "whitelist.addPassword.noPeriod": (
+        BLE_PASSWORD_NO_PERIOD,
+        "Add password whitelist without time period",
+        {**{key: value for key, value in BLE_WHITELIST_LIMITED_FIELDS.items() if key != "period1_hex"}, "cycle_enabled": 0x11},
+    ),
+    "whitelist.addPassword.noCount": (
+        BLE_PASSWORD_NO_COUNT,
+        "Add password whitelist without count limit",
+        {**{key: value for key, value in BLE_WHITELIST_LIMITED_FIELDS.items() if key != "count"}, "cycle_enabled": 0x03},
+    ),
+    "whitelist.addPassword.noWeek": (
+        BLE_PASSWORD_NO_WEEK,
+        "Add password whitelist without week repeat",
+        {**{key: value for key, value in BLE_WHITELIST_LIMITED_FIELDS.items() if key != "week_repeat"}, "cycle_enabled": 0x12},
+    ),
+    "whitelist.addPassword.combined": (
+        BLE_PASSWORD_COMBINED,
+        "Add password whitelist with combined limits",
+        BLE_WHITELIST_LIMITED_FIELDS,
+    ),
+}
+for _case_id, (_password, _title, _fields) in BLE_PASSWORD_VARIANT_CASES.items():
+    BLE_PRESETS[_case_id] = {
+        "command": 0x10,
+        "dataHex": ble_whitelist_record(_password, 0x00, 0x00, "Test", **_fields),
+        "category": "Whitelist",
+        "title": _title,
+        "dangerous": True,
+    }
+    BLE_PRESETS[f"{_case_id}.query"] = {
+        "command": 0x13,
+        "dataHex": ble_query_credential(_password, 0x00),
+        "category": "Whitelist",
+        "title": f"Query {_title}",
+        "internal": True,
+    }
 BLE_PRESETS["whitelist.queryUpdatedPassword"] = {
     "command": 0x13,
     "dataHex": ble_query_credential(BLE_PASSWORD_UPDATED, 0x00),

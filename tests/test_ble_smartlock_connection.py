@@ -902,6 +902,43 @@ def test_ble_presets_match_v12_document_payload_shapes():
     assert "54 45 53 54 50 57 44 30 30 33" in replace_password
 
 
+def test_ble_password_whitelist_limit_variants_are_explicit_cases():
+    cases = {case["id"]: case for case in list_ble_cases()}
+    expected = {
+        "whitelist.addPassword.noValidity": "TESTPWD004",
+        "whitelist.addPassword.noPeriod": "TESTPWD005",
+        "whitelist.addPassword.noCount": "TESTPWD006",
+        "whitelist.addPassword.noWeek": "TESTPWD007",
+        "whitelist.addPassword.combined": "TESTPWD008",
+    }
+
+    for case_id, password in expected.items():
+        assert case_id in cases
+        assert cases[case_id]["category"] == "Whitelist"
+        assert cases[case_id]["suites"] == ["protocol", "full"]
+        payload = ble_runtime.build_ble_message({"caseId": case_id, "ble": {"headerMode": "none"}})["payload"]["dataHex"]
+        query = ble_runtime.build_ble_message({"caseId": f"{case_id}.query", "ble": {"headerMode": "none"}})["payload"]["dataHex"]
+        assert password.encode().hex(" ").upper() in payload
+        assert password.encode().hex(" ").upper() in query
+
+    no_validity = ble_runtime.build_ble_message({"caseId": "whitelist.addPassword.noValidity", "ble": {"headerMode": "none"}})["payload"]["dataHex"].replace(" ", "")
+    no_period = ble_runtime.build_ble_message({"caseId": "whitelist.addPassword.noPeriod", "ble": {"headerMode": "none"}})["payload"]["dataHex"].replace(" ", "")
+    no_count = ble_runtime.build_ble_message({"caseId": "whitelist.addPassword.noCount", "ble": {"headerMode": "none"}})["payload"]["dataHex"].replace(" ", "")
+    no_week = ble_runtime.build_ble_message({"caseId": "whitelist.addPassword.noWeek", "ble": {"headerMode": "none"}})["payload"]["dataHex"].replace(" ", "")
+    combined = ble_runtime.build_ble_message({"caseId": "whitelist.addPassword.combined", "ble": {"headerMode": "none"}})["payload"]["dataHex"].replace(" ", "")
+
+    assert no_validity.startswith("000000000000000000007F010203040506")
+    assert no_period.startswith("0102030405060708090A7F000000000000")
+    assert no_count.startswith("0102030405060708090A7F0102030405060000000000000000000000000000")
+    assert no_week.startswith("0102030405060708090A00010203040506")
+    assert combined.startswith("0102030405060708090A7F010203040506")
+    assert no_period[62:64] == "11"
+    assert no_count[62:64] == "03"
+    assert no_week[62:64] == "12"
+    assert combined[58:62] == "0300"
+    assert combined[62:64] == "13"
+
+
 def test_ble_wifi_mqtt_config_uses_request_values():
     built = ble_runtime.build_ble_message({
         "caseId": "net.configWifiMqtt",

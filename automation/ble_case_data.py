@@ -4,6 +4,11 @@ from __future__ import annotations
 BLE_PASSWORD_PRIMARY = "TESTPWD001"
 BLE_PASSWORD_UPDATED = "TESTPWD002"
 BLE_PASSWORD_REPLACED = "TESTPWD003"
+BLE_PASSWORD_NO_VALIDITY = "TESTPWD004"
+BLE_PASSWORD_NO_PERIOD = "TESTPWD005"
+BLE_PASSWORD_NO_COUNT = "TESTPWD006"
+BLE_PASSWORD_NO_WEEK = "TESTPWD007"
+BLE_PASSWORD_COMBINED = "TESTPWD008"
 BLE_PHYSICAL_PASSWORD = "123456"
 
 
@@ -16,22 +21,30 @@ def ble_whitelist_record(
     credential_type: int = 0,
     source: int = 0,
     name: str = "",
+    begin_time_hex: str = "0000000000",
+    end_time_hex: str = "0000000000",
+    week_repeat: int = 0,
+    period1_hex: str = "000000000000",
+    period2_hex: str = "000000000000",
+    period3_hex: str = "000000000000",
+    count: int = 0,
+    cycle_enabled: int = 0,
 ) -> str:
     credential_hex = hex_text(credential)
     name_hex = hex_text(name)
     return (
-        "0000000000"  # 生效时间：任意
-        "0000000000"  # 失效时间：任意
-        "00"  # 周重复：不限制
-        "000000000000"  # 时段1：任意
-        "000000000000"  # 时段2：任意
-        "000000000000"  # 时段3：任意
-        "0000"  # 次数：不限
-        "00"  # 循环使能：不启用
-        f"{credential_type:02X}"
-        f"{source:02X}"
-        f"{len(bytes.fromhex(credential_hex)):02X}{credential_hex}"
-        f"{len(bytes.fromhex(name_hex)):02X}{name_hex}"
+        begin_time_hex
+        + end_time_hex
+        + f"{week_repeat:02X}"
+        + period1_hex
+        + period2_hex
+        + period3_hex
+        + int(count).to_bytes(2, "little").hex().upper()
+        + f"{cycle_enabled:02X}"
+        + f"{credential_type:02X}"
+        + f"{source:02X}"
+        + f"{len(bytes.fromhex(credential_hex)):02X}{credential_hex}"
+        + f"{len(bytes.fromhex(name_hex)):02X}{name_hex}"
     )
 
 

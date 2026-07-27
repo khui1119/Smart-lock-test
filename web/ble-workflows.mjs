@@ -1,22 +1,37 @@
 const PRIMARY_PASSWORD_LABEL = "TESTPWD001";
 const UPDATED_PASSWORD_LABEL = "Upd";
 const REPLACED_PASSWORD_LABEL = "TESTPWD003";
+const PASSWORD_NO_VALIDITY_LABEL = "TESTPWD004";
+const PASSWORD_NO_PERIOD_LABEL = "TESTPWD005";
+const PASSWORD_NO_COUNT_LABEL = "TESTPWD006";
+const PASSWORD_NO_WEEK_LABEL = "TESTPWD007";
+const PASSWORD_COMBINED_LABEL = "TESTPWD008";
 
 const EXPECTED_CODES_BY_CASE = Object.freeze({
   "restore.reboot": "0x00|0x01",
   "restore.factoryConfig": "0x00|0x01",
   "whitelist.addPassword": "0x00|0x1F",
+  "whitelist.addPassword.noValidity": "0x00|0x1F",
+  "whitelist.addPassword.noPeriod": "0x00|0x1F",
+  "whitelist.addPassword.noCount": "0x00|0x1F",
+  "whitelist.addPassword.noWeek": "0x00|0x1F",
+  "whitelist.addPassword.combined": "0x00|0x1F",
   "whitelist.deletePassword": "0x00|0x13|0x21",
   "whitelist.updatePassword": "0x00|0x1F",
   "whitelist.replacePassword": "0x00|0x1F",
   "whitelist.queryPassword": "0x00|0x13|0x21",
   "whitelist.queryUpdatedPassword": "0x00|0x13|0x21",
   "whitelist.queryReplacedPassword": "0x00|0x13|0x21",
+  "whitelist.addPassword.noValidity.query": "0x00|0x13|0x21",
+  "whitelist.addPassword.noPeriod.query": "0x00|0x13|0x21",
+  "whitelist.addPassword.noCount.query": "0x00|0x13|0x21",
+  "whitelist.addPassword.noWeek.query": "0x00|0x13|0x21",
+  "whitelist.addPassword.combined.query": "0x00|0x13|0x21",
   "access.queryRecords": "0x00|0x13|0x26",
   "access.deleteRecords": "0x00|0x13|0x26",
 });
 
-const VERIFICATION_SPECS = Object.freeze({
+const VERIFICATION_SPECS = {
   "control.unlock": [
     { id: "devInfo.queryLockStatus", tag: "0x06", valueHex: "01", label: "查询确认锁体已开锁" },
   ],
@@ -52,7 +67,15 @@ const VERIFICATION_SPECS = Object.freeze({
   "wifi.scanOff": { id: "wifi.list", kind: "bleWifiListEmpty", label: "查询确认 WiFi 扫描关闭后列表为空" },
   "whitelist.addPassword.physical": { id: "whitelist.queryPhysicalPassword", kind: "bleContainsHex", valueText: "123456", label: "查询确认机械臂测试密码已新增" },
   "whitelist.deletePassword.physical": { id: "whitelist.queryPhysicalPassword", kind: "bleNotContainsHex", code: "0x00|0x13|0x21", valueText: "123456", label: "查询确认机械臂测试密码已删除" },
+};
+Object.assign(VERIFICATION_SPECS, {
+  "whitelist.addPassword.noValidity": { id: "whitelist.addPassword.noValidity.query", kind: "bleContainsHex", valueText: PASSWORD_NO_VALIDITY_LABEL, label: "查询确认无时效限制密码白名单已新增" },
+  "whitelist.addPassword.noPeriod": { id: "whitelist.addPassword.noPeriod.query", kind: "bleContainsHex", valueText: PASSWORD_NO_PERIOD_LABEL, label: "查询确认无时段限制密码白名单已新增" },
+  "whitelist.addPassword.noCount": { id: "whitelist.addPassword.noCount.query", kind: "bleContainsHex", valueText: PASSWORD_NO_COUNT_LABEL, label: "查询确认无次数限制密码白名单已新增" },
+  "whitelist.addPassword.noWeek": { id: "whitelist.addPassword.noWeek.query", kind: "bleContainsHex", valueText: PASSWORD_NO_WEEK_LABEL, label: "查询确认无周重复限制密码白名单已新增" },
+  "whitelist.addPassword.combined": { id: "whitelist.addPassword.combined.query", kind: "bleContainsHex", valueText: PASSWORD_COMBINED_LABEL, label: "查询确认组合限制密码白名单已新增" },
 });
+Object.freeze(VERIFICATION_SPECS);
 
 function workflowContext(options = {}) {
   return {

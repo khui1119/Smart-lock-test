@@ -25,6 +25,7 @@ def test_ble_expected_codes_are_centralized_by_case():
         "workflow.bleExpectedCodeForCase('restore.reboot'),"
         "workflow.bleExpectedCodeForCase('restore.factoryConfig'),"
         "workflow.bleExpectedCodeForCase('whitelist.addPassword'),"
+        "workflow.bleExpectedCodeForCase('whitelist.addPassword.combined'),"
         "workflow.bleExpectedCodeForCase('whitelist.deletePassword'),"
         "workflow.bleExpectedCodeForCase('access.deleteRecords'),"
         "workflow.bleExpectedCodeForCase('config.soundOn')"
@@ -33,6 +34,7 @@ def test_ble_expected_codes_are_centralized_by_case():
     assert values == [
         "0x00|0x01",
         "0x00|0x01",
+        "0x00|0x1F",
         "0x00|0x1F",
         "0x00|0x13|0x21",
         "0x00|0x13|0x26",
@@ -82,6 +84,29 @@ def test_ble_verification_supports_protocol_alias_and_multi_step_closure():
     assert values["network"][0]["label"] == "MQTT 连接成功后查询确认 WiFi/MQTT 配置"
     assert values["replace"][0]["request"] == {"caseId": "whitelist.queryReplacedPassword"}
     assert values["replace"][0]["expected"]["valueText"] == "TESTPWD003"
+
+
+def test_ble_password_whitelist_limit_variants_have_query_closure():
+    values = run_ble_workflow(
+        "['noValidity','noPeriod','noCount','noWeek','combined'].map((suffix)=>"
+        "workflow.buildBleVerificationRequests({id:`whitelist.addPassword.${suffix}`}," 
+        "{presets:{},buildRequest:(caseId)=>({caseId})})[0])"
+    )
+
+    assert [item["request"]["caseId"] for item in values] == [
+        "whitelist.addPassword.noValidity.query",
+        "whitelist.addPassword.noPeriod.query",
+        "whitelist.addPassword.noCount.query",
+        "whitelist.addPassword.noWeek.query",
+        "whitelist.addPassword.combined.query",
+    ]
+    assert [item["expected"]["valueText"] for item in values] == [
+        "TESTPWD004",
+        "TESTPWD005",
+        "TESTPWD006",
+        "TESTPWD007",
+        "TESTPWD008",
+    ]
 
 
 def test_ble_wifi_scan_off_queries_an_empty_list_without_restoring_scan():
