@@ -49,8 +49,8 @@ import {
 
 const state = {
   protocol: "mqtt",
-  mqttSuite: "full",
-  bleSuite: "full",
+  mqttSuite: "protocol",
+  bleSuite: "protocol",
   reportSuite: "",
   presets: {},
   cases: [],

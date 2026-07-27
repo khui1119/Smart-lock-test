@@ -1810,10 +1810,10 @@ def test_frontend_exposes_protocol_and_full_flow_suites_for_mqtt_and_ble():
         assert f'id="{field_id}"' in index
     assert "MQTT 纯协议自动化" in index
     assert "MQTT 全流程自动化" in index
-    assert 'mqttSuite: "full"' in app
-    assert 'bleSuite: "full"' in app
-    assert 'id="fullSuite" class="active"' in index
-    assert "执行全部非重复 MQTT 协议测试，并整合 MQTT 机械臂物理闭环" in index
+    assert 'mqttSuite: "protocol"' in app
+    assert 'bleSuite: "protocol"' in app
+    assert 'id="protocolSuite" class="active"' in index
+    assert "执行 MQTT 纯协议测试，不调用机械臂" in index
     assert "function switchAutomationSuite(suite)" in app
     assert "function caseSupportsActiveSuite(item)" in app
     assert "function activeSuite()" in app
