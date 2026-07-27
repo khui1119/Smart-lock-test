@@ -502,7 +502,7 @@ def test_ble_resource_flow_returns_failed_step_raw_reply_and_elapsed_time(monkey
     assert result["steps"][-1]["elapsedMs"] == 7
 
 
-def test_type_zero_firmware_flow_writes_zero_resource_type():
+def test_type_zero_firmware_slot_writes_protocol_type_one():
     resource = {
         "fileType": 0,
         "size": 1,
@@ -519,9 +519,27 @@ def test_type_zero_firmware_flow_writes_zero_resource_type():
     assert ble_protocol.decode_tlv(frames[0][1].data)[0] == {
         "tag": "0x01",
         "length": 1,
-        "valueHex": "00",
-        "valueText": "\x00",
+        "valueHex": "01",
+        "valueText": "\x01",
     }
+
+
+def test_front_lock_a4_frame_maps_ui_type_zero_to_wire_type_one():
+    frames = ble_runtime.build_ble_resource_flow_frames(
+        BLE_PRESETS["resource.type0.full"],
+        {
+            "fileType": 0,
+            "size": 179076,
+            "md5": "EFD0DC6A222AD4B1DF7BDA9DAFD66B8D",
+            "fileHex": "AA",
+        },
+        {"headerMode": "none"},
+    )
+
+    assert frames[0][1].hex == (
+        "A4 1B 00 01 01 01 02 04 84 BB 02 00 03 10 "
+        "EF D0 DC 6A 22 2A D4 B1 DF 7B DA 9D AF D6 6B 8D 0E"
+    )
 
 
 def test_ble_firmware_resource_flow_defines_version_closure_and_reconnect():
