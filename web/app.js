@@ -202,6 +202,7 @@ const fields = {
   bleSearchConnect: el("bleSearchConnect"),
   bleConnect: el("bleConnect"),
   bleDisconnect: el("bleDisconnect"),
+  bleConnectionStatus: el("bleConnectionStatus"),
   caseList: el("caseList"),
   reportCaseList: el("reportCaseList"),
   selectAll: el("selectAll"),
@@ -838,28 +839,28 @@ async function connectBleDevice() {
     return;
   }
   if (!fields.bleDeviceSelect.value) {
-    setStatus("请先扫描并选择设备，或输入 SN 后搜索连接", "warn");
+    setBleConnectionStatus("请先扫描并选择设备", "warn");
     return;
   }
-  setStatus("正在连接 BLE 设备...", "warn");
+  setBleConnectionStatus("连接认证中", "warn");
   fields.bleConnect.disabled = true;
   const response = await postJson("/api/ble/connect", { ble: buildBleConfig() });
   if (!response.ok || !response.connected) {
     state.bleSessionId = "";
     updateBleConnectionUi();
-    setStatus(response.error || "BLE 连接失败", "bad");
+    setBleConnectionStatus(response.error || "连接失败", "bad");
     return;
   }
   state.bleSessionId = response.sessionId;
   updateBleConnectionUi();
   updateBleUpgradeUi();
-  setStatus(`BLE 已连接：${deviceLabelByAddress(response.address) || response.address}`, "ok");
+  setBleConnectionStatus(`已连接：${deviceLabelByAddress(response.address) || response.address}`, "ok");
 }
 
 async function scanBleDevices() {
   if (state.protocol !== "ble") return;
   const keyword = fields.bleSearchSn.value.trim();
-  setStatus(keyword ? `正在扫描 SN/名称：${keyword}` : "正在扫描 SmartLock 设备...", "warn");
+  setBleConnectionStatus(keyword ? `扫描中：${keyword}` : "正在扫描设备", "warn");
   fields.bleScan.disabled = true;
   fields.bleSearchConnect.disabled = true;
   fields.bleConnect.disabled = true;
@@ -871,7 +872,7 @@ async function scanBleDevices() {
     state.bleDevices = [];
     renderBleDevices();
     updateBleConnectionUi();
-    setStatus(response.error || "扫描失败", "bad");
+    setBleConnectionStatus(response.error || "扫描失败", "bad");
     return [];
   }
   state.bleDevices = response.devices || [];
@@ -879,10 +880,10 @@ async function scanBleDevices() {
   updateBleUpgradeUi();
   updateBleConnectionUi();
   if (!state.bleDevices.length) {
-    setStatus(keyword ? `未扫描到 SN/名称包含 ${keyword} 的设备` : "未扫描到 SmartLock 设备", "warn");
+    setBleConnectionStatus(keyword ? `未扫描到：${keyword}` : "未扫描到设备", "warn");
     return [];
   }
-  setStatus(`扫描到 ${state.bleDevices.length} 台设备`, "ok");
+  setBleConnectionStatus(`已扫描 ${state.bleDevices.length} 台，未连接`, "");
   return state.bleDevices;
 }
 
@@ -890,10 +891,10 @@ async function searchAndConnectBleDevice() {
   if (state.protocol !== "ble") return;
   const keyword = fields.bleSearchSn.value.trim();
   if (!keyword) {
-    setStatus("请先输入要搜索的 SN 或设备名", "warn");
+    setBleConnectionStatus("请先输入 SN 或设备名", "warn");
     return;
   }
-  setStatus(`正在搜索 BLE：${keyword}`, "warn");
+  setBleConnectionStatus(`搜索并连接：${keyword}`, "warn");
   fields.bleScan.disabled = true;
   fields.bleSearchConnect.disabled = true;
   fields.bleConnect.disabled = true;
@@ -901,7 +902,7 @@ async function searchAndConnectBleDevice() {
   if (!response.ok || !response.connected) {
     state.bleSessionId = "";
     updateBleConnectionUi();
-    setStatus(response.error || "未找到设备或连接失败", "bad");
+    setBleConnectionStatus(response.error || "未找到设备或连接失败", "bad");
     return;
   }
   state.bleSessionId = response.sessionId;
@@ -911,7 +912,7 @@ async function searchAndConnectBleDevice() {
   }
   updateBleConnectionUi();
   updateBleUpgradeUi();
-  setStatus(`BLE 已连接：${deviceLabelByAddress(response.address) || response.address}`, "ok");
+  setBleConnectionStatus(`已连接：${deviceLabelByAddress(response.address) || response.address}`, "ok");
 }
 
 async function disconnectBleDevice() {
@@ -921,7 +922,7 @@ async function disconnectBleDevice() {
   updateBleConnectionUi();
   await postJson("/api/ble/disconnect", { sessionId });
   updateBleUpgradeUi();
-  setStatus("BLE 已断开", "ok");
+  setBleConnectionStatus("已断开", "");
 }
 
 function updateBleConnectionUi() {
@@ -933,6 +934,17 @@ function updateBleConnectionUi() {
   if (state.protocol === "ble") {
     fields.runSelected.disabled = !connected || state.running;
   }
+  if (connected) {
+    const device = connectedBleDevice();
+    setBleConnectionStatus(`已连接：${device ? formatBleDeviceLabel(device) : "已认证设备"}`, "ok");
+  } else if (!fields.bleConnectionStatus.textContent || fields.bleConnectionStatus.classList.contains("ok")) {
+    setBleConnectionStatus("未连接", "");
+  }
+}
+
+function setBleConnectionStatus(text, kind = "") {
+  fields.bleConnectionStatus.textContent = text;
+  fields.bleConnectionStatus.className = `ble-connection-status ${kind}`.trim();
 }
 
 function buildBleConfig(extra = {}) {

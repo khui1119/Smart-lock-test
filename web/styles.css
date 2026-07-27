@@ -69,12 +69,12 @@ span {
 .status {
   border: 1px solid var(--line);
   background: var(--panel);
-  min-width: 150px;
+  min-width: 180px;
+  max-width: min(520px, 100%);
   padding: 8px 12px;
   text-align: center;
   font-size: 13px;
-  border-radius: 999px;
-  box-shadow: 0 3px 12px rgba(25, 42, 70, 0.04);
+  border-radius: 8px;
 }
 
 .protocol-switch {
@@ -509,6 +509,43 @@ span {
   flex: 0 0 auto;
 }
 
+.ble-connection-title h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ble-connection-status {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 2px 8px;
+  color: var(--muted);
+  background: #fff;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ble-connection-status.ok {
+  border-color: rgba(18, 132, 74, 0.28);
+  color: var(--ok);
+  background: #effaf4;
+}
+
+.ble-connection-status.bad {
+  border-color: rgba(189, 44, 34, 0.28);
+  color: var(--bad);
+  background: #fff3f2;
+}
+
+.ble-connection-status.warn {
+  border-color: rgba(154, 97, 0, 0.28);
+  color: var(--warn);
+  background: #fff8e8;
+}
+
 .ble-connection-title .ble-actions {
   flex: 1 1 auto;
 }
@@ -920,10 +957,17 @@ button:disabled {
 
 .runbar {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
   gap: 8px;
   padding: 12px;
   border-bottom: 1px solid var(--line);
+}
+
+.run-status {
+  flex: 1 1 280px;
+  margin-left: auto;
+  text-align: left;
 }
 
 .summary-grid {
@@ -1193,6 +1237,12 @@ pre {
   .ble-connection-title {
     align-items: stretch;
     flex-direction: column;
+  }
+
+  .run-status {
+    flex-basis: 100%;
+    width: 100%;
+    margin-left: 0;
   }
 
   .ble-actions button {

@@ -169,6 +169,26 @@ def test_ble_resource_file_inputs_cover_firmware_audio_and_cert_types():
     assert 'expectedVersion: file?.expectedVersion || ""' in app_js
 
 
+def test_ble_connection_and_execution_status_are_placed_with_related_controls():
+    root = Path(__file__).resolve().parents[1]
+    index_html = (root / "web" / "index.html").read_text(encoding="utf-8")
+    app_js = (root / "web" / "app.js").read_text(encoding="utf-8")
+    styles = (root / "web" / "styles.css").read_text(encoding="utf-8")
+
+    topbar = index_html.split('<header class="topbar">', 1)[1].split("</header>", 1)[0]
+    runbar = index_html.split('<div class="runbar">', 1)[1].split("</div>", 1)[0]
+    connection_title = index_html.split('class="subsection-title ble-connection-title"', 1)[1].split(
+        '<div class="ble-connection-fields">', 1
+    )[0]
+
+    assert 'id="status"' not in topbar
+    assert 'id="status"' in runbar
+    assert 'id="bleConnectionStatus"' in connection_title
+    assert "setBleConnectionStatus" in app_js
+    assert "run-status" in styles
+    assert "ble-connection-status" in styles
+
+
 def test_ble_state_changing_cases_expose_closure_pacing_metadata():
     cases = {case["id"]: case for case in list_ble_cases()}
 
