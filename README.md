@@ -53,6 +53,12 @@ python -m pip install -r requirements-dev.txt
 
 `.github/workflows/ci.yml` 会在 GitHub 的每次 push、Pull Request 和手动触发时使用 Windows、Python 3.12、Node 22 执行相同检查。CI 不设置 `MQTT_HOST`，不会连接 MQTT 真机、BLE 或机械臂，也不会执行升级、重启、重置、开锁等设备操作。JUnit 与覆盖率报告仅作为当前 CI 运行产物保留 7 天，不建立测试历史数据库。
 
+## 错误恢复与智能重试
+
+批量执行支持一次完整用例级自动重试。只读 MQTT `getConfig/getPermission`、BLE 查询/列表用例未收到匹配回复，或只读查询遇到本地 `Failed to fetch` 等瞬时传输错误时，最多重新执行 1 次。新增、删除、配置、控制、升级、重启和重置等写操作在结果未知时不会自动重发；设备已明确返回业务失败、断言失败、机械臂坐标未同步、键盘未标定、流程缺失和负载超限也不会重试。
+
+机械臂闭环发生可恢复的连接或上报超时时，工具先使用原有安全恢复流程关门并点击锁定键。只有恢复结果为 `passed`、已确认关门和关锁上报时，才等待设备稳定并执行第 2 次完整用例；恢复失败或只完成动作但未收到确认上报时终止后续批次。实时日志、页面详情及 HTML/Markdown/JSON 报告会保留首次失败原因、恢复步骤、第 2 次执行和最终结果。
+
 ## 可视化测试面板
 
 启动本地页面：
@@ -135,7 +141,7 @@ MQTT 页面详情和导出报告按实际执行顺序合并展示完整流程。
 - `automation/mqtt_runtime.py`：批次级 MQTT 命令连接、SUBACK 就绪、消息收件箱、回复关联和升级分阶段事件等待。
 - `automation/physical_runtime.py`：MQTT/BLE 机械臂开关门物理闭环会话；按当前协议选择 MQTT 事件或 BLE Notify 事件源。
 - `automation/reporting.py`：MQTT/BLE 报告生成。
-- `web/app.js`：页面状态、DOM 和流程编排；`web/domain.mjs`、`web/ble-domain.mjs`、`web/ble-workflows.mjs` 和 `web/crypto.mjs` 保存可独立测试的纯规则。
+- `web/app.js`：页面状态、DOM 和流程编排；`web/domain.mjs`、`web/ble-domain.mjs`、`web/ble-workflows.mjs`、`web/retry-policy.mjs` 和 `web/crypto.mjs` 保存可独立测试的纯规则。
 - `ble_protocol.py`：BLE 透传协议组包、TLV、BCC 校验与应答解析。
 - `tests/test_ble_protocol_contract.py`：BLE 离线协议契约测试。
 - `ARCHITECTURE.md`：模块边界和后续修改原则。

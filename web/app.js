@@ -46,6 +46,7 @@ import {
   restorePersistentFields,
   saveBleResourceRecord,
 } from "./persistence.mjs";
+import { classifyCaseRetry } from "./retry-policy.mjs";
 
 const state = {
   protocol: "mqtt",
@@ -1439,7 +1440,7 @@ async function runSelectedCases() {
       }
       try {
         state.activePhysicalRequest = null;
-        const execution = await runCaseWithClosure(id, item, sharedPhysicalBatch);
+        const execution = await runCaseWithRecoveryRetry(id, item, sharedPhysicalBatch);
         if (isSharedPhysicalCredentialCleanupBoundary(id, sharedPhysicalBatch)) {
           execution.result.restorations.push(...await cleanupSharedPhysicalCredentialBatch(sharedPhysicalBatch));
         }
@@ -1858,6 +1859,75 @@ async function runCaseWithClosure(caseId, item, sharedPhysicalBatch = null) {
   }
 }
 
+async function runCaseWithRecoveryRetry(caseId, item, sharedPhysicalBatch = null) {
+  let firstExecution;
+  let firstError = null;
+  try {
+    firstExecution = await runCaseWithClosure(caseId, item, sharedPhysicalBatch);
+  } catch (error) {
+    firstError = error;
+    firstExecution = error?.execution || null;
+  }
+  const decision = classifyCaseRetry({
+    protocol: state.protocol,
+    caseId,
+    request: firstExecution?.request || {},
+    result: firstExecution?.result || {},
+    error: firstError,
+  });
+  if (!decision.retry || state.stopRequested) {
+    if (firstError) throw firstError;
+    return firstExecution;
+  }
+
+  appendExecutionLog(
+    `${item?.title || caseId}首次执行失败：${decision.reason}（${decision.code || decision.category}），准备自动重试 1 次`,
+    "warn",
+  );
+  const recoveries = [];
+  if (decision.requiresPhysicalRecovery) {
+    const recovery = decision.recovery || firstExecution?.result?.physical?.safetyRecovery;
+    recoveries.push(recovery);
+    appendExecutionLog(recovery?.message || "机械臂已恢复到关门、关锁状态", "ok");
+  }
+  setStatus(
+    `${item?.title || caseId}：${decision.requiresPhysicalRecovery ? "状态已恢复，" : ""}等待稳定后重试`,
+    "warn",
+  );
+  await sleep(1000);
+  if (state.stopRequested) return firstExecution;
+
+  state.activePhysicalRequest = null;
+  let secondExecution;
+  try {
+    secondExecution = await runCaseWithClosure(caseId, item, sharedPhysicalBatch);
+  } catch (error) {
+    if (error?.execution?.result) {
+      error.execution.result.caseRetry = {
+        attempted: true,
+        maxRetries: 1,
+        reasonCode: decision.code,
+        reason: decision.reason,
+        attempts: [{ number: 1, ...(firstExecution || {}) }],
+        recoveries,
+        finalAttempt: 2,
+      };
+    }
+    throw error;
+  }
+  secondExecution.result.caseRetry = {
+    attempted: true,
+    maxRetries: 1,
+    reasonCode: decision.code,
+    reason: decision.reason,
+    attempts: [{ number: 1, ...(firstExecution || {}) }],
+    recoveries,
+    finalAttempt: 2,
+  };
+  appendExecutionLog(`${item?.title || caseId}自动重试执行完成，按第二次完整结果判定`, "info");
+  return secondExecution;
+}
+
 async function executeCaseWithClosure(caseId, item, context, sharedPhysicalBatch = null) {
   const request = buildRequest(caseId);
   request.physicalCleanupCodes = [];
@@ -1986,13 +2056,6 @@ async function executeCaseWithClosure(caseId, item, context, sharedPhysicalBatch
   result.restorations = [];
   context.result = result;
   logProtocolStepResult(`${item?.title || request.cmd}主请求`, result);
-  if (request.cmd === "getPermission" && !(result.received || []).length && !state.stopRequested) {
-    const firstAttempt = result;
-    beginProtocolStep(`${item?.title || request.cmd}重试`);
-    result = await postJson(runUrl, request, { abortable: true });
-    logProtocolStepResult(`${item?.title || request.cmd}重试`, result);
-    result.retryAttempts = [firstAttempt];
-  }
   result.mainRequestExecuted = true;
   result.preparations = preparations;
   context.result = result;
@@ -3570,9 +3633,10 @@ function addRecord(item, request, built, result) {
   }
   const received = result.received || [];
   const physicalOwnsPrimary = result.primaryReplyOwnedByPhysical === true;
+  const published = result.published || { topic: built.topic, payload: built.payload };
   const primarySent = result.mainRequestExecuted === false
     ? { topic: "", payload: { 状态: "主请求未发送" } }
-    : result.published || { topic: built.topic, payload: built.payload };
+    : { ...published, payload: { ...(published.payload || {}) } };
   if (Array.isArray(result.steps) && result.steps.length) {
     primarySent.payload = { ...(primarySent.payload || {}), steps: result.steps };
   }
@@ -3582,14 +3646,16 @@ function addRecord(item, request, built, result) {
   if (result.connectionRecovery) {
     primarySent.payload = { ...(primarySent.payload || {}), connectionRecovery: result.connectionRecovery };
   }
+  if (result.caseRetry) {
+    primarySent.payload = { ...(primarySent.payload || {}), caseRetry: result.caseRetry };
+  }
   const preparations = result.preparations || [];
   const restorations = result.restorations || [];
-  const sent = buildSentSummary(primarySent, preparations, result.verifications || [], result.retryAttempts || [], restorations, result.physical);
+  const sent = buildSentSummary(primarySent, preparations, result.verifications || [], restorations, result.physical);
   const mergedReceived = buildReceivedSummary(
     received,
     preparations,
     result.verifications || [],
-    result.retryAttempts || [],
     restorations,
     result.physical,
     result.mainRequestExecuted !== false && !physicalOwnsPrimary,
@@ -3622,6 +3688,15 @@ function addRecord(item, request, built, result) {
     : closedVerdict;
   const restorationVerdict = judgeRestorations(restorations);
   const finalVerdict = restorationVerdict.passed ? physicalVerdict : restorationVerdict;
+  if (result.caseRetry?.attempted && timeline.length) {
+    timeline.push({
+      kind: "result",
+      label: "自动重试最终结果",
+      status: finalVerdict.passed ? "passed" : "failed",
+      detail: `第 2 次执行${finalVerdict.passed ? "成功" : "失败"}：${finalVerdict.message}`,
+      errorCode: finalVerdict.passed ? "" : finalVerdict.code || "",
+    });
+  }
   const record = {
     id: `${Date.now()}-${state.records.length + 1}`,
     caseId: item?.id || "",
@@ -3752,8 +3827,8 @@ function addErrorRecord(item, error) {
   appendResultRecord(record);
 }
 
-function buildSentSummary(primarySent, preparations, verifications, retryAttempts = [], restorations = [], physical = null) {
-  if (!preparations.length && !verifications.length && !retryAttempts.length && !restorations.length && !physical) return primarySent;
+function buildSentSummary(primarySent, preparations, verifications, restorations = [], physical = null) {
+  if (!preparations.length && !verifications.length && !restorations.length && !physical) return primarySent;
   if (state.protocol === "ble") {
     return {
       topic: primarySent.topic,
@@ -3783,10 +3858,6 @@ function buildSentSummary(primarySent, preparations, verifications, retryAttempt
     topic: primarySent.topic,
     payload: {
       主请求: primarySent.payload,
-      首次未回复请求: retryAttempts.map((attempt) => ({
-        topic: attempt.published?.topic || "",
-        payload: attempt.published?.payload || {},
-      })),
       准备请求: preparations.map((preparation) => ({
         说明: preparation.label,
         topic: preparation.result?.published?.topic || preparation.built?.topic || "",
@@ -3846,12 +3917,11 @@ function buildReceivedSummary(
   primaryReceived,
   preparations,
   verifications,
-  retryAttempts = [],
   restorations = [],
   physical = null,
   mainRequestExecuted = true,
 ) {
-  if (!preparations.length && !verifications.length && !retryAttempts.length && !restorations.length && !physical) return primaryReceived;
+  if (!preparations.length && !verifications.length && !restorations.length && !physical) return primaryReceived;
   return [
     ...preparations.flatMap((preparation) => [
       {
@@ -3865,9 +3935,8 @@ function buildReceivedSummary(
         messages: preparation.confirmation.result?.received || [],
       }] : []),
     ]),
-    ...retryAttempts.map((attempt, index) => ({ 阶段: `主请求第 ${index + 1} 次未回复`, messages: attempt.received || [] })),
     ...(mainRequestExecuted
-      ? [{ 阶段: retryAttempts.length ? "主请求重试回复" : "主请求回复", messages: primaryReceived }]
+      ? [{ 阶段: "主请求回复", messages: primaryReceived }]
       : []),
     ...verifications.map((verification) => ({
       阶段: verification.label,
@@ -3926,10 +3995,40 @@ function buildReceivedSummary(
 }
 
 function buildMqttTimeline(item, request, built, result) {
+  if (result.caseRetry?.attempted) {
+    const first = result.caseRetry.attempts?.[0];
+    const currentResult = { ...result };
+    delete currentResult.caseRetry;
+    const firstSteps = first
+      ? buildMqttTimeline(item, first.request || request, first.built || built, first.result || {})
+      : [];
+    const recovery = result.caseRetry.recoveries?.[0];
+    const recoverySteps = recovery?.actions?.length
+      ? physicalTimelineSteps("", { actions: recovery.actions, status: "passed" }, "自动恢复")
+      : [];
+    return [
+      ...firstSteps.map((step) => ({ ...step, label: `首次执行：${step.label || "未命名步骤"}` })),
+      {
+        kind: "result",
+        label: "首次执行失败",
+        status: "failed",
+        detail: result.caseRetry.reason || "瞬时故障",
+        errorCode: result.caseRetry.reasonCode || "",
+      },
+      ...(recovery ? [{
+        kind: "result",
+        label: "自动恢复机械臂状态",
+        status: recovery.status || "failed",
+        detail: recovery.message || "已执行关门、关锁恢复",
+      }] : []),
+      ...recoverySteps,
+      ...buildMqttTimeline(item, request, built, currentResult)
+        .map((step) => ({ ...step, label: `第二次执行：${step.label || "未命名步骤"}` })),
+    ];
+  }
   const steps = [];
   const preparations = result.preparations || [];
   const verifications = result.verifications || [];
-  const retryAttempts = result.retryAttempts || [];
   const restorations = result.restorations || [];
 
   preparations.forEach((preparation) => {
@@ -3948,11 +4047,8 @@ function buildMqttTimeline(item, request, built, result) {
     : request.physicalScenario === "mqttPasswordDoor" && request.cmd === "insertPermission"
       ? `新增测试密码 ${String(request.data?.code || "")}`
     : item?.title || request.cmd || "主请求";
-  retryAttempts.forEach((attempt, index) => {
-    steps.push(mqttExchangeStep(`${mainLabel}（第 ${index + 1} 次，未回复后重试）`, built, attempt));
-  });
   if (!["mqttRemoteDoor", "mqttBleOneKeyUnlock", "bleRemoteDoor"].includes(request.physicalScenario) && result.mainRequestExecuted !== false) {
-    steps.push(mqttExchangeStep(retryAttempts.length ? `${mainLabel}（重试）` : mainLabel, built, result));
+    steps.push(mqttExchangeStep(mainLabel, built, result));
   }
 
   verifications.forEach((verification) => {
@@ -4586,6 +4682,37 @@ function bleFrameExchanges(record) {
     });
   };
 
+  const caseRetry = payload.caseRetry;
+  if (caseRetry?.attempted) {
+    const first = caseRetry.attempts?.[0] || {};
+    const firstPayload = first.result?.published?.payload || first.built?.payload || {};
+    const firstReplies = bleReplyPayloads(first.result?.received || []);
+    add(
+      `首次执行：${record?.name || "BLE 请求"}`,
+      firstPayload.rawHex || "",
+      firstReplies.map((item) => item.outerRawHex || item.rawHex).filter(Boolean),
+      firstReplies,
+      {
+        allowEmpty: true,
+        error: caseRetry.reason || first.result?.error || "",
+      },
+    );
+    (caseRetry.recoveries || []).forEach((recovery) => {
+      add(
+        "自动恢复机械臂状态",
+        "",
+        "",
+        [],
+        {
+          allowEmpty: true,
+          sentMeaning: "工具执行关门轨迹并点击锁定键",
+          replyMeaning: recovery?.message || "机械臂状态恢复完成",
+          error: recovery?.status === "passed" ? "" : "未完整确认关门和关锁",
+        },
+      );
+    });
+  }
+
   (payload.preparations || []).forEach((item) => {
     const stagePayloads = bleStageReplyPayloads(record?.received, item.label);
     add(item.label || "准备请求", item.sentFrame, item.receivedFrame, stagePayloads);
@@ -4724,6 +4851,21 @@ function bleFrameExchanges(record) {
         );
       }
     });
+  }
+  if (caseRetry?.attempted) {
+    add(
+      "自动重试最终结果",
+      "",
+      "",
+      [],
+      {
+        allowEmpty: true,
+        sentMeaning: "工具已完成第 2 次完整用例执行",
+        replyMeaning: record?.status === "成功"
+          ? `第 2 次执行成功：${record?.message || "用例通过"}`
+          : `第 2 次执行失败：${record?.message || record?.error || "用例未通过"}`,
+      },
+    );
   }
   return exchanges;
 }

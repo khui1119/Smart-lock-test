@@ -606,6 +606,36 @@ def ble_frame_exchanges(record: dict[str, Any]) -> list[dict[str, str]]:
     for item in record.get("received") or []:
         collect_actions(item)
 
+    case_retry = payload.get("caseRetry")
+    if isinstance(case_retry, dict) and case_retry.get("attempted"):
+        attempts = case_retry.get("attempts") or []
+        first = attempts[0] if attempts and isinstance(attempts[0], dict) else {}
+        first_result = first.get("result") if isinstance(first.get("result"), dict) else {}
+        first_built = first.get("built") if isinstance(first.get("built"), dict) else {}
+        first_published = first_result.get("published") if isinstance(first_result.get("published"), dict) else {}
+        first_payload = first_published.get("payload") if isinstance(first_published.get("payload"), dict) else {}
+        if not first_payload:
+            first_payload = first_built.get("payload") if isinstance(first_built.get("payload"), dict) else {}
+        add(
+            f"首次执行：{record.get('name') or 'BLE 请求'}",
+            first_payload.get("rawHex"),
+            ble_reply_frames(first_result.get("received") or []),
+            allow_empty=True,
+            error=str(case_retry.get("reason") or first_result.get("error") or ""),
+        )
+        for recovery in case_retry.get("recoveries") or []:
+            if not isinstance(recovery, dict):
+                continue
+            add(
+                "自动恢复机械臂状态",
+                "",
+                "",
+                allow_empty=True,
+                sent_meaning_override="工具执行关门轨迹并点击锁定键",
+                reply_meaning_override=str(recovery.get("message") or "机械臂状态恢复完成"),
+                error="" if recovery.get("status") == "passed" else "未完整确认关门和关锁",
+            )
+
     for item in payload.get("preparations") or []:
         add(item.get("label") or "准备请求", item.get("sentFrame"), item.get("receivedFrame"))
 
@@ -722,6 +752,19 @@ def ble_frame_exchanges(record: dict[str, Any]) -> list[dict[str, str]]:
             f"{item.get('label') or '恢复请求'}确认",
             item.get("confirmationSentFrame"),
             item.get("confirmationReceivedFrame"),
+        )
+    if isinstance(case_retry, dict) and case_retry.get("attempted"):
+        passed = record.get("status") == "成功"
+        add(
+            "自动重试最终结果",
+            "",
+            "",
+            allow_empty=True,
+            sent_meaning_override="工具已完成第 2 次完整用例执行",
+            reply_meaning_override=(
+                f"第 2 次执行{'成功' if passed else '失败'}："
+                f"{record.get('message') or record.get('error') or ('用例通过' if passed else '用例未通过')}"
+            ),
         )
     return exchanges
 
