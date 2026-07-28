@@ -7,3 +7,6 @@ reports/
 coverage.xml
 coverage_html/
 test-results/
+config/local.json
+config/environments/*.json
+!config/environments/*.example.json

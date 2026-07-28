@@ -45,6 +45,7 @@ import {
   loadBleResourceRecords,
   restorePersistentFields,
   saveBleResourceRecord,
+  setPageConfigScope,
 } from "./persistence.mjs";
 import { classifyCaseRetry } from "./retry-policy.mjs";
 
@@ -75,6 +76,11 @@ const state = {
   bleResources: {},
   bleFirmwareProfiles: {},
   executionLog: [],
+  runtimeConfig: {
+    mqttKeepalive: 30,
+    mqttSessionReadyTimeout: 10,
+    bleScanTimeout: 8,
+  },
 };
 
 const el = (id) => document.getElementById(id);
@@ -236,6 +242,7 @@ init();
 
 async function init() {
   bindActions();
+  await loadServerConfiguration();
   restorePersistentFields(persistentPageFields());
   const restoredResourceCount = await restoreBleResources();
   await loadCases();
@@ -299,7 +306,12 @@ function bindActions() {
 
 function persistentPageFields() {
   return [
+    fields.host,
+    fields.port,
+    fields.username,
+    fields.password,
     fields.uuid,
+    fields.timeout,
     fields.firmwareReconnectTimeout,
     fields.firmwareType0Url,
     fields.firmwareType0Md5,
@@ -316,7 +328,41 @@ function persistentPageFields() {
     fields.bleMqttQos,
     fields.bleMqttKeepAlive,
     fields.bleMqttTls,
+    fields.bleSearchSn,
+    fields.bleAuthKey,
+    fields.bleTimeout,
+    fields.robotBaseUrl,
+    fields.robotOpenWorkflow,
+    fields.robotCloseWorkflow,
+    fields.robotEventTimeout,
+    fields.robotStepTimeout,
+    fields.robotWorkflowTimeout,
   ].filter(Boolean);
+}
+
+async function loadServerConfiguration() {
+  try {
+    const response = await fetch("/api/config");
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    setPageConfigScope(data.environment || "default");
+    const configuredFields = data.fields && typeof data.fields === "object" ? data.fields : {};
+    persistentPageFields().forEach((field) => {
+      if (Object.prototype.hasOwnProperty.call(configuredFields, field.id)) {
+        field.value = String(configuredFields[field.id] ?? "");
+      }
+    });
+    if (data.runtime && typeof data.runtime === "object") {
+      state.runtimeConfig = { ...state.runtimeConfig, ...data.runtime };
+    }
+  } catch (error) {
+    console.warn("读取服务配置失败，继续使用页面内置默认值", error);
+  }
+}
+
+function runtimeNumber(key, fallback) {
+  const value = Number(state.runtimeConfig?.[key]);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
 async function restoreBleResources() {
@@ -868,7 +914,7 @@ async function scanBleDevices() {
   fields.bleConnect.disabled = true;
   const response = await postJson("/api/ble/scan", {
     sn: keyword,
-    timeout: 8,
+    timeout: runtimeNumber("bleScanTimeout", 8),
   });
   if (!response.ok) {
     state.bleDevices = [];
@@ -900,7 +946,9 @@ async function searchAndConnectBleDevice() {
   fields.bleScan.disabled = true;
   fields.bleSearchConnect.disabled = true;
   fields.bleConnect.disabled = true;
-  const response = await postJson("/api/ble/connect", { ble: buildBleConfig({ address: "", scanSn: keyword, scanTimeout: 8 }) });
+  const response = await postJson("/api/ble/connect", {
+    ble: buildBleConfig({ address: "", scanSn: keyword, scanTimeout: runtimeNumber("bleScanTimeout", 8) }),
+  });
   if (!response.ok || !response.connected) {
     state.bleSessionId = "";
     updateBleConnectionUi();
@@ -957,7 +1005,7 @@ function buildBleConfig(extra = {}) {
     authKey: fields.bleAuthKey.value.trim(),
     headerMode: "none",
     timeout: Number(fields.bleTimeout.value || 8),
-    scanTimeout: 8,
+    scanTimeout: runtimeNumber("bleScanTimeout", 8),
     writeWithResponse: true,
     ...extra,
   };
@@ -1530,9 +1578,9 @@ async function startMqttBatchSession() {
       port: Number(fields.port.value || 1883),
       username: fields.username.value.trim(),
       password: fields.password.value,
-      keepalive: 30,
+      keepalive: runtimeNumber("mqttKeepalive", 30),
     },
-    timeout: 10,
+    timeout: runtimeNumber("mqttSessionReadyTimeout", 10),
   });
   if (!result.ok || result.status !== "ready" || !result.sessionId) {
     throw new Error(result.error || "批次级 MQTT 命令会话启动失败");
@@ -1568,9 +1616,9 @@ async function ensureSharedPhysicalMqttListener(commandIds) {
       port: Number(fields.port.value || 1883),
       username: fields.username.value.trim(),
       password: fields.password.value,
-      keepalive: 30,
+      keepalive: runtimeNumber("mqttKeepalive", 30),
     },
-    timeout: 10,
+    timeout: runtimeNumber("mqttSessionReadyTimeout", 10),
   });
   if (!result.ok || result.status !== "ready") {
     throw new Error(result.error || "批次级 MQTT 上报监听启动失败");
@@ -1784,7 +1832,7 @@ function buildConnectedPhysicalBleConfig() {
     targetLabel: "设备 UUID",
     authKey: fields.bleAuthKey.value.trim(),
     timeout: Number(fields.bleTimeout.value || 5),
-    scanTimeout: 8,
+    scanTimeout: runtimeNumber("bleScanTimeout", 8),
     headerMode: "none",
     writeWithResponse: true,
   };

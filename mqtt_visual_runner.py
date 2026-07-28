@@ -39,6 +39,7 @@ from automation.mqtt_runtime import (
     stop_mqtt_batch_session,
 )
 from automation.ble_profiles import ble_firmware_profiles_payload
+from automation.configuration import browser_configuration, load_configuration
 from automation.physical_runtime import (
     physical_session_status,
     start_shared_physical_mqtt_listener,
@@ -56,6 +57,7 @@ ROOT = Path(__file__).resolve().parent
 WEB_ROOT = ROOT / "web"
 LISTEN_SESSIONS: dict[str, "ListenSession"] = {}
 LISTEN_SESSIONS_LOCK = threading.Lock()
+APP_CONFIGURATION = load_configuration()
 
 
 def static_content_type(path: Path) -> str:
@@ -272,6 +274,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
+        if parsed.path == "/api/config":
+            self.write_json(browser_configuration(APP_CONFIGURATION))
+            return
         if parsed.path == "/api/presets":
             cases = list_cases()
             safe_batch = [item["id"] for item in cases if item["defaultSelected"]]
@@ -399,18 +404,33 @@ class Handler(BaseHTTPRequestHandler):
         print("[%s] %s" % (self.log_date_time_string(), fmt % args))
 
 
-def parse_args() -> argparse.Namespace:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    pre_parser = argparse.ArgumentParser(add_help=False)
+    pre_parser.add_argument("--environment", default=None)
+    pre_parser.add_argument("--config", default=None)
+    selected, _ = pre_parser.parse_known_args(argv)
+    loaded = load_configuration(
+        environment=selected.environment,
+        override_path=selected.config,
+    )
+    server_config = loaded["values"]["server"]
     parser = argparse.ArgumentParser(description="MQTT protocol visual test runner")
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", default=8765, type=int)
-    return parser.parse_args()
+    parser.add_argument("--environment", default=selected.environment)
+    parser.add_argument("--config", default=selected.config)
+    parser.add_argument("--host", default=str(server_config.get("host") or "127.0.0.1"))
+    parser.add_argument("--port", default=int(server_config.get("port") or 8765), type=int)
+    args = parser.parse_args(argv)
+    args.loaded_configuration = loaded
+    return args
 
 
 
 def main() -> None:
+    global APP_CONFIGURATION
     args = parse_args()
+    APP_CONFIGURATION = args.loaded_configuration
     server = ThreadingHTTPServer((args.host, args.port), Handler)
-    print(f"MQTT visual runner: http://{args.host}:{args.port}")
+    print(f"MQTT visual runner: http://{args.host}:{args.port} [{APP_CONFIGURATION['environment']}]")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

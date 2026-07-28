@@ -1,0 +1,59 @@
+{
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8765
+  },
+  "mqtt": {
+    "host": "127.0.0.1",
+    "port": 1883,
+    "username": "",
+    "password": "",
+    "uuid": "1",
+    "timeout": 15,
+    "keepalive": 30,
+    "sessionReadyTimeout": 10
+  },
+  "ble": {
+    "searchSn": "",
+    "authKey": "",
+    "timeout": 5,
+    "scanTimeout": 8,
+    "network": {
+      "wifiSsid": "",
+      "wifiPassword": ""
+    },
+    "mqtt": {
+      "host": "127.0.0.1",
+      "port": 1883,
+      "username": "",
+      "password": "",
+      "qos": 0,
+      "keepAlive": 60,
+      "tls": 0
+    }
+  },
+  "robot": {
+    "baseUrl": "http://127.0.0.1:8877",
+    "openWorkflow": "开门轨迹",
+    "closeWorkflow": "关门轨迹",
+    "eventTimeout": 30,
+    "stepTimeout": 45,
+    "workflowTimeout": 180
+  },
+  "firmware": {
+    "reconnectTimeout": 300,
+    "type0": {
+      "url": "",
+      "md5": ""
+    },
+    "type1": {
+      "url": "",
+      "md5": ""
+    },
+    "type2": {
+      "url": "",
+      "md5": ""
+    }
+  }
+}
+

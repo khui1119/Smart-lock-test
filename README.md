@@ -53,6 +53,35 @@ python -m pip install -r requirements-dev.txt
 
 `.github/workflows/ci.yml` 会在 GitHub 的每次 push、Pull Request 和手动触发时使用 Windows、Python 3.12、Node 22 执行相同检查。CI 不设置 `MQTT_HOST`，不会连接 MQTT 真机、BLE 或机械臂，也不会执行升级、重启、重置、开锁等设备操作。JUnit 与覆盖率报告仅作为当前 CI 运行产物保留 7 天，不建立测试历史数据库。
 
+## 统一配置文件
+
+页面与服务默认参数集中在 `config/default.json`，包含服务端口、MQTT、BLE 入网、机械臂、超时和固件升级参数。该文件只放可共享的安全默认值，密码、BLE 认证秘钥、真实设备 UUID 和固件地址保持为空。
+
+本机使用时复制示例并填写真实值：
+
+```powershell
+Copy-Item .\config\local.example.json .\config\local.json
+python mqtt_visual_runner.py
+```
+
+`config/local.json` 已加入 `.gitignore`，不会提交本机密码和秘钥。配置优先级为：
+
+```text
+config/default.json
+< config/environments/{环境名}.json
+< config/local.json 或 --config 指定文件
+< 当前环境下浏览器已保存的页面值
+```
+
+多环境使用方式：
+
+```powershell
+Copy-Item .\config\environments\lab.example.json .\config\environments\lab.json
+python mqtt_visual_runner.py --environment lab
+```
+
+也可设置 `AUTOMATION_ENV=lab`，或通过 `AUTOMATION_CONFIG` / `--config D:\path\device-a.json` 指定本机覆盖文件。不同环境使用独立浏览器存储空间，切换环境不会把另一套页面参数带入。命令行 `--host/--port` 仍可临时覆盖配置中的服务监听地址；不要在非可信网络暴露包含密码的本地配置服务。
+
 ## 错误恢复与智能重试
 
 批量执行支持一次完整用例级自动重试。只读 MQTT `getConfig/getPermission`、BLE 查询/列表用例未收到匹配回复，或只读查询遇到本地 `Failed to fetch` 等瞬时传输错误时，最多重新执行 1 次。新增、删除、配置、控制、升级、重启和重置等写操作在结果未知时不会自动重发；设备已明确返回业务失败、断言失败、机械臂坐标未同步、键盘未标定、流程缺失和负载超限也不会重试。
@@ -140,8 +169,9 @@ MQTT 页面详情和导出报告按实际执行顺序合并展示完整流程。
 - `automation/ble_runtime.py`：BLE 扫描、连接、认证、会话和资源传输。
 - `automation/mqtt_runtime.py`：批次级 MQTT 命令连接、SUBACK 就绪、消息收件箱、回复关联和升级分阶段事件等待。
 - `automation/physical_runtime.py`：MQTT/BLE 机械臂开关门物理闭环会话；按当前协议选择 MQTT 事件或 BLE Notify 事件源。
+- `automation/configuration.py`：默认、环境和本机 JSON 配置的加载、合并、校验及页面字段映射。
 - `automation/reporting.py`：MQTT/BLE 报告生成。
-- `web/app.js`：页面状态、DOM 和流程编排；`web/domain.mjs`、`web/ble-domain.mjs`、`web/ble-workflows.mjs`、`web/retry-policy.mjs` 和 `web/crypto.mjs` 保存可独立测试的纯规则。
+- `web/app.js`：页面状态、DOM 和流程编排；`web/domain.mjs`、`web/ble-domain.mjs`、`web/ble-workflows.mjs`、`web/retry-policy.mjs` 和 `web/crypto.mjs` 保存可独立测试的纯规则；`web/persistence.mjs` 按配置环境隔离页面持久化值。
 - `ble_protocol.py`：BLE 透传协议组包、TLV、BCC 校验与应答解析。
 - `tests/test_ble_protocol_contract.py`：BLE 离线协议契约测试。
 - `ARCHITECTURE.md`：模块边界和后续修改原则。
@@ -204,7 +234,7 @@ BLE 测试需要先连接设备，连接成功后才能执行指令测试。页�
 
 - 搜索 SN/名称：可选，用于扫描并自动连接
 - 扫描到的设备：扫描后自动填充
-- 认证秘钥：16 字节 HEX 或 16 位文本；默认 `01234567890123456789012345678901`
+- 认证秘钥：16 字节 HEX 或 16 位文本；安全默认配置为空，应在被 Git 忽略的 `config/local.json` 或页面中填写
 - 等待回复秒数：发送指令后等待 notify 应答的时间
 
 连接逻辑参考 `SmartLock` 示例：扫描时只匹配 Koodle 厂商 ID `0x0FAA` 的智能锁设备，并从 manufacturer data 解析 SN；连接后使用固定服务 `00010000-e985-b7e8-b186-e5a49ae5bca6` 和特征 `00010001/00010002-e985-b7e8-b186-e5a49ae5bca6`。认证流程为先发送 `0x07` 获取随机数，再用认证秘钥做 AES-128-ECB 加密，通过 `0x08` 完成认证。业务指令使用 `0x0F + 000030` 外层蓝牙透传帧。

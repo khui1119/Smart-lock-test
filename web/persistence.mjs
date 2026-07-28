@@ -2,6 +2,20 @@ const PAGE_CONFIG_STORAGE_KEY = "protocolAutomationPageConfigV1";
 const BLE_RESOURCE_DB_NAME = "protocolAutomationBleResources";
 const BLE_RESOURCE_STORE_NAME = "resources";
 const BLE_RESOURCE_DB_VERSION = 1;
+let pageConfigScope = "default";
+
+
+export function setPageConfigScope(scope) {
+  const normalized = String(scope || "default").trim().replace(/[^A-Za-z0-9_-]/g, "_");
+  pageConfigScope = normalized || "default";
+}
+
+
+function pageConfigStorageKey() {
+  return pageConfigScope === "default"
+    ? PAGE_CONFIG_STORAGE_KEY
+    : `${PAGE_CONFIG_STORAGE_KEY}:${pageConfigScope}`;
+}
 
 
 export function bindPersistentFields(fields) {
@@ -15,7 +29,7 @@ export function bindPersistentFields(fields) {
 export function persistPageConfig(fields) {
   try {
     const values = Object.fromEntries(fields.map((field) => [field.id, field.value]));
-    window.localStorage.setItem(PAGE_CONFIG_STORAGE_KEY, JSON.stringify(values));
+    window.localStorage.setItem(pageConfigStorageKey(), JSON.stringify(values));
   } catch (error) {
     console.warn("保存页面配置失败", error);
   }
@@ -24,7 +38,7 @@ export function persistPageConfig(fields) {
 
 export function restorePersistentFields(fields) {
   try {
-    const values = JSON.parse(window.localStorage.getItem(PAGE_CONFIG_STORAGE_KEY) || "{}");
+    const values = JSON.parse(window.localStorage.getItem(pageConfigStorageKey()) || "{}");
     if (!values || typeof values !== "object" || Array.isArray(values)) return;
     fields.forEach((field) => {
       if (Object.prototype.hasOwnProperty.call(values, field.id)) {

@@ -1,0 +1,22 @@
+{
+  "mqtt": {
+    "host": "192.168.1.10",
+    "username": "automation",
+    "password": "请填写本机 MQTT 密码",
+    "uuid": "请填写设备 UUID"
+  },
+  "ble": {
+    "searchSn": "请填写设备 UUID",
+    "authKey": "请填写 BLE 认证秘钥",
+    "network": {
+      "wifiSsid": "请填写门锁 WiFi",
+      "wifiPassword": "请填写 WiFi 密码"
+    },
+    "mqtt": {
+      "host": "192.168.1.10",
+      "username": "automation",
+      "password": "请填写设备入网 MQTT 密码"
+    }
+  }
+}
+

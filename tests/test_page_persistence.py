@@ -32,8 +32,9 @@ def test_page_configuration_survives_refresh():
     }:
         assert field in APP_JS
 
-    assert "window.localStorage.setItem(PAGE_CONFIG_STORAGE_KEY" in PERSISTENCE_JS
-    assert "window.localStorage.getItem(PAGE_CONFIG_STORAGE_KEY)" in PERSISTENCE_JS
+    assert "window.localStorage.setItem(pageConfigStorageKey()" in PERSISTENCE_JS
+    assert "window.localStorage.getItem(pageConfigStorageKey())" in PERSISTENCE_JS
+    assert "setPageConfigScope" in PERSISTENCE_JS
     assert APP_JS.index("restorePersistentFields(persistentPageFields());") < APP_JS.index(
         "await loadCases();"
     )

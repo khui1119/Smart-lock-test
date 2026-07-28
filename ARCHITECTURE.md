@@ -9,6 +9,7 @@
 - `automation/ble_profiles.py`：BLE 广播型号、设备 ID 别名、固件目标、版本查询和升级后重连能力的唯一后端配置源。
 - `automation/ble_runtime.py`：BLE 扫描、连接、认证、Notify、资源传输和 BLE 会话状态。
 - `automation/mqtt_runtime.py`：MQTT 批次命令长连接、双 Topic SUBACK 就绪、消息收件箱、`serialNo + UUID + cmd` 回复关联和分阶段事件等待。
+- `automation/configuration.py`：加载 `config/default.json`、环境配置与本机覆盖，完成深度合并、字段校验和页面配置映射；密码与秘钥只进入被 Git 忽略的本机配置。
 - `automation/physical_runtime.py`：机械臂本地 HTTP 适配，以及 MQTT/BLE 密码、配置、远程开关门和 BLE 一键开锁物理闭环会话。开门、关门、自动关锁判断、主动关锁和稳定等待复用同一内部流程；机械臂服务只允许访问 loopback 地址，BLE 连接复用 `automation/ble_runtime.py`。
 - `automation/reporting.py`：MQTT/BLE 的 JSON、Markdown、HTML 报告保存与渲染。
 - `mqtt_protocol.py`：MQTT 消息构造与协议校验，不包含 UI 或网络会话状态。
@@ -21,6 +22,7 @@
 - `web/ble-domain.mjs`：BLE 设备 ID 归一化、服务端固件能力解析和资源类型判断。
 - `web/ble-workflows.mjs`：BLE 用例的准备、预期状态、验证和恢复请求映射；通过注入的请求构造器生成流程，不读取 DOM 或全局页面状态。
 - `web/crypto.mjs`：BLE 资源文件 MD5 计算。
+- `web/persistence.mjs`：页面参数和 BLE 资源文件持久化；页面参数按配置环境隔离，浏览器保存值覆盖该环境的文件默认值。
 - `web/index.html` / `web/styles.css`：页面结构和样式。
 
 ## 修改原则
@@ -34,6 +36,7 @@
 7. MQTT 与 BLE 普通用例分别编排；跨协议只用于物理结果观察。数字 `0~9` 和 BLE 远程开关门归 BLE 用例目录，复用页面当前已认证且带心跳的 BLE 会话；MQTT 常驻监听只作为开锁、门状态、关锁和通行结果判据。每条用例必须确认门关、锁关、机械臂空闲并经过稳定期后才能进入下一条；失败恢复未完整确认时停止批次。
 8. MQTT 用例归属由 `automation/cases.py` 的 `suites` 元数据和 `MQTT_FULL_FLOW_REPLACEMENTS` 统一生成：纯协议方案不含物理用例；全流程方案保留共享协议用例，并用物理闭环替代重复的普通成功项。前端只按元数据筛选，不维护第二份用例清单。
 9. BLE 前端工作流映射只修改 `web/ble-workflows.mjs`，设备能力只修改后端 `automation/ble_profiles.py`；页面 `web/app.js` 只注入当前用例目录和请求构造器，不复制映射表。
+10. 服务地址、MQTT/BLE、机械臂、超时和固件参数优先修改 `config/default.json` 或本机/环境覆盖文件；不得重新在 Python、HTML 和 JavaScript 中加入真实密码、认证秘钥、设备 UUID 或固件地址。
 
 ## MQTT 密码物理闭环边界
 
