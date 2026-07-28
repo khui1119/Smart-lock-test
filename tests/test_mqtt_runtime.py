@@ -24,6 +24,8 @@ class FakeClient:
         self.publish_hook = None
         self.mid = 0
         self.subscriptions = []
+        self.subscription_qos = []
+        self.publish_qos = []
         self.actions = []
         self.disconnected = False
         self.__class__.instances.append(self)
@@ -39,6 +41,7 @@ class FakeClient:
         self.mid += 1
         mid = self.mid
         self.subscriptions.append(topic)
+        self.subscription_qos.append(qos)
         self.actions.append(f"subscribe:{topic}")
         self.on_subscribe(self, None, mid, [], None)
         self.actions.append(f"suback:{topic}")
@@ -57,6 +60,7 @@ class FakeClient:
     def publish(self, topic, payload, qos=0):
         message = json.loads(payload)
         self.actions.append(f"publish:{message['cmd']}")
+        self.publish_qos.append(qos)
         if self.publish_hook:
             self.publish_hook(self, topic, message)
         return PublishInfo()
@@ -122,6 +126,8 @@ def test_batch_session_waits_for_both_subacks_and_reuses_one_client():
     assert len(subacks) == 2
     assert max(subacks) < first_publish
     assert len(FakeClient.instances) == 1
+    assert client.subscription_qos == [mqtt_runtime.MQTT_REPLY_SUBSCRIPTION_QOS] * 2
+    assert client.publish_qos == [mqtt_runtime.MQTT_COMMAND_QOS] * 2
     stopped = mqtt_runtime.stop_mqtt_batch_session({"sessionId": session_id})
     assert stopped["stopped"] is True
     assert client.disconnected is True
@@ -206,7 +212,7 @@ def test_late_reply_is_visible_but_cannot_satisfy_next_serial():
         successful_reply(client, topic, message)
 
     client.publish_hook = publish_with_late_first_reply
-    first_request = request_payload(mqttSessionId=session_id, timeout=0.03)
+    first_request = request_payload(mqttSessionId=session_id, timeout=0.03, replyGrace=0)
     first = protocol.cmd_request(first_request["cmd"], first_request["uuid"], first_request["data"])
     first_result = mqtt_runtime.run_mqtt_case(first_request, first, FAKE_MQTT)
     assert not mqtt_runtime.command_reply_succeeded(first_result["received"], first.payload["serialNo"])
@@ -218,4 +224,31 @@ def test_late_reply_is_visible_but_cannot_satisfy_next_serial():
     assert first.payload["serialNo"] in serials
     assert second.payload["serialNo"] in serials
     assert mqtt_runtime.command_reply_succeeded(second_result["received"], second.payload["serialNo"])
+    mqtt_runtime.stop_mqtt_batch_session({"sessionId": session_id})
+
+
+def test_late_reply_within_grace_is_kept_in_original_case():
+    FakeClient.instances.clear()
+    started = mqtt_runtime.start_mqtt_batch_session(request_payload(), FAKE_MQTT)
+    session_id = started["sessionId"]
+    client = FakeClient.instances[0]
+
+    def publish_late_reply(client, topic, message):
+        threading.Timer(
+            0.15,
+            lambda: successful_reply(client, topic, message),
+        ).start()
+
+    client.publish_hook = publish_late_reply
+    request = request_payload(
+        mqttSessionId=session_id,
+        timeout=0.1,
+        replyGrace=0.1,
+    )
+    message = protocol.cmd_request(request["cmd"], request["uuid"], request["data"])
+    result = mqtt_runtime.run_mqtt_case(request, message, FAKE_MQTT)
+
+    assert mqtt_runtime.command_reply_succeeded(result["received"], message.payload["serialNo"])
+    assert result["lateReplyRecovered"] is True
+    assert result["replyGraceMs"] == 100
     mqtt_runtime.stop_mqtt_batch_session({"sessionId": session_id})

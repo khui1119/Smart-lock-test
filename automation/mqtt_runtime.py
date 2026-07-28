@@ -10,6 +10,9 @@ import mqtt_protocol as protocol
 
 MQTT_BATCH_SESSIONS: dict[str, "MqttBatchSession"] = {}
 MQTT_BATCH_SESSIONS_LOCK = threading.Lock()
+MQTT_COMMAND_QOS = 1
+MQTT_REPLY_SUBSCRIPTION_QOS = 1
+MQTT_REPLY_GRACE_MAX_SECONDS = 5.0
 
 
 def serial_matches(request_serial: str | None, reply_serial: Any) -> bool:
@@ -151,7 +154,7 @@ class MqttBatchSession:
 
     def _subscribe(self, topic: str) -> None:
         try:
-            result = self.client.subscribe(topic, qos=0)
+            result = self.client.subscribe(topic, qos=MQTT_REPLY_SUBSCRIPTION_QOS)
         except Exception as exc:
             with self._condition:
                 self._start_error = f"订阅 {topic} 失败：{exc}"
@@ -255,6 +258,7 @@ class MqttBatchSession:
             if self._stopped:
                 raise protocol.ProtocolError("MQTT 批次会话已停止")
             timeout = max(0.1, float(request.get("timeout") or 5))
+            reply_grace = self._reply_grace_seconds(request, timeout)
             direction = request.get("direction", "command")
             reply_topic = (
                 protocol.CMD_REPLY_TOPIC
@@ -269,19 +273,22 @@ class MqttBatchSession:
             started = time.time()
             event_index = len(self.events)
             start_sequence = self._last_sequence()
-            publish_info = self.client.publish(message.topic, message.json(), qos=0)
+            publish_info = self.client.publish(message.topic, message.json(), qos=MQTT_COMMAND_QOS)
             publish_info.wait_for_publish(timeout=timeout)
 
-            primary_reply = self._wait_for(
-                lambda item: _reply_matches(
+            def primary_predicate(item: dict[str, Any]) -> bool:
+                return _reply_matches(
                     item,
                     reply_topic,
                     message.payload.get("serialNo"),
                     request["uuid"],
                     message.payload.get("cmd"),
-                ),
+                )
+            primary_reply, primary_reply_was_late = self._wait_for_with_grace(
+                primary_predicate,
                 start_sequence,
                 timeout,
+                reply_grace,
             )
             primary_items = [_public_message(primary_reply)] if primary_reply else []
             during_upgrade_result = None
@@ -295,18 +302,25 @@ class MqttBatchSession:
                     during_upgrade.get("data"),
                 )
                 during_start_sequence = self._last_sequence()
-                during_publish = self.client.publish(during_message.topic, during_message.json(), qos=0)
+                during_publish = self.client.publish(
+                    during_message.topic,
+                    during_message.json(),
+                    qos=MQTT_COMMAND_QOS,
+                )
                 during_publish.wait_for_publish(timeout=timeout)
-                during_reply = self._wait_for(
-                    lambda item: _reply_matches(
+                def during_predicate(item: dict[str, Any]) -> bool:
+                    return _reply_matches(
                         item,
                         protocol.CMD_REPLY_TOPIC,
                         during_message.payload.get("serialNo"),
                         request["uuid"],
                         during_message.payload.get("cmd"),
-                    ),
+                    )
+                during_reply, during_reply_was_late = self._wait_for_with_grace(
+                    during_predicate,
                     during_start_sequence,
                     timeout,
+                    reply_grace,
                 )
                 during_reply_sequence = during_reply.get("sequence") if during_reply else None
                 during_upgrade_result = {
@@ -317,6 +331,7 @@ class MqttBatchSession:
                     },
                     "replyTopic": protocol.CMD_REPLY_TOPIC,
                     "received": [_public_message(during_reply)] if during_reply else [],
+                    "lateReplyRecovered": during_reply_was_late,
                 }
 
             expected_events = request.get("waitForEvents") or (
@@ -353,6 +368,8 @@ class MqttBatchSession:
                 "events": list(self.events[event_index:]),
                 "duringUpgrade": during_upgrade_result,
                 "mqttSessionId": self.session_id,
+                "lateReplyRecovered": primary_reply_was_late,
+                "replyGraceMs": int(reply_grace * 1000),
             }
 
     def _last_sequence(self) -> int:
@@ -376,6 +393,26 @@ class MqttBatchSession:
                     return None
                 self._condition.wait(min(0.2, remaining))
         return None
+
+    @staticmethod
+    def _reply_grace_seconds(request: dict[str, Any], timeout: float) -> float:
+        configured = request.get("replyGrace")
+        if configured is not None:
+            return max(0.0, min(MQTT_REPLY_GRACE_MAX_SECONDS, float(configured)))
+        return min(MQTT_REPLY_GRACE_MAX_SECONDS, max(1.0, timeout * 0.2))
+
+    def _wait_for_with_grace(
+        self,
+        predicate: Callable[[dict[str, Any]], bool],
+        after_sequence: int,
+        timeout: float,
+        reply_grace: float,
+    ) -> tuple[dict[str, Any] | None, bool]:
+        matched = self._wait_for(predicate, after_sequence, timeout)
+        if matched is not None or reply_grace <= 0:
+            return matched, False
+        late_match = self._wait_for(predicate, after_sequence, reply_grace)
+        return late_match, late_match is not None
 
     def _related_messages_since(
         self,
