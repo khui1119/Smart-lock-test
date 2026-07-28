@@ -40,6 +40,19 @@ set MQTT_PASSWORD=
 pytest -m integration
 ```
 
+## 自动质量检查
+
+项目提供 `scripts/check_quality.ps1`，本地与 CI 共用同一套检查：
+
+```powershell
+python -m pip install -r requirements-dev.txt
+.\scripts\check_quality.ps1
+```
+
+检查内容包括 Python 语法、`web/` 下全部 JavaScript/ES Module 语法、排除真实设备集成项的离线 pytest，以及 Python 分支覆盖率。当前覆盖率质量底线为 `60%`；本地基线约为 `64%`，后续新增代码不得继续拉低整体覆盖率。
+
+`.github/workflows/ci.yml` 会在 GitHub 的每次 push、Pull Request 和手动触发时使用 Windows、Python 3.12、Node 22 执行相同检查。CI 不设置 `MQTT_HOST`，不会连接 MQTT 真机、BLE 或机械臂，也不会执行升级、重启、重置、开锁等设备操作。JUnit 与覆盖率报告仅作为当前 CI 运行产物保留 7 天，不建立测试历史数据库。
+
 ## 可视化测试面板
 
 启动本地页面：

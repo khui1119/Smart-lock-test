@@ -3,3 +3,7 @@ __pycache__/
 reports/
 *.log
 *.pyc
+.coverage
+coverage.xml
+coverage_html/
+test-results/

@@ -1,0 +1,22 @@
+[run]
+branch = True
+source =
+    automation
+    ble_protocol
+    mqtt_protocol
+    mqtt_visual_runner
+
+[report]
+fail_under = 60
+show_missing = True
+skip_empty = True
+precision = 0
+exclude_also =
+    if __name__ == .__main__.:
+    raise NotImplementedError
+
+[html]
+directory = coverage_html
+
+[xml]
+output = coverage.xml
