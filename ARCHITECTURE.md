@@ -13,6 +13,7 @@
 - `automation/physical_runtime.py`：MQTT/BLE 密码、配置、远程开关门和 BLE 一键开锁物理闭环会话。开门、关门、自动关锁判断、主动关锁和稳定等待复用同一内部流程。
 - `automation/robot_client.py`：机械臂本地 HTTP 适配、预检、动态按键和保存轨迹执行；机械臂服务只允许访问 loopback 地址。
 - `automation/case_templates.py`：相似 BLE 配置开关与 MQTT 告警监听用例的数据驱动生成器，生成结果保留原用例 ID 和协议数据。
+- `automation/cases.py`：稳定公共导入门面；大体量协议目录位于 `automation/case_definitions.py`，调用方不再依赖定义文件布局。
 - `automation/reporting.py`：MQTT/BLE 的 JSON、Markdown、HTML 报告保存与渲染。
 - `mqtt_protocol.py`：MQTT 消息构造与协议校验，不包含 UI 或网络会话状态。
 - `ble_protocol.py`：BLE 帧、TLV、BCC 和纯协议解析，不包含页面状态。

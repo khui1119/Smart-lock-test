@@ -48,6 +48,8 @@ def test_large_runtime_files_keep_extracted_boundaries():
     assert "class RobotHttpClient" not in physical_runtime
     assert (ROOT / "automation" / "robot_client.py").is_file()
     assert (ROOT / "automation" / "case_templates.py").is_file()
+    assert len((ROOT / "automation" / "cases.py").read_text(encoding="utf-8").splitlines()) < 100
+    assert (ROOT / "automation" / "case_definitions.py").is_file()
 
 
 def test_javascript_modules_have_browser_compatible_mime_types():
