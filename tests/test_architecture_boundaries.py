@@ -27,12 +27,27 @@ def test_frontend_loads_pure_rule_modules():
     assert 'from "./ble-domain.mjs"' in app
     assert 'from "./ble-workflows.mjs"' in app
     assert 'from "./persistence.mjs"' in app
+    assert 'from "./case-dependencies.mjs"' in app
+    assert 'from "./mqtt-case-catalog.mjs"' in app
     assert '<script type="module" src="/app.js"></script>' in index
     assert "function firmwareVersionFromUrl" not in app
     assert "function md5Bytes" not in app
     assert "function buildBlePreparationRequests" not in app
     assert "function buildBleVerificationRequests" not in app
     assert "function buildBleRestorationRequests" not in app
+    assert "function readMqttCaseCatalog" not in app
+    assert "function resolveCaseExecutionPlan" not in app
+
+
+def test_large_runtime_files_keep_extracted_boundaries():
+    app = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+    physical_runtime = (ROOT / "automation" / "physical_runtime.py").read_text(encoding="utf-8")
+
+    assert len(app.splitlines()) < 5850
+    assert len(physical_runtime.splitlines()) < 2300
+    assert "class RobotHttpClient" not in physical_runtime
+    assert (ROOT / "automation" / "robot_client.py").is_file()
+    assert (ROOT / "automation" / "case_templates.py").is_file()
 
 
 def test_javascript_modules_have_browser_compatible_mime_types():
@@ -41,3 +56,5 @@ def test_javascript_modules_have_browser_compatible_mime_types():
     assert static_content_type(Path("ble-domain.mjs")) == "text/javascript; charset=utf-8"
     assert static_content_type(Path("ble-workflows.mjs")) == "text/javascript; charset=utf-8"
     assert static_content_type(Path("persistence.mjs")) == "text/javascript; charset=utf-8"
+    assert static_content_type(Path("case-dependencies.mjs")) == "text/javascript; charset=utf-8"
+    assert static_content_type(Path("mqtt-case-catalog.mjs")) == "text/javascript; charset=utf-8"

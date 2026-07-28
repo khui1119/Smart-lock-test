@@ -55,6 +55,8 @@ python -m pip install -r requirements-dev.txt
 
 ## 统一配置文件
 
+完整字段、默认值、页面映射和多环境覆盖规则见 [配置字段说明](docs/CONFIGURATION.md)。
+
 页面与服务默认参数集中在 `config/default.json`，包含服务端口、MQTT、BLE 入网、机械臂、超时和固件升级参数。该文件只放可共享的安全默认值，密码、BLE 认证秘钥、真实设备 UUID 和固件地址保持为空。
 
 本机使用时复制示例并填写真实值：

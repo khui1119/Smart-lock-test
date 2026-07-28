@@ -24,6 +24,7 @@ from automation.ble_profiles import (
     ble_firmware_resource_supported,
     normalize_ble_device_id,
 )
+from automation.case_templates import build_ble_switch_cases, build_mqtt_alarm_cases
 
 BLE_SUITE_PROTOCOL = "protocol"
 BLE_SUITE_FULL = "full"
@@ -76,25 +77,32 @@ BLE_PRESETS: dict[str, dict[str, Any]] = {
     "control.queryResult": {"command": 0x06, "tlv": [{"tag": 0x03, "valueHex": ""}], "category": "远程控制", "title": "查询控制结果"},
     "config.querySound": {"command": 0x07, "tlv": [{"tag": 0x02, "valueHex": ""}], "category": "设备配置", "title": "查询锁声音"},
     "config.querySn": {"command": 0x07, "tlv": [{"tag": 0x01, "valueHex": ""}], "category": "设备配置", "title": "查询设备 SN"},
-    "config.soundOn": {"command": 0x07, "tlv": [{"tag": 0x02, "value": 0x01}], "category": "设备配置", "title": "打开锁声音", "dangerous": True},
-    "config.soundOff": {"command": 0x07, "tlv": [{"tag": 0x02, "value": 0x00}], "category": "设备配置", "title": "关闭锁声音", "dangerous": True, "orderBeforeCaseId": "config.soundOn"},
+    **build_ble_switch_cases(
+        [
+            {"name": "sound", "tag": 0x02, "offTitle": "关闭锁声音", "onTitle": "打开锁声音"},
+        ]
+    ),
     "config.queryAutoUnlock": {"command": 0x07, "tlv": [{"tag": 0x03, "valueHex": ""}], "category": "设备配置", "title": "查询自动开锁"},
-    "config.autoUnlockOn": {"command": 0x07, "tlv": [{"tag": 0x03, "value": 0x01}], "category": "设备配置", "title": "开启自动开锁", "dangerous": True},
-    "config.autoUnlockOff": {"command": 0x07, "tlv": [{"tag": 0x03, "value": 0x00}], "category": "设备配置", "title": "关闭自动开锁", "dangerous": True, "orderBeforeCaseId": "config.autoUnlockOn"},
+    **build_ble_switch_cases(
+        [{"name": "autoUnlock", "tag": 0x03, "offTitle": "关闭自动开锁", "onTitle": "开启自动开锁"}]
+    ),
     "config.queryAutoLock": {"command": 0x07, "tlv": [{"tag": 0x04, "valueHex": ""}], "category": "设备配置", "title": "查询自动落锁"},
-    "config.autoLockOn": {"command": 0x07, "tlv": [{"tag": 0x04, "value": 0x01}], "category": "设备配置", "title": "开启自动落锁", "dangerous": True},
-    "config.autoLockOff": {"command": 0x07, "tlv": [{"tag": 0x04, "value": 0x00}], "category": "设备配置", "title": "关闭自动落锁", "dangerous": True, "orderBeforeCaseId": "config.autoLockOn"},
+    **build_ble_switch_cases(
+        [{"name": "autoLock", "tag": 0x04, "offTitle": "关闭自动落锁", "onTitle": "开启自动落锁"}]
+    ),
     "config.queryKeyboard": {"command": 0x07, "tlv": [{"tag": 0x05, "valueHex": ""}], "category": "设备配置", "title": "查询键盘启用"},
-    "config.keyboardOn": {"command": 0x07, "tlv": [{"tag": 0x05, "value": 0x01}], "category": "设备配置", "title": "启用键盘", "dangerous": True},
-    "config.keyboardOff": {"command": 0x07, "tlv": [{"tag": 0x05, "value": 0x00}], "category": "设备配置", "title": "禁用键盘", "dangerous": True, "orderBeforeCaseId": "config.keyboardOn"},
+    **build_ble_switch_cases(
+        [{"name": "keyboard", "tag": 0x05, "offTitle": "禁用键盘", "onTitle": "启用键盘"}]
+    ),
     "config.setTime": {"command": 0x07, "tlv": [{"tag": 0x06, "valueHex": "00C7A56500"}], "category": "设备配置", "title": "配置设备时间", "dangerous": True},
     "config.queryTime": {"command": 0x07, "tlv": [{"tag": 0x06, "valueHex": ""}], "category": "设备配置", "title": "查询设备时间"},
     "config.setTimezoneEast8": {"command": 0x07, "tlv": [{"tag": 0x07, "value": 0x08}], "category": "设备配置", "title": "配置东八区", "dangerous": True},
     "config.queryTimezone": {"command": 0x07, "tlv": [{"tag": 0x07, "valueHex": ""}], "category": "设备配置", "title": "查询设备时区"},
     "config.queryBleAdvertise": {"command": 0x07, "tlv": [{"tag": 0x08, "valueHex": ""}], "category": "设备配置", "title": "查询蓝牙广播间隔"},
     "config.queryAlerts": {"command": 0x07, "tlv": [{"tag": 0x14, "valueHex": ""}], "category": "设备配置", "title": "查询告警开关"},
-    "config.alertsOn": {"command": 0x07, "tlv": [{"tag": 0x14, "value": 0x01}], "category": "设备配置", "title": "开启告警", "dangerous": True},
-    "config.alertsOff": {"command": 0x07, "tlv": [{"tag": 0x14, "value": 0x00}], "category": "设备配置", "title": "关闭告警", "dangerous": True, "orderBeforeCaseId": "config.alertsOn"},
+    **build_ble_switch_cases(
+        [{"name": "alerts", "tag": 0x14, "offTitle": "关闭告警", "onTitle": "开启告警"}]
+    ),
     "config.queryOpenTimeout": {"command": 0x07, "tlv": [{"tag": 0x15, "valueHex": ""}], "category": "设备配置", "title": "查询开门超时时长"},
     "config.openTimeout15s": {"command": 0x07, "tlv": [{"tag": 0x15, "valueHex": "0F00"}], "category": "设备配置", "title": "配置开门超时 15 秒", "dangerous": True},
     "config.autoLockDelay30s": {"command": 0x07, "tlv": [{"tag": 0x04, "valueHex": "0130750000"}], "category": "设备配置", "title": "配置自动落锁 30 秒", "dangerous": True},
@@ -815,21 +823,25 @@ COMMAND_PRESETS: dict[str, dict[str, Any]] = {
         "allowInvalid": True,
     },
     "event.connect": {"direction": "event", "cmd": "connect", "data": {"clientId": "device-client-001"}},
-    "event.alarm.doorClosed": {"direction": "event", "cmd": "alarm", "data": {"type": 0, "value": "0"}},
-    "event.alarm.doorOpened": {"direction": "event", "cmd": "alarm", "data": {"type": 0, "value": "1"}},
-    "event.alarm.lockOpen": {"direction": "event", "cmd": "alarm", "data": {"type": 1, "value": "1"}},
-    "event.alarm.lockClosed": {"direction": "event", "cmd": "alarm", "data": {"type": 1, "value": "0"}},
-    "event.alarm.falseClose": {"direction": "event", "cmd": "alarm", "data": {"type": 2}},
-    "event.alarm.openTimeout": {"direction": "event", "cmd": "alarm", "data": {"type": 3}},
-    "event.alarm.closeTimeout": {"direction": "event", "cmd": "alarm", "data": {"type": 4}},
-    "event.alarm.upgradeSuccess": {"direction": "event", "cmd": "alarm", "data": {"type": 5, "value": "1"}},
-    "event.alarm.lowBattery": {"direction": "event", "cmd": "alarm", "data": {"type": 6, "value": "VG004"}},
-    "event.alarm.lowBattery.main": {"direction": "event", "cmd": "alarm", "data": {"type": 6}},
-    "event.alarm.upgradeFailed": {"direction": "event", "cmd": "alarm", "data": {"type": 5, "value": "0"}},
-    "event.alarm.keyboardLocked": {"direction": "event", "cmd": "alarm", "data": {"type": 7}},
-    "event.alarm.motorBlocked": {"direction": "event", "cmd": "alarm", "data": {"type": 8}},
-    "event.alarm.tamper": {"direction": "event", "cmd": "alarm", "data": {"type": 9}},
-    "event.alarm.fingerLocked": {"direction": "event", "cmd": "alarm", "data": {"type": 10}},
+    **build_mqtt_alarm_cases(
+        {
+            "doorClosed": {"type": 0, "value": "0"},
+            "doorOpened": {"type": 0, "value": "1"},
+            "lockOpen": {"type": 1, "value": "1"},
+            "lockClosed": {"type": 1, "value": "0"},
+            "falseClose": {"type": 2},
+            "openTimeout": {"type": 3},
+            "closeTimeout": {"type": 4},
+            "upgradeSuccess": {"type": 5, "value": "1"},
+            "lowBattery": {"type": 6, "value": "VG004"},
+            "lowBattery.main": {"type": 6},
+            "upgradeFailed": {"type": 5, "value": "0"},
+            "keyboardLocked": {"type": 7},
+            "motorBlocked": {"type": 8},
+            "tamper": {"type": 9},
+            "fingerLocked": {"type": 10},
+        }
+    ),
     "event.access.success": {
         "direction": "event",
         "cmd": "access",
@@ -975,7 +987,21 @@ def mqtt_case_suites(key: str, preset: dict[str, Any]) -> list[str]:
         return [MQTT_SUITE_PROTOCOL]
     return [MQTT_SUITE_PROTOCOL, MQTT_SUITE_FULL]
 
-CASE_DEPENDENCIES = {}
+CASE_DEPENDENCIES = {
+    "setConfig.sound": ["setConfig.soundOff"],
+    "setConfig.unlock": ["setConfig.unlockOff"],
+    "setConfig.lock": ["setConfig.lockOff"],
+    "setConfig.keyboard": ["setConfig.keyboardOff"],
+    "setConfig.keyboard.physical": ["setConfig.keyboardOff.physical"],
+    "setConfig.multiSwitch": ["setConfig.multiSwitchOff"],
+    "control.close": ["control.open"],
+}
+
+BLE_CASE_DEPENDENCIES = {
+    "control.lock": ["control.unlock"],
+    "config.autoLockOn.physical": ["config.autoLockOff.physical"],
+    "config.keyboardOn.physical": ["config.keyboardOff.physical"],
+}
 
 CASE_RUN_ORDER = {
     "setConfig.autoLockOn.physical": 100,
@@ -1309,6 +1335,12 @@ def list_ble_cases() -> list[dict[str, Any]]:
             suites = [BLE_SUITE_PROTOCOL]
         else:
             suites = [BLE_SUITE_PROTOCOL, BLE_SUITE_FULL]
+        dependencies = list(BLE_CASE_DEPENDENCIES.get(key, []))
+        dependencies.extend(
+            candidate_key
+            for candidate_key, candidate_preset in visible_presets
+            if str(candidate_preset.get("orderBeforeCaseId") or "") == key
+        )
         cases.append(
             {
                 "id": key,
@@ -1317,7 +1349,7 @@ def list_ble_cases() -> list[dict[str, Any]]:
                 "dangerous": dangerous,
                 "defaultSelected": not dangerous and not allow_invalid and not physical,
                 "suites": suites,
-                "dependencies": [],
+                "dependencies": list(dict.fromkeys(dependencies)),
                 "runOrder": run_order,
                 "direction": preset.get("direction", "command"),
                 "cmd": "*" if command < 0 else f"0x{command:02X}",

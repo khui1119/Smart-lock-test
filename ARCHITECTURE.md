@@ -10,7 +10,9 @@
 - `automation/ble_runtime.py`：BLE 扫描、连接、认证、Notify、资源传输和 BLE 会话状态。
 - `automation/mqtt_runtime.py`：MQTT 批次命令长连接、双 Topic SUBACK 就绪、消息收件箱、`serialNo + UUID + cmd` 回复关联和分阶段事件等待。
 - `automation/configuration.py`：加载 `config/default.json`、环境配置与本机覆盖，完成深度合并、字段校验和页面配置映射；密码与秘钥只进入被 Git 忽略的本机配置。
-- `automation/physical_runtime.py`：机械臂本地 HTTP 适配，以及 MQTT/BLE 密码、配置、远程开关门和 BLE 一键开锁物理闭环会话。开门、关门、自动关锁判断、主动关锁和稳定等待复用同一内部流程；机械臂服务只允许访问 loopback 地址，BLE 连接复用 `automation/ble_runtime.py`。
+- `automation/physical_runtime.py`：MQTT/BLE 密码、配置、远程开关门和 BLE 一键开锁物理闭环会话。开门、关门、自动关锁判断、主动关锁和稳定等待复用同一内部流程。
+- `automation/robot_client.py`：机械臂本地 HTTP 适配、预检、动态按键和保存轨迹执行；机械臂服务只允许访问 loopback 地址。
+- `automation/case_templates.py`：相似 BLE 配置开关与 MQTT 告警监听用例的数据驱动生成器，生成结果保留原用例 ID 和协议数据。
 - `automation/reporting.py`：MQTT/BLE 的 JSON、Markdown、HTML 报告保存与渲染。
 - `mqtt_protocol.py`：MQTT 消息构造与协议校验，不包含 UI 或网络会话状态。
 - `ble_protocol.py`：BLE 帧、TLV、BCC 和纯协议解析，不包含页面状态。
@@ -23,6 +25,10 @@
 - `web/ble-workflows.mjs`：BLE 用例的准备、预期状态、验证和恢复请求映射；通过注入的请求构造器生成流程，不读取 DOM 或全局页面状态。
 - `web/crypto.mjs`：BLE 资源文件 MD5 计算。
 - `web/persistence.mjs`：页面参数和 BLE 资源文件持久化；页面参数按配置环境隔离，浏览器保存值覆盖该环境的文件默认值。
+- `web/case-dependencies.mjs`：递归依赖展开、跨方案校验、循环检测、拓扑排序和失败前置识别。
+- `web/mqtt-case-catalog.mjs`：自定义 MQTT 单条/闭环用例校验、存储和运行时元数据转换。
+
+用例依赖由后端 `dependencies` 元数据声明。页面执行前递归加入同方案前置用例并做拓扑排序；前置失败时，依赖用例写入“未发送设备命令”的跳过记录。`runOrder` 只负责无依赖节点的稳定顺序，不再表达前置关系。
 - `web/index.html` / `web/styles.css`：页面结构和样式。
 
 ## 修改原则

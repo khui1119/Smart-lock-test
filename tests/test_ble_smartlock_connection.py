@@ -315,6 +315,9 @@ def test_ble_switch_pairs_run_off_before_on():
 
     for off_case, on_case in pairs:
         assert cases[off_case]["runOrder"] < cases[on_case]["runOrder"]
+        assert off_case in cases[on_case]["dependencies"]
+
+    assert cases["control.lock"]["dependencies"] == ["control.unlock"]
 
 
 def test_ble_resource_start_uses_fast_update_start_metadata():

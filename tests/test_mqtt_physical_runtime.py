@@ -1748,7 +1748,8 @@ def test_configuration_physical_cases_share_one_batch_credential_environment():
     assert "createSharedPhysicalCredentialBatch(commandIds)" in app
     assert 'state.mqttSuite !== "full"' in app
     assert "sharedPhysicalCredentialWindow(" in app
-    assert "orderMqttFullFlowCaseIds(uniqueIds, state.cases, categoryOrder, MQTT_TERMINAL_CASE_ORDER)" in app
+    assert "resolveCaseExecutionPlan(uniqueIds, state.cases" in app
+    assert "orderMqttFullFlowCaseIds(" in app
     assert 'const MQTT_TERMINAL_CASE_ORDER = Object.freeze(["control.reboot", "control.reset"]);' in app
     assert "request.preparesSharedPhysicalCredential || request.usesSharedPhysicalCredential" in app
     assert "isSharedPhysicalCredentialCleanupBoundary(id, sharedPhysicalBatch)" in app

@@ -48,6 +48,19 @@ import {
   setPageConfigScope,
 } from "./persistence.mjs";
 import { classifyCaseRetry } from "./retry-policy.mjs";
+import {
+  CaseDependencyError,
+  failedCaseDependencies,
+  resolveCaseExecutionPlan,
+} from "./case-dependencies.mjs";
+import {
+  customMqttCaseMetadata,
+  customMqttCommandIsDangerous,
+  customMqttPreset,
+  parseCustomMqttJson,
+  readMqttCaseCatalog,
+  writeMqttCaseCatalog,
+} from "./mqtt-case-catalog.mjs";
 
 const state = {
   protocol: "mqtt",
@@ -84,7 +97,6 @@ const state = {
 };
 
 const el = (id) => document.getElementById(id);
-const MQTT_CASE_CATALOG_STORAGE_KEY = "mqttAutomationCustomCaseCatalogV1";
 const RESULT_CODE_MESSAGES = Object.freeze({
   "000000": "成功执行指令",
   "100000": "未知错误",
@@ -410,83 +422,6 @@ async function loadCases() {
   renderMqttCaseManager();
 }
 
-function readMqttCaseCatalog() {
-  try {
-    const parsed = JSON.parse(window.localStorage.getItem(MQTT_CASE_CATALOG_STORAGE_KEY) || "{}");
-    return {
-      cases: Array.isArray(parsed.cases) ? parsed.cases.filter(validStoredCustomMqttCase) : [],
-      hiddenCaseIds: Array.isArray(parsed.hiddenCaseIds)
-        ? [...new Set(parsed.hiddenCaseIds.map((id) => String(id || "")).filter(Boolean))]
-        : [],
-    };
-  } catch (_error) {
-    return { cases: [], hiddenCaseIds: [] };
-  }
-}
-
-function validStoredCustomMqttCase(item) {
-  if (!item || typeof item !== "object"
-    || !String(item.id || "").startsWith("custom.mqtt.")
-    || !String(item.title || "").trim()) return false;
-  if (item.caseType === "workflow") {
-    const steps = Array.isArray(item.workflowSteps) ? item.workflowSteps : [];
-    return steps.filter((step) => step?.phase === "main").length >= 2
-      && steps.every((step) => String(step?.cmd || "").trim() && /^\d{6}$/.test(String(step?.expectedCode || "")));
-  }
-  return Boolean(String(item.cmd || "").trim() && /^\d{6}$/.test(String(item.expectedCode || "")));
-}
-
-function writeMqttCaseCatalog(catalog) {
-  window.localStorage.setItem(MQTT_CASE_CATALOG_STORAGE_KEY, JSON.stringify(catalog));
-}
-
-function customMqttCaseMetadata(record) {
-  const workflow = record.caseType === "workflow";
-  return {
-    id: String(record.id),
-    title: String(record.title),
-    category: String(record.category || "自定义协议"),
-    dangerous: Boolean(record.dangerous),
-    defaultSelected: false,
-    dependencies: [],
-    runOrder: Number(record.runOrder || 90000),
-    direction: "command",
-    cmd: workflow ? `闭环 ${record.workflowSteps.length} 步` : String(record.cmd),
-    allowInvalid: Boolean(record.allowInvalid),
-    physicalScenario: "",
-    suites: Array.isArray(record.suites) ? record.suites : ["protocol", "full"],
-    replaces: [],
-    custom: true,
-    caseType: workflow ? "workflow" : "single",
-  };
-}
-
-function customMqttPreset(record) {
-  if (record.caseType === "workflow") {
-    const firstStep = record.workflowSteps.find((step) => step.phase === "main") || record.workflowSteps[0];
-    return {
-      direction: "command",
-      cmd: String(firstStep.cmd),
-      data: firstStep.data === undefined ? null : firstStep.data,
-      expectedCode: String(firstStep.expectedCode || "000000"),
-      allowInvalid: Boolean(record.allowInvalid),
-      customCommand: true,
-      customWorkflow: true,
-      customWorkflowSteps: record.workflowSteps,
-    };
-  }
-  return {
-    direction: "command",
-    cmd: String(record.cmd),
-    data: record.data === undefined ? null : record.data,
-    expectedCode: String(record.expectedCode || "000000"),
-    allowInvalid: Boolean(record.allowInvalid),
-    customCommand: true,
-    customExpectedDataConfigured: Boolean(record.customExpectedDataConfigured),
-    customExpectedData: record.customExpectedData,
-  };
-}
-
 function openCustomMqttCaseDialog() {
   if (state.running || state.liveListenSessionId) {
     setStatus("请先停止当前任务再新增用例", "warn");
@@ -657,24 +592,6 @@ function fillMqttCaseManagerSelect(select, cases, emptyLabel) {
       select.appendChild(option);
     });
   if ([...select.options].some((option) => option.value === previous)) select.value = previous;
-}
-
-function parseCustomMqttJson(text, label) {
-  const raw = String(text || "").trim();
-  if (!raw) return { configured: false, value: null };
-  try {
-    return { configured: true, value: JSON.parse(raw) };
-  } catch (error) {
-    throw new Error(`${label}不是合法 JSON：${error.message}`);
-  }
-}
-
-function customMqttCommandIsDangerous(cmd, data) {
-  if (["upgradeFirmware", "clearPermission"].includes(cmd)) return true;
-  if (cmd === "control") return true;
-  if (cmd === "delPermission" && (!data || typeof data !== "object" || Array.isArray(data)
-    || !String(data.code || "").trim())) return true;
-  return false;
 }
 
 function addCustomMqttCase(event) {
@@ -1440,7 +1357,13 @@ async function runSelectedCases() {
     setStatus("请先连接 BLE 设备", "warn");
     return;
   }
-  const ids = normalizeSelectedCaseIds(selectedCaseIds());
+  let ids;
+  try {
+    ids = normalizeSelectedCaseIds(selectedCaseIds());
+  } catch (error) {
+    setStatus(error.message || "用例依赖配置错误", "bad");
+    return;
+  }
   if (!ids.length) {
     setStatus("请先选择测试项", "warn");
     return;
@@ -1453,6 +1376,12 @@ async function runSelectedCases() {
   state.stopRequested = false;
   state.reportSuite = suiteLabel();
   resetExecutionLog(`开始执行${state.reportSuite}：${ids.length} 条已选测试`);
+  if (state.lastDependencyPlan?.autoIncluded?.length) {
+    const titles = state.lastDependencyPlan.autoIncluded.map(
+      (caseId) => state.cases.find((item) => item.id === caseId)?.title || caseId,
+    );
+    appendExecutionLog(`自动加入前置用例：${titles.join("、")}`);
+  }
   renderSummary();
   renderDetail(null);
   setBusy(true);
@@ -1471,14 +1400,27 @@ async function runSelectedCases() {
     renderSummary();
     setStatus(`执行中：0/${commandIds.length}`, "warn");
 
+    const caseOutcomes = new Map();
     for (const id of commandIds) {
       if (state.stopRequested) {
         break;
       }
       const item = state.cases.find((caseItem) => caseItem.id === id);
+      const failedDependencies = failedCaseDependencies(item, caseOutcomes);
+      if (failedDependencies.length) {
+        const dependencyNames = failedDependencies.map(
+          (caseId) => state.cases.find((caseItem) => caseItem.id === caseId)?.title || caseId,
+        );
+        addSkippedRecord(item, `前置用例失败，未发送设备命令：${dependencyNames.join("、")}`);
+        caseOutcomes.set(id, false);
+        completed += 1;
+        setStatus(`执行中：${completed}/${commandIds.length}`, "warn");
+        continue;
+      }
       const firmwareCheck = validateFirmwareInputs(item);
       if (!firmwareCheck.ok) {
         addSkippedRecord(item, firmwareCheck.message);
+        caseOutcomes.set(id, false);
         completed += 1;
         setStatus(`执行中：${completed}/${commandIds.length}`, "warn");
         continue;
@@ -1493,6 +1435,7 @@ async function runSelectedCases() {
           execution.result.restorations.push(...await cleanupSharedPhysicalCredentialBatch(sharedPhysicalBatch));
         }
         addRecord(item, execution.request, execution.built, execution.result);
+        caseOutcomes.set(id, state.records.at(-1)?.status === "成功");
         if (execution.result?.connectionRecovery?.status === "ok") {
           appendExecutionLog(
             `BLE 自动重连成功，耗时 ${execution.result.connectionRecovery.elapsedMs || 0}ms，继续执行 ${item?.title || id}`,
@@ -1535,6 +1478,7 @@ async function runSelectedCases() {
         } else {
           addErrorRecord(item, error);
         }
+        caseOutcomes.set(id, false);
       }
       completed += 1;
       setStatus(`执行中：${completed}/${commandIds.length}`, "warn");
@@ -1686,11 +1630,25 @@ function monitorGroupKey(item) {
 
 function normalizeSelectedCaseIds(ids) {
   const uniqueIds = [...new Set(ids)];
-  if (state.protocol === "mqtt") {
-    const categoryOrder = state.mqttSuite === "full" ? MQTT_FULL_FLOW_CATEGORY_ORDER : {};
-    return orderMqttFullFlowCaseIds(uniqueIds, state.cases, categoryOrder, MQTT_TERMINAL_CASE_ORDER);
-  }
-  return uniqueIds.sort((a, b) => caseRunOrder(a) - caseRunOrder(b));
+  const baseOrder = state.protocol === "mqtt"
+    ? orderMqttFullFlowCaseIds(
+        state.cases.map((item) => item.id),
+        state.cases,
+        state.mqttSuite === "full" ? MQTT_FULL_FLOW_CATEGORY_ORDER : {},
+        MQTT_TERMINAL_CASE_ORDER,
+      )
+    : state.cases.map((item) => item.id).sort((left, right) => caseRunOrder(left) - caseRunOrder(right));
+  const orderIndex = new Map(baseOrder.map((caseId, index) => [caseId, index]));
+  const compareIds = (left, right) => (
+    (orderIndex.get(left) ?? 99999) - (orderIndex.get(right) ?? 99999)
+  );
+  const plan = resolveCaseExecutionPlan(uniqueIds, state.cases, {
+    activeSuite: activeSuite(),
+    compareIds,
+  });
+  if (plan.errors.length) throw new CaseDependencyError(plan.errors);
+  state.lastDependencyPlan = plan;
+  return plan.ids;
 }
 
 function caseRunOrder(id) {

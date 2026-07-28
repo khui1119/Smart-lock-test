@@ -542,7 +542,9 @@ def test_every_mqtt_command_case_defines_an_exact_expected_code():
     assert COMMAND_PRESETS["setConfig.multiSwitchOff"]["data"] == {"doorInfo": {"sound": 0, "unlock": 0, "keyboard": 0}}
     assert "lock" not in COMMAND_PRESETS["setConfig.multiSwitch"]["data"]["doorInfo"]
     assert "lock" not in COMMAND_PRESETS["setConfig.multiSwitchOff"]["data"]["doorInfo"]
-    assert CASE_DEPENDENCIES == {}
+    assert CASE_DEPENDENCIES["setConfig.sound"] == ["setConfig.soundOff"]
+    assert CASE_DEPENDENCIES["setConfig.keyboard.physical"] == ["setConfig.keyboardOff.physical"]
+    assert CASE_DEPENDENCIES["control.close"] == ["control.open"]
     assert CASE_RUN_ORDER["insertPermission.password"] < CASE_RUN_ORDER["insertPermission.password.duplicate"]
 
 
@@ -1223,6 +1225,7 @@ def test_ble_page_prefers_backend_business_lines_for_return_meaning():
 def test_mqtt_case_manager_uses_modal_and_supports_single_or_workflow_cases():
     root = Path(__file__).resolve().parents[1]
     app = (root / "web" / "app.js").read_text(encoding="utf-8")
+    catalog_module = (root / "web" / "mqtt-case-catalog.mjs").read_text(encoding="utf-8")
     index = (root / "web" / "index.html").read_text(encoding="utf-8")
 
     for field_id in {
@@ -1256,9 +1259,9 @@ def test_mqtt_case_manager_uses_modal_and_supports_single_or_workflow_cases():
     delete_select = index.index('id="mqttDeleteCaseSelect"')
     assert suite_start < entry_button < dialog_start < delete_select
     assert "删除或恢复 MQTT 用例" in index
-    assert "mqttAutomationCustomCaseCatalogV1" in app
-    assert "window.localStorage" in app
-    assert "customCommand: true" in app
+    assert "mqttAutomationCustomCaseCatalogV1" in catalog_module
+    assert "window.localStorage" in catalog_module
+    assert "customCommand: true" in catalog_module
     assert "jsonSubsetMismatches(payload?.data, request.customExpectedData)" in app
     assert "showModal()" in app
     assert 'caseType === "workflow"' in app
