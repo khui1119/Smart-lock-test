@@ -613,6 +613,14 @@ def test_upgrade_parameter_errors_cover_every_firmware_type():
         assert listed[keys[2]]["title"].startswith("WiFi 固件升级")
 
 
+def test_mqtt_firmware_ui_accepts_http_and_https_urls():
+    root = Path(__file__).resolve().parents[1]
+    app_js = (root / "web" / "app.js").read_text(encoding="utf-8")
+
+    assert r"/^https?:\/\//i.test(url)" in app_js
+    assert "升级 URL 必须以 http:// 或 https:// 开头" in app_js
+
+
 def test_normal_upgrades_use_type_specific_completion_event_and_version_closure_ui():
     expected = {
         "upgradeFirmware": (0, [{"cmd": "alarm", "data": {"type": 5, "value": "1"}}, {"cmd": "connect"}], "前锁升级"),

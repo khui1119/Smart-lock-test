@@ -3637,8 +3637,8 @@ function validateFirmwareInputs(item) {
   if (!url || !md5) {
     return { ok: false, message: `请先填写${firmware.label}的升级 URL 和 MD5` };
   }
-  if (!/^http:\/\//.test(url)) {
-    return { ok: false, message: `${firmware.label}升级 URL 必须以 http:// 开头` };
+  if (!/^https?:\/\//i.test(url)) {
+    return { ok: false, message: `${firmware.label}升级 URL 必须以 http:// 或 https:// 开头` };
   }
   if (!/^[a-fA-F0-9]{32}$/.test(md5)) {
     return { ok: false, message: `${firmware.label}\u5347\u7ea7 MD5 \u5fc5\u987b\u662f 32 \u4f4d\u5341\u516d\u8fdb\u5236\u5b57\u7b26\u4e32` };

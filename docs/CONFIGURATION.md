@@ -96,7 +96,7 @@ python mqtt_visual_runner.py
 | 字段 | 类型 / 默认值 | 页面对应 | 用途 |
 |---|---|---|---|
 | `firmware.reconnectTimeout` | 数字 / `300` | 升级完成等待时间 | 升级后等待设备恢复连接的秒数。 |
-| `firmware.type0.url` | 字符串 / 空 | type=0 URL | 前锁/蓝牙固件 HTTP 下载地址，目标含义按设备型号变化。只支持 `http://`。 |
+| `firmware.type0.url` | 字符串 / 空 | type=0 URL | 前锁/蓝牙固件 HTTP/HTTPS 下载地址，目标含义按设备型号变化。 |
 | `firmware.type0.md5` | 字符串 / 空 | type=0 MD5 | type=0 文件 32 位十六进制 MD5。 |
 | `firmware.type1.url` | 字符串 / 空 | type=1 URL | 后锁固件 HTTP 下载地址；是否支持按设备型号判断。 |
 | `firmware.type1.md5` | 字符串 / 空 | type=1 MD5 | type=1 文件 MD5。 |

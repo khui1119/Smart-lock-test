@@ -131,14 +131,28 @@ def test_invalid_command_payloads_are_rejected(cmd, data):
         cmd_request(cmd, DEVICE_UUID, data)
 
 
-def test_https_firmware_url_is_rejected():
-    with pytest.raises(ProtocolError, match="必须是 http 地址"):
+def test_https_firmware_url_is_allowed():
+    message = cmd_request(
+        "upgradeFirmware",
+        DEVICE_UUID,
+        {
+            "type": 0,
+            "url": "https://example.com/firmware.bin",
+            "md5": "521c2bdc835d4f13b5f9d6db164f0881",
+        },
+    )
+
+    assert message.payload["data"]["url"] == "https://example.com/firmware.bin"
+
+
+def test_non_http_firmware_url_is_rejected():
+    with pytest.raises(ProtocolError, match="必须是 http 或 https 地址"):
         cmd_request(
             "upgradeFirmware",
             DEVICE_UUID,
             {
                 "type": 0,
-                "url": "https://example.com/firmware.bin",
+                "url": "ftp://example.com/firmware.bin",
                 "md5": "521c2bdc835d4f13b5f9d6db164f0881",
             },
         )
