@@ -665,6 +665,8 @@ def test_normal_upgrades_use_type_specific_completion_event_and_version_closure_
     assert 'versionKey: "sysInfo.subVersion2"' in app_js
     assert 'kind: "upgradeVersion"' in app_js
     assert "hasExpectedMqttEvent(result, request)" in app_js
+    assert "mqttUpgradeFailureEvent(result, request)" in app_js
+    assert "设备上报升级失败 alarm(type=5,value=" in app_js
     assert "message?.retain !== true" in app_js
     assert "jsonSubsetMismatches(event?.data, expected.data)" in app_js
     assert "expectedMqttEvents(request)" in app_js

@@ -8,6 +8,7 @@ import {
   hasOwn,
   isTransientLocalFetchError,
   jsonSubsetMismatches,
+  mqttUpgradeFailureEvent,
   permissionDataIsEmpty,
   permissionInventoryPageComplete,
   physicalDidNotMove,
@@ -5318,6 +5319,14 @@ function judgeCaseData(item, request, result) {
       : { passed: false, code: payload?.code || "000000", message: "重启指令已回复成功，但等待期间未收到设备连接上报" };
   }
   if (request.cmd === "upgradeFirmware") {
+    const failure = mqttUpgradeFailureEvent(result, request);
+    if (failure) {
+      return {
+        passed: false,
+        code: payload?.code || "000000",
+        message: `设备上报升级失败 alarm(type=5,value=${failure.payload.data.value})`,
+      };
+    }
     const completionName = expectedMqttEventNames(request).join("和");
     return hasExpectedMqttEvent(result, request)
       ? { passed: true, code: payload?.code || "000000", message: `升级指令成功，且已收到${completionName}` }

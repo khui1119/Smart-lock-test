@@ -113,6 +113,16 @@ def test_upgrade_config_comparison_reports_stable_setting_changes():
     assert changes == ["doorInfo.sound：1 -> 0"]
 
 
+def test_upgrade_failure_alarm_only_accepts_type_5_value_0_for_current_device():
+    values = run_domain("["
+        "domain.mqttUpgradeFailureEvent({received:[{topic:'access_device/v1/event',payload:{uuid:'LOCK1',cmd:'alarm',data:{type:5,value:'0'}}}]},{uuid:'LOCK1'})?.payload.data.value,"
+        "domain.mqttUpgradeFailureEvent({received:[{topic:'access_device/v1/event',payload:{uuid:'LOCK1',cmd:'alarm',data:{type:5,value:'1'}}}]},{uuid:'LOCK1'}),"
+        "domain.mqttUpgradeFailureEvent({received:[{topic:'access_device/v1/event',payload:{uuid:'OTHER',cmd:'alarm',data:{type:5,value:'0'}}}]},{uuid:'LOCK1'})"
+        "]")
+
+    assert values == ["0", None, None]
+
+
 def test_permission_and_serial_helpers_cover_device_reply_shapes():
     values = run_domain("["
         "domain.permissionDataIsEmpty({codes:[]}),"

@@ -188,6 +188,43 @@ def test_upgrade_connect_timeout_restarts_after_success_alarm():
     mqtt_runtime.stop_mqtt_batch_session({"sessionId": session_id})
 
 
+def test_upgrade_failure_alarm_stops_waiting_for_connect_immediately():
+    FakeClient.instances.clear()
+    started = mqtt_runtime.start_mqtt_batch_session(request_payload(), FAKE_MQTT)
+    session_id = started["sessionId"]
+    client = FakeClient.instances[0]
+
+    def publish_upgrade_failure(client, topic, message):
+        successful_reply(client, topic, message)
+        threading.Timer(
+            0.02,
+            lambda: client.emit(
+                protocol.EVENT_TOPIC,
+                {
+                    "uuid": message["uuid"],
+                    "cmd": "alarm",
+                    "data": {"type": 5, "value": "0"},
+                },
+            ),
+        ).start()
+
+    client.publish_hook = publish_upgrade_failure
+    request = request_payload(
+        mqttSessionId=session_id,
+        cmd="upgradeFirmware",
+        data={"type": 2, "url": "https://example.com/fw.bin", "md5": "0" * 32},
+        eventTimeout=1,
+        waitForEvent={"cmd": "connect"},
+    )
+    message = protocol.cmd_request(request["cmd"], request["uuid"], request["data"])
+    result = mqtt_runtime.run_mqtt_case(request, message, FAKE_MQTT)
+
+    assert result["elapsedMs"] < 500
+    assert result["upgradeFailure"]["payload"]["data"] == {"type": 5, "value": "0"}
+    assert mqtt_runtime.is_upgrade_failure_event(result["upgradeFailure"], request["uuid"])
+    mqtt_runtime.stop_mqtt_batch_session({"sessionId": session_id})
+
+
 def test_late_reply_is_visible_but_cannot_satisfy_next_serial():
     FakeClient.instances.clear()
     started = mqtt_runtime.start_mqtt_batch_session(request_payload(), FAKE_MQTT)

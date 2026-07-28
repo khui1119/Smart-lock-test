@@ -51,6 +51,21 @@ def contains_expected_events(items: list[dict[str, Any]], device_uuid: str, expe
     return all(contains_expected_event(items, device_uuid, expected) for expected in expected_events)
 
 
+def is_upgrade_failure_event(item: dict[str, Any], device_uuid: str) -> bool:
+    payload = item.get("payload")
+    data = payload.get("data") if isinstance(payload, dict) else None
+    return (
+        item.get("topic") == protocol.EVENT_TOPIC
+        and not item.get("retain")
+        and isinstance(payload, dict)
+        and _uuid_matches(device_uuid, payload.get("uuid"))
+        and payload.get("cmd") == "alarm"
+        and isinstance(data, dict)
+        and str(data.get("type")) == "5"
+        and str(data.get("value")) == "0"
+    )
+
+
 def command_reply_succeeded(items: list[dict[str, Any]], serial_no: str | None) -> bool:
     return any(
         isinstance(item.get("payload"), dict)
@@ -337,6 +352,7 @@ class MqttBatchSession:
             expected_events = request.get("waitForEvents") or (
                 [request["waitForEvent"]] if request.get("waitForEvent") else []
             )
+            upgrade_failure = None
             if expected_events and command_reply_succeeded(primary_items, message.payload.get("serialNo")):
                 event_timeout = max(0.1, float(request.get("eventTimeout") or timeout))
                 used_sequences: set[int] = set()
@@ -344,12 +360,21 @@ class MqttBatchSession:
                     matched = self._wait_for(
                         lambda item, expected=expected: (
                             item.get("sequence") not in used_sequences
-                            and _event_matches(item, request["uuid"], expected)
+                            and (
+                                _event_matches(item, request["uuid"], expected)
+                                or (
+                                    message.payload.get("cmd") == "upgradeFirmware"
+                                    and is_upgrade_failure_event(item, request["uuid"])
+                                )
+                            )
                         ),
                         start_sequence,
                         event_timeout,
                     )
                     if matched is None:
+                        break
+                    if is_upgrade_failure_event(matched, request["uuid"]):
+                        upgrade_failure = matched
                         break
                     used_sequences.add(int(matched["sequence"]))
 
@@ -370,6 +395,7 @@ class MqttBatchSession:
                 "mqttSessionId": self.session_id,
                 "lateReplyRecovered": primary_reply_was_late,
                 "replyGraceMs": int(reply_grace * 1000),
+                "upgradeFailure": _public_message(upgrade_failure) if upgrade_failure else None,
             }
 
     def _last_sequence(self) -> int:

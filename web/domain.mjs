@@ -587,3 +587,15 @@ export function valuesEqual(actual, expected) {
   if (Number.isFinite(Number(actual)) && Number.isFinite(Number(expected))) return Number(actual) === Number(expected);
   return String(actual) === String(expected);
 }
+
+export function mqttUpgradeFailureEvent(result, request) {
+  return (result?.received || []).find((message) => {
+    const event = message?.payload;
+    return message?.topic === "access_device/v1/event"
+      && message?.retain !== true
+      && event?.uuid === request?.uuid
+      && event?.cmd === "alarm"
+      && String(event?.data?.type) === "5"
+      && String(event?.data?.value) === "0";
+  }) || null;
+}
