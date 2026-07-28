@@ -106,6 +106,25 @@ def test_only_read_only_queries_retry_when_no_reply():
     assert mqtt_write["retry"] is False
 
 
+def test_read_only_step_retry_never_repeats_write_commands():
+    query = run_policy(
+        "policy.shouldRetryReadOnlyStep("
+        "'mqtt',{cmd:'getPermission',expectedCode:'000000'},{ok:true,received:[]},1,2)"
+    )
+    final_attempt = run_policy(
+        "policy.shouldRetryReadOnlyStep("
+        "'mqtt',{cmd:'getPermission',expectedCode:'000000'},{ok:true,received:[]},2,2)"
+    )
+    write = run_policy(
+        "policy.shouldRetryReadOnlyStep("
+        "'mqtt',{cmd:'delPermission',expectedCode:'000000'},{ok:true,received:[]},1,2)"
+    )
+
+    assert query is True
+    assert final_attempt is False
+    assert write is False
+
+
 def test_device_reply_and_cancel_never_retry():
     replied = classify({
         "protocol": "mqtt",
@@ -151,6 +170,8 @@ def test_frontend_uses_single_case_level_retry_wrapper_and_keeps_retry_in_report
     assert "自动恢复机械臂状态" in app
     assert "自动重试最终结果" in app
     assert "result.caseRetry" in app
+    assert "runMqttReadOnlyStepWithRetry" in app
+    assert "不重发写指令" in app
 
 
 def test_ble_report_shows_first_attempt_recovery_and_final_result():

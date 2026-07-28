@@ -261,17 +261,17 @@ def test_delete_permission_presets_cover_exact_type_code_and_clear_scopes():
         cmd_request("delPermission", "114C27", preset["data"])
 
 
-def test_remote_door_commands_remain_dangerous_by_default():
+def test_remote_door_commands_are_normal_protocol_cases():
     listed = {item["id"]: item for item in list_cases()}
     dangerous_ids = {
         "control.open",
         "control.close",
     }
 
-    assert dangerous_ids <= DANGEROUS_PRESETS
+    assert not dangerous_ids & DANGEROUS_PRESETS
     for case_id in dangerous_ids:
-        assert listed[case_id]["dangerous"] is True
-        assert listed[case_id]["defaultSelected"] is False
+        assert listed[case_id]["dangerous"] is False
+        assert listed[case_id]["defaultSelected"] is True
 
 
 def test_permission_clear_shapes_do_not_use_dangerous_label():
@@ -353,6 +353,19 @@ def test_get_permission_presets_cover_paging_filters_and_negative_shapes():
     assert not COMMAND_PRESETS["getPermission.codeEmpty"].get("allowInvalid")
     for key in invalid_keys:
         assert COMMAND_PRESETS[key]["allowInvalid"] is True
+
+
+def test_plain_permission_query_does_not_create_fixture_permission():
+    app = (Path(__file__).resolve().parents[1] / "web" / "app.js").read_text(encoding="utf-8")
+
+    assert (
+        '["getPermission.byType", "getPermission.byCode", "getPermission.codeAndType"].includes(id)'
+        in app
+    )
+    assert (
+        '["getPermission", "getPermission.byType", "getPermission.byCode", "getPermission.codeAndType"].includes(id)'
+        not in app
+    )
 
 
 def test_get_config_presets_query_only_whole_categories():
@@ -1038,7 +1051,7 @@ def test_frontend_has_realtime_log_and_ordered_mqtt_timeline():
     assert 'id="clearEventLog"' in index_html
     assert "function buildMqttTimeline(" in app_js
     assert "function formatMqttTimeline(" in app_js
-    assert "logProtocolStepResult(preparation.label, prepareResult)" in app_js
+    assert "logProtocolStepResult(step.label, result)" in app_js
     assert "机械臂闭环：${current.message" in app_js
     assert "primaryReplyOwnedByPhysical: true" in app_js
     assert "selectCaseBaseVerdict(" in app_js

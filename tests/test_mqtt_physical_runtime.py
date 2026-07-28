@@ -1709,6 +1709,8 @@ def test_frontend_orchestrates_physical_stage_and_password_cleanup():
     assert 'buildPhysicalMqttRequest(request, "delPermission", { type, code })' in app
     assert "physicalPasswordPreflightPlan(" in app
     assert "await runPhysicalPasswordPreflight(request, buildUrl, runUrl, preparations)" in app
+    assert "await executeMqttPreparationStep(" in app
+    assert "runMqttReadOnlyStepWithRetry(step.request, label)" in app
     assert "const query = { ...plan.query, page }" in app
     assert 'kind: "physicalPasswordPreflightDelete"' in app
     assert "if (!deletions.length)" in app

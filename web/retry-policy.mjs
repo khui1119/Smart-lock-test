@@ -92,6 +92,16 @@ export function isReadOnlyQuery(protocol, caseId, request = {}) {
   return /(^|\.)(query[A-Z0-9_.]*|list)$/i.test(id);
 }
 
+export function shouldRetryReadOnlyStep(protocol, request = {}, result = {}, attempt = 1, maxAttempts = 2) {
+  return (
+    attempt < maxAttempts
+    && isReadOnlyQuery(protocol, request.caseId, request)
+    && String(request.expectedCode || "") !== "NO_REPLY"
+    && !result.error
+    && !(result.received || []).length
+  );
+}
+
 export function classifyCaseRetry({
   protocol,
   caseId,

@@ -931,8 +931,6 @@ SAFE_BATCH_PRESETS = [
 
 DANGEROUS_PRESETS = {
     "control.reboot",
-    "control.open",
-    "control.close",
     "control.reset",
     "upgradeFirmware",
     "upgradeFirmware.subDevice1",

@@ -47,7 +47,7 @@ import {
   saveBleResourceRecord,
   setPageConfigScope,
 } from "./persistence.mjs";
-import { classifyCaseRetry } from "./retry-policy.mjs";
+import { classifyCaseRetry, shouldRetryReadOnlyStep } from "./retry-policy.mjs";
 import {
   CaseDependencyError,
   failedCaseDependencies,
@@ -133,6 +133,7 @@ const MQTT_FULL_FLOW_CATEGORY_ORDER = Object.freeze({
   远程升级: 4,
 });
 const MQTT_TERMINAL_CASE_ORDER = Object.freeze(["control.reboot", "control.reset"]);
+const MQTT_WRITE_SETTLE_MS = 500;
 const CONFIG_REQUIRED_FIELDS = Object.freeze({
   sysInfo: ["sysTime", "version", "releaseTime", "deviceName", "battery", "mac", "subVersion1", "subVersion2", "subVersion3"],
   netInfo: ["type", "ssid", "pwd", "dhcp", "ip", "gateway", "subnetMask", "dns0", "dns1", "mac", "ntp", "ntpAddr"],
@@ -1962,23 +1963,26 @@ async function executeCaseWithClosure(caseId, item, context, sharedPhysicalBatch
   context.built = built;
   if (!built.ok) throw new Error(built.error || "构造消息失败");
   for (const preparation of buildPreparationRequests(item, request)) {
-    beginProtocolStep(preparation.label);
-    const prepareBuilt = await postJson(buildUrl, preparation.request);
-    if (!prepareBuilt.ok) throw new Error(`${preparation.label}构造失败：${prepareBuilt.error || "未知错误"}`);
-    const prepareResult = await postJson(runUrl, preparation.request, { abortable: true });
-    logProtocolStepResult(preparation.label, prepareResult);
-    let confirmation = null;
-    if (preparation.confirmation && !state.stopRequested) {
-      beginProtocolStep(preparation.confirmation.label);
-      const confirmBuilt = await postJson(buildUrl, preparation.confirmation.request);
-      if (!confirmBuilt.ok) throw new Error(`${preparation.confirmation.label}构造失败：${confirmBuilt.error || "未知错误"}`);
-      const confirmResult = await postJson(runUrl, preparation.confirmation.request, { abortable: true });
-      logProtocolStepResult(preparation.confirmation.label, confirmResult);
-      confirmation = { ...preparation.confirmation, built: confirmBuilt, result: confirmResult };
+    const preparationRecord = await executeMqttPreparationStep(
+      preparation,
+      buildUrl,
+      runUrl,
+      preparations,
+    );
+    if (!preparationRecord.built?.ok) {
+      throw new Error(`${preparation.label}构造失败：${preparationRecord.built?.error || "未知错误"}`);
     }
-    preparations.push({ ...preparation, built: prepareBuilt, result: prepareResult, confirmation });
+    if (preparationRecord.confirmation && !preparationRecord.confirmation.built?.ok) {
+      throw new Error(
+        `${preparation.confirmation.label}构造失败：${preparationRecord.confirmation.built?.error || "未知错误"}`,
+      );
+    }
     if (preparation.kind === "physicalPasswordSetup") {
-      const insertVerdict = judgeResult(prepareResult, prepareResult.published?.payload || prepareBuilt.payload, "000000");
+      const insertVerdict = judgeResult(
+        preparationRecord.result,
+        preparationRecord.result?.published?.payload || preparationRecord.built?.payload,
+        "000000",
+      );
       if (insertVerdict.passed) markPhysicalPasswordForCleanup(request, preparation.password);
     }
     if (state.stopRequested) break;
@@ -2087,9 +2091,14 @@ async function executeCaseWithClosure(caseId, item, context, sharedPhysicalBatch
         : buildVerificationRequests(item, request);
       const verificationDelayMs = request.cmd === "upgradeFirmware"
         ? 1000
+        : state.protocol === "mqtt" && !["getConfig", "getPermission"].includes(request.cmd)
+          ? MQTT_WRITE_SETTLE_MS
         : verificationRequests.length ? bleCaseDelayMs(item, "verificationDelayMs", 0) : 0;
       if (verificationDelayMs > 0 && !state.stopRequested) {
-        setStatus(`等待设备状态稳定后回查：${Math.round(verificationDelayMs / 1000)} 秒`, "warn");
+        const delayLabel = verificationDelayMs < 1000
+          ? `${verificationDelayMs} ms`
+          : `${Number((verificationDelayMs / 1000).toFixed(1))} 秒`;
+        setStatus(`等待设备状态稳定后回查：${delayLabel}`, "warn");
         await sleep(verificationDelayMs);
       }
       for (const verification of verificationRequests) {
@@ -3024,7 +3033,7 @@ async function prepareMqttPhysicalPermissionPlan(request, buildUrl, runUrl, prep
     });
     throw new Error(`${label}构造失败：${built.error || "未知错误"}`);
   }
-  const result = await postJson(runUrl, step.request, { abortable: true });
+  const result = await runMqttReadOnlyStepWithRetry(step.request, label);
   preparations.push({ ...step, built, result, confirmation: null });
   logProtocolStepResult(label, result);
   const replyVerdict = judgeResult(result, result.published?.payload || built.payload, "000000");
@@ -3144,10 +3153,16 @@ async function executeMqttPreparationStep(step, buildUrl, runUrl, preparations) 
   logProtocolStepResult(step.label, result);
   let confirmation = null;
   if (step.confirmation && built.ok && !state.stopRequested) {
+    if (state.protocol === "mqtt" && !["getConfig", "getPermission"].includes(step.request.cmd)) {
+      setStatus(`等待设备写入稳定后回查：${MQTT_WRITE_SETTLE_MS} ms`, "warn");
+      await sleep(MQTT_WRITE_SETTLE_MS);
+    }
     beginProtocolStep(step.confirmation.label);
     const confirmBuilt = await postJson(buildUrl, step.confirmation.request);
     const confirmResult = confirmBuilt.ok
-      ? await postJson(runUrl, step.confirmation.request, { abortable: true })
+      ? state.protocol === "mqtt"
+        ? await runMqttReadOnlyStepWithRetry(step.confirmation.request, step.confirmation.label)
+        : await postJson(runUrl, step.confirmation.request, { abortable: true })
       : { ok: false, error: confirmBuilt.error || `${step.confirmation.label}构造失败`, received: [] };
     logProtocolStepResult(step.confirmation.label, confirmResult);
     confirmation = { ...step.confirmation, built: confirmBuilt, result: confirmResult };
@@ -3241,7 +3256,7 @@ async function queryAllPhysicalPermissions(
       });
       throw new Error(`${label}构造失败：${built.error || "未知错误"}`);
     }
-    const result = await postJson(runUrl, step.request, { abortable: true });
+    const result = await runMqttReadOnlyStepWithRetry(step.request, label);
     preparations.push({ ...step, built, result, confirmation: null });
     logProtocolStepResult(label, result);
 
@@ -3320,7 +3335,7 @@ function buildPreparationRequests(item, request) {
 
   if (id === "insertPermission.password.duplicate") {
     permission = cloneWithUuid(state.presets["insertPermission.password"]?.data);
-  } else if (["getPermission", "getPermission.byType", "getPermission.byCode", "getPermission.codeAndType"].includes(id)) {
+  } else if (["getPermission.byType", "getPermission.byCode", "getPermission.codeAndType"].includes(id)) {
     permission = cloneWithUuid(state.presets["insertPermission.password"]?.data);
   } else if (request.cmd === "delPermission" && !request.allowInvalid && id !== "delPermission.notFound") {
     if (id === "delPermission.byType" || id === "delPermission.missingCode") {
@@ -3350,7 +3365,9 @@ function buildPreparationRequests(item, request) {
 
 async function runVerificationRequestWithPolling(verification) {
   const runUrl = state.protocol === "ble" ? "/api/ble/run" : "/api/run";
-  let result = await postJson(runUrl, verification.request, { abortable: true });
+  let result = state.protocol === "mqtt"
+    ? await runMqttReadOnlyStepWithRetry(verification.request, verification.label)
+    : await postJson(runUrl, verification.request, { abortable: true });
   const mqttUpgradeCheck = state.protocol === "mqtt" && verification.kind === "upgradeVersion";
   if (!mqttUpgradeCheck) return result;
   const deadline = Date.now() + Number(verification.timeoutMs || 60000);
@@ -3362,7 +3379,21 @@ async function runVerificationRequestWithPolling(verification) {
       setStatus("设备已上报重新连接，等待 getConfig 就绪并确认升级版本...", "warn");
     }
     await sleep(Number(verification.intervalMs || 3000));
-    result = await postJson(runUrl, verification.request, { abortable: true });
+    result = state.protocol === "mqtt"
+      ? await runMqttReadOnlyStepWithRetry(verification.request, verification.label)
+      : await postJson(runUrl, verification.request, { abortable: true });
+  }
+  return result;
+}
+
+async function runMqttReadOnlyStepWithRetry(request, label = "安全查询回查") {
+  const maxAttempts = 2;
+  let result = { ok: false, received: [] };
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    result = await postJson("/api/run", request, { abortable: true });
+    if (!shouldRetryReadOnlyStep("mqtt", request, result, attempt, maxAttempts)) return result;
+    appendExecutionLog(`${label}未收到回复，${MQTT_WRITE_SETTLE_MS} ms 后仅重试查询，不重发写指令`, "warn");
+    await sleep(MQTT_WRITE_SETTLE_MS);
   }
   return result;
 }
