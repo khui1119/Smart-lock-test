@@ -1,5 +1,7 @@
 from automation.ble_profiles import (
+    BLE_CAPABILITY_RESOURCE_TYPE2,
     BLE_MANUFACTURER_MODELS,
+    ble_device_capabilities,
     ble_firmware_profiles_payload,
     ble_firmware_resource_supported,
     ble_firmware_target,
@@ -60,11 +62,17 @@ def test_ble_firmware_targets_follow_connected_device_contract():
     assert ble_resource_requires_reconnect(2, "002") is False
 
 
+def test_ble_capabilities_follow_automatically_detected_device_type():
+    assert ble_device_capabilities("L001") == frozenset({BLE_CAPABILITY_RESOURCE_TYPE2})
+    assert ble_device_capabilities("L002") == frozenset({BLE_CAPABILITY_RESOURCE_TYPE2})
+    assert ble_device_capabilities("K004_FP") == frozenset()
+
+
 def test_ble_firmware_profiles_payload_is_frontend_ready():
     assert ble_firmware_profiles_payload() == {
-        "default": {"type0": "主设备固件", "type1": "WiFi 固件", "type2": "子设备固件", "supportsType2": True},
-        "001": {"type0": "蓝牙固件", "type1": "WiFi 固件", "type2": "英飞凌固件", "supportsType2": True},
-        "K004": {"type0": "蓝牙固件", "type1": "WiFi 固件", "type2": "英触摸固件", "supportsType2": True},
-        "002": {"type0": "前锁固件", "type1": "WiFi 固件", "type2": "后锁固件", "supportsType2": True},
-        "004_FP": {"type0": "蓝牙固件", "type1": "WiFi 固件", "type2": "子设备固件", "supportsType2": False},
+        "default": {"type0": "主设备固件", "type1": "WiFi 固件", "type2": "子设备固件", "supportsType2": True, "capabilities": ["resource.type2"]},
+        "001": {"type0": "蓝牙固件", "type1": "WiFi 固件", "type2": "英飞凌固件", "supportsType2": True, "capabilities": ["resource.type2"]},
+        "K004": {"type0": "蓝牙固件", "type1": "WiFi 固件", "type2": "英触摸固件", "supportsType2": True, "capabilities": ["resource.type2"]},
+        "002": {"type0": "前锁固件", "type1": "WiFi 固件", "type2": "后锁固件", "supportsType2": True, "capabilities": ["resource.type2"]},
+        "004_FP": {"type0": "蓝牙固件", "type1": "WiFi 固件", "type2": "子设备固件", "supportsType2": False, "capabilities": []},
     }

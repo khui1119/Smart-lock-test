@@ -3,6 +3,7 @@ const DEFAULT_FIRMWARE_PROFILE = Object.freeze({
   type1: "WiFi 固件",
   type2: "子设备固件",
   supportsType2: true,
+  capabilities: ["resource.type2"],
 });
 
 export function normalizeBleDeviceId(deviceType) {
@@ -19,17 +20,25 @@ export function resolveBleFirmwareProfile(deviceType, profiles = {}) {
   const deviceId = normalizeBleDeviceId(deviceType);
   const fallback = profiles.default || DEFAULT_FIRMWARE_PROFILE;
   const selected = profiles[deviceId] || fallback;
+  const capabilities = Array.isArray(selected.capabilities)
+    ? selected.capabilities.map(String)
+    : (selected.supportsType2 === false ? [] : ["resource.type2"]);
   return {
     type0: String(selected.type0 || fallback.type0 || DEFAULT_FIRMWARE_PROFILE.type0),
     type1: String(selected.type1 || fallback.type1 || DEFAULT_FIRMWARE_PROFILE.type1),
     type2: String(selected.type2 || fallback.type2 || DEFAULT_FIRMWARE_PROFILE.type2),
     supportsType2: selected.supportsType2 !== false,
+    capabilities,
   };
 }
 
 export function bleCaseSupportedForDevice(item, deviceType, profiles = {}) {
   const profile = resolveBleFirmwareProfile(deviceType, profiles);
-  return !(item?.id === "resource.type2.full" && !profile.supportsType2);
+  const supported = new Set(profile.capabilities);
+  const required = Array.isArray(item?.requiredCapabilities)
+    ? item.requiredCapabilities.map(String)
+    : [];
+  return required.every((capability) => supported.has(capability));
 }
 
 export function bleResourceFileType(caseId, preset = {}) {

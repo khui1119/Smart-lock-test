@@ -168,7 +168,7 @@ MQTT 页面详情和导出报告按实际执行顺序合并展示完整流程。
 - `automation/cases.py`：MQTT 用例目录和 BLE 用例总装入口。
 - `automation/ble_case_data.py`：BLE 白名单、查询和通行记录用例数据编码。
 - `automation/ble_physical_cases.py`：BLE 机械臂测试用例目录与执行元数据。
-- `automation/ble_profiles.py`：BLE 设备 ID、广播型号和固件能力配置。
+- `automation/ble_profiles.py`：BLE 设备 ID、广播型号、Device Profile、Capability 和固件能力配置；页面根据广播 ID 自动匹配型号，无需手工选择。
 - `automation/ble_runtime.py`：BLE 扫描、连接、认证、会话和资源传输。
 - `automation/mqtt_runtime.py`：批次级 MQTT 命令连接、SUBACK 就绪、消息收件箱、回复关联和升级分阶段事件等待。
 - `automation/physical_runtime.py`：MQTT/BLE 机械臂开关门物理闭环会话；按当前协议选择 MQTT 事件或 BLE Notify 事件源。

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from typing import Any
+from typing import Any, Mapping
 
 
 @dataclass(frozen=True)
@@ -11,6 +11,14 @@ class BleFirmwareTarget:
     version_tag: str
     reconnect_after_upgrade: bool
 
+
+@dataclass(frozen=True)
+class BleDeviceProfile:
+    firmware_targets: Mapping[int, BleFirmwareTarget]
+    capabilities: frozenset[str] = frozenset()
+
+
+BLE_CAPABILITY_RESOURCE_TYPE2 = "resource.type2"
 
 BLE_DEVICE_ALIASES = {
     "001": "001",
@@ -35,26 +43,47 @@ DEFAULT_BLE_FIRMWARE_TARGETS = {
     2: BleFirmwareTarget("子设备固件", "0800", "0x08", False),
 }
 
+DEFAULT_BLE_DEVICE_PROFILE = BleDeviceProfile(
+    firmware_targets=DEFAULT_BLE_FIRMWARE_TARGETS,
+    capabilities=frozenset({BLE_CAPABILITY_RESOURCE_TYPE2}),
+)
+
+BLE_DEVICE_PROFILES = {
+    "001": BleDeviceProfile(
+        firmware_targets={
+            0: BleFirmwareTarget("蓝牙固件", "0200", "0x02", True),
+            1: BleFirmwareTarget("WiFi 固件", "0800", "0x08", False),
+            2: BleFirmwareTarget("英飞凌固件", "0900", "0x09", False),
+        },
+        capabilities=frozenset({BLE_CAPABILITY_RESOURCE_TYPE2}),
+    ),
+    "K004": BleDeviceProfile(
+        firmware_targets={
+            0: BleFirmwareTarget("蓝牙固件", "0200", "0x02", True),
+            1: BleFirmwareTarget("WiFi 固件", "0900", "0x09", False),
+            2: BleFirmwareTarget("英触摸固件", "0800", "0x08", False),
+        },
+        capabilities=frozenset({BLE_CAPABILITY_RESOURCE_TYPE2}),
+    ),
+    "002": BleDeviceProfile(
+        firmware_targets={
+            0: BleFirmwareTarget("前锁固件", "0200", "0x02", True),
+            1: BleFirmwareTarget("WiFi 固件", "0900", "0x09", False),
+            2: BleFirmwareTarget("后锁固件", "0800", "0x08", False),
+        },
+        capabilities=frozenset({BLE_CAPABILITY_RESOURCE_TYPE2}),
+    ),
+    "004_FP": BleDeviceProfile(
+        firmware_targets={
+            0: BleFirmwareTarget("蓝牙固件", "0200", "0x02", True),
+            1: BleFirmwareTarget("WiFi 固件", "0900", "0x09", False),
+        },
+    ),
+}
+
 BLE_FIRMWARE_TARGETS = {
-    "001": {
-        0: BleFirmwareTarget("蓝牙固件", "0200", "0x02", True),
-        1: BleFirmwareTarget("WiFi 固件", "0800", "0x08", False),
-        2: BleFirmwareTarget("英飞凌固件", "0900", "0x09", False),
-    },
-    "K004": {
-        0: BleFirmwareTarget("蓝牙固件", "0200", "0x02", True),
-        1: BleFirmwareTarget("WiFi 固件", "0900", "0x09", False),
-        2: BleFirmwareTarget("英触摸固件", "0800", "0x08", False),
-    },
-    "002": {
-        0: BleFirmwareTarget("前锁固件", "0200", "0x02", True),
-        1: BleFirmwareTarget("WiFi 固件", "0900", "0x09", False),
-        2: BleFirmwareTarget("后锁固件", "0800", "0x08", False),
-    },
-    "004_FP": {
-        0: BleFirmwareTarget("蓝牙固件", "0200", "0x02", True),
-        1: BleFirmwareTarget("WiFi 固件", "0900", "0x09", False),
-    },
+    device_id: profile.firmware_targets
+    for device_id, profile in BLE_DEVICE_PROFILES.items()
 }
 
 
@@ -63,12 +92,18 @@ def normalize_ble_device_id(device_type: str) -> str:
     return BLE_DEVICE_ALIASES.get(normalized, normalized)
 
 
+def ble_device_profile(device_type: str = "") -> BleDeviceProfile:
+    device_id = normalize_ble_device_id(device_type)
+    return BLE_DEVICE_PROFILES.get(device_id, DEFAULT_BLE_DEVICE_PROFILE)
+
+
+def ble_device_capabilities(device_type: str = "") -> frozenset[str]:
+    return ble_device_profile(device_type).capabilities
+
+
 def ble_firmware_target(file_type: int, device_type: str = "") -> BleFirmwareTarget | None:
     resource_type = int(file_type)
-    device_id = normalize_ble_device_id(device_type)
-    if device_id in BLE_FIRMWARE_TARGETS:
-        return BLE_FIRMWARE_TARGETS[device_id].get(resource_type)
-    return DEFAULT_BLE_FIRMWARE_TARGETS.get(resource_type)
+    return ble_device_profile(device_type).firmware_targets.get(resource_type)
 
 
 def ble_firmware_resource_label(file_type: int, device_type: str) -> str:
@@ -83,15 +118,16 @@ def ble_firmware_resource_supported(file_type: int, device_type: str) -> bool:
 
 
 def ble_firmware_profiles_payload() -> dict[str, dict[str, Any]]:
-    profiles = {"default": _frontend_profile(DEFAULT_BLE_FIRMWARE_TARGETS)}
+    profiles = {"default": _frontend_profile(DEFAULT_BLE_DEVICE_PROFILE)}
     profiles.update(
-        (device_id, _frontend_profile(targets))
-        for device_id, targets in BLE_FIRMWARE_TARGETS.items()
+        (device_id, _frontend_profile(profile))
+        for device_id, profile in BLE_DEVICE_PROFILES.items()
     )
     return profiles
 
 
-def _frontend_profile(targets: dict[int, BleFirmwareTarget]) -> dict[str, Any]:
+def _frontend_profile(profile: BleDeviceProfile) -> dict[str, Any]:
+    targets = profile.firmware_targets
     type_zero = targets.get(0, DEFAULT_BLE_FIRMWARE_TARGETS[0])
     type_one = targets.get(1, DEFAULT_BLE_FIRMWARE_TARGETS[1])
     type_two = targets.get(2)
@@ -100,6 +136,7 @@ def _frontend_profile(targets: dict[int, BleFirmwareTarget]) -> dict[str, Any]:
         "type1": type_one.label,
         "type2": type_two.label if type_two else DEFAULT_BLE_FIRMWARE_TARGETS[2].label,
         "supportsType2": type_two is not None,
+        "capabilities": sorted(profile.capabilities),
     }
 
 

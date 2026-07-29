@@ -20,6 +20,28 @@ def run_ble_domain(expression: str):
     return json.loads(result.stdout)
 
 
+def test_ble_case_capabilities_follow_automatically_detected_device_type():
+    profiles = json.dumps(
+        {
+            "default": {"capabilities": ["resource.type2"]},
+            "001": {"capabilities": ["resource.type2"]},
+            "002": {"capabilities": ["resource.type2"]},
+            "004_FP": {"capabilities": []},
+        }
+    )
+    item = "{id:'resource.type2.full',requiredCapabilities:['resource.type2']}"
+
+    assert run_ble_domain(
+        f"domain.bleCaseSupportedForDevice({item},'L001',{profiles})"
+    ) is True
+    assert run_ble_domain(
+        f"domain.bleCaseSupportedForDevice({item},'L002',{profiles})"
+    ) is True
+    assert run_ble_domain(
+        f"domain.bleCaseSupportedForDevice({item},'K004_FP',{profiles})"
+    ) is False
+
+
 def test_wifi_list_accepts_successful_parsed_device_reply_without_rssi_statistics():
     verdict = run_ble_domain(
         "domain.judgeBleWifiList('wifi.list',"

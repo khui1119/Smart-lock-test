@@ -116,6 +116,8 @@ def test_ble_case_metadata_matches_mqtt_style_partitions():
     assert "net.queryWifiMqtt" in cases
     assert "wifi.listStrong" not in cases
     assert cases["resource.type0.full"]["dangerous"] is True
+    assert cases["resource.type0.full"]["requiredCapabilities"] == []
+    assert cases["resource.type2.full"]["requiredCapabilities"] == ["resource.type2"]
     assert cases["resource.type8.full"]["cmd"] == "0xA4"
     assert "resource.type9.full" not in cases
     assert "resource.type10.full" not in cases

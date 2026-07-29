@@ -20,6 +20,7 @@ from automation.ble_case_data import (
 )
 from automation.ble_physical_cases import build_ble_physical_presets
 from automation.ble_profiles import (
+    BLE_CAPABILITY_RESOURCE_TYPE2,
     ble_firmware_resource_label,
     ble_firmware_resource_supported,
     normalize_ble_device_id,
@@ -411,6 +412,11 @@ for _resource_type, _resource_label in BLE_RESOURCE_FILE_TYPES.items():
         "dangerous": True,
         "resourceFlow": True,
         "fileType": _resource_type,
+        "requiredCapabilities": (
+            [BLE_CAPABILITY_RESOURCE_TYPE2]
+            if _resource_type == 2
+            else []
+        ),
     }
 
 BLE_CASE_TIMING: dict[str, dict[str, int]] = {
@@ -1472,6 +1478,7 @@ def list_ble_cases() -> list[dict[str, Any]]:
                 "direction": preset.get("direction", "command"),
                 "cmd": "*" if command < 0 else f"0x{command:02X}",
                 "matchData": preset.get("dataHex") or preset.get("tlv") or [],
+                "requiredCapabilities": list(preset.get("requiredCapabilities") or []),
                 "allowInvalid": allow_invalid,
                 "physicalScenario": preset.get("physicalScenario"),
                 "physicalDigit": preset.get("physicalDigit"),

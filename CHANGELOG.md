@@ -2,6 +2,7 @@
 
 ## 2026-07-29
 
+- BLE 型号差异扩展为通用 Device Profile + Capability：继续使用广播 Manufacturer ID 自动识别 `001/002/004_FP`，用例通过 `requiredCapabilities` 声明适用条件；当前以既有 `resource.type2` 升级差异作为示例，不增加手工型号选择，不修改协议帧。
 - 统一项目日志目录：面板运行日志集中到 `logs/service/service.log`，按 10 MB 自动轮转并保留 5 份；根目录遗留 stdout/stderr 日志移入 `logs/service/legacy/`，测试报告与质量产物继续使用独立目录。
 
 ## 2026-07-28
