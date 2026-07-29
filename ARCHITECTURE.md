@@ -1,5 +1,8 @@
 # 项目结构
 
+- `logs/service/`：面板服务统一运行日志目录；当前日志为 `service.log`，按 10 MB 自动轮转并保留 5 份，旧版散落日志归档到 `logs/service/legacy/`。
+- `reports/`：MQTT/BLE 测试报告，与服务日志分离。
+
 ## 后端
 
 - `mqtt_visual_runner.py`：HTTP 路由、MQTT 执行和 MQTT 监听会话，只负责服务入口与模块组装。

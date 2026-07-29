@@ -51,6 +51,11 @@ from automation.reporting import (
     REPORT_ROOT,
     save_report,
 )
+from automation.service_logging import (
+    SERVICE_LOG_PATH,
+    SERVICE_LOGGER,
+    configure_service_logging,
+)
 
 
 ROOT = Path(__file__).resolve().parent
@@ -366,6 +371,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self.write_json({"ok": False, "error": "接口不存在"}, status=404)
         except Exception as exc:
+            SERVICE_LOGGER.warning("接口执行失败 | path=%s | error=%s", self.path, exc)
             self.write_json({"ok": False, "error": str(exc)}, status=400)
 
     def serve_static(self, relative_path: str) -> None:
@@ -401,7 +407,12 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def log_message(self, fmt: str, *args: Any) -> None:
-        print("[%s] %s" % (self.log_date_time_string(), fmt % args))
+        SERVICE_LOGGER.info("%s | %s", self.address_string(), fmt % args)
+
+
+class ServiceHttpServer(ThreadingHTTPServer):
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        SERVICE_LOGGER.exception("HTTP 处理线程异常 | client=%s", client_address)
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -429,13 +440,21 @@ def main() -> None:
     global APP_CONFIGURATION
     args = parse_args()
     APP_CONFIGURATION = args.loaded_configuration
-    server = ThreadingHTTPServer((args.host, args.port), Handler)
-    print(f"MQTT visual runner: http://{args.host}:{args.port} [{APP_CONFIGURATION['environment']}]")
+    configure_service_logging()
+    server = ServiceHttpServer((args.host, args.port), Handler)
+    SERVICE_LOGGER.info(
+        "服务启动 | address=http://%s:%s | environment=%s | log=%s",
+        args.host,
+        args.port,
+        APP_CONFIGURATION["environment"],
+        SERVICE_LOG_PATH,
+    )
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        pass
+        SERVICE_LOGGER.info("收到终止信号")
     finally:
+        SERVICE_LOGGER.info("服务停止")
         threading.Thread(target=server.shutdown, daemon=True).start()
 
 
