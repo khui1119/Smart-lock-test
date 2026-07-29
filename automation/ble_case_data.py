@@ -59,12 +59,14 @@ def ble_access_record_filter(
     credential: str = "",
     credential_type: int = 0xFF,
     name: str = "",
+    begin_time_hex: str = "0000000000",
+    end_time_hex: str = "0000000000",
 ) -> str:
     credential_hex = hex_text(credential)
     name_hex = hex_text(name)
     return (
         f"0000{credential_type:02X}{len(bytes.fromhex(credential_hex)):02X}{credential_hex}"
         f"{len(bytes.fromhex(name_hex)):02X}{name_hex}"
-        "0000000000"
-        "0000000000"
+        + begin_time_hex
+        + end_time_hex
     )

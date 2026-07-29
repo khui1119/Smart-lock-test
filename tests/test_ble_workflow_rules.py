@@ -26,6 +26,9 @@ def test_ble_expected_codes_are_centralized_by_case():
         "workflow.bleExpectedCodeForCase('restore.factoryConfig'),"
         "workflow.bleExpectedCodeForCase('whitelist.addPassword'),"
         "workflow.bleExpectedCodeForCase('whitelist.addPassword.combined'),"
+        "workflow.bleExpectedCodeForCase('whitelist.queryAllPasswords'),"
+        "workflow.bleExpectedCodeForCase('whitelist.queryPasswordNotFound'),"
+        "workflow.bleExpectedCodeForCase('access.queryPasswordRecords'),"
         "workflow.bleExpectedCodeForCase('whitelist.deletePassword'),"
         "workflow.bleExpectedCodeForCase('access.deleteRecords'),"
         "workflow.bleExpectedCodeForCase('config.soundOn')"
@@ -36,6 +39,9 @@ def test_ble_expected_codes_are_centralized_by_case():
         "0x00",
         "0x00|0x1F",
         "0x00|0x1F",
+        "0x00|0x13|0x21",
+        "0x00|0x13|0x21",
+        "0x00|0x13|0x26",
         "0x00|0x13|0x21",
         "0x00|0x13|0x26",
         "",

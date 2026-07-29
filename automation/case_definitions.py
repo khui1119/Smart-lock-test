@@ -182,9 +182,129 @@ for _internal_ble_case in ("calibrate.readLockedPosition", "calibrate.readUnlock
 BLE_PRESETS["devInfo.queryNetworkState"] = {
     "command": 0x01,
     "dataHex": "0400",
-    "category": "Device info",
-    "title": "Query network/MQTT state",
+    "category": "设备信息",
+    "title": "查询网络/MQTT 状态",
 }
+BLE_PRESETS.update(
+    {
+        "devInfo.queryStateSummary": {
+            "command": 0x01,
+            "dataHex": "01000400050006000D00",
+            "category": "设备信息",
+            "title": "查询设备状态汇总",
+        },
+        "devInfo.queryFirmwareSummary": {
+            "command": 0x01,
+            "dataHex": "0200080009001000",
+            "category": "设备信息",
+            "title": "查询固件版本汇总",
+        },
+        "devInfo.queryIdentitySummary": {
+            "command": 0x01,
+            "dataHex": "050007000100",
+            "category": "设备信息",
+            "title": "查询设备身份汇总",
+        },
+        "config.querySwitches": {
+            "command": 0x07,
+            "tlv": [
+                {"tag": 0x02, "valueHex": ""},
+                {"tag": 0x03, "valueHex": ""},
+                {"tag": 0x04, "valueHex": ""},
+                {"tag": 0x05, "valueHex": ""},
+                {"tag": 0x14, "valueHex": ""},
+            ],
+            "category": "设备配置",
+            "title": "查询开关配置汇总",
+        },
+        "config.queryTimeSettings": {
+            "command": 0x07,
+            "tlv": [
+                {"tag": 0x06, "valueHex": ""},
+                {"tag": 0x07, "valueHex": ""},
+                {"tag": 0x08, "valueHex": ""},
+                {"tag": 0x15, "valueHex": ""},
+            ],
+            "category": "设备配置",
+            "title": "查询时间配置汇总",
+        },
+        "config.querySecuritySettings": {
+            "command": 0x07,
+            "tlv": [
+                {"tag": 0x02, "valueHex": ""},
+                {"tag": 0x05, "valueHex": ""},
+                {"tag": 0x14, "valueHex": ""},
+            ],
+            "category": "设备配置",
+            "title": "查询安全配置汇总",
+        },
+        "config.queryMotionSettings": {
+            "command": 0x07,
+            "tlv": [
+                {"tag": 0x03, "valueHex": ""},
+                {"tag": 0x04, "valueHex": ""},
+                {"tag": 0x15, "valueHex": ""},
+            ],
+            "category": "设备配置",
+            "title": "查询开落锁配置汇总",
+        },
+        "config.queryAllSettings": {
+            "command": 0x07,
+            "tlv": [
+                {"tag": 0x01, "valueHex": ""},
+                {"tag": 0x02, "valueHex": ""},
+                {"tag": 0x03, "valueHex": ""},
+                {"tag": 0x04, "valueHex": ""},
+                {"tag": 0x05, "valueHex": ""},
+                {"tag": 0x06, "valueHex": ""},
+                {"tag": 0x07, "valueHex": ""},
+                {"tag": 0x08, "valueHex": ""},
+                {"tag": 0x14, "valueHex": ""},
+                {"tag": 0x15, "valueHex": ""},
+            ],
+            "category": "设备配置",
+            "title": "查询全部设备配置",
+        },
+        "whitelist.queryAllPasswords": {
+            "command": 0x13,
+            "dataHex": ble_query_credential("", 0x00),
+            "category": "白名单",
+            "title": "查询全部密码白名单",
+        },
+        "whitelist.queryPrimaryAnyType": {
+            "command": 0x13,
+            "dataHex": ble_query_credential(BLE_PASSWORD_PRIMARY, 0xFF),
+            "category": "白名单",
+            "title": "按凭证查询全部类型白名单",
+        },
+        "whitelist.queryPasswordNotFound": {
+            "command": 0x13,
+            "dataHex": ble_query_credential("000000", 0x00),
+            "category": "白名单",
+            "title": "查询不存在密码白名单",
+            "allowInvalid": True,
+            "expectedCode": "0x00|0x13|0x21",
+        },
+        "access.queryPasswordRecords": {
+            "command": 0x14,
+            "dataHex": ble_access_record_filter(BLE_PASSWORD_PRIMARY, 0x00),
+            "category": "通行记录",
+            "title": "按密码查询通行记录",
+        },
+        "access.queryPasswordNamedRecords": {
+            "command": 0x14,
+            "dataHex": ble_access_record_filter(BLE_PASSWORD_PRIMARY, 0x00, "Test"),
+            "category": "通行记录",
+            "title": "按密码和用户名查询通行记录",
+        },
+        "access.queryTimeRangeRecords": {
+            "command": 0x14,
+            "dataHex": ble_access_record_filter("", 0xFF, "", "00C7A56500", "004C886700"),
+            "category": "通行记录",
+            "title": "按时间范围查询通行记录",
+        },
+    }
+)
 BLE_PRESETS["whitelist.addPassword"].update(
     {"dataHex": ble_whitelist_record(BLE_PASSWORD_PRIMARY, 0x00, 0x00, "Test")}
 )

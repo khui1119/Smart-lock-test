@@ -143,6 +143,51 @@ def test_ble_case_metadata_matches_mqtt_style_partitions():
     assert cases["event.any"]["cmd"] == "*"
 
 
+def test_ble_catalog_adds_mqtt_style_query_and_boundary_coverage():
+    cases = {case["id"]: case for case in list_ble_cases()}
+    expected = {
+        "devInfo.queryStateSummary": ("设备信息", "0x01", "查询设备状态汇总"),
+        "devInfo.queryFirmwareSummary": ("设备信息", "0x01", "查询固件版本汇总"),
+        "devInfo.queryIdentitySummary": ("设备信息", "0x01", "查询设备身份汇总"),
+        "config.querySwitches": ("设备配置", "0x07", "查询开关配置汇总"),
+        "config.queryTimeSettings": ("设备配置", "0x07", "查询时间配置汇总"),
+        "config.querySecuritySettings": ("设备配置", "0x07", "查询安全配置汇总"),
+        "config.queryMotionSettings": ("设备配置", "0x07", "查询开落锁配置汇总"),
+        "config.queryAllSettings": ("设备配置", "0x07", "查询全部设备配置"),
+        "whitelist.queryAllPasswords": ("白名单", "0x13", "查询全部密码白名单"),
+        "whitelist.queryPrimaryAnyType": ("白名单", "0x13", "按凭证查询全部类型白名单"),
+        "whitelist.queryPasswordNotFound": ("白名单", "0x13", "查询不存在密码白名单"),
+        "access.queryPasswordRecords": ("通行记录", "0x14", "按密码查询通行记录"),
+        "access.queryPasswordNamedRecords": ("通行记录", "0x14", "按密码和用户名查询通行记录"),
+        "access.queryTimeRangeRecords": ("通行记录", "0x14", "按时间范围查询通行记录"),
+    }
+
+    for case_id, (category, cmd, title) in expected.items():
+        assert cases[case_id]["category"] == category
+        assert cases[case_id]["cmd"] == cmd
+        assert cases[case_id]["title"] == title
+        assert cases[case_id]["suites"] == ["protocol", "full"]
+
+    assert len(cases) >= 105
+    assert cases["whitelist.queryPasswordNotFound"]["allowInvalid"] is True
+
+
+def test_ble_query_expansion_payloads_match_v12_document_shapes():
+    def payload(case_id: str) -> str:
+        return ble_runtime.build_ble_message({"caseId": case_id, "ble": {"headerMode": "none"}})["payload"]["dataHex"]
+
+    assert payload("devInfo.queryStateSummary") == "01 00 04 00 05 00 06 00 0D 00"
+    assert payload("devInfo.queryFirmwareSummary") == "02 00 08 00 09 00 10 00"
+    assert payload("config.querySwitches") == "02 00 03 00 04 00 05 00 14 00"
+    assert payload("config.queryAllSettings") == "01 00 02 00 03 00 04 00 05 00 06 00 07 00 08 00 14 00 15 00"
+    assert payload("whitelist.queryAllPasswords") == "00 00 00 00"
+    assert payload("whitelist.queryPrimaryAnyType") == "00 00 FF 06 31 32 33 34 35 36"
+    assert payload("whitelist.queryPasswordNotFound") == "00 00 00 06 30 30 30 30 30 30"
+    assert payload("access.queryPasswordRecords") == "00 00 00 06 31 32 33 34 35 36 00 00 00 00 00 00 00 00 00 00 00"
+    assert payload("access.queryPasswordNamedRecords") == "00 00 00 06 31 32 33 34 35 36 04 54 65 73 74 00 00 00 00 00 00 00 00 00 00"
+    assert payload("access.queryTimeRangeRecords") == "00 00 FF 00 00 00 C7 A5 65 00 00 4C 88 67 00"
+
+
 def test_ble_resource_file_inputs_cover_firmware_audio_and_cert_types():
     index_html = (Path(__file__).resolve().parents[1] / "web" / "index.html").read_text(encoding="utf-8")
     app_js = (Path(__file__).resolve().parents[1] / "web" / "app.js").read_text(encoding="utf-8")

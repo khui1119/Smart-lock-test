@@ -24,6 +24,9 @@ const EXPECTED_CODES_BY_CASE = Object.freeze({
   "whitelist.updatePassword": "0x00|0x1F",
   "whitelist.replacePassword": "0x00|0x1F",
   "whitelist.queryPassword": "0x00|0x13|0x21",
+  "whitelist.queryAllPasswords": "0x00|0x13|0x21",
+  "whitelist.queryPrimaryAnyType": "0x00|0x13|0x21",
+  "whitelist.queryPasswordNotFound": "0x00|0x13|0x21",
   "whitelist.queryUpdatedPassword": "0x00|0x13|0x21",
   "whitelist.queryReplacedPassword": "0x00|0x13|0x21",
   "whitelist.addPassword.effectiveTime.query": "0x00|0x13|0x21",
@@ -34,6 +37,9 @@ const EXPECTED_CODES_BY_CASE = Object.freeze({
   "whitelist.addPassword.week.query": "0x00|0x13|0x21",
   "whitelist.addPassword.combined.query": "0x00|0x13|0x21",
   "access.queryRecords": "0x00|0x13|0x26",
+  "access.queryPasswordRecords": "0x00|0x13|0x26",
+  "access.queryPasswordNamedRecords": "0x00|0x13|0x26",
+  "access.queryTimeRangeRecords": "0x00|0x13|0x26",
   "access.deleteRecords": "0x00|0x13|0x26",
 });
 
