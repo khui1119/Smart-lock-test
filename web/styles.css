@@ -200,6 +200,111 @@ span {
   border-top: 1px solid var(--line);
 }
 
+.profile-manager-dialog {
+  width: min(820px, calc(100vw - 32px));
+}
+
+.profile-manager-scroll {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px;
+  overflow: auto;
+}
+
+.profile-edit-picker {
+  max-width: 380px;
+}
+
+.profile-step {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.profile-step-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.profile-step-head h3,
+.profile-step-head p {
+  margin: 0;
+}
+
+.profile-step-head p,
+.profile-step small,
+.profile-review p {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.profile-step-number {
+  display: inline-grid;
+  flex: 0 0 26px;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--accent);
+  color: white;
+  font-weight: 700;
+}
+
+.profile-field-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.profile-capability-list {
+  display: grid;
+  gap: 8px;
+}
+
+.profile-capability-item {
+  display: grid;
+  grid-template-columns: minmax(200px, 1fr) minmax(220px, 0.8fr);
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+  border-radius: 6px;
+  background: white;
+}
+
+.profile-capability-item strong,
+.profile-capability-item small {
+  display: block;
+}
+
+.profile-info-note,
+.profile-review {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: #eef6ff;
+}
+
+.profile-review {
+  display: grid;
+  gap: 8px;
+  border: 1px solid #b8d8f5;
+}
+
+.profile-review.hidden {
+  display: none;
+}
+
+.profile-review pre {
+  margin: 0;
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
 .dialog-close {
   align-self: flex-start;
   min-width: 36px;
@@ -1213,9 +1318,12 @@ pre {
   .physical-heading,
   .mqtt-case-dialog-head,
   .mqtt-case-dialog-foot,
-  .workflow-builder-head {
+  .workflow-builder-head,
+  .profile-field-grid,
+  .profile-capability-item {
     align-items: stretch;
     flex-direction: column;
+    grid-template-columns: 1fr;
   }
 
   .mqtt-case-entry {

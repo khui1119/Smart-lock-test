@@ -98,52 +98,88 @@
         </form>
       </dialog>
 
-      <dialog class="mqtt-case-dialog" id="deviceProfileDialog" aria-labelledby="deviceProfileDialogTitle">
+      <dialog class="mqtt-case-dialog profile-manager-dialog" id="deviceProfileDialog" aria-labelledby="deviceProfileDialogTitle">
         <form id="deviceProfileForm" class="mqtt-custom-case-form">
           <header class="mqtt-case-dialog-head">
             <div>
-              <h2 id="deviceProfileDialogTitle">Device Profile 型号管理</h2>
-              <p>新增或编辑草稿，预览模板快照与能力差异；发布后才可参与正式执行。</p>
+              <h2 id="deviceProfileDialogTitle">型号管理</h2>
+              <p>按下面 3 步填写。发布后，MQTT 可手动选择型号，BLE 可按广播编号自动识别。</p>
             </div>
             <button type="button" id="closeDeviceProfileDialog" class="dialog-close" aria-label="关闭型号管理">×</button>
           </header>
-          <div class="mqtt-case-common-fields">
-            <label>编辑对象
+          <div class="profile-manager-scroll">
+            <label class="profile-edit-picker">新增或编辑
               <select id="deviceProfileEditorSelect">
-                <option value="">新增型号</option>
+                <option value="">新增一个型号</option>
               </select>
             </label>
-            <label>型号稳定标识<input id="deviceProfileModelId" maxlength="64" autocomplete="off" /></label>
-            <label>显示名称<input id="deviceProfileDisplayName" maxlength="80" autocomplete="off" /></label>
-            <label>基础模板
-              <select id="deviceProfileTemplate">
-                <option value="">请选择已确认模板</option>
-              </select>
-            </label>
-            <label>BLE Manufacturer ID
-              <input id="deviceProfileManufacturerIds" placeholder="多个值用逗号分隔；须唯一映射" autocomplete="off" />
-            </label>
-          </div>
-          <section>
-            <div class="workflow-builder-head">
-              <div>
-                <h3>Capability 差异</h3>
-                <p>“继承模板”不会写入差异；只保存显式的 supported 或 unsupported。</p>
+
+            <section class="profile-step">
+              <div class="profile-step-head">
+                <span class="profile-step-number">1</span>
+                <div>
+                  <h3>填写型号信息</h3>
+                  <p>型号编号用于系统关联；型号名称只用于页面显示。</p>
+                </div>
               </div>
-            </div>
-            <div id="deviceProfileCapabilities"></div>
-          </section>
-          <section>
-            <h3>发布预览</h3>
-            <pre id="deviceProfilePreview">请选择模板并填写型号信息后预览。</pre>
-          </section>
+              <div class="profile-field-grid">
+                <label>型号编号
+                  <input id="deviceProfileModelId" maxlength="64" placeholder="例如：007" autocomplete="off" />
+                  <small>唯一编号，发布后不能修改。</small>
+                </label>
+                <label>型号名称（可选）
+                  <input id="deviceProfileDisplayName" maxlength="80" placeholder="不填写时与型号编号相同" autocomplete="off" />
+                  <small>例如：007 指纹版。</small>
+                </label>
+              </div>
+            </section>
+
+            <section class="profile-step">
+              <div class="profile-step-head">
+                <span class="profile-step-number">2</span>
+                <div>
+                  <h3>设置功能差异</h3>
+                  <p>先继承一套已确认配置，只修改这个型号不同的功能。</p>
+                </div>
+              </div>
+              <label>参考配置
+                <select id="deviceProfileTemplate">
+                  <option value="">请选择参考配置</option>
+                </select>
+                <small>只有一个参考配置时会自动选中。</small>
+              </label>
+              <div id="deviceProfileCapabilities" class="profile-capability-list"></div>
+            </section>
+
+            <section class="profile-step">
+              <div class="profile-step-head">
+                <span class="profile-step-number">3</span>
+                <div>
+                  <h3>设置识别方式</h3>
+                  <p>MQTT 发布后手动选择；BLE 可通过广播中的型号编号自动识别。</p>
+                </div>
+              </div>
+              <label>BLE 广播型号编号（可选）
+                <input id="deviceProfileManufacturerIds" placeholder="例如：7；多个编号用逗号分隔" autocomplete="off" />
+                <small>这是广播中的型号编号，不是设备 SN。不使用 BLE 时可以留空。</small>
+              </label>
+              <p class="profile-info-note">MQTT：发布成功后，会自动出现在 MQTT 页面的“已发布型号”列表中。</p>
+            </section>
+
+            <section id="deviceProfileReviewSection" class="profile-review hidden" aria-live="polite">
+              <div>
+                <h3>发布前检查</h3>
+                <p>确认无误后，再点击一次“确认发布”。</p>
+              </div>
+              <pre id="deviceProfilePreview">填写完成后点击“检查并发布”。</pre>
+            </section>
+          </div>
           <footer class="mqtt-case-dialog-foot">
             <span id="deviceProfileEditorStatus">未保存</span>
             <div class="dialog-actions">
-              <button type="button" id="cancelDeviceProfileDialog">取消</button>
-              <button type="button" id="previewDeviceProfile">预览</button>
+              <button type="button" id="cancelDeviceProfileDialog">关闭</button>
               <button type="button" id="saveDeviceProfileDraft">保存草稿</button>
-              <button type="button" id="publishDeviceProfile" class="primary">发布</button>
+              <button type="button" id="publishDeviceProfile" class="primary">检查并发布</button>
             </div>
           </footer>
         </form>

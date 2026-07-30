@@ -4,6 +4,7 @@ import json
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from types import SimpleNamespace
 
 import mqtt_visual_runner as visual_runner
@@ -11,6 +12,9 @@ import pytest
 from automation import ble_runtime, reporting
 from automation import device_profile_service
 from automation.device_profiles import ProfileError, load_device_profile_catalog
+
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_mqtt_gate_blocks_missing_model_before_transport(monkeypatch):
@@ -485,3 +489,22 @@ def test_profile_preview_lists_capability_case_impacts():
             "reason": "declared by the published profile",
         }
     ]
+
+
+def test_device_profile_manager_uses_guided_labels_and_publish_confirmation():
+    html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+    manager = (ROOT / "web" / "device-profile-manager.mjs").read_text(
+        encoding="utf-8"
+    )
+
+    assert "按下面 3 步填写" in html
+    assert "填写型号信息" in html
+    assert "设置功能差异" in html
+    assert "设置识别方式" in html
+    assert "BLE 广播型号编号（可选）" in html
+    assert ">检查并发布</button>" in html
+    assert "Device Profile 型号管理" not in html
+    assert "Capability 差异" not in html
+    assert "pendingPublishSignature" in manager
+    assert 'fields.publish.textContent = "确认发布"' in manager
+    assert "profile.templateSnapshot?.templateId" in manager

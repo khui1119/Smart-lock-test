@@ -11,6 +11,14 @@ import {
 } from "./device-profile-domain.mjs";
 
 const el = (id) => document.getElementById(id);
+const CAPABILITY_LABELS = {
+  "resource.type2": "Type 2 资源升级",
+};
+const CAPABILITY_STATUS_LABELS = {
+  supported: "支持",
+  unsupported: "不支持（不会发送）",
+  unknown: "待确认（不会发送）",
+};
 
 export function createDeviceProfileManager({
   state,
@@ -34,8 +42,8 @@ export function createDeviceProfileManager({
     manufacturerIds: el("deviceProfileManufacturerIds"),
     capabilities: el("deviceProfileCapabilities"),
     preview: el("deviceProfilePreview"),
+    reviewSection: el("deviceProfileReviewSection"),
     editorStatus: el("deviceProfileEditorStatus"),
-    previewButton: el("previewDeviceProfile"),
     saveDraft: el("saveDeviceProfileDraft"),
     publish: el("publishDeviceProfile"),
     mqttProfile: el("mqttDeviceProfile"),
@@ -51,6 +59,7 @@ export function createDeviceProfileManager({
   let templates = [];
   let bleConnectedProfile = null;
   let loadError = "";
+  let pendingPublishSignature = "";
 
   function bindActions() {
     fields.mqttProfile.addEventListener("change", () => {
@@ -64,9 +73,15 @@ export function createDeviceProfileManager({
     fields.dialog.addEventListener("click", (event) => {
       if (event.target === fields.dialog) closeManager();
     });
-    fields.editorSelect.addEventListener("change", loadIntoEditor);
-    fields.template.addEventListener("change", renderCapabilityEditor);
-    fields.previewButton.addEventListener("click", previewDraft);
+    fields.editorSelect.addEventListener("change", () => {
+      loadIntoEditor();
+      invalidatePublishReview();
+    });
+    fields.template.addEventListener("change", () => {
+      renderCapabilityEditor();
+      invalidatePublishReview();
+    });
+    fields.form.addEventListener("input", invalidatePublishReview);
     fields.saveDraft.addEventListener("click", saveDraft);
     fields.publish.addEventListener("click", publishDraft);
   }
@@ -101,6 +116,7 @@ export function createDeviceProfileManager({
 
   function renderSelectors() {
     const selectedModelId = fields.mqttProfile.value;
+    const selectedTemplateId = fields.template.value;
     fields.mqttProfile.innerHTML = `<option value="">${loadError ? "型号加载失败，请重启服务" : "请选择型号"}</option>`;
     publishedProfiles().forEach((profile) => {
       const option = document.createElement("option");
@@ -112,24 +128,54 @@ export function createDeviceProfileManager({
       fields.mqttProfile.value = selectedModelId;
     }
 
-    fields.editorSelect.innerHTML = '<option value="">新增型号</option>';
+    fields.editorSelect.innerHTML = '<option value="">新增一个型号</option>';
     profileEditorEntries(profiles).forEach((entry) => {
       const profile = entry.editable;
       const option = document.createElement("option");
       option.value = profile.modelId;
       option.textContent = entry.draft && entry.published
-        ? `${profile.displayName || profile.modelId} · draft v${entry.draft.profileVersion}（published v${entry.published.profileVersion}）`
-        : `${profile.displayName || profile.modelId} · ${profile.lifecycleStatus || "draft"}${profile.profileVersion ? ` v${profile.profileVersion}` : ""}`;
+        ? `${profile.displayName || profile.modelId}（有未发布修改）`
+        : `${profile.displayName || profile.modelId}（${profile.lifecycleStatus === "published" ? "已发布" : "草稿"}${
+          profile.profileVersion ? `，版本 ${profile.profileVersion}` : ""
+        }）`;
       fields.editorSelect.appendChild(option);
     });
 
-    fields.template.innerHTML = '<option value="">请选择已确认模板</option>';
+    fields.template.innerHTML = '<option value="">请选择参考配置</option>';
     templates.forEach((template) => {
       const option = document.createElement("option");
       option.value = template.modelId;
-      option.textContent = `${template.displayName || template.modelId}${template.profileVersion ? ` · v${template.profileVersion}` : ""}`;
+      option.textContent = `${templateDisplayName(template)}${
+        template.profileVersion ? `（版本 ${template.profileVersion}）` : ""
+      }`;
       fields.template.appendChild(option);
     });
+    if ([...fields.template.options].some((option) => option.value === selectedTemplateId)) {
+      fields.template.value = selectedTemplateId;
+    } else if (templates.length === 1) {
+      fields.template.value = templates[0].modelId;
+    }
+  }
+
+  function templateDisplayName(template) {
+    return template?.modelId === "LOCK_BASELINE"
+      ? "默认功能配置"
+      : template?.displayName || template?.modelId || "参考配置";
+  }
+
+  function capabilityDisplayName(capability) {
+    return CAPABILITY_LABELS[capability] || `功能：${capability}`;
+  }
+
+  function capabilityStatusLabel(status) {
+    return CAPABILITY_STATUS_LABELS[status] || status;
+  }
+
+  function executionStatusLabel(status) {
+    if (status === "not-supported") return "不支持，不会发送";
+    if (status === "blocked") return "待确认，已阻止";
+    if (status === "allowed") return "可以执行";
+    return status;
   }
 
   function selectedMqttProfile() {
@@ -241,11 +287,13 @@ export function createDeviceProfileManager({
     fields.modelId.value = "";
     fields.modelId.disabled = false;
     fields.displayName.value = "";
-    fields.template.value = "";
     fields.manufacturerIds.value = "";
-    fields.capabilities.innerHTML = "<p>请选择基础模板。</p>";
+    fields.capabilities.innerHTML = "";
     fields.form.dataset.capabilityOverrides = "{}";
-    fields.preview.textContent = "请选择模板并填写型号信息后预览。";
+    fields.template.value = templates.length === 1 ? templates[0].modelId : "";
+    renderCapabilityEditor();
+    invalidatePublishReview();
+    fields.preview.textContent = "填写完成后点击“检查并发布”。";
     fields.editorStatus.textContent = loadError || "未保存";
   }
 
@@ -259,14 +307,19 @@ export function createDeviceProfileManager({
     fields.modelId.value = profile.modelId;
     fields.modelId.disabled = true;
     fields.displayName.value = profile.displayName || "";
-    fields.template.value = String(profile.templateId || profile.baseTemplateId || "");
+    fields.template.value = String(
+      profile.templateId
+      || profile.baseTemplateId
+      || profile.templateSnapshot?.templateId
+      || "",
+    );
     fields.manufacturerIds.value = (profile.manufacturerIds || []).join(", ");
     fields.form.dataset.capabilityOverrides = JSON.stringify(
       profile.capabilityOverrides || profile.overrides || {},
     );
     renderCapabilityEditor();
-    fields.editorStatus.textContent = profile.lifecycleStatus || "draft";
-    fields.preview.textContent = "点击“预览”查看本次编辑的最终结果。";
+    invalidatePublishReview();
+    fields.editorStatus.textContent = profile.lifecycleStatus === "published" ? "当前为已发布版本" : "当前为未发布草稿";
   }
 
   function currentCapabilityOverrides() {
@@ -289,27 +342,33 @@ export function createDeviceProfileManager({
     const names = capabilityNames(template, { capabilityOverrides: overrides });
     fields.capabilities.innerHTML = "";
     if (!template) {
-      fields.capabilities.innerHTML = "<p>请选择基础模板。</p>";
+      fields.capabilities.innerHTML = "<p>请先选择参考配置。</p>";
       return;
     }
     if (!names.length) {
-      fields.capabilities.innerHTML = "<p>模板未声明 Capability；发布前请确认产品事实。</p>";
+      fields.capabilities.innerHTML = "<p>这套参考配置暂时没有可调整的功能。</p>";
       return;
     }
     names.forEach((capability) => {
       const label = document.createElement("label");
+      label.className = "profile-capability-item";
       const baseline = template.capabilities[capability] || "unknown";
-      label.textContent = `${capability}（模板：${baseline}）`;
+      const description = document.createElement("span");
+      const title = document.createElement("strong");
+      title.textContent = capabilityDisplayName(capability);
+      const baselineText = document.createElement("small");
+      baselineText.textContent = `参考配置：${capabilityStatusLabel(baseline)}`;
+      description.append(title, baselineText);
       const select = document.createElement("select");
       select.dataset.profileCapability = capability;
       select.innerHTML = [
-        '<option value="">继承模板</option>',
+        '<option value="">与参考配置一致</option>',
         ...CAPABILITY_STATES
           .filter((status) => status !== "unknown")
-          .map((status) => `<option value="${status}">${status}</option>`),
+          .map((status) => `<option value="${status}">${capabilityStatusLabel(status)}</option>`),
       ].join("");
       select.value = overrides[capability] || "";
-      label.appendChild(select);
+      label.append(description, select);
       fields.capabilities.appendChild(label);
     });
     fields.form.dataset.capabilityOverrides = "{}";
@@ -319,7 +378,7 @@ export function createDeviceProfileManager({
     const template = selectedTemplate();
     return buildProfileDraft({
       modelId: fields.modelId.value,
-      displayName: fields.displayName.value,
+      displayName: fields.displayName.value || fields.modelId.value,
       templateId: template?.modelId || "",
       templateVersion: template?.profileVersion || "",
       capabilityOverrides: currentCapabilityOverrides(),
@@ -328,37 +387,54 @@ export function createDeviceProfileManager({
   }
 
   function validateDraft(draft) {
-    if (!draft.modelId) throw new Error("请填写型号稳定标识");
-    if (!draft.displayName) throw new Error("请填写显示名称");
-    if (!draft.templateId || !draft.templateVersion) throw new Error("请选择带发布版本的已确认基础模板");
+    if (!draft.modelId) throw new Error("请填写型号编号");
+    if (!draft.templateId || !draft.templateVersion) throw new Error("请选择有效的参考配置");
   }
 
   function renderPreview(preview, draft) {
     const effective = preview?.effectiveCapabilities
       || preview?.resolvedCapabilities
       || effectiveCapabilities(selectedTemplate(), draft.capabilityOverrides);
+    const differences = Object.entries(draft.capabilityOverrides);
     const lines = [
-      `型号：${draft.displayName}（${draft.modelId}）`,
-      `模板快照：${draft.templateId} · v${draft.templateVersion}`,
-      `BLE Manufacturer ID：${draft.manufacturerIds.join("、") || "未配置"}`,
-      "显式差异：",
-      ...Object.entries(draft.capabilityOverrides).map(([capability, status]) => `  ${capability}: ${status}`),
-      "最终 Capability：",
-      ...Object.entries(effective).map(([capability, status]) => `  ${capability}: ${status}`),
+      `型号：${draft.displayName}（编号 ${draft.modelId}）`,
+      `参考配置：${templateDisplayName(selectedTemplate())}（版本 ${draft.templateVersion}）`,
+      `功能差异：${differences.length ? `${differences.length} 项` : "无，全部与参考配置一致"}`,
+      ...differences.map(([capability, status]) => `  ${capabilityDisplayName(capability)}：${capabilityStatusLabel(status)}`),
+      `BLE 自动识别：${draft.manufacturerIds.length ? draft.manufacturerIds.join("、") : "未配置，仅可在 MQTT 页面手动选择"}`,
+      "MQTT：发布后可在“已发布型号”中手动选择",
+      "",
+      "安全规则：",
+      "  不支持的功能不会发送指令。",
+      "  待确认的功能会保持 blocked，不会发送指令。",
     ];
-    if (!Object.keys(draft.capabilityOverrides).length) lines.splice(4, 0, "  （无，全部继承模板快照）");
+    const unknownCapabilities = Object.entries(effective)
+      .filter(([, status]) => status === "unknown")
+      .map(([capability]) => capabilityDisplayName(capability));
+    if (unknownCapabilities.length) {
+      lines.push(`  当前仍有待确认功能：${unknownCapabilities.join("、")}`);
+    }
     const impacts = preview?.caseImpacts || preview?.impacts || [];
     if (impacts.length) {
-      lines.push("用例影响：");
-      impacts.forEach((impact) => lines.push(
-        `  ${impact.caseId || impact.name || "用例"}: ${
-          (impact.resultStatuses || []).join(" + ")
-          || impact.status
-          || impact.result
-        }`,
-      ));
+      lines.push("", "受影响用例：");
+      impacts.forEach((impact) => {
+        const statuses = impact.resultStatuses?.length
+          ? impact.resultStatuses
+          : [impact.status || impact.result].filter(Boolean);
+        lines.push(
+          `  ${impact.caseId || impact.name || "用例"}：${
+            statuses.map(executionStatusLabel).join("、")
+          }`,
+        );
+      });
     }
     fields.preview.textContent = lines.join("\n");
+  }
+
+  function invalidatePublishReview() {
+    pendingPublishSignature = "";
+    fields.reviewSection.classList.add("hidden");
+    fields.publish.textContent = "检查并发布";
   }
 
   async function requestApi(path, body = {}) {
@@ -372,26 +448,15 @@ export function createDeviceProfileManager({
     return payload;
   }
 
-  async function previewDraft() {
-    try {
-      const draft = readDraft();
-      validateDraft(draft);
-      const response = await requestApi("/api/device-profiles/preview", { draft });
-      renderPreview(response.preview || response, draft);
-      fields.editorStatus.textContent = "预览完成，尚未发布";
-    } catch (error) {
-      fields.preview.textContent = `无法预览：${error.message || error}`;
-      fields.editorStatus.textContent = "预览失败";
-    }
-  }
-
   async function saveDraft() {
     try {
       const draft = readDraft();
       validateDraft(draft);
       await requestApi("/api/device-profiles/drafts", { draft });
-      fields.editorStatus.textContent = "草稿已保存；当前已发布版本不受影响";
       await load();
+      fields.editorSelect.value = draft.modelId;
+      loadIntoEditor();
+      fields.editorStatus.textContent = "草稿已保存，尚未用于自动化执行";
     } catch (error) {
       fields.editorStatus.textContent = `保存失败：${error.message || error}`;
     }
@@ -401,11 +466,22 @@ export function createDeviceProfileManager({
     try {
       const draft = readDraft();
       validateDraft(draft);
+      const signature = JSON.stringify(draft);
       const preview = await requestApi("/api/device-profiles/preview", { draft });
       renderPreview(preview.preview || preview, draft);
+      if (pendingPublishSignature !== signature) {
+        pendingPublishSignature = signature;
+        fields.reviewSection.classList.remove("hidden");
+        fields.publish.textContent = "确认发布";
+        fields.editorStatus.textContent = "检查完成，请确认上方信息";
+        fields.reviewSection.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        return;
+      }
       await requestApi(`/api/device-profiles/${encodeURIComponent(draft.modelId)}/publish`, { draft });
-      fields.editorStatus.textContent = "发布成功";
       await load();
+      fields.editorSelect.value = draft.modelId;
+      loadIntoEditor();
+      fields.editorStatus.textContent = `${draft.displayName} 已发布；MQTT 页面现在可以选择此型号`;
       renderCases();
     } catch (error) {
       fields.editorStatus.textContent = `发布失败：${error.message || error}`;
