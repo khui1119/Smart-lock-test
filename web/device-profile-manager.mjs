@@ -1,8 +1,9 @@
 import {
-  CAPABILITY_STATES,
+  applyCapabilityGroupAction,
   buildProfileDraft,
-  capabilityNames,
-  effectiveCapabilities,
+  capabilityDraftSummary,
+  capabilityEditorGroups,
+  compactCapabilityOverrides,
   evaluateCaseCapabilities,
   normalizeProfile,
   normalizeProfileCatalog,
@@ -11,13 +12,15 @@ import {
 } from "./device-profile-domain.mjs";
 
 const el = (id) => document.getElementById(id);
-const CAPABILITY_LABELS = {
-  "resource.type2": "Type 2 资源升级",
-};
 const CAPABILITY_STATUS_LABELS = {
   supported: "支持",
   unsupported: "不支持（不会发送）",
   unknown: "待确认（不会发送）",
+};
+const CAPABILITY_SCOPE_LABELS = {
+  shared: "MQTT + BLE",
+  mqtt: "MQTT",
+  ble: "BLE",
 };
 
 export function createDeviceProfileManager({
@@ -41,6 +44,8 @@ export function createDeviceProfileManager({
     template: el("deviceProfileTemplate"),
     manufacturerIds: el("deviceProfileManufacturerIds"),
     capabilities: el("deviceProfileCapabilities"),
+    capabilitySummary: el("deviceProfileCapabilitySummary"),
+    capabilityFilters: [...document.querySelectorAll("[data-profile-capability-filter]")],
     preview: el("deviceProfilePreview"),
     reviewSection: el("deviceProfileReviewSection"),
     editorStatus: el("deviceProfileEditorStatus"),
@@ -57,6 +62,9 @@ export function createDeviceProfileManager({
   };
   let profiles = [];
   let templates = [];
+  let capabilityCatalog = { groups: [], capabilities: [] };
+  let capabilityFilter = "differences";
+  let editorCapabilityOverrides = {};
   let bleConnectedProfile = null;
   let loadError = "";
   let pendingPublishSignature = "";
@@ -78,8 +86,54 @@ export function createDeviceProfileManager({
       invalidatePublishReview();
     });
     fields.template.addEventListener("change", () => {
+      editorCapabilityOverrides = compactCapabilityOverrides(
+        selectedTemplate(),
+        editorCapabilityOverrides,
+      );
       renderCapabilityEditor();
       invalidatePublishReview();
+    });
+    fields.capabilityFilters.forEach((button) => {
+      button.addEventListener("click", () => {
+        capabilityFilter = button.dataset.profileCapabilityFilter || "differences";
+        renderCapabilityEditor();
+      });
+    });
+    fields.capabilities.addEventListener("change", (event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLSelectElement)) return;
+      if (target.dataset.profileCapability) {
+        if (target.value) editorCapabilityOverrides[target.dataset.profileCapability] = target.value;
+        else delete editorCapabilityOverrides[target.dataset.profileCapability];
+        editorCapabilityOverrides = compactCapabilityOverrides(
+          selectedTemplate(),
+          editorCapabilityOverrides,
+        );
+      } else if (target.dataset.profileCapabilityGroup) {
+        const allGroups = capabilityEditorGroups(
+          capabilityCatalog,
+          selectedTemplate(),
+          editorCapabilityOverrides,
+          "all",
+        ).groups;
+        const capabilityIds = allGroups
+          .find((group) => group.id === target.dataset.profileCapabilityGroup)
+          ?.capabilities.map((capability) => capability.id) || [];
+        editorCapabilityOverrides = applyCapabilityGroupAction(
+          selectedTemplate(),
+          editorCapabilityOverrides,
+          capabilityIds,
+          target.value,
+        );
+      }
+      renderCapabilityEditor();
+      invalidatePublishReview();
+    });
+    fields.capabilities.addEventListener("click", (event) => {
+      const showAll = event.target.closest("[data-profile-capability-show-all]");
+      if (!showAll) return;
+      capabilityFilter = "all";
+      renderCapabilityEditor();
     });
     fields.form.addEventListener("input", invalidatePublishReview);
     fields.saveDraft.addEventListener("click", saveDraft);
@@ -93,10 +147,12 @@ export function createDeviceProfileManager({
       const catalog = normalizeProfileCatalog(await response.json());
       profiles = catalog.profiles;
       templates = catalog.templates;
+      capabilityCatalog = catalog.capabilityCatalog;
       loadError = "";
     } catch (error) {
       profiles = [];
       templates = [];
+      capabilityCatalog = { groups: [], capabilities: [] };
       loadError = `Device Profile 加载失败（${error.message || error}）。请关闭旧版测试面板服务并重新启动。`;
       setStatus(loadError, "bad");
       console.warn("读取 Device Profile 失败，执行保持阻止状态", error);
@@ -164,7 +220,8 @@ export function createDeviceProfileManager({
   }
 
   function capabilityDisplayName(capability) {
-    return CAPABILITY_LABELS[capability] || `功能：${capability}`;
+    return capabilityCatalog.capabilities
+      .find((definition) => definition.id === capability)?.label || capability;
   }
 
   function capabilityStatusLabel(status) {
@@ -289,7 +346,8 @@ export function createDeviceProfileManager({
     fields.displayName.value = "";
     fields.manufacturerIds.value = "";
     fields.capabilities.innerHTML = "";
-    fields.form.dataset.capabilityOverrides = "{}";
+    editorCapabilityOverrides = {};
+    capabilityFilter = "differences";
     fields.template.value = templates.length === 1 ? templates[0].modelId : "";
     renderCapabilityEditor();
     invalidatePublishReview();
@@ -314,19 +372,20 @@ export function createDeviceProfileManager({
       || "",
     );
     fields.manufacturerIds.value = (profile.manufacturerIds || []).join(", ");
-    fields.form.dataset.capabilityOverrides = JSON.stringify(
+    editorCapabilityOverrides = compactCapabilityOverrides(
+      selectedTemplate(),
       profile.capabilityOverrides || profile.overrides || {},
     );
+    capabilityFilter = "differences";
     renderCapabilityEditor();
     invalidatePublishReview();
     fields.editorStatus.textContent = profile.lifecycleStatus === "published" ? "当前为已发布版本" : "当前为未发布草稿";
   }
 
   function currentCapabilityOverrides() {
-    return Object.fromEntries(
-      [...fields.capabilities.querySelectorAll("[data-profile-capability]")].flatMap((select) => (
-        select.value ? [[select.dataset.profileCapability, select.value]] : []
-      )),
+    return compactCapabilityOverrides(
+      selectedTemplate(),
+      editorCapabilityOverrides,
     );
   }
 
@@ -335,43 +394,128 @@ export function createDeviceProfileManager({
   }
 
   function renderCapabilityEditor() {
-    const retained = currentCapabilityOverrides();
-    const stored = JSON.parse(fields.form.dataset.capabilityOverrides || "{}");
-    const overrides = { ...stored, ...retained };
     const template = selectedTemplate();
-    const names = capabilityNames(template, { capabilityOverrides: overrides });
     fields.capabilities.innerHTML = "";
     if (!template) {
+      fields.capabilitySummary.textContent = "选择参考配置后可查看功能。";
+      updateCapabilityFilterUi({ all: 0, differences: 0, pending: 0 });
       fields.capabilities.innerHTML = "<p>请先选择参考配置。</p>";
       return;
     }
-    if (!names.length) {
-      fields.capabilities.innerHTML = "<p>这套参考配置暂时没有可调整的功能。</p>";
+    const editor = capabilityEditorGroups(
+      capabilityCatalog,
+      template,
+      editorCapabilityOverrides,
+      capabilityFilter,
+    );
+    editorCapabilityOverrides = Object.fromEntries(
+      editor.capabilities.flatMap((capability) => (
+        capability.overrideStatus ? [[capability.id, capability.overrideStatus]] : []
+      )),
+    );
+    fields.capabilitySummary.textContent = editor.counts.all
+      ? `共 ${editor.counts.all} 项功能；当前 ${editor.counts.differences} 项差异，${editor.counts.pending} 项待确认。`
+      : "服务端暂未提供功能目录，当前参考配置也没有可调整功能。";
+    updateCapabilityFilterUi(editor.counts);
+    if (!editor.counts.all) {
+      fields.capabilities.innerHTML = '<p class="profile-capability-empty">暂无可调整功能。</p>';
       return;
     }
-    names.forEach((capability) => {
-      const label = document.createElement("label");
-      label.className = "profile-capability-item";
-      const baseline = template.capabilities[capability] || "unknown";
-      const description = document.createElement("span");
+    if (!editor.groups.length) {
+      const empty = document.createElement("div");
+      empty.className = "profile-capability-empty";
       const title = document.createElement("strong");
-      title.textContent = capabilityDisplayName(capability);
-      const baselineText = document.createElement("small");
-      baselineText.textContent = `参考配置：${capabilityStatusLabel(baseline)}`;
-      description.append(title, baselineText);
-      const select = document.createElement("select");
-      select.dataset.profileCapability = capability;
-      select.innerHTML = [
-        '<option value="">与参考配置一致</option>',
-        ...CAPABILITY_STATES
-          .filter((status) => status !== "unknown")
-          .map((status) => `<option value="${status}">${capabilityStatusLabel(status)}</option>`),
+      const message = document.createElement("p");
+      const showAll = document.createElement("button");
+      showAll.type = "button";
+      showAll.dataset.profileCapabilityShowAll = "true";
+      if (capabilityFilter === "differences") {
+        title.textContent = "全部功能都跟随参考配置";
+        message.textContent = "当前没有型号差异，无需逐项设置。";
+        showAll.textContent = "查看全部功能";
+      } else {
+        title.textContent = "没有待确认功能";
+        message.textContent = "当前显示的功能都已有明确结论。";
+        showAll.textContent = "查看全部功能";
+      }
+      empty.append(title, message, showAll);
+      fields.capabilities.appendChild(empty);
+      return;
+    }
+    editor.groups.forEach((group) => {
+      const section = document.createElement("section");
+      section.className = "profile-capability-group";
+      const header = document.createElement("header");
+      header.className = "profile-capability-group-head";
+      const heading = document.createElement("div");
+      const title = document.createElement("h4");
+      title.textContent = group.label;
+      const count = document.createElement("small");
+      count.textContent = capabilityFilter === "all"
+        ? `${group.totalCount} 项`
+        : `当前显示 ${group.capabilities.length} / ${group.totalCount} 项`;
+      heading.append(title, count);
+      const batchLabel = document.createElement("label");
+      batchLabel.className = "profile-capability-batch";
+      const batchText = document.createElement("span");
+      batchText.textContent = "整组设为";
+      const batch = document.createElement("select");
+      batch.dataset.profileCapabilityGroup = group.id;
+      batch.setAttribute("aria-label", `${group.label}整组设置`);
+      batch.innerHTML = [
+        '<option value="">选择操作</option>',
+        '<option value="inherit">跟随模板</option>',
+        '<option value="supported">支持</option>',
+        '<option value="unsupported">不支持</option>',
       ].join("");
-      select.value = overrides[capability] || "";
-      label.append(description, select);
-      fields.capabilities.appendChild(label);
+      batchLabel.append(batchText, batch);
+      header.append(heading, batchLabel);
+      const list = document.createElement("div");
+      list.className = "profile-capability-group-list";
+      group.capabilities.forEach((capability) => {
+        const row = document.createElement("div");
+        row.className = `profile-capability-item${
+          capability.isDifference ? " is-difference" : ""
+        }${capability.isPending ? " is-pending" : ""}`;
+        const description = document.createElement("span");
+        description.className = "profile-capability-description";
+        const headingLine = document.createElement("span");
+        headingLine.className = "profile-capability-title";
+        const title = document.createElement("strong");
+        title.textContent = capability.label;
+        const scope = document.createElement("span");
+        scope.className = `profile-capability-scope scope-${capability.scope}`;
+        scope.textContent = CAPABILITY_SCOPE_LABELS[capability.scope] || capability.scope;
+        headingLine.append(title, scope);
+        const baselineText = document.createElement("small");
+        baselineText.textContent = `${capability.id} · 参考配置：${capabilityStatusLabel(capability.baselineStatus)}`;
+        description.append(headingLine, baselineText);
+        const select = document.createElement("select");
+        select.dataset.profileCapability = capability.id;
+        select.setAttribute("aria-label", `${capability.label}功能支持状态`);
+        select.innerHTML = [
+          `<option value="">跟随模板（${capabilityStatusLabel(capability.baselineStatus)}）</option>`,
+          '<option value="supported">支持</option>',
+          '<option value="unsupported">不支持（不会发送）</option>',
+        ].join("");
+        select.value = capability.overrideStatus;
+        row.append(description, select);
+        list.appendChild(row);
+      });
+      section.append(header, list);
+      fields.capabilities.appendChild(section);
     });
-    fields.form.dataset.capabilityOverrides = "{}";
+  }
+
+  function updateCapabilityFilterUi(counts) {
+    fields.capabilityFilters.forEach((button) => {
+      const filter = button.dataset.profileCapabilityFilter;
+      const label = filter === "all" ? "全部" : filter === "pending" ? "待确认" : "差异";
+      button.textContent = `${label} ${counts[filter] || 0}`;
+      const active = filter === capabilityFilter;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-pressed", String(active));
+    });
   }
 
   function readDraft() {
@@ -382,6 +526,7 @@ export function createDeviceProfileManager({
       templateId: template?.modelId || "",
       templateVersion: template?.profileVersion || "",
       capabilityOverrides: currentCapabilityOverrides(),
+      templateCapabilities: template?.capabilities || {},
       manufacturerIds: fields.manufacturerIds.value,
     });
   }
@@ -394,13 +539,38 @@ export function createDeviceProfileManager({
   function renderPreview(preview, draft) {
     const effective = preview?.effectiveCapabilities
       || preview?.resolvedCapabilities
-      || effectiveCapabilities(selectedTemplate(), draft.capabilityOverrides);
-    const differences = Object.entries(draft.capabilityOverrides);
+      || Object.fromEntries(
+        capabilityEditorGroups(
+          capabilityCatalog,
+          selectedTemplate(),
+          draft.capabilityOverrides,
+          "all",
+        ).capabilities.map((capability) => [capability.id, capability.effectiveStatus]),
+      );
+    const differences = capabilityEditorGroups(
+      capabilityCatalog,
+      selectedTemplate(),
+      draft.capabilityOverrides,
+      "differences",
+    ).capabilities.filter((capability) => capability.isDifference);
+    const summary = capabilityDraftSummary(
+      capabilityCatalog,
+      selectedTemplate(),
+      draft.capabilityOverrides,
+      preview,
+    );
     const lines = [
       `型号：${draft.displayName}（编号 ${draft.modelId}）`,
       `参考配置：${templateDisplayName(selectedTemplate())}（版本 ${draft.templateVersion}）`,
-      `功能差异：${differences.length ? `${differences.length} 项` : "无，全部与参考配置一致"}`,
-      ...differences.map(([capability, status]) => `  ${capabilityDisplayName(capability)}：${capabilityStatusLabel(status)}`),
+      "",
+      "功能摘要：",
+      `  继承模板：${summary.inheritedCount} 项`,
+      `  型号差异：${summary.differenceCount} 项`,
+      `  待确认：${summary.pendingCount} 项`,
+      `  受影响用例：${summary.affectedCaseCount === null ? "后端暂未提供统计" : `${summary.affectedCaseCount} 条`}`,
+      ...differences.map((capability) => (
+        `    ${capability.label}：${capabilityStatusLabel(capability.effectiveStatus)}`
+      )),
       `BLE 自动识别：${draft.manufacturerIds.length ? draft.manufacturerIds.join("、") : "未配置，仅可在 MQTT 页面手动选择"}`,
       "MQTT：发布后可在“已发布型号”中手动选择",
       "",
@@ -414,7 +584,14 @@ export function createDeviceProfileManager({
     if (unknownCapabilities.length) {
       lines.push(`  当前仍有待确认功能：${unknownCapabilities.join("、")}`);
     }
-    const impacts = preview?.caseImpacts || preview?.impacts || [];
+    const impacts = (preview?.caseImpacts || preview?.impacts || []).filter((impact) => {
+      const status = String(impact?.status || impact?.result || "").toLowerCase();
+      const resultStatuses = Array.isArray(impact?.resultStatuses)
+        ? impact.resultStatuses.map((item) => String(item).toLowerCase())
+        : [];
+      return !["allowed", "supported"].includes(status)
+        || resultStatuses.some((item) => ["not-supported", "blocked"].includes(item));
+    });
     if (impacts.length) {
       lines.push("", "受影响用例：");
       impacts.forEach((impact) => {

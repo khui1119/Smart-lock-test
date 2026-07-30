@@ -201,7 +201,7 @@ span {
 }
 
 .profile-manager-dialog {
-  width: min(820px, calc(100vw - 32px));
+  width: min(1040px, calc(100vw - 32px));
 }
 
 .profile-manager-scroll {
@@ -262,22 +262,146 @@ span {
 
 .profile-capability-list {
   display: grid;
+  gap: 10px;
+}
+
+.profile-capability-toolbar,
+.profile-capability-group-head,
+.profile-capability-title,
+.profile-capability-batch {
+  display: flex;
+  align-items: center;
+}
+
+.profile-capability-toolbar {
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.profile-capability-toolbar p,
+.profile-capability-empty p,
+.profile-capability-group-head h4 {
+  margin: 0;
+}
+
+.profile-capability-filters {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: white;
+}
+
+.profile-capability-filters button {
+  min-width: 74px;
+  padding: 7px 10px;
+  border: 0;
+  background: transparent;
+}
+
+.profile-capability-filters button.active {
+  background: var(--accent);
+  color: white;
+}
+
+.profile-capability-group {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: white;
+}
+
+.profile-capability-group-head {
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  background: #f1f5f9;
+}
+
+.profile-capability-group-head small {
+  display: block;
+}
+
+.profile-capability-batch {
+  flex: 0 0 auto;
   gap: 8px;
+  font-size: 12px;
+}
+
+.profile-capability-batch select {
+  width: 132px;
+  min-width: 132px;
+  padding: 7px 9px;
+}
+
+.profile-capability-group-list {
+  display: grid;
 }
 
 .profile-capability-item {
   display: grid;
-  grid-template-columns: minmax(200px, 1fr) minmax(220px, 0.8fr);
+  grid-template-columns: minmax(240px, 1fr) 220px;
   align-items: center;
   gap: 12px;
-  padding: 10px;
-  border-radius: 6px;
-  background: white;
+  padding: 10px 12px;
+  border-top: 1px solid #edf1f5;
+}
+
+.profile-capability-item:first-child {
+  border-top: 0;
+}
+
+.profile-capability-item.is-difference {
+  box-shadow: inset 3px 0 var(--accent);
+}
+
+.profile-capability-item.is-pending {
+  background: #fff8e7;
+}
+
+.profile-capability-title {
+  flex-wrap: wrap;
+  gap: 7px;
 }
 
 .profile-capability-item strong,
 .profile-capability-item small {
   display: block;
+}
+
+.profile-capability-scope {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: #e7eef6;
+  color: #43566d;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.profile-capability-scope.scope-mqtt {
+  background: #e8f5ec;
+  color: #246b3b;
+}
+
+.profile-capability-scope.scope-ble {
+  background: #e9efff;
+  color: #3559a7;
+}
+
+.profile-capability-empty {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  padding: 18px;
+  border: 1px dashed #b8c6d5;
+  border-radius: 8px;
+  background: white;
 }
 
 .profile-info-note,
@@ -1320,10 +1444,23 @@ pre {
   .mqtt-case-dialog-foot,
   .workflow-builder-head,
   .profile-field-grid,
+  .profile-capability-toolbar,
+  .profile-capability-group-head,
   .profile-capability-item {
     align-items: stretch;
     flex-direction: column;
     grid-template-columns: 1fr;
+  }
+
+  .profile-capability-filters {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .profile-capability-filters button,
+  .profile-capability-batch,
+  .profile-capability-batch select {
+    width: 100%;
   }
 
   .mqtt-case-entry {

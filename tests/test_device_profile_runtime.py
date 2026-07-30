@@ -11,7 +11,11 @@ import mqtt_visual_runner as visual_runner
 import pytest
 from automation import ble_runtime, reporting
 from automation import device_profile_service
-from automation.device_profiles import ProfileError, load_device_profile_catalog
+from automation.device_profiles import (
+    DeviceProfileCatalog,
+    ProfileError,
+    load_device_profile_catalog,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,7 +65,7 @@ def test_mqtt_gate_uses_published_profile_and_server_case_requirements(monkeypat
     assert result["sent"] is False
     assert result["status"] == "not-supported"
     assert result["eligibility"]["modelId"] == "004_FP"
-    assert result["eligibility"]["profileVersion"] == "1"
+    assert result["eligibility"]["profileVersion"] == "2"
     assert result["eligibility"]["requiredCapabilities"] == ["resource.type2"]
 
 
@@ -83,7 +87,44 @@ def test_mqtt_gate_attaches_backend_profile_evidence_on_allowed_case(monkeypatch
     assert result["ok"] is True
     assert result["eligibility"]["status"] == "allowed"
     assert result["eligibility"]["source"] == "manual"
-    assert result["profileEvidence"]["profile"]["version"] == "1"
+    assert result["profileEvidence"]["profile"]["version"] == "2"
+
+
+def test_mqtt_gate_applies_fine_grained_profile_difference_before_transport(
+    monkeypatch,
+):
+    document = load_device_profile_catalog().to_dict()
+    published = document["profiles"][0]["published"]
+    published["capabilityOverrides"][
+        "configuration.device_time.write"
+    ] = "unsupported"
+    published["finalCapabilities"][
+        "configuration.device_time.write"
+    ] = "unsupported"
+    catalog = DeviceProfileCatalog.from_document(document, strict=True)
+    sent = []
+    monkeypatch.setattr(
+        device_profile_service,
+        "load_device_profile_catalog",
+        lambda strict=True: catalog,
+    )
+
+    blocked = device_profile_service.run_mqtt_case_with_profile(
+        {"caseId": "setConfig.sysTime", "modelId": "001"},
+        lambda request: sent.append(request) or {"ok": True},
+    )
+    allowed = device_profile_service.run_mqtt_case_with_profile(
+        {"caseId": "insertPermission.password.count", "modelId": "001"},
+        lambda request: sent.append(request) or {"ok": True},
+    )
+
+    assert blocked["status"] == "not-supported"
+    assert blocked["sent"] is False
+    assert blocked["eligibility"]["requiredCapabilities"] == [
+        "configuration.device_time.write"
+    ]
+    assert allowed["ok"] is True
+    assert len(sent) == 1
 
 
 def test_ble_gate_uses_session_manufacturer_not_request_model(monkeypatch):
@@ -439,7 +480,7 @@ def test_profile_service_serializes_concurrent_store_updates(
                     "modelId": model_id,
                     "displayName": model_id,
                     "templateId": "LOCK_BASELINE",
-                    "templateVersion": "1",
+                    "templateVersion": "2",
                     "manufacturerIds": [manufacturer_id],
                     "capabilityOverrides": {},
                 }
@@ -465,7 +506,7 @@ def test_profile_preview_lists_capability_case_impacts():
                 "modelId": "007",
                 "displayName": "007",
                 "templateId": "LOCK_BASELINE",
-                "templateVersion": "1",
+                "templateVersion": "2",
                 "manufacturerIds": [0x0777],
                 "capabilityOverrides": {
                     "resource.type2": "unsupported",
@@ -502,9 +543,17 @@ def test_device_profile_manager_uses_guided_labels_and_publish_confirmation():
     assert "设置功能差异" in html
     assert "设置识别方式" in html
     assert "BLE 广播型号编号（可选）" in html
+    assert 'data-profile-capability-filter="differences"' in html
+    assert 'data-profile-capability-filter="all"' in html
+    assert 'data-profile-capability-filter="pending"' in html
+    assert "deviceProfileCapabilitySummary" in html
     assert ">检查并发布</button>" in html
     assert "Device Profile 型号管理" not in html
     assert "Capability 差异" not in html
     assert "pendingPublishSignature" in manager
+    assert "capabilityCatalog" in manager
+    assert "查看全部功能" in manager
+    assert "整组设为" in manager
+    assert "CAPABILITY_LABELS" not in manager
     assert 'fields.publish.textContent = "确认发布"' in manager
     assert "profile.templateSnapshot?.templateId" in manager

@@ -6,6 +6,7 @@ export const CAPABILITY_STATES = Object.freeze([
 
 const CAPABILITY_STATE_SET = new Set(CAPABILITY_STATES);
 const CAPABILITY_OVERRIDE_STATE_SET = new Set(["supported", "unsupported"]);
+const CAPABILITY_FILTER_SET = new Set(["all", "differences", "pending"]);
 
 function text(value) {
   return String(value ?? "").trim();
@@ -21,6 +22,11 @@ function profileVersion(profile) {
 
 function lifecycleStatus(profile) {
   return text(profile?.lifecycleStatus || profile?.status).toLowerCase();
+}
+
+function capabilityScope(value) {
+  const scope = text(value).toLowerCase();
+  return ["shared", "mqtt", "ble"].includes(scope) ? scope : "shared";
 }
 
 export function normalizeCapabilityMap(value) {
@@ -62,12 +68,45 @@ export function normalizeProfileCatalog(payload = {}) {
   return {
     profiles,
     templates,
+    capabilityCatalog: normalizeCapabilityCatalog(
+      payload?.capabilityCatalog || payload?.capability_catalog,
+    ),
     publishedProfiles: profiles.filter((profile) => (
       profile.lifecycleStatus === "published"
       || profile.lifecycleStatus === "已发布"
       || Boolean(profile.profileVersion && !profile.lifecycleStatus)
     )),
   };
+}
+
+export function normalizeCapabilityCatalog(value = {}) {
+  const groups = (Array.isArray(value?.groups) ? value.groups : [])
+    .map((group) => ({
+      id: text(group?.id || group?.groupId || group?.group_id),
+      label: text(group?.label || group?.name || group?.id),
+      scope: capabilityScope(group?.scope),
+    }))
+    .filter((group) => group.id);
+  const capabilities = (Array.isArray(value?.capabilities) ? value.capabilities : [])
+    .map((capability) => ({
+      id: text(capability?.id || capability?.capabilityId || capability?.capability_id),
+      groupId: text(capability?.groupId || capability?.group_id || capability?.group),
+      label: text(capability?.label || capability?.name || capability?.id),
+      scope: capabilityScope(capability?.scope),
+    }))
+    .filter((capability) => capability.id);
+  const knownGroupIds = new Set(groups.map((group) => group.id));
+  capabilities.forEach((capability) => {
+    if (capability.groupId && !knownGroupIds.has(capability.groupId)) {
+      groups.push({
+        id: capability.groupId,
+        label: capability.groupId,
+        scope: "shared",
+      });
+      knownGroupIds.add(capability.groupId);
+    }
+  });
+  return { groups, capabilities };
 }
 
 export function profileEditorEntries(profiles = []) {
@@ -158,6 +197,15 @@ export function effectiveCapabilities(template, overrides = {}) {
   return { ...baseline, ...normalizedOverrides };
 }
 
+export function compactCapabilityOverrides(template, overrides = {}) {
+  const baseline = normalizeProfile(template).capabilities;
+  return Object.fromEntries(
+    Object.entries(normalizeCapabilityMap(overrides))
+      .filter(([, status]) => CAPABILITY_OVERRIDE_STATE_SET.has(status))
+      .filter(([capability, status]) => status !== (baseline[capability] || "supported")),
+  );
+}
+
 export function capabilityNames(template, draft = {}) {
   return [...new Set([
     ...Object.keys(normalizeProfile(template).capabilities),
@@ -165,11 +213,147 @@ export function capabilityNames(template, draft = {}) {
   ])].sort();
 }
 
+export function capabilityEditorGroups(
+  catalog,
+  template,
+  overrides = {},
+  filter = "differences",
+) {
+  const normalizedCatalog = normalizeCapabilityCatalog(catalog);
+  const baseline = normalizeProfile(template).capabilities;
+  const compactedOverrides = compactCapabilityOverrides(template, overrides);
+  const catalogById = new Map(
+    normalizedCatalog.capabilities.map((capability) => [capability.id, capability]),
+  );
+  const capabilityIds = [...new Set([
+    ...normalizedCatalog.capabilities.map((capability) => capability.id),
+    ...Object.keys(baseline),
+    ...Object.keys(normalizeCapabilityMap(overrides)),
+  ])];
+  const fallbackGroupId = "other";
+  const rows = capabilityIds.map((capabilityId) => {
+    const definition = catalogById.get(capabilityId);
+    const baselineStatus = baseline[capabilityId] || "supported";
+    const overrideStatus = compactedOverrides[capabilityId] || "";
+    const effectiveStatus = overrideStatus || baselineStatus;
+    return {
+      id: capabilityId,
+      groupId: definition?.groupId || fallbackGroupId,
+      label: definition?.label || capabilityId,
+      scope: definition?.scope || "shared",
+      baselineStatus,
+      overrideStatus,
+      effectiveStatus,
+      isDifference: Boolean(overrideStatus),
+      isPending: effectiveStatus === "unknown",
+    };
+  });
+  const selectedFilter = CAPABILITY_FILTER_SET.has(filter) ? filter : "differences";
+  const visibleRows = rows.filter((row) => (
+    selectedFilter === "all"
+    || (selectedFilter === "differences" && row.isDifference)
+    || (selectedFilter === "pending" && row.isPending)
+  ));
+  const groupDefinitions = [...normalizedCatalog.groups];
+  if (rows.some((row) => row.groupId === fallbackGroupId)) {
+    groupDefinitions.push({
+      id: fallbackGroupId,
+      label: "其他功能",
+      scope: "shared",
+    });
+  }
+  const groups = groupDefinitions
+    .map((group) => ({
+      ...group,
+      capabilities: visibleRows.filter((row) => row.groupId === group.id),
+      totalCount: rows.filter((row) => row.groupId === group.id).length,
+    }))
+    .filter((group) => group.capabilities.length);
+  return {
+    filter: selectedFilter,
+    groups,
+    capabilities: rows,
+    counts: {
+      all: rows.length,
+      differences: rows.filter((row) => row.isDifference).length,
+      pending: rows.filter((row) => row.isPending).length,
+    },
+  };
+}
+
+export function applyCapabilityGroupAction(
+  template,
+  overrides,
+  capabilityIds,
+  action,
+) {
+  const next = { ...compactCapabilityOverrides(template, overrides) };
+  const normalizedAction = text(action);
+  if (!["inherit", "supported", "unsupported"].includes(normalizedAction)) return next;
+  const baseline = normalizeProfile(template).capabilities;
+  [...new Set((capabilityIds || []).map(text).filter(Boolean))].forEach((capability) => {
+    if (normalizedAction === "inherit") {
+      delete next[capability];
+      return;
+    }
+    if (normalizedAction === (baseline[capability] || "supported")) {
+      delete next[capability];
+      return;
+    }
+    next[capability] = normalizedAction;
+  });
+  return next;
+}
+
+export function capabilityDraftSummary(
+  catalog,
+  template,
+  overrides = {},
+  preview = null,
+) {
+  const editor = capabilityEditorGroups(catalog, template, overrides, "all");
+  const impactLists = [preview?.caseImpacts, preview?.impacts];
+  const providedImpacts = impactLists.find(Array.isArray);
+  const directImpactCount = [
+    preview?.affectedCaseCount,
+    preview?.caseImpactCount,
+    preview?.summary?.affectedCaseCount,
+  ].find((value) => Number.isFinite(Number(value)));
+  const affectedImpacts = providedImpacts?.filter((impact) => {
+    const status = text(impact?.status || impact?.result).toLowerCase();
+    const resultStatuses = Array.isArray(impact?.resultStatuses)
+      ? impact.resultStatuses.map((item) => text(item).toLowerCase())
+      : [];
+    return !["allowed", "supported"].includes(status)
+      || resultStatuses.some((item) => ["not-supported", "blocked"].includes(item));
+  });
+  const affectedCaseCount = providedImpacts
+    ? new Set(
+      affectedImpacts
+        .map((impact) => text(impact?.caseId || impact?.id || impact?.name))
+        .filter(Boolean),
+    ).size
+    : directImpactCount === undefined ? null : Number(directImpactCount);
+  return {
+    totalCount: editor.counts.all,
+    inheritedCount: editor.counts.all - editor.counts.differences,
+    differenceCount: editor.counts.differences,
+    pendingCount: editor.counts.pending,
+    affectedCaseCount,
+  };
+}
+
 export function buildProfileDraft(values = {}) {
-  const overrides = Object.fromEntries(
+  const normalizedOverrides = Object.fromEntries(
     Object.entries(normalizeCapabilityMap(values.capabilityOverrides))
       .filter(([, status]) => CAPABILITY_OVERRIDE_STATE_SET.has(status)),
   );
+  const overrides = values.templateCapabilities === undefined
+    ? normalizedOverrides
+    : compactCapabilityOverrides(
+      { capabilities: values.templateCapabilities },
+      normalizedOverrides,
+    );
   return {
     modelId: text(values.modelId),
     displayName: text(values.displayName),

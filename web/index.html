@@ -148,6 +148,17 @@
                 </select>
                 <small>只有一个参考配置时会自动选中。</small>
               </label>
+              <div class="profile-capability-toolbar">
+                <div>
+                  <strong>功能清单</strong>
+                  <p id="deviceProfileCapabilitySummary">选择参考配置后可查看功能。</p>
+                </div>
+                <div class="profile-capability-filters" role="group" aria-label="功能筛选">
+                  <button type="button" class="active" data-profile-capability-filter="differences" aria-pressed="true">差异 0</button>
+                  <button type="button" data-profile-capability-filter="all" aria-pressed="false">全部 0</button>
+                  <button type="button" data-profile-capability-filter="pending" aria-pressed="false">待确认 0</button>
+                </div>
+              </div>
               <div id="deviceProfileCapabilities" class="profile-capability-list"></div>
             </section>
 

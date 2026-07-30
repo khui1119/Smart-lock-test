@@ -105,3 +105,110 @@ def test_frontend_evidence_uses_canonical_report_fields():
         {"capability": "resource.type2", "status": "unsupported"}
     ]
     assert result["resultStatuses"] == ["not-supported"]
+
+
+def test_capability_catalog_keeps_backend_groups_labels_and_scopes():
+    result = run_domain(
+        "domain.normalizeProfileCatalog({profiles:[],templates:[],capabilityCatalog:{"
+        "groups:[{id:'device_info',label:'设备信息',scope:'shared'}],"
+        "capabilities:[{id:'device.status.read',group_id:'device_info',"
+        "label:'读取设备状态',scope:'ble'}]}}).capabilityCatalog"
+    )
+
+    assert result == {
+        "groups": [
+            {"id": "device_info", "label": "设备信息", "scope": "shared"}
+        ],
+        "capabilities": [
+            {
+                "id": "device.status.read",
+                "groupId": "device_info",
+                "label": "读取设备状态",
+                "scope": "ble",
+            }
+        ],
+    }
+
+
+def test_capability_editor_defaults_catalog_only_items_to_supported():
+    result = run_domain(
+        "domain.capabilityEditorGroups("
+        "{groups:[{id:'basic',label:'基础'},{id:'ble',label:'蓝牙'}],"
+        "capabilities:["
+        "{id:'a',group_id:'basic',label:'功能甲',scope:'shared'},"
+        "{id:'b',group_id:'ble',label:'功能乙',scope:'ble'},"
+        "{id:'c',group_id:'basic',label:'功能丙',scope:'mqtt'}]},"
+        "{capabilities:{a:'supported',b:'unknown'}},"
+        "{a:'unsupported',c:'supported'},'all')"
+    )
+
+    by_id = {item["id"]: item for item in result["capabilities"]}
+    assert result["counts"] == {"all": 3, "differences": 1, "pending": 1}
+    assert by_id["a"]["isDifference"] is True
+    assert by_id["b"]["isPending"] is True
+    assert by_id["c"]["baselineStatus"] == "supported"
+    assert by_id["c"]["overrideStatus"] == ""
+    assert result["groups"][0]["label"] == "基础"
+    assert by_id["b"]["scope"] == "ble"
+
+
+def test_default_difference_filter_has_explicit_empty_model():
+    result = run_domain(
+        "domain.capabilityEditorGroups("
+        "{groups:[{id:'basic',label:'基础'}],"
+        "capabilities:[{id:'a',group_id:'basic',label:'功能甲'}]},"
+        "{capabilities:{}},{},'differences')"
+    )
+
+    assert result["counts"] == {"all": 1, "differences": 0, "pending": 0}
+    assert result["groups"] == []
+
+
+def test_group_actions_and_draft_keep_only_real_template_differences():
+    result = run_domain(
+        "(() => {"
+        "const template={capabilities:{a:'supported',b:'unknown'}};"
+        "const supported=domain.applyCapabilityGroupAction("
+        "template,{a:'unsupported'},['a','b'],'supported');"
+        "return {supported,"
+        "inherited:domain.applyCapabilityGroupAction("
+        "template,supported,['a','b'],'inherit'),"
+        "draft:domain.buildProfileDraft({modelId:'007',templateId:'BASE',"
+        "templateVersion:'1',templateCapabilities:template.capabilities,"
+        "capabilityOverrides:{a:'supported',b:'unsupported'}})};"
+        "})()"
+    )
+
+    assert result["supported"] == {"b": "supported"}
+    assert result["inherited"] == {}
+    assert result["draft"]["capabilityOverrides"] == {"b": "unsupported"}
+
+
+def test_publish_summary_counts_inheritance_pending_and_case_impacts():
+    result = run_domain(
+        "["
+        "domain.capabilityDraftSummary("
+        "{groups:[{id:'g',label:'功能'}],capabilities:["
+        "{id:'a',group_id:'g',label:'甲'},"
+        "{id:'b',group_id:'g',label:'乙'}]},"
+        "{capabilities:{a:'supported',b:'unknown'}},{a:'unsupported'},"
+        "{caseImpacts:["
+        "{caseId:'allowed',status:'allowed'},"
+        "{caseId:'one',status:'not-supported'},"
+        "{caseId:'one',resultStatuses:['not-supported']},"
+        "{caseId:'two',status:'blocked'}]}),"
+        "domain.capabilityDraftSummary("
+        "{groups:[{id:'g',label:'功能'}],capabilities:["
+        "{id:'a',group_id:'g',label:'甲'}]},"
+        "{capabilities:{}},{},null)"
+        "]"
+    )
+
+    assert result[0] == {
+        "totalCount": 2,
+        "inheritedCount": 1,
+        "differenceCount": 1,
+        "pendingCount": 1,
+        "affectedCaseCount": 2,
+    }
+    assert result[1]["affectedCaseCount"] is None

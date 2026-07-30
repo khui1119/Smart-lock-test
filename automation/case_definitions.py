@@ -26,6 +26,7 @@ from automation.ble_profiles import (
     normalize_ble_device_id,
 )
 from automation.case_templates import build_ble_switch_cases, build_mqtt_alarm_cases
+from automation.capability_catalog import required_capabilities_for_case
 
 BLE_SUITE_PROTOCOL = "protocol"
 BLE_SUITE_FULL = "full"
@@ -1224,6 +1225,19 @@ CASE_RUN_ORDER = {
     "control.reboot": 999980,
     "control.reset": 999990,
 }
+
+for _case_id, _preset in COMMAND_PRESETS.items():
+    _preset["requiredCapabilities"] = required_capabilities_for_case(
+        "mqtt",
+        _case_id,
+    )
+
+for _case_id, _preset in {**BLE_PRESETS, **BLE_EVENT_PRESETS}.items():
+    _preset["requiredCapabilities"] = required_capabilities_for_case(
+        "ble",
+        _case_id,
+    )
+
 CASE_META = {
     "getConfig": ("配置查询", "查询全部配置"),
     "getConfig.sysInfo": ("配置查询", "查询系统信息"),

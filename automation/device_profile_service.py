@@ -4,7 +4,10 @@ import re
 import threading
 from typing import Any, Callable
 
-from automation.cases import BLE_PRESETS, COMMAND_PRESETS
+from automation.capability_catalog import (
+    capability_catalog_payload as build_capability_catalog_payload,
+)
+from automation.cases import BLE_EVENT_PRESETS, BLE_PRESETS, COMMAND_PRESETS
 from automation.device_profiles import (
     DeviceProfile,
     DeviceProfileCatalog,
@@ -59,9 +62,19 @@ def device_profile_catalog_payload(
             "capabilities": capabilities,
             "effectiveCapabilities": capabilities,
         }
+    case_counts: dict[str, dict[str, int]] = {}
+    for protocol, presets in (
+        ("mqtt", COMMAND_PRESETS),
+        ("ble", {**BLE_PRESETS, **BLE_EVENT_PRESETS}),
+    ):
+        for preset in presets.values():
+            for capability in set(preset.get("requiredCapabilities") or []):
+                protocol_counts = case_counts.setdefault(capability, {})
+                protocol_counts[protocol] = protocol_counts.get(protocol, 0) + 1
     return {
         "profiles": profiles,
         "templates": [templates[key] for key in sorted(templates)],
+        "capabilityCatalog": build_capability_catalog_payload(case_counts),
     }
 
 
@@ -182,7 +195,7 @@ def preview_device_profile(body: dict[str, Any]) -> dict[str, Any]:
     impacts = []
     for protocol_name, presets in (
         ("mqtt", COMMAND_PRESETS),
-        ("ble", BLE_PRESETS),
+        ("ble", {**BLE_PRESETS, **BLE_EVENT_PRESETS}),
     ):
         for case_id, preset in presets.items():
             required = list(preset.get("requiredCapabilities") or [])

@@ -9,6 +9,7 @@
 - `automation/cases.py`：MQTT 用例目录与 BLE 用例总装入口，保留旧公开导入兼容；不再承载设备映射、BLE 数据编码或机械臂用例展开逻辑。
 - `automation/ble_case_data.py`：BLE 白名单、查询和通行记录用例的数据编码，只生成协议数据，不负责执行。
 - `automation/ble_physical_cases.py`：BLE 机械臂用例目录、标题、顺序和物理场景元数据。
+- `automation/capability_catalog.py`：业务级 Capability 分组、定义和用例功能族映射。Profile 只引用稳定 Capability ID，不保存用例 ID；MQTT Topic、BLE 命令字和 TLV 等协议细节不进入型号画像。
 - `automation/device_profiles.py`：MQTT/BLE 共用的 Device Profile、已发布/草稿隔离、模板快照、Manufacturer ID 唯一解析和三态 Capability 判定；产品数据保存在 `profiles/device_profiles.json`。
 - `automation/device_profile_service.py`：Profile HTTP 数据适配、预览/草稿/发布服务，以及 MQTT 和物理闭环发送前的服务端门禁。
 - `automation/ble_profiles.py`：保留 BLE 固件目标、版本查询、升级后重连和旧设备 ID 兼容映射；产品 Capability 的正式执行依据已迁移到统一 Device Profile。
@@ -19,6 +20,7 @@
 - `automation/robot_client.py`：机械臂本地 HTTP 适配、预检、动态按键和保存轨迹执行；机械臂服务只允许访问 loopback 地址。
 - `automation/case_templates.py`：相似 BLE 配置开关与 MQTT 告警监听用例的数据驱动生成器，生成结果保留原用例 ID 和协议数据。
 - `automation/cases.py`：稳定公共导入门面；大体量协议目录位于 `automation/case_definitions.py`，调用方不再依赖定义文件布局。
+- `automation/case_definitions.py`：构造用例后统一从 Capability 目录注入 `requiredCapabilities`；正常、异常、边界和物理变体复用同一业务功能映射。
 - `automation/reporting.py`：MQTT/BLE 的 JSON、Markdown、HTML 报告保存与渲染。
 - `mqtt_protocol.py`：MQTT 消息构造与协议校验，不包含 UI 或网络会话状态。
 - `ble_protocol.py`：BLE 帧、TLV、BCC 和纯协议解析，不包含页面状态。

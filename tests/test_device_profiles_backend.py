@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from automation.capability_catalog import CAPABILITIES
 from automation.device_profiles import (
     CapabilityStatus,
     DeviceProfileCatalog,
@@ -78,11 +79,24 @@ def test_initial_store_is_strictly_valid_and_contains_only_confirmed_facts():
         profile = catalog.get_profile(profile_id)
         assert profile is not None
         assert profile.status is ProfileStatus.PUBLISHED
-        assert profile.capabilities == {"resource.type2": status}
-        assert profile.template_snapshot.template_version == "1"
-        assert profile.template_snapshot.capabilities == {
-            "resource.type2": CapabilityStatus.UNKNOWN
-        }
+        assert set(profile.capabilities) == set(CAPABILITIES)
+        assert set(profile.template_snapshot.capabilities) == set(CAPABILITIES)
+        assert profile.template_snapshot.template_version == "2"
+        assert all(
+            value is CapabilityStatus.SUPPORTED
+            for value in profile.template_snapshot.capabilities.values()
+        )
+        assert profile.capabilities["resource.type2"] is status
+        assert all(
+            value is CapabilityStatus.SUPPORTED
+            for capability, value in profile.capabilities.items()
+            if capability != "resource.type2"
+        )
+        assert profile.capability_overrides == (
+            {"resource.type2": CapabilityStatus.UNSUPPORTED}
+            if profile_id == "004_FP"
+            else {}
+        )
 
 
 def test_published_resolvers_support_aliases_and_unique_manufacturer_ids():
@@ -124,7 +138,7 @@ def test_preview_and_saved_draft_do_not_affect_published_resolution(tmp_path):
         model_id="001",
         alias="NEW_001",
         manufacturer_id=0x0201,
-        version="2",
+        version="3",
         status="unsupported",
     )
     before = catalog.path.read_text(encoding="utf-8")
@@ -140,11 +154,11 @@ def test_preview_and_saved_draft_do_not_affect_published_resolution(tmp_path):
     saved = catalog.save_draft("001", definition, actor="maintainer", now=NOW)
 
     assert saved == preview
-    assert catalog.resolve_model("L001").profile.version == "1"
+    assert catalog.resolve_model("L001").profile.version == "2"
     assert catalog.resolve_model("NEW_001").blocked is True
     reloaded = load_device_profile_catalog(catalog.path, strict=True)
-    assert reloaded.get_profile("001", "draft").version == "2"
-    assert reloaded.get_profile("001", "published").version == "1"
+    assert reloaded.get_profile("001", "draft").version == "3"
+    assert reloaded.get_profile("001", "published").version == "2"
 
 
 def test_publish_replaces_current_snapshot_atomically_and_clears_draft(tmp_path):
@@ -153,7 +167,7 @@ def test_publish_replaces_current_snapshot_atomically_and_clears_draft(tmp_path)
         model_id="001",
         alias="NEW_001",
         manufacturer_id=0x0201,
-        version="2",
+        version="3",
         status="unsupported",
     )
     catalog.save_draft("001", definition, actor="maintainer", now=NOW)
@@ -161,12 +175,12 @@ def test_publish_replaces_current_snapshot_atomically_and_clears_draft(tmp_path)
     published = catalog.publish("001", actor="publisher", now=NOW)
 
     assert published.status is ProfileStatus.PUBLISHED
-    assert published.version == "2"
+    assert published.version == "3"
     assert published.actor == "publisher"
     assert published.published_at == NOW.isoformat(timespec="seconds")
     assert catalog.get_profile("001", "draft") is None
     assert catalog.resolve_model("L001").blocked is True
-    assert catalog.resolve_model("NEW-001").profile.version == "2"
+    assert catalog.resolve_model("NEW-001").profile.version == "3"
     assert catalog.resolve_manufacturer(0x0201).profile.profile_id == "001"
     reloaded = load_device_profile_catalog(catalog.path, strict=True)
     assert reloaded.get_profile("001").to_dict() == published.to_dict()
@@ -249,7 +263,7 @@ def test_capability_decisions_preserve_all_evidence_and_profile_version():
     )
 
     assert supported_decision.allows_execution is True
-    assert supported_decision.profile_version == "1"
+    assert supported_decision.profile_version == "2"
     assert unsupported_decision.outcome == "not-supported"
     assert unsupported_decision.evidence[0].status is CapabilityStatus.UNSUPPORTED
     assert mixed_decision.outcome == "blocked"

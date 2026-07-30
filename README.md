@@ -122,12 +122,14 @@ http://127.0.0.1:8765
 
 ### 型号管理与能力过滤
 
-页面顶部“型号管理”可新增、编辑、预览、保存草稿和发布 Device Profile。新增型号时选择已确认基础模板，只维护相对模板的 `supported` / `unsupported` 差异；未覆盖项继承发布时固定的模板快照。只有已发布型号参与执行：
+页面顶部“型号管理”可新增、编辑、预览、保存草稿和发布 Device Profile。基础模板固定包含当前完整功能目录并默认全部支持；新增型号只需把少量例外改为“不支持”。功能按设备信息、配置、密码与权限、网络、升级等业务分组，支持查看全部、只看差异、只看待确认和整组批量设置。未覆盖项继承发布时固定的模板快照。只有已发布型号参与执行：
 
 - MQTT 在“设备与 MQTT 连接”中手动选择已发布型号；未选择时用例不发送，结果为 `blocked`。
 - BLE 不增加型号筛选步骤，扫描后按广播 Manufacturer ID 自动识别已发布型号。
 - 用例声明 `requiredCapabilities`。明确不支持时不发送并记为 `not-supported`；能力未知、型号未知或 Manufacturer ID 冲突时不发送并记为 `blocked`。
 - 页面过滤用于展示，服务端仍在发送前复核；报告记录型号来源、Profile 版本、Capability 判定和未发送原因。
+
+同一业务功能的正常、异常、边界和物理验证用例共用功能项。例如“普通密码新增”和“生效时间、次数、三个时段、星期、组合周期”分别控制；无时钟型号可以继续执行普通密码新增，同时自动跳过全部时间/周期相关用例。
 
 产品能力保存在 `profiles/device_profiles.json`。Broker、UUID、SN、认证秘钥和固件地址仍属于环境配置，不进入型号 Profile。
 
@@ -179,6 +181,7 @@ MQTT 页面详情和导出报告按实际执行顺序合并展示完整流程。
 - `automation/cases.py`：MQTT 用例目录和 BLE 用例总装入口。
 - `automation/ble_case_data.py`：BLE 白名单、查询和通行记录用例数据编码。
 - `automation/ble_physical_cases.py`：BLE 机械臂测试用例目录与执行元数据。
+- `automation/capability_catalog.py`：完整业务功能目录，以及 MQTT/BLE 用例到功能项的集中映射。
 - `automation/device_profiles.py` / `profiles/device_profiles.json`：MQTT/BLE 共用的型号、发布版本、Manufacturer ID 和 Capability。
 - `automation/device_profile_service.py`：型号管理接口与 MQTT/物理闭环的服务端发送前门禁。
 - `automation/ble_profiles.py`：BLE 旧设备 ID 兼容和固件升级能力配置。
