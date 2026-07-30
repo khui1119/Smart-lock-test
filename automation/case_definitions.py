@@ -1423,6 +1423,7 @@ def list_cases() -> list[dict[str, Any]]:
                 "physicalPermissionBoundary": preset.get("physicalPermissionBoundary"),
                 "suites": mqtt_case_suites(key, preset),
                 "replaces": sorted(MQTT_FULL_FLOW_REPLACEMENTS.get(key, set())),
+                "requiredCapabilities": list(preset.get("requiredCapabilities") or []),
                 "allowInvalid": bool(preset.get("allowInvalid") or preset.get("caseVariant") == "abnormal"),
             }
         )

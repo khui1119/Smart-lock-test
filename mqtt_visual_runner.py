@@ -18,7 +18,7 @@ from automation.ble_runtime import (
     connect_ble_session,
     disconnect_ble_session,
     poll_ble_listen_session,
-    run_ble_visual_case,
+    run_ble_visual_case_with_profile,
     scan_ble_devices,
 )
 from automation.cases import (
@@ -27,6 +27,15 @@ from automation.cases import (
     is_dangerous_ble_preset,
     list_ble_cases,
     list_cases,
+)
+from automation.device_profile_service import (
+    DEVICE_PROFILE_PUBLISH_PATH,
+    device_profile_catalog_payload as service_device_profile_catalog_payload,
+    preview_device_profile as service_preview_device_profile,
+    publish_device_profile as service_publish_device_profile,
+    run_mqtt_case_with_profile as execute_mqtt_case_with_profile,
+    save_device_profile_draft as service_save_device_profile_draft,
+    start_physical_case_with_profile,
 )
 from automation.mqtt_runtime import (
     command_reply_succeeded,
@@ -72,6 +81,11 @@ def static_content_type(path: Path) -> str:
     if content_type.startswith("text/"):
         return f"{content_type}; charset=utf-8"
     return content_type
+
+
+def run_mqtt_case_with_profile(request: dict[str, Any]) -> dict[str, Any]:
+    return execute_mqtt_case_with_profile(request, run_mqtt_case)
+
 
 def build_message(request: dict[str, Any]) -> protocol.MqttMessage:
     direction = request.get("direction", "command")
@@ -282,6 +296,9 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path == "/api/config":
             self.write_json(browser_configuration(APP_CONFIGURATION))
             return
+        if parsed.path == "/api/device-profiles":
+            self.write_json(service_device_profile_catalog_payload())
+            return
         if parsed.path == "/api/presets":
             cases = list_cases()
             safe_batch = [item["id"] for item in cases if item["defaultSelected"]]
@@ -327,8 +344,22 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/ble/listen/poll":
                 self.write_json(poll_ble_listen_session(body))
                 return
+            if self.path == "/api/device-profiles/preview":
+                self.write_json(service_preview_device_profile(body))
+                return
+            if self.path == "/api/device-profiles/drafts":
+                self.write_json(service_save_device_profile_draft(body))
+                return
+            publish_match = DEVICE_PROFILE_PUBLISH_PATH.fullmatch(
+                urlparse(self.path).path
+            )
+            if publish_match:
+                self.write_json(
+                    service_publish_device_profile(publish_match.group(1), body)
+                )
+                return
             if self.path == "/api/run":
-                self.write_json(run_mqtt_case(body))
+                self.write_json(run_mqtt_case_with_profile(body))
                 return
             if self.path == "/api/mqtt/session/start":
                 self.write_json(start_mqtt_batch_session(body, import_paho()))
@@ -337,7 +368,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.write_json(stop_mqtt_batch_session(body))
                 return
             if self.path == "/api/ble/run":
-                self.write_json(run_ble_visual_case(body))
+                self.write_json(run_ble_visual_case_with_profile(body))
                 return
             if self.path == "/api/listen":
                 self.write_json(run_mqtt_listen(body))
@@ -352,10 +383,20 @@ class Handler(BaseHTTPRequestHandler):
                 self.write_json(stop_listen_session(body))
                 return
             if self.path == "/api/physical/mqtt/password-door/start":
-                self.write_json(start_mqtt_password_door_session(body))
+                self.write_json(
+                    start_physical_case_with_profile(
+                        body,
+                        start_mqtt_password_door_session,
+                    )
+                )
                 return
             if self.path == "/api/physical/mqtt/start":
-                self.write_json(start_mqtt_physical_session(body))
+                self.write_json(
+                    start_physical_case_with_profile(
+                        body,
+                        start_mqtt_physical_session,
+                    )
+                )
                 return
             if self.path == "/api/physical/mqtt/listener/start":
                 self.write_json(start_shared_physical_mqtt_listener(body))

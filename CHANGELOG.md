@@ -1,5 +1,15 @@
 # 修改记录
 
+## 2026-07-30
+
+### Device Profile 与多型号
+
+- 页面新增统一型号管理，可从已确认模板新增/编辑型号、预览最终 Capability、保存草稿并发布；草稿不参与正式执行，MQTT 只允许手动选择已发布型号。
+- MQTT 与 BLE 共用 `profiles/device_profiles.json` 已发布快照；BLE 继续从广播 Manufacturer ID 自动识别，不增加手工筛选步骤。Manufacturer ID 未映射或冲突时不猜测型号。
+- 用例通过 `requiredCapabilities` 声明型号能力依赖；页面标记不适用项，服务端在任何协议指令发送前再次复核。`unsupported` 不发送并记为 `not-supported`，`unknown` 不发送并记为 `blocked`。
+- 初始只迁移既有升级事实：001、002、K004 支持 `resource.type2`，004_FP 不支持；未从相似型号或 002 行为推断其他能力。
+- MQTT/BLE 报告新增型号来源、Profile 版本、逐项 Capability 判定和未发送原因；Broker、UUID、SN、秘钥和固件地址仍与产品 Profile 分开保存。
+
 ## 2026-07-29
 
 - BLE 型号差异扩展为通用 Device Profile + Capability：继续使用广播 Manufacturer ID 自动识别 `001/002/004_FP`，用例通过 `requiredCapabilities` 声明适用条件；当前以既有 `resource.type2` 升级差异作为示例，不增加手工型号选择，不修改协议帧。

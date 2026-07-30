@@ -46,6 +46,17 @@ def test_large_runtime_files_keep_extracted_boundaries():
     assert len(app.splitlines()) < 5850
     assert len(physical_runtime.splitlines()) < 2300
     assert "class RobotHttpClient" not in physical_runtime
+
+
+def test_device_profile_is_the_only_runtime_capability_source():
+    app = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+
+    assert "supportsType2" not in app
+    assert "004_FP 设备不支持" not in app
+    assert "bleCaseSupportedForDevice" not in app
+    assert "caseId: baseRequest.caseId" in app
+    assert "modelId: baseRequest.modelId" in app
+    assert "profileEvidence: result.profileEvidence" in app
     assert (ROOT / "automation" / "robot_client.py").is_file()
     assert (ROOT / "automation" / "case_templates.py").is_file()
     assert len((ROOT / "automation" / "cases.py").read_text(encoding="utf-8").splitlines()) < 100

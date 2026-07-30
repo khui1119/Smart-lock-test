@@ -28,32 +28,16 @@ import {
 } from "./domain.mjs";
 import { md5Bytes } from "./crypto.mjs";
 import {
-  bleCaseSupportedForDevice,
   bleResourceFileType,
   judgeBleVerificationPayloads,
   judgeBleWifiList,
   resolveBleFirmwareProfile,
   selectBleReplyPayload,
 } from "./ble-domain.mjs";
-import {
-  bleExpectedCodeForCase,
-  buildBlePreparationRequests,
-  buildBleRestorationRequests,
-  buildBleVerificationRequests,
-} from "./ble-workflows.mjs";
-import {
-  bindPersistentFields,
-  loadBleResourceRecords,
-  restorePersistentFields,
-  saveBleResourceRecord,
-  setPageConfigScope,
-} from "./persistence.mjs";
+import { bleExpectedCodeForCase, buildBlePreparationRequests, buildBleRestorationRequests, buildBleVerificationRequests } from "./ble-workflows.mjs";
+import { bindPersistentFields, loadBleResourceRecords, restorePersistentFields, saveBleResourceRecord, setPageConfigScope } from "./persistence.mjs";
 import { classifyCaseRetry, shouldRetryReadOnlyStep } from "./retry-policy.mjs";
-import {
-  CaseDependencyError,
-  failedCaseDependencies,
-  resolveCaseExecutionPlan,
-} from "./case-dependencies.mjs";
+import { CaseDependencyError, failedCaseDependencies, resolveCaseExecutionPlan } from "./case-dependencies.mjs";
 import {
   customMqttCaseMetadata,
   customMqttCommandIsDangerous,
@@ -62,6 +46,7 @@ import {
   readMqttCaseCatalog,
   writeMqttCaseCatalog,
 } from "./mqtt-case-catalog.mjs";
+import { createDeviceProfileManager } from "./device-profile-manager.mjs";
 
 const state = {
   protocol: "mqtt",
@@ -252,6 +237,10 @@ const fields = {
   status: el("status"),
 };
 
+const deviceProfileManager = createDeviceProfileManager({
+  state, appendResultRecord, connectedBleDevice, maskBroker, renderCases, setStatus,
+});
+
 init();
 
 async function init() {
@@ -259,6 +248,7 @@ async function init() {
   await loadServerConfiguration();
   restorePersistentFields(persistentPageFields());
   const restoredResourceCount = await restoreBleResources();
+  await deviceProfileManager.load();
   await loadCases();
   updateAutomationModeUi();
   renderCases();
@@ -294,7 +284,12 @@ function bindActions() {
   fields.bleSearchConnect.addEventListener("click", searchAndConnectBleDevice);
   fields.bleConnect.addEventListener("click", connectBleDevice);
   fields.bleDisconnect.addEventListener("click", disconnectBleDevice);
-  fields.bleDeviceSelect.addEventListener("change", updateBleUpgradeUi);
+  fields.bleDeviceSelect.addEventListener("change", () => {
+    deviceProfileManager.clearConnectedBleProfile();
+    updateBleUpgradeUi();
+    deviceProfileManager.updateExecutionUi();
+  });
+  deviceProfileManager.bindActions();
   fields.mqttOpenCustomCaseDialog.addEventListener("click", openCustomMqttCaseDialog);
   fields.mqttCloseCustomCaseDialog.addEventListener("click", closeCustomMqttCaseDialog);
   fields.mqttCancelCustomCaseDialog.addEventListener("click", closeCustomMqttCaseDialog);
@@ -325,6 +320,7 @@ function persistentPageFields() {
     fields.username,
     fields.password,
     fields.uuid,
+    deviceProfileManager.mqttProfileField,
     fields.timeout,
     fields.firmwareReconnectTimeout,
     fields.firmwareType0Url,
@@ -785,16 +781,16 @@ function updateAutomationModeUi() {
   const description = suiteDescription();
   const visibleCases = state.cases.filter(
     (item) => !isMonitorCase(item)
-      && caseSupportsActiveSuite(item)
-      && (state.protocol !== "ble" || bleCaseSupportedForConnectedDevice(item)),
+      && caseSupportsActiveSuite(item),
   );
+  const executableCount = visibleCases.filter((item) => deviceProfileManager.evaluateCase(item).sendAllowed).length;
   const physicalCount = visibleCases.filter((item) => item.physicalScenario).length;
   fields.pageTitle.textContent = label;
   fields.subtitle.textContent = description;
   fields.commandPanelTitle.textContent = label;
   fields.commandPanelDescription.textContent = suite === "full"
-    ? `共 ${visibleCases.length} 项，其中 ${physicalCount} 项调用机械臂；被闭环替代的普通成功用例不会重复执行。`
-    : `共 ${visibleCases.length} 项，全部不调用机械臂。`;
+    ? `共 ${visibleCases.length} 项，当前型号可执行 ${executableCount} 项，其中 ${physicalCount} 项调用机械臂。`
+    : `共 ${visibleCases.length} 项，当前型号可执行 ${executableCount} 项，全部不调用机械臂。`;
   fields.suiteDescription.textContent = fields.commandPanelDescription.textContent;
   fields.runSelected.textContent = suite === "full" ? "执行选中全流程测试" : "执行选中纯协议测试";
 }
@@ -814,11 +810,13 @@ async function connectBleDevice() {
   const response = await postJson("/api/ble/connect", { ble: buildBleConfig() });
   if (!response.ok || !response.connected) {
     state.bleSessionId = "";
+    deviceProfileManager.clearConnectedBleProfile();
     updateBleConnectionUi();
     setBleConnectionStatus(response.error || "连接失败", "bad");
     return;
   }
   state.bleSessionId = response.sessionId;
+  deviceProfileManager.setConnectedBleProfile(response.profile);
   updateBleConnectionUi();
   updateBleUpgradeUi();
   setBleConnectionStatus(`已连接：${deviceLabelByAddress(response.address) || response.address}`, "ok");
@@ -837,6 +835,7 @@ async function scanBleDevices() {
   });
   if (!response.ok) {
     state.bleDevices = [];
+    deviceProfileManager.clearConnectedBleProfile();
     renderBleDevices();
     updateBleConnectionUi();
     setBleConnectionStatus(response.error || "扫描失败", "bad");
@@ -870,11 +869,13 @@ async function searchAndConnectBleDevice() {
   });
   if (!response.ok || !response.connected) {
     state.bleSessionId = "";
+    deviceProfileManager.clearConnectedBleProfile();
     updateBleConnectionUi();
     setBleConnectionStatus(response.error || "未找到设备或连接失败", "bad");
     return;
   }
   state.bleSessionId = response.sessionId;
+  deviceProfileManager.setConnectedBleProfile(response.profile);
   if (response.matchedDevice) {
     upsertBleDevice(response.matchedDevice);
     fields.bleDeviceSelect.value = response.address || response.matchedDevice.address || "";
@@ -888,6 +889,7 @@ async function disconnectBleDevice() {
   if (!state.bleSessionId) return;
   const sessionId = state.bleSessionId;
   state.bleSessionId = "";
+  deviceProfileManager.clearConnectedBleProfile();
   updateBleConnectionUi();
   await postJson("/api/ble/disconnect", { sessionId });
   updateBleUpgradeUi();
@@ -909,6 +911,7 @@ function updateBleConnectionUi() {
   } else if (!fields.bleConnectionStatus.textContent || fields.bleConnectionStatus.classList.contains("ok")) {
     setBleConnectionStatus("未连接", "");
   }
+  deviceProfileManager.updateExecutionUi();
 }
 
 function setBleConnectionStatus(text, kind = "") {
@@ -1000,22 +1003,17 @@ function updateBleUpgradeUi() {
   if (type2Label) {
     type2Label.textContent = `0x02 ${labels.type2}`;
   }
-  fields.bleResourceType2FileField?.classList.toggle("hidden", !labels.supportsType2);
   const type0Case = state.cases.find((item) => item.id === "resource.type0.full");
   const type1Case = state.cases.find((item) => item.id === "resource.type1.full");
   const type2Case = state.cases.find((item) => item.id === "resource.type2.full");
+  fields.bleResourceType2FileField?.classList.toggle(
+    "hidden",
+    !type2Case || !deviceProfileManager.caseEligibility(type2Case).sendAllowed,
+  );
   if (type0Case) type0Case.title = `资源传输完整流程：0x00 ${labels.type0}`;
   if (type1Case) type1Case.title = `资源传输完整流程：0x01 ${labels.type1}`;
   if (type2Case) type2Case.title = `资源传输完整流程：0x02 ${labels.type2}`;
   if (state.protocol === "ble") renderCases();
-}
-
-function bleCaseSupportedForConnectedDevice(item) {
-  return bleCaseSupportedForDevice(
-    item,
-    connectedBleDevice()?.deviceType || "",
-    state.bleFirmwareProfiles,
-  );
 }
 
 async function loadBleResourceFile(input) {
@@ -1100,8 +1098,7 @@ function bytesToHex(bytes) {
 function renderCases() {
   const commandCases = state.cases.filter(
     (item) => !isMonitorCase(item)
-      && caseSupportsActiveSuite(item)
-      && (state.protocol !== "ble" || bleCaseSupportedForConnectedDevice(item)),
+      && caseSupportsActiveSuite(item),
   );
   renderCommandCaseGroups(fields.caseList, commandCases);
   if (state.protocol === "ble") {
@@ -1174,20 +1171,24 @@ function appendCaseGroups(container, cases, kind, variant) {
       </div>
     `;
     items.forEach((item) => {
+      const eligibility = kind === "case" ? deviceProfileManager.evaluateCase(item) : { status: "allowed", sendAllowed: true, reasons: [] };
       const row = document.createElement("label");
-      row.className = `case-row ${item.dangerous ? "danger" : ""}`;
+      row.className = `case-row ${item.dangerous ? "danger" : ""} ${eligibility.sendAllowed ? "" : "disabled"}`.trim();
       const dependencyText = dependencyLabel(item);
       const tags = [
         item.custom ? '<em class="custom-tag">自定义</em>' : "",
         item.caseType === "workflow" ? '<em class="workflow-tag">闭环</em>' : "",
         item.physicalScenario ? '<em class="physical">机械臂</em>' : "",
         item.dangerous ? '<em class="danger-tag">危险</em>' : "",
+        eligibility.status === "not-supported" ? '<em class="danger-tag">not-supported</em>' : "",
+        eligibility.status === "blocked" ? '<em class="danger-tag">blocked</em>' : "",
       ].filter(Boolean).join("");
+      const eligibilityText = eligibility.sendAllowed ? "" : ` · ${eligibility.reasons.join("；")}`;
       row.innerHTML = `
-        <input type="checkbox" ${caseIdAttribute(kind)}="${escapeHtml(item.id)}" ${kind === "case" && item.defaultSelected ? "checked" : ""} />
+        <input type="checkbox" ${caseIdAttribute(kind)}="${escapeHtml(item.id)}" ${kind === "case" && item.defaultSelected && eligibility.sendAllowed ? "checked" : ""} ${eligibility.sendAllowed ? "" : "disabled"} />
         <span>
           <strong>${escapeHtml(item.title)}</strong>
-          <small>${escapeHtml(item.cmd)} · ${item.direction === "command" ? "平台->设备" : "设备->平台"}${dependencyText}</small>
+          <small>${escapeHtml(item.cmd)} · ${item.direction === "command" ? "平台->设备" : "设备->平台"}${dependencyText}${escapeHtml(eligibilityText)}</small>
         </span>
         <span class="case-tags">${tags}</span>
       `;
@@ -1219,7 +1220,7 @@ function dependencyLabel(item) {
 function setCaseSelection(predicate) {
   document.querySelectorAll("[data-case-id]").forEach((checkbox) => {
     const item = state.cases.find((caseItem) => caseItem.id === checkbox.dataset.caseId);
-    checkbox.checked = Boolean(item && predicate(item));
+    checkbox.checked = !checkbox.disabled && Boolean(item && predicate(item));
   });
 }
 
@@ -1355,6 +1356,7 @@ async function stopLiveListen(options = {}) {
 }
 
 async function runSelectedCases() {
+  if (!deviceProfileManager.requireExecutionProfile()) return;
   if (state.protocol === "ble" && !state.bleSessionId) {
     setStatus("请先连接 BLE 设备", "warn");
     return;
@@ -1408,12 +1410,25 @@ async function runSelectedCases() {
         break;
       }
       const item = state.cases.find((caseItem) => caseItem.id === id);
+      const eligibility = deviceProfileManager.evaluateCase(item);
+      if (!eligibility.sendAllowed) {
+        deviceProfileManager.addSkippedRecord(
+          item,
+          eligibility.reasons.join("；") || "型号能力判定未通过",
+          eligibility.status,
+          eligibility,
+        );
+        caseOutcomes.set(id, false);
+        completed += 1;
+        setStatus(`执行中：${completed}/${commandIds.length}`, "warn");
+        continue;
+      }
       const failedDependencies = failedCaseDependencies(item, caseOutcomes);
       if (failedDependencies.length) {
         const dependencyNames = failedDependencies.map(
           (caseId) => state.cases.find((caseItem) => caseItem.id === caseId)?.title || caseId,
         );
-        addSkippedRecord(item, `前置用例失败，未发送设备命令：${dependencyNames.join("、")}`);
+        deviceProfileManager.addSkippedRecord(item, `前置用例失败，未发送设备命令：${dependencyNames.join("、")}`);
         caseOutcomes.set(id, false);
         completed += 1;
         setStatus(`执行中：${completed}/${commandIds.length}`, "warn");
@@ -1421,7 +1436,7 @@ async function runSelectedCases() {
       }
       const firmwareCheck = validateFirmwareInputs(item);
       if (!firmwareCheck.ok) {
-        addSkippedRecord(item, firmwareCheck.message);
+        deviceProfileManager.addSkippedRecord(item, firmwareCheck.message);
         caseOutcomes.set(id, false);
         completed += 1;
         setStatus(`执行中：${completed}/${commandIds.length}`, "warn");
@@ -1519,6 +1534,7 @@ async function startMqttBatchSession() {
   if (state.protocol !== "mqtt") return;
   setStatus("正在建立批次级 MQTT 命令会话并确认订阅...", "warn");
   const result = await postJson("/api/mqtt/session/start", {
+    modelId: deviceProfileManager.selectedMqttProfile()?.modelId || "",
     broker: {
       host: fields.host.value.trim(),
       port: Number(fields.port.value || 1883),
@@ -1719,6 +1735,8 @@ function buildRequest(caseId) {
   const data = cloneWithUuid(preset.data);
   const firmware = cmd === "upgradeFirmware" && !preset.allowInvalid ? firmwareInputsForType(data?.type) : null;
   return {
+    caseId,
+    modelId: deviceProfileManager.selectedMqttProfile()?.modelId || "",
     uuid: fields.uuid.value.trim(),
     direction: preset.direction || "command",
     cmd,
@@ -1806,6 +1824,7 @@ function physicalPasswordsForRequest(request) {
 
 function buildPhysicalMqttRequest(request, cmd, data) {
   return {
+    modelId: request.modelId || deviceProfileManager.selectedMqttProfile()?.modelId || "",
     uuid: request.uuid,
     direction: "command",
     cmd,
@@ -2200,6 +2219,8 @@ async function runCustomMqttWorkflowCase(request, item, context, buildUrl, runUr
       customWorkflowExecutions: executions,
       mainRequestExecuted: actual.length > 0,
       error: workflowVerdict.passed ? "" : workflowVerdict.message,
+      eligibility: first?.result?.eligibility || deviceProfileManager.evaluateCase(item),
+      profileEvidence: first?.result?.profileEvidence || first?.result?.eligibility || deviceProfileManager.evaluateCase(item),
     };
   };
 
@@ -2237,6 +2258,8 @@ async function runCustomMqttWorkflowCase(request, item, context, buildUrl, runUr
 
 function customMqttWorkflowStepRequest(baseRequest, step) {
   return {
+    caseId: baseRequest.caseId,
+    modelId: baseRequest.modelId,
     uuid: baseRequest.uuid,
     direction: "command",
     cmd: step.cmd,
@@ -2692,6 +2715,10 @@ async function runMqttPasswordDoorScenario(request) {
 
 async function runMqttPhysicalScenario(request) {
   const start = await postJson("/api/physical/mqtt/start", {
+    caseId: request.caseId || "",
+    ...(state.protocol === "mqtt"
+      ? { modelId: request.modelId || deviceProfileManager.selectedMqttProfile()?.modelId || "" }
+      : { sessionId: request.sessionId || state.bleSessionId }),
     scenario: request.physicalScenario || "mqttPasswordDoor",
     uuid: request.uuid,
     password: String(request.data?.code || ""),
@@ -3507,6 +3534,7 @@ function configParentKey(key) {
 
 function buildAdHocRequest(cmd, data) {
   return {
+    modelId: deviceProfileManager.selectedMqttProfile()?.modelId || "",
     uuid: fields.uuid.value.trim(),
     direction: "command",
     cmd,
@@ -3624,9 +3652,6 @@ function validateFirmwareInputs(item) {
     }
     if ([0, 1, 2].includes(Number(resource.fileType)) && !resource.expectedVersion) {
       return { ok: false, message: `资源类型 0x${resource.fileType.toString(16).padStart(2, "0").toUpperCase()} 的固件文件名中未识别到版本号` };
-    }
-    if (Number(resource.fileType) === 2 && !bleFirmwareLabels().supportsType2) {
-      return { ok: false, message: "004_FP 设备不支持 type=2 固件升级" };
     }
   }
   if (item?.cmd !== "upgradeFirmware") return { ok: true };
@@ -3755,6 +3780,7 @@ function addRecord(item, request, built, result) {
     received: mergedReceived,
     timeline,
     error: result.physical?.error || result.error || "",
+    profileEvidence: result.profileEvidence || result.eligibility || deviceProfileManager.evaluateCase(item),
   };
   appendResultRecord(record);
 }
@@ -3809,6 +3835,7 @@ function addCustomMqttWorkflowRecord(item, request, result) {
     received,
     timeline,
     error: workflowVerdict.passed ? "" : workflowVerdict.message,
+    profileEvidence: result.profileEvidence || result.eligibility || deviceProfileManager.evaluateCase(item),
   };
   appendResultRecord(record);
 }
@@ -3861,6 +3888,7 @@ function addErrorRecord(item, error) {
     replyTopic: state.protocol === "ble" ? "BLE Notify(自动发现)" : request?.direction === "command" ? "access_device/v1/cmd/reply" : "-",
     received: [],
     error: error?.message || String(error || ""),
+    profileEvidence: item ? deviceProfileManager.evaluateCase(item) : null,
   };
   appendResultRecord(record);
 }
@@ -4491,34 +4519,6 @@ function addMonitorStatusRecord(items, result, message) {
     replyTopic: ble ? "按 BLE Notify 帧判断" : "无需回复，按设备上报数据判断",
     received: result.received || [],
     error: result.error || "",
-  };
-  appendResultRecord(record);
-}
-
-function addSkippedRecord(item, message) {
-  const record = {
-    id: `${Date.now()}-${state.records.length + 1}`,
-    caseId: item?.id || "",
-    protocol: state.protocol,
-    time: new Date().toLocaleString(),
-    name: item?.title || "",
-    category: item?.category || "",
-    cmd: item?.cmd || "",
-    uuid: fields.uuid.value.trim(),
-    status: "失败",
-    message,
-    replyCode: "",
-    elapsedMs: 0,
-    broker: maskBroker({
-      host: fields.host.value.trim(),
-      port: Number(fields.port.value || 1883),
-      username: fields.username.value.trim(),
-      password: fields.password.value,
-    }),
-    sent: { topic: "未发送", payload: { 原因: message } },
-    replyTopic: "未发送",
-    received: [],
-    error: message,
   };
   appendResultRecord(record);
 }
@@ -5747,6 +5747,7 @@ async function postJsonWithRetry(url, body, options = {}) {
 
 function setBusy(busy) {
   state.running = busy;
+  deviceProfileManager.setBusy(busy);
   fields.stopRun.disabled = !busy;
   [fields.runSelected, fields.exportReport, fields.clearReport, fields.selectAll, fields.selectNormal, fields.selectAbnormal, fields.selectAllSafe, fields.selectNone].forEach((button) => {
     button.disabled = busy;

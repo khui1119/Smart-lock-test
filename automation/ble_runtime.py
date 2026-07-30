@@ -9,11 +9,13 @@ import ble_protocol
 import mqtt_protocol as protocol
 from automation.cases import BLE_PRESETS, BLE_RESOURCE_FILE_TYPES
 from automation.ble_profiles import BLE_MANUFACTURER_MODELS, ble_firmware_target
+from automation.device_profiles import ProfileError, load_device_profile_catalog
 
 
 BLE_SESSIONS: dict[str, "BleConnectionSession"] = {}
 BLE_SESSIONS_LOCK = threading.Lock()
 BLE_SCAN_CACHE: dict[str, Any] = {}
+BLE_SCAN_SUMMARIES: dict[str, dict[str, Any]] = {}
 BLE_SCAN_CACHE_LOCK = threading.Lock()
 DEFAULT_BLE_SCAN_TIMEOUT = 8.0
 DEFAULT_BLE_SUBDEVICE_RECOVERY_DELAY = 5.0
@@ -205,20 +207,26 @@ async def scan_ble_devices_async(request: dict[str, Any]) -> dict[str, Any]:
     for item in values:
         device, adv = item if isinstance(item, tuple) else (item, None)
         summary = summarize_ble_device(device, adv)
-        cache_ble_device(summary.get("address"), device)
+        cache_ble_device(summary.get("address"), device, summary)
         haystack = normalize_ble_keyword(" ".join(str(value) for value in summary.values() if value is not None))
         summary["matched"] = bool(keyword and keyword in haystack)
-        if (not keyword or summary["matched"]) and summary.get("isSmartLock"):
+        if (not keyword or summary["matched"]) and summary.get("isKoodle"):
             devices.append(summary)
     devices.sort(key=lambda item: (not item.get("matched"), -(item.get("rssi") or -999)))
     return {"ok": True, "keyword": request.get("sn") or request.get("keyword") or "", "devices": devices}
 
 
-def cache_ble_device(address: str | None, device: Any) -> None:
+def cache_ble_device(
+    address: str | None,
+    device: Any,
+    summary: dict[str, Any] | None = None,
+) -> None:
     if not address or device is None:
         return
     with BLE_SCAN_CACHE_LOCK:
         BLE_SCAN_CACHE[str(address)] = device
+        if isinstance(summary, dict):
+            BLE_SCAN_SUMMARIES[str(address)] = dict(summary)
 
 
 def cached_ble_device(address: str) -> Any:
@@ -226,6 +234,13 @@ def cached_ble_device(address: str) -> Any:
         return None
     with BLE_SCAN_CACHE_LOCK:
         return BLE_SCAN_CACHE.get(str(address))
+
+
+def cached_ble_summary(address: str | None) -> dict[str, Any]:
+    if not address:
+        return {}
+    with BLE_SCAN_CACHE_LOCK:
+        return dict(BLE_SCAN_SUMMARIES.get(str(address)) or {})
 
 
 def summarize_ble_device(device: Any, adv: Any) -> dict[str, Any]:
@@ -248,7 +263,14 @@ def summarize_ble_device(device: Any, adv: Any) -> dict[str, Any]:
 
 
 def parse_smartlock_manufacturer_data(manufacturer_data: Any) -> dict[str, Any]:
-    result = {"isKoodle": False, "isSmartLock": False, "sn": "", "deviceType": "other", "protocolVersion": "0x00"}
+    result = {
+        "isKoodle": False,
+        "isSmartLock": False,
+        "sn": "",
+        "deviceType": "other",
+        "manufacturerId": None,
+        "protocolVersion": "0x00",
+    }
     if not isinstance(manufacturer_data, dict):
         return result
     raw = None
@@ -263,14 +285,25 @@ def parse_smartlock_manufacturer_data(manufacturer_data: Any) -> dict[str, Any]:
     if not raw or len(raw) < 8:
         return result | {"isKoodle": bool(raw)}
     model = raw[0] | (raw[1] << 8)
-    if model not in BLE_MANUFACTURER_MODELS:
-        return result | {"isKoodle": True}
-    device_type, version = BLE_MANUFACTURER_MODELS[model]
+    try:
+        resolution = load_device_profile_catalog(strict=True).resolve_manufacturer(model)
+    except ProfileError:
+        resolution = None
+    if resolution is None or resolution.blocked or resolution.profile is None:
+        return result | {
+            "isKoodle": True,
+            "manufacturerId": model,
+            "manufacturerRawHex": raw.hex().upper(),
+        }
+    legacy_model = BLE_MANUFACTURER_MODELS.get(model)
+    device_type = legacy_model[0] if legacy_model else resolution.profile.model_id
+    version = legacy_model[1] if legacy_model else 0
     return {
         "isKoodle": True,
         "isSmartLock": True,
         "sn": raw[2:8].decode("ascii", errors="replace"),
         "deviceType": device_type,
+        "manufacturerId": model,
         "protocolVersion": f"0x{version:02X}",
         "manufacturerRawHex": raw.hex().upper(),
     }
@@ -324,6 +357,10 @@ def resolve_ble_address_from_sn(config: dict[str, Any]) -> dict[str, Any]:
         config = dict(config)
         if config.get("address"):
             config["device"] = cached_ble_device(config["address"])
+            config["matchedDevice"] = cached_ble_summary(config["address"])
+        else:
+            config.pop("matchedDevice", None)
+        config.pop("deviceType", None)
         return config
     scan_result = scan_ble_devices({"sn": keyword, "timeout": config.get("scanTimeout") or DEFAULT_BLE_SCAN_TIMEOUT})
     devices = scan_result.get("devices") or []
@@ -349,7 +386,8 @@ class BleConnectionSession:
         self.device = config.get("device")
         self.scan_sn = config.get("scanSn") or config.get("snSearch") or ""
         matched_device = config.get("matchedDevice") if isinstance(config.get("matchedDevice"), dict) else {}
-        self.device_type = str(config.get("deviceType") or matched_device.get("deviceType") or "")
+        self.device_type = str(matched_device.get("deviceType") or "")
+        self.manufacturer_id = matched_device.get("manufacturerId")
         self.auth_key = parse_auth_key(config.get("authKey") or "")
         self.write_uuid = config.get("writeUuid") or ""
         self.notify_uuid = config.get("notifyUuid") or self.write_uuid
@@ -935,6 +973,7 @@ class BleConnectionSession:
             "connected": connected,
             "address": self.address,
             "deviceType": self.device_type,
+            "manufacturerId": self.manufacturer_id,
             "writeUuid": self.write_uuid,
             "notifyUuid": self.notify_uuid,
             "authenticated": self.authenticated,
@@ -1020,6 +1059,34 @@ def connect_ble_session(request: dict[str, Any]) -> dict[str, Any]:
     status = session.status()
     if config.get("matchedDevice"):
         status["matchedDevice"] = config["matchedDevice"]
+    try:
+        resolution = load_device_profile_catalog(strict=True).resolve_manufacturer(
+            session.manufacturer_id
+        )
+        status["profileResolution"] = resolution.to_dict()
+        if resolution.profile:
+            status["profile"] = {
+                "profileId": resolution.profile.profile_id,
+                **resolution.profile.to_dict(),
+                "profileVersion": resolution.profile.version,
+                "lifecycleStatus": resolution.profile.status.value,
+                "capabilities": {
+                    capability: capability_status.value
+                    for capability, capability_status
+                    in resolution.profile.capabilities.items()
+                },
+                "manufacturerIds": [resolution.profile.manufacturer_id],
+                "deviceAliases": list(resolution.profile.aliases),
+            }
+    except ProfileError as exc:
+        status["profileResolution"] = {
+            "status": "blocked",
+            "source": "manufacturerId",
+            "lookupValue": session.manufacturer_id,
+            "profile": None,
+            "reason": str(exc),
+            "candidates": [],
+        }
     return status
 
 
@@ -1069,6 +1136,93 @@ def poll_ble_listen_session(request: dict[str, Any]) -> dict[str, Any]:
         "received": session.poll(),
         "events": session.events,
     }
+
+
+def ble_case_eligibility(request: dict[str, Any]) -> dict[str, Any]:
+    case_id = str(request.get("caseId") or "").strip()
+    preset = BLE_PRESETS.get(case_id) or {}
+    required = list(preset.get("requiredCapabilities") or [])
+    session_id = str(request.get("sessionId") or "")
+    with BLE_SESSIONS_LOCK:
+        session = BLE_SESSIONS.get(session_id)
+    manufacturer_id = getattr(session, "manufacturer_id", None) if session else None
+    try:
+        catalog = load_device_profile_catalog(strict=True)
+        resolution = catalog.resolve_manufacturer(manufacturer_id)
+    except ProfileError as exc:
+        return {
+            "status": "blocked",
+            "sendAllowed": False,
+            "modelId": "",
+            "profileVersion": "",
+            "source": "broadcast",
+            "manufacturerId": manufacturer_id,
+            "requiredCapabilities": required,
+            "capabilityDecisions": [],
+            "reasons": [str(exc)],
+        }
+    if resolution.blocked or resolution.profile is None:
+        return {
+            "status": "blocked",
+            "sendAllowed": False,
+            "modelId": "",
+            "profileVersion": "",
+            "source": "broadcast",
+            "manufacturerId": manufacturer_id,
+            "requiredCapabilities": required,
+            "capabilityDecisions": [],
+            "reasons": [resolution.reason or "广播未识别到有效的已发布型号"],
+            "profileEvidence": resolution.to_dict(),
+        }
+    decision = catalog.evaluate_required_capabilities(
+        resolution.profile,
+        required,
+    )
+    status = (
+        "allowed"
+        if decision.outcome == "supported"
+        else decision.outcome
+    )
+    return {
+        "status": status,
+        "sendAllowed": decision.allows_execution,
+        "modelId": resolution.profile.model_id,
+        "profileVersion": resolution.profile.version,
+        "source": "broadcast",
+        "manufacturerId": manufacturer_id,
+        "requiredCapabilities": required,
+        "resultStatuses": list(decision.result_statuses),
+        "capabilityDecisions": decision.to_dict()["evidence"],
+        "reasons": [decision.reason] if decision.reason else [],
+        "profileEvidence": resolution.to_dict(),
+    }
+
+
+def run_ble_visual_case_with_profile(request: dict[str, Any]) -> dict[str, Any]:
+    eligibility = ble_case_eligibility(request)
+    if not eligibility["sendAllowed"]:
+        eligibility.setdefault(
+            "resultStatuses",
+            [eligibility.get("status") or "blocked"],
+        )
+        reasons = [
+            str(reason)
+            for reason in eligibility.get("reasons") or []
+            if reason
+        ]
+        return {
+            "ok": False,
+            "sent": False,
+            "status": eligibility.get("status") or "blocked",
+            "error": "；".join(reasons) or "型号能力门禁阻止发送",
+            "received": [],
+            "eligibility": eligibility,
+            "profileEvidence": eligibility.get("profileEvidence") or {},
+        }
+    result = run_ble_visual_case(request)
+    result["eligibility"] = eligibility
+    result["profileEvidence"] = eligibility.get("profileEvidence") or {}
+    return result
 
 
 def run_ble_visual_case(request: dict[str, Any]) -> dict[str, Any]:

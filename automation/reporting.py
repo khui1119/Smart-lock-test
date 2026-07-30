@@ -108,6 +108,7 @@ def render_markdown_report(report: dict[str, Any]) -> str:
                     f"- 时间：{record.get('time', '')}",
                     f"- CMD：{record.get('cmd', '')}",
                     f"- UUID：{record.get('uuid', '')}",
+                    f"- 型号判定：{profile_evidence_text(record)}",
                     f"- 耗时：{record.get('elapsedMs', '')} ms",
                     f"- 接收条数：{mqtt_timeline_received_count(record)}",
                     f"- MQTT 地址：{record.get('broker', {}).get('host', '')}:{record.get('broker', {}).get('port', '')}",
@@ -150,6 +151,72 @@ def report_reason(record: dict[str, Any]) -> str:
     if error:
         return error
     return "符合用例预期" if record.get("status") == "成功" else "未提供判定说明"
+
+
+def profile_evidence_text(record: dict[str, Any]) -> str:
+    eligibility = record.get("eligibility")
+    if not isinstance(eligibility, dict):
+        eligibility = {}
+    resolution = record.get("profileEvidence")
+    if not isinstance(resolution, dict):
+        resolution = eligibility.get("profileEvidence")
+    if not isinstance(resolution, dict):
+        resolution = {}
+    if not eligibility and (
+        "sendAllowed" in resolution
+        or "profileVersion" in resolution
+        or "requiredCapabilities" in resolution
+    ):
+        eligibility = resolution
+        nested_resolution = resolution.get("profileEvidence")
+        if isinstance(nested_resolution, dict):
+            resolution = nested_resolution
+    profile = resolution.get("profile")
+    if not isinstance(profile, dict):
+        profile = {}
+    model_id = (
+        eligibility.get("modelId")
+        or profile.get("modelId")
+        or record.get("modelId")
+        or "未识别"
+    )
+    version = (
+        eligibility.get("profileVersion")
+        or profile.get("version")
+        or record.get("profileVersion")
+        or "-"
+    )
+    source = eligibility.get("source") or resolution.get("source") or "-"
+    status = eligibility.get("status") or resolution.get("status") or "-"
+    result_statuses = eligibility.get("resultStatuses")
+    if not isinstance(result_statuses, list):
+        result_statuses = []
+    reasons = eligibility.get("reasons")
+    if not isinstance(reasons, list):
+        reasons = []
+    decisions = eligibility.get("capabilityDecisions")
+    if not isinstance(decisions, list):
+        decisions = []
+    capability_text = "、".join(
+        f"{item.get('capability')}={item.get('status')}"
+        for item in decisions
+        if isinstance(item, dict) and item.get("capability")
+    )
+    parts = [
+        f"型号={model_id}",
+        f"来源={source}",
+        f"Profile版本={version}",
+        f"判定={status}",
+    ]
+    if result_statuses:
+        parts.append(
+            f"结果状态={' + '.join(str(item) for item in result_statuses if item)}"
+        )
+    if capability_text:
+        parts.append(f"Capability={capability_text}")
+    if reasons:
+        parts.append(f"原因={'；'.join(str(reason) for reason in reasons if reason)}")
+    return "；".join(parts)
 
 
 def mqtt_timeline_steps(record: dict[str, Any]) -> list[dict[str, Any]]:
@@ -267,6 +334,7 @@ def render_html_report(report: dict[str, Any]) -> str:
                 f"<summary><span><b>用例 {index}</b>{html_text(record.get('name', ''))}<small>{html_text(record.get('cmd', ''))}</small></span>"
                 f"<span class=\"result {status_class}\">{html_text(status)}</span></summary>"
                 f"<p><strong>判定说明：</strong>{html_text(report_reason(record))}</p>"
+                f"<p><strong>型号判定：</strong>{html_text(profile_evidence_text(record))}</p>"
                 f"<p><strong>MQTT 地址：</strong>{html_text(record.get('broker', {}).get('host', ''))}:{html_text(record.get('broker', {}).get('port', ''))}</p>"
                 "<h3>完整执行流程（按实际顺序）</h3>"
                 f"<pre>{html_text(timeline_text)}</pre>"
@@ -355,6 +423,7 @@ def render_ble_html_report(report: dict[str, Any]) -> str:
                 f"<summary><span><b>用例 {index}</b>{html_text(record.get('name', ''))}<small>{html_text(record.get('cmd', ''))}</small></span>"
                 f"<span class=\"result {status_class}\">{html_text(status)}</span></summary>"
                 f"<p><strong>判定说明：</strong>{html_text(report_reason(record))}</p>"
+                f"<p><strong>型号判定：</strong>{html_text(profile_evidence_text(record))}</p>"
                 f"<p><strong>设备：</strong>{html_text(record.get('uuid', ''))}</p>"
                 "<h3>发送帧解析</h3>"
                 f"<pre>{html_text(render_ble_frame_exchange_text(record))}</pre>"
@@ -462,6 +531,7 @@ def render_ble_markdown_report(report: dict[str, Any]) -> str:
                 f"- 结果：{markdown_status(record.get('status', ''))}",
                 f"- 说明：{record.get('message', '')}",
                 f"- 设备：{record.get('uuid', '')}",
+                f"- 型号判定：{profile_evidence_text(record)}",
                 "### 发送帧解析",
                 "",
                 "```text",

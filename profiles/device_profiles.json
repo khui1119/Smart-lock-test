@@ -1,0 +1,127 @@
+{
+  "schemaVersion": 1,
+  "profiles": [
+    {
+      "profileId": "001",
+      "published": {
+        "modelId": "001",
+        "displayName": "001",
+        "aliases": [
+          "L001"
+        ],
+        "manufacturerId": 2,
+        "version": "1",
+        "status": "published",
+        "templateSnapshot": {
+          "templateId": "LOCK_BASELINE",
+          "templateVersion": "1",
+          "capabilities": {
+            "resource.type2": "unknown"
+          }
+        },
+        "capabilityOverrides": {
+          "resource.type2": "supported"
+        },
+        "finalCapabilities": {
+          "resource.type2": "supported"
+        },
+        "createdAt": "2026-07-30T00:00:00+08:00",
+        "updatedAt": "2026-07-30T00:00:00+08:00",
+        "publishedAt": "2026-07-30T00:00:00+08:00",
+        "actor": "migration:ble_profiles"
+      },
+      "draft": null
+    },
+    {
+      "profileId": "002",
+      "published": {
+        "modelId": "002",
+        "displayName": "002",
+        "aliases": [
+          "L002"
+        ],
+        "manufacturerId": 4,
+        "version": "1",
+        "status": "published",
+        "templateSnapshot": {
+          "templateId": "LOCK_BASELINE",
+          "templateVersion": "1",
+          "capabilities": {
+            "resource.type2": "unknown"
+          }
+        },
+        "capabilityOverrides": {
+          "resource.type2": "supported"
+        },
+        "finalCapabilities": {
+          "resource.type2": "supported"
+        },
+        "createdAt": "2026-07-30T00:00:00+08:00",
+        "updatedAt": "2026-07-30T00:00:00+08:00",
+        "publishedAt": "2026-07-30T00:00:00+08:00",
+        "actor": "migration:ble_profiles"
+      },
+      "draft": null
+    },
+    {
+      "profileId": "004_FP",
+      "published": {
+        "modelId": "004_FP",
+        "displayName": "004_FP",
+        "aliases": [
+          "K004_FP"
+        ],
+        "manufacturerId": 21,
+        "version": "1",
+        "status": "published",
+        "templateSnapshot": {
+          "templateId": "LOCK_BASELINE",
+          "templateVersion": "1",
+          "capabilities": {
+            "resource.type2": "unknown"
+          }
+        },
+        "capabilityOverrides": {
+          "resource.type2": "unsupported"
+        },
+        "finalCapabilities": {
+          "resource.type2": "unsupported"
+        },
+        "createdAt": "2026-07-30T00:00:00+08:00",
+        "updatedAt": "2026-07-30T00:00:00+08:00",
+        "publishedAt": "2026-07-30T00:00:00+08:00",
+        "actor": "migration:ble_profiles"
+      },
+      "draft": null
+    },
+    {
+      "profileId": "K004",
+      "published": {
+        "modelId": "K004",
+        "displayName": "K004",
+        "aliases": [],
+        "manufacturerId": 3,
+        "version": "1",
+        "status": "published",
+        "templateSnapshot": {
+          "templateId": "LOCK_BASELINE",
+          "templateVersion": "1",
+          "capabilities": {
+            "resource.type2": "unknown"
+          }
+        },
+        "capabilityOverrides": {
+          "resource.type2": "supported"
+        },
+        "finalCapabilities": {
+          "resource.type2": "supported"
+        },
+        "createdAt": "2026-07-30T00:00:00+08:00",
+        "updatedAt": "2026-07-30T00:00:00+08:00",
+        "publishedAt": "2026-07-30T00:00:00+08:00",
+        "actor": "migration:ble_profiles"
+      },
+      "draft": null
+    }
+  ]
+}

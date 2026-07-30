@@ -26,6 +26,7 @@
         </div>
         <p id="suiteDescription">执行 MQTT 纯协议测试，不调用机械臂。</p>
         <button type="button" id="mqttOpenCustomCaseDialog" class="primary mqtt-case-entry">新增/管理 MQTT 用例</button>
+        <button type="button" id="openDeviceProfileDialog">型号管理</button>
       </section>
 
       <dialog class="mqtt-case-dialog" id="mqttCustomCaseDialog" aria-labelledby="mqttCustomCaseDialogTitle">
@@ -97,6 +98,57 @@
         </form>
       </dialog>
 
+      <dialog class="mqtt-case-dialog" id="deviceProfileDialog" aria-labelledby="deviceProfileDialogTitle">
+        <form id="deviceProfileForm" class="mqtt-custom-case-form">
+          <header class="mqtt-case-dialog-head">
+            <div>
+              <h2 id="deviceProfileDialogTitle">Device Profile 型号管理</h2>
+              <p>新增或编辑草稿，预览模板快照与能力差异；发布后才可参与正式执行。</p>
+            </div>
+            <button type="button" id="closeDeviceProfileDialog" class="dialog-close" aria-label="关闭型号管理">×</button>
+          </header>
+          <div class="mqtt-case-common-fields">
+            <label>编辑对象
+              <select id="deviceProfileEditorSelect">
+                <option value="">新增型号</option>
+              </select>
+            </label>
+            <label>型号稳定标识<input id="deviceProfileModelId" maxlength="64" autocomplete="off" /></label>
+            <label>显示名称<input id="deviceProfileDisplayName" maxlength="80" autocomplete="off" /></label>
+            <label>基础模板
+              <select id="deviceProfileTemplate">
+                <option value="">请选择已确认模板</option>
+              </select>
+            </label>
+            <label>BLE Manufacturer ID
+              <input id="deviceProfileManufacturerIds" placeholder="多个值用逗号分隔；须唯一映射" autocomplete="off" />
+            </label>
+          </div>
+          <section>
+            <div class="workflow-builder-head">
+              <div>
+                <h3>Capability 差异</h3>
+                <p>“继承模板”不会写入差异；只保存显式的 supported 或 unsupported。</p>
+              </div>
+            </div>
+            <div id="deviceProfileCapabilities"></div>
+          </section>
+          <section>
+            <h3>发布预览</h3>
+            <pre id="deviceProfilePreview">请选择模板并填写型号信息后预览。</pre>
+          </section>
+          <footer class="mqtt-case-dialog-foot">
+            <span id="deviceProfileEditorStatus">未保存</span>
+            <div class="dialog-actions">
+              <button type="button" id="cancelDeviceProfileDialog">取消</button>
+              <button type="button" id="previewDeviceProfile">预览</button>
+              <button type="button" id="saveDeviceProfileDraft">保存草稿</button>
+              <button type="button" id="publishDeviceProfile" class="primary">发布</button>
+            </div>
+          </footer>
+        </form>
+      </dialog>
+
       <section class="mqtt-config panel" id="mqttConfig">
         <header class="mqtt-config-head">
           <div>
@@ -119,6 +171,11 @@
             <label>用户名<input id="username" autocomplete="off" /></label>
             <label>密码<input id="password" type="text" autocomplete="off" /></label>
             <label>设备 UUID<input id="uuid" value="1" autocomplete="off" /></label>
+            <label>已发布型号
+              <select id="mqttDeviceProfile">
+                <option value="">请选择型号</option>
+              </select>
+            </label>
             <label>等待回复秒数<input id="timeout" type="number" min="1" max="60" value="15" /></label>
           </div>
         </div>
@@ -214,6 +271,7 @@
             <div class="ble-connection-fields">
               <label>搜索 SN/名称<input id="bleSearchSn" placeholder="输入 SN 后可搜索连接" autocomplete="off" /></label>
               <label>扫描到的设备<select id="bleDeviceSelect"><option value="">未扫描</option></select></label>
+              <label>广播自动识别型号<output id="bleDetectedProfile">未识别</output></label>
               <label>认证秘钥<input id="bleAuthKey" value="" placeholder="16字节 HEX 或 16 位文本" autocomplete="off" /></label>
               <label>等待回复秒数<input id="bleTimeout" type="number" min="1" max="60" value="5" /></label>
             </div>

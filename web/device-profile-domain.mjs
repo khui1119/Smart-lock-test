@@ -1,0 +1,183 @@
+export const CAPABILITY_STATES = Object.freeze([
+  "supported",
+  "unsupported",
+  "unknown",
+]);
+
+const CAPABILITY_STATE_SET = new Set(CAPABILITY_STATES);
+const CAPABILITY_OVERRIDE_STATE_SET = new Set(["supported", "unsupported"]);
+
+function text(value) {
+  return String(value ?? "").trim();
+}
+
+function profileId(profile) {
+  return text(profile?.modelId || profile?.profileId || profile?.id);
+}
+
+function profileVersion(profile) {
+  return text(profile?.profileVersion || profile?.version || profile?.publishedVersion);
+}
+
+function lifecycleStatus(profile) {
+  return text(profile?.lifecycleStatus || profile?.status).toLowerCase();
+}
+
+export function normalizeCapabilityMap(value) {
+  if (Array.isArray(value)) {
+    return Object.fromEntries(value.map((capability) => [text(capability), "supported"]).filter(([key]) => key));
+  }
+  if (!value || typeof value !== "object") return {};
+  return Object.fromEntries(
+    Object.entries(value)
+      .map(([capability, status]) => [text(capability), text(status).toLowerCase()])
+      .filter(([capability, status]) => capability && CAPABILITY_STATE_SET.has(status)),
+  );
+}
+
+export function normalizeProfile(profile) {
+  const capabilities = normalizeCapabilityMap(
+    profile?.effectiveCapabilities
+      || profile?.resolvedCapabilities
+      || profile?.capabilities,
+  );
+  return {
+    ...profile,
+    modelId: profileId(profile),
+    displayName: text(profile?.displayName || profile?.name || profileId(profile)),
+    profileVersion: profileVersion(profile),
+    lifecycleStatus: lifecycleStatus(profile),
+    capabilities,
+    manufacturerIds: Array.isArray(profile?.manufacturerIds)
+      ? profile.manufacturerIds.map(text).filter(Boolean)
+      : [],
+  };
+}
+
+export function normalizeProfileCatalog(payload = {}) {
+  const sourceProfiles = Array.isArray(payload?.profiles) ? payload.profiles : [];
+  const sourceTemplates = Array.isArray(payload?.templates) ? payload.templates : [];
+  const profiles = sourceProfiles.map(normalizeProfile);
+  const templates = sourceTemplates.map(normalizeProfile);
+  return {
+    profiles,
+    templates,
+    publishedProfiles: profiles.filter((profile) => (
+      profile.lifecycleStatus === "published"
+      || profile.lifecycleStatus === "已发布"
+      || Boolean(profile.profileVersion && !profile.lifecycleStatus)
+    )),
+  };
+}
+
+export function profileEditorEntries(profiles = []) {
+  const entries = new Map();
+  profiles.map(normalizeProfile).forEach((profile) => {
+    const current = entries.get(profile.modelId) || {
+      modelId: profile.modelId,
+      published: null,
+      draft: null,
+    };
+    if (profile.lifecycleStatus === "draft") current.draft = profile;
+    else if (profile.lifecycleStatus === "published") current.published = profile;
+    entries.set(profile.modelId, current);
+  });
+  return [...entries.values()]
+    .map((entry) => ({ ...entry, editable: entry.draft || entry.published }))
+    .sort((left, right) => left.modelId.localeCompare(right.modelId));
+}
+
+export function profileForBleDevice(device, profiles = []) {
+  if (!device) return null;
+  const direct = device.profile && typeof device.profile === "object"
+    ? normalizeProfile(device.profile)
+    : null;
+  if (direct?.modelId && direct.profileVersion) return direct;
+  const identifiers = new Set([
+    text(device.modelId),
+    text(device.profileId),
+    text(device.deviceType),
+  ].filter(Boolean));
+  return profiles.find((profile) => (
+    identifiers.has(profile.modelId)
+    || (Array.isArray(profile.deviceAliases) && profile.deviceAliases.some((alias) => identifiers.has(text(alias))))
+  )) || null;
+}
+
+export function evaluateCaseCapabilities(item, profile, source = "") {
+  const requiredCapabilities = Array.isArray(item?.requiredCapabilities)
+    ? [...new Set(item.requiredCapabilities.map(text).filter(Boolean))]
+    : [];
+  const normalizedProfile = profile ? normalizeProfile(profile) : null;
+  if (!normalizedProfile?.modelId || !normalizedProfile.profileVersion) {
+    return {
+      status: "blocked",
+      sendAllowed: false,
+      modelId: normalizedProfile?.modelId || "",
+      profileVersion: normalizedProfile?.profileVersion || "",
+      source: text(source),
+      requiredCapabilities,
+      resultStatuses: ["blocked"],
+      capabilityDecisions: requiredCapabilities.map((capability) => ({ capability, status: "unknown" })),
+      decisions: requiredCapabilities.map((capability) => ({ capability, status: "unknown" })),
+      reasons: ["未选择或未识别有效的已发布型号"],
+    };
+  }
+  const decisions = requiredCapabilities.map((capability) => ({
+    capability,
+    status: normalizedProfile.capabilities[capability] || "unknown",
+  }));
+  const unsupported = decisions.filter((decision) => decision.status === "unsupported");
+  const unknown = decisions.filter((decision) => decision.status !== "supported" && decision.status !== "unsupported");
+  const reasons = [
+    ...unsupported.map((decision) => `${decision.capability}：unsupported`),
+    ...unknown.map((decision) => `${decision.capability}：unknown`),
+  ];
+  const status = unknown.length ? "blocked" : unsupported.length ? "not-supported" : "allowed";
+  const resultStatuses = [
+    ...(unsupported.length ? ["not-supported"] : []),
+    ...(unknown.length ? ["blocked"] : []),
+  ];
+  return {
+    status,
+    sendAllowed: status === "allowed",
+    modelId: normalizedProfile.modelId,
+    profileVersion: normalizedProfile.profileVersion,
+    source: text(source),
+    requiredCapabilities,
+    resultStatuses: resultStatuses.length ? resultStatuses : ["supported"],
+    capabilityDecisions: decisions,
+    decisions,
+    reasons,
+  };
+}
+
+export function effectiveCapabilities(template, overrides = {}) {
+  const baseline = normalizeProfile(template).capabilities;
+  const normalizedOverrides = normalizeCapabilityMap(overrides);
+  return { ...baseline, ...normalizedOverrides };
+}
+
+export function capabilityNames(template, draft = {}) {
+  return [...new Set([
+    ...Object.keys(normalizeProfile(template).capabilities),
+    ...Object.keys(normalizeCapabilityMap(draft.capabilityOverrides)),
+  ])].sort();
+}
+
+export function buildProfileDraft(values = {}) {
+  const overrides = Object.fromEntries(
+    Object.entries(normalizeCapabilityMap(values.capabilityOverrides))
+      .filter(([, status]) => CAPABILITY_OVERRIDE_STATE_SET.has(status)),
+  );
+  return {
+    modelId: text(values.modelId),
+    displayName: text(values.displayName),
+    templateId: text(values.templateId),
+    templateVersion: text(values.templateVersion),
+    capabilityOverrides: overrides,
+    manufacturerIds: Array.isArray(values.manufacturerIds)
+      ? values.manufacturerIds.map(text).filter(Boolean)
+      : text(values.manufacturerIds).split(/[,，\s]+/).map(text).filter(Boolean),
+  };
+}

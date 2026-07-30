@@ -120,6 +120,17 @@ http://127.0.0.1:8765
 
 两套 MQTT 方案共用同一份协议用例和消息构造，不复制底层代码。机械臂配置在 MQTT 全流程和 BLE 页面显示；导出报告会标明本次执行方案。
 
+### 型号管理与能力过滤
+
+页面顶部“型号管理”可新增、编辑、预览、保存草稿和发布 Device Profile。新增型号时选择已确认基础模板，只维护相对模板的 `supported` / `unsupported` 差异；未覆盖项继承发布时固定的模板快照。只有已发布型号参与执行：
+
+- MQTT 在“设备与 MQTT 连接”中手动选择已发布型号；未选择时用例不发送，结果为 `blocked`。
+- BLE 不增加型号筛选步骤，扫描后按广播 Manufacturer ID 自动识别已发布型号。
+- 用例声明 `requiredCapabilities`。明确不支持时不发送并记为 `not-supported`；能力未知、型号未知或 Manufacturer ID 冲突时不发送并记为 `blocked`。
+- 页面过滤用于展示，服务端仍在发送前复核；报告记录型号来源、Profile 版本、Capability 判定和未发送原因。
+
+产品能力保存在 `profiles/device_profiles.json`。Broker、UUID、SN、认证秘钥和固件地址仍属于环境配置，不进入型号 Profile。
+
 左侧会列出全部测试项：
 
 - `自动化测试` 区只放平台下发给设备的测试项，默认勾选安全项，可以直接点击 `执行选中测试` 一次性执行。
@@ -168,13 +179,15 @@ MQTT 页面详情和导出报告按实际执行顺序合并展示完整流程。
 - `automation/cases.py`：MQTT 用例目录和 BLE 用例总装入口。
 - `automation/ble_case_data.py`：BLE 白名单、查询和通行记录用例数据编码。
 - `automation/ble_physical_cases.py`：BLE 机械臂测试用例目录与执行元数据。
-- `automation/ble_profiles.py`：BLE 设备 ID、广播型号、Device Profile、Capability 和固件能力配置；页面根据广播 ID 自动匹配型号，无需手工选择。
+- `automation/device_profiles.py` / `profiles/device_profiles.json`：MQTT/BLE 共用的型号、发布版本、Manufacturer ID 和 Capability。
+- `automation/device_profile_service.py`：型号管理接口与 MQTT/物理闭环的服务端发送前门禁。
+- `automation/ble_profiles.py`：BLE 旧设备 ID 兼容和固件升级能力配置。
 - `automation/ble_runtime.py`：BLE 扫描、连接、认证、会话和资源传输。
 - `automation/mqtt_runtime.py`：批次级 MQTT 命令连接、SUBACK 就绪、消息收件箱、回复关联和升级分阶段事件等待。
 - `automation/physical_runtime.py`：MQTT/BLE 机械臂开关门物理闭环会话；按当前协议选择 MQTT 事件或 BLE Notify 事件源。
 - `automation/configuration.py`：默认、环境和本机 JSON 配置的加载、合并、校验及页面字段映射。
 - `automation/reporting.py`：MQTT/BLE 报告生成。
-- `web/app.js`：页面状态、DOM 和流程编排；`web/domain.mjs`、`web/ble-domain.mjs`、`web/ble-workflows.mjs`、`web/retry-policy.mjs` 和 `web/crypto.mjs` 保存可独立测试的纯规则；`web/persistence.mjs` 按配置环境隔离页面持久化值。
+- `web/app.js`：页面状态和测试流程编排；`web/device-profile-manager.mjs` 管理型号页面状态，`web/device-profile-domain.mjs`、`web/domain.mjs`、`web/ble-domain.mjs`、`web/ble-workflows.mjs`、`web/retry-policy.mjs` 和 `web/crypto.mjs` 保存可独立测试的规则；`web/persistence.mjs` 按配置环境隔离页面持久化值。
 - `ble_protocol.py`：BLE 透传协议组包、TLV、BCC 校验与应答解析。
 - `tests/test_ble_protocol_contract.py`：BLE 离线协议契约测试。
 - `ARCHITECTURE.md`：模块边界和后续修改原则。
