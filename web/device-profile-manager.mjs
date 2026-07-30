@@ -305,9 +305,10 @@ export function createDeviceProfileManager({
 
   function updateExecutionUi() {
     const profile = currentExecutionProfile();
+    const bleProfile = selectedBleProfile();
     const device = connectedBleDevice();
-    fields.bleDetectedProfile.textContent = profile
-      ? `${profile.displayName || profile.modelId}${profile.profileVersion ? ` · v${profile.profileVersion}` : ""}`
+    fields.bleDetectedProfile.textContent = bleProfile
+      ? `${bleProfile.displayName || bleProfile.modelId}${bleProfile.profileVersion ? ` · v${bleProfile.profileVersion}` : ""}`
       : device ? "未知型号（执行已阻止）" : "未扫描";
     fields.runSelected.disabled = state.protocol === "mqtt"
       ? state.running || !profile

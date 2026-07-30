@@ -557,3 +557,10 @@ def test_device_profile_manager_uses_guided_labels_and_publish_confirmation():
     assert "CAPABILITY_LABELS" not in manager
     assert 'fields.publish.textContent = "确认发布"' in manager
     assert "profile.templateSnapshot?.templateId" in manager
+    assert "const bleProfile = selectedBleProfile();" in manager
+    assert "fields.bleDetectedProfile.textContent = bleProfile" in manager
+    assert "fields.bleDetectedProfile.textContent = profile" not in manager
+
+    app = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+    assert "deviceProfileManager.evaluateCase(type2Case)" in app
+    assert "deviceProfileManager.caseEligibility" not in app

@@ -1008,7 +1008,7 @@ function updateBleUpgradeUi() {
   const type2Case = state.cases.find((item) => item.id === "resource.type2.full");
   fields.bleResourceType2FileField?.classList.toggle(
     "hidden",
-    !type2Case || !deviceProfileManager.caseEligibility(type2Case).sendAllowed,
+    !type2Case || !deviceProfileManager.evaluateCase(type2Case).sendAllowed,
   );
   if (type0Case) type0Case.title = `资源传输完整流程：0x00 ${labels.type0}`;
   if (type1Case) type1Case.title = `资源传输完整流程：0x01 ${labels.type1}`;
