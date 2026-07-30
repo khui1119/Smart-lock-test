@@ -238,7 +238,7 @@ const fields = {
 };
 
 const deviceProfileManager = createDeviceProfileManager({
-  state, appendResultRecord, connectedBleDevice, maskBroker, renderCases, setStatus,
+  state, appendResultRecord, connectedBleDevice, maskBroker, renderCases, setStatus, updateAutomationModeUi,
 });
 
 init();

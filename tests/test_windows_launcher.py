@@ -12,6 +12,11 @@ def test_windows_launcher_is_bundled_and_uses_its_own_directory():
     assert "AppDomain.CurrentDomain.BaseDirectory" in source
     assert 'Path.Combine(root, "mqtt_visual_runner.py")' in source
     assert "IsServiceReady()" in source
+    assert 'Address + "/api/device-profiles"' in source
+    assert 'body.Contains("\\"profiles\\"")' in source
+    assert 'body.Contains("\\"templates\\"")' in source
+    assert "IsPortListening()" in source
+    assert "旧版测试面板或其他程序" in source
     assert "--no-browser" in source
 
 

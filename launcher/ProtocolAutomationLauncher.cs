@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Net;
 using System.Net.Sockets;
 using System.Threading;
 using System.Windows.Forms;
@@ -25,6 +26,12 @@ internal static class ProtocolAutomationLauncher
 
         if (!IsServiceReady())
         {
+            if (IsPortListening())
+            {
+                ShowError("8765 端口上运行的是旧版测试面板或其他程序。\n请关闭原测试面板窗口后重新启动，避免新版页面连接旧版服务。");
+                return;
+            }
+
             Process process;
             try
             {
@@ -80,6 +87,29 @@ internal static class ProtocolAutomationLauncher
     }
 
     private static bool IsServiceReady()
+    {
+        try
+        {
+            HttpWebRequest request = (HttpWebRequest)WebRequest.Create(Address + "/api/device-profiles");
+            request.Method = "GET";
+            request.Timeout = 500;
+            request.ReadWriteTimeout = 500;
+            using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
+            using (StreamReader reader = new StreamReader(response.GetResponseStream()))
+            {
+                string body = reader.ReadToEnd();
+                return response.StatusCode == HttpStatusCode.OK
+                    && body.Contains("\"profiles\"")
+                    && body.Contains("\"templates\"");
+            }
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool IsPortListening()
     {
         try
         {

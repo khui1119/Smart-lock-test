@@ -19,6 +19,7 @@ export function createDeviceProfileManager({
   maskBroker,
   renderCases,
   setStatus,
+  updateAutomationModeUi,
 }) {
   const fields = {
     openDialog: el("openDeviceProfileDialog"),
@@ -49,10 +50,12 @@ export function createDeviceProfileManager({
   let profiles = [];
   let templates = [];
   let bleConnectedProfile = null;
+  let loadError = "";
 
   function bindActions() {
     fields.mqttProfile.addEventListener("change", () => {
       renderCases();
+      updateAutomationModeUi();
       updateExecutionUi();
     });
     fields.openDialog.addEventListener("click", openManager);
@@ -75,12 +78,16 @@ export function createDeviceProfileManager({
       const catalog = normalizeProfileCatalog(await response.json());
       profiles = catalog.profiles;
       templates = catalog.templates;
+      loadError = "";
     } catch (error) {
       profiles = [];
       templates = [];
+      loadError = `Device Profile 加载失败（${error.message || error}）。请关闭旧版测试面板服务并重新启动。`;
+      setStatus(loadError, "bad");
       console.warn("读取 Device Profile 失败，执行保持阻止状态", error);
     }
     renderSelectors();
+    updateAutomationModeUi();
     updateExecutionUi();
   }
 
@@ -94,7 +101,7 @@ export function createDeviceProfileManager({
 
   function renderSelectors() {
     const selectedModelId = fields.mqttProfile.value;
-    fields.mqttProfile.innerHTML = '<option value="">请选择型号</option>';
+    fields.mqttProfile.innerHTML = `<option value="">${loadError ? "型号加载失败，请重启服务" : "请选择型号"}</option>`;
     publishedProfiles().forEach((profile) => {
       const option = document.createElement("option");
       option.value = profile.modelId;
@@ -239,7 +246,7 @@ export function createDeviceProfileManager({
     fields.capabilities.innerHTML = "<p>请选择基础模板。</p>";
     fields.form.dataset.capabilityOverrides = "{}";
     fields.preview.textContent = "请选择模板并填写型号信息后预览。";
-    fields.editorStatus.textContent = "未保存";
+    fields.editorStatus.textContent = loadError || "未保存";
   }
 
   function loadIntoEditor() {
