@@ -3397,15 +3397,15 @@ async function runVerificationRequestWithPolling(verification) {
     ? await runMqttReadOnlyStepWithRetry(verification.request, verification.label)
     : await postJson(runUrl, verification.request, { abortable: true });
   const mqttUpgradeCheck = state.protocol === "mqtt" && verification.kind === "upgradeVersion";
-  if (!mqttUpgradeCheck) return result;
+  if (!mqttUpgradeCheck && Number(verification.timeoutMs || 0) <= 0) return result;
   const deadline = Date.now() + Number(verification.timeoutMs || 60000);
   while (!state.stopRequested && Date.now() < deadline) {
     const dataVerdict = judgeVerificationData({ ...verification, result });
-    const replyVerdict = judgeResult(result, result.published?.payload, "000000");
+    const replyVerdict = judgeResult(result, result.published?.payload, state.protocol === "ble" ? verification.expected?.code || "0x00" : "000000");
     if (replyVerdict.passed && dataVerdict.passed) return result;
     if (mqttUpgradeCheck) {
       setStatus("设备已上报重新连接，等待 getConfig 就绪并确认升级版本...", "warn");
-    }
+    } else setStatus(`${verification.label}尚未满足，继续只读查询...`, "warn");
     await sleep(Number(verification.intervalMs || 3000));
     result = state.protocol === "mqtt"
       ? await runMqttReadOnlyStepWithRetry(verification.request, verification.label)

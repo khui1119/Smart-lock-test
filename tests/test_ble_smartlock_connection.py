@@ -336,6 +336,8 @@ def test_ble_frontend_defines_closure_for_state_changing_operations():
     assert "calibrate.readUnlockedPosition" not in workflows_js
     assert "calibrate.readLockedPosition" not in workflows_js
     assert "verificationDelayMs" in app_js
+    assert "if (!mqttUpgradeCheck && Number(verification.timeoutMs || 0) <= 0) return result;" in app_js
+    assert "继续只读查询" in app_js
 
 
 def test_ble_frontend_leaves_each_switch_case_at_its_verified_target_state():
@@ -1657,3 +1659,8 @@ def test_ble_connect_uses_cached_scanned_device_without_sn():
     resolved = ble_runtime.resolve_ble_address_from_sn({"address": "D8:5F:77:EA:8B:D8"})
 
     assert resolved["device"] is device
+
+
+def test_ble_initial_connect_wait_covers_connect_and_two_step_authentication():
+    assert ble_runtime.ble_connect_wait_timeout(5) == 20
+    assert ble_runtime.ble_connect_wait_timeout(8) == 29

@@ -45,10 +45,24 @@ const EXPECTED_CODES_BY_CASE = Object.freeze({
 
 const VERIFICATION_SPECS = {
   "control.unlock": [
-    { id: "devInfo.queryLockStatus", tag: "0x06", valueHex: "01", label: "查询确认锁体已开锁" },
+    {
+      id: "devInfo.queryLockStatus",
+      tag: "0x06",
+      valueHex: "01",
+      label: "查询确认锁体已开锁",
+      timeoutMs: 12000,
+      intervalMs: 2000,
+    },
   ],
   "control.lock": [
-    { id: "devInfo.queryLockStatus", tag: "0x06", valueHex: "00", label: "查询确认锁体已落锁" },
+    {
+      id: "devInfo.queryLockStatus",
+      tag: "0x06",
+      valueHex: "00",
+      label: "查询确认锁体已落锁",
+      timeoutMs: 12000,
+      intervalMs: 2000,
+    },
   ],
   "control.cancel": { id: "control.queryResult", kind: "bleTlvExists", tag: "0x03", label: "查询确认控制结果已更新" },
   "bind.registerPassword": { id: "devInfo.queryBindStatus", kind: "bleStatusOnly", label: "查询确认绑定状态" },
@@ -160,6 +174,8 @@ export function buildBleVerificationRequests(item, options = {}) {
       kind: spec.kind || "bleTlvEquals",
       expected: spec,
       request: buildRequest(spec.id),
+      timeoutMs: Number(spec.timeoutMs || 0),
+      intervalMs: Number(spec.intervalMs || 0),
     };
   });
 }

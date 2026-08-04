@@ -106,3 +106,50 @@ def test_ble_report_headers_keep_empty_firmware_version_fields():
     for label in ("前锁固件版本", "后锁固件版本", "WiFi 固件版本"):
         assert f"- {label}：\n" in markdown
         assert f"<span>{label}：</span>" in rendered
+
+
+def test_extract_l002_firmware_versions_from_ble_version_queries():
+    profile_evidence = {"profile": {"modelId": "002"}}
+    records = []
+    for case_id, tag, value in (
+        ("devInfo.queryVersion", "0x02", "Debug_K002_V20_2.0.26"),
+        ("devInfo.querySubVersion", "0x08", "L002_DB_V20_2.0.38"),
+        ("devInfo.querySubVersion2", "0x09", "lock_wifi_1.1.20"),
+    ):
+        records.append({
+            "caseId": case_id,
+            "profileEvidence": profile_evidence,
+            "received": [{
+                "payload": {
+                    "command": "0x01",
+                    "status": "0x00",
+                    "tlv": [{"tag": tag, "valueText": value}],
+                },
+            }],
+        })
+
+    assert reporting.extract_firmware_versions(records) == {
+        "version": "Debug_K002_V20_2.0.26",
+        "subVersion1": "L002_DB_V20_2.0.38",
+        "subVersion2": "lock_wifi_1.1.20",
+    }
+
+
+def test_ble_non_version_query_does_not_fill_report_header():
+    records = [{
+        "caseId": "devInfo.queryAll",
+        "profileEvidence": {"profile": {"modelId": "002"}},
+        "received": [{
+            "payload": {
+                "command": "0x01",
+                "status": "0x00",
+                "tlv": [{"tag": "0x02", "valueText": "not-selected-version-query"}],
+            },
+        }],
+    }]
+
+    assert reporting.extract_firmware_versions(records) == {
+        "version": "",
+        "subVersion1": "",
+        "subVersion2": "",
+    }

@@ -20,6 +20,11 @@ BLE_SCAN_CACHE_LOCK = threading.Lock()
 DEFAULT_BLE_SCAN_TIMEOUT = 8.0
 DEFAULT_BLE_SUBDEVICE_RECOVERY_DELAY = 5.0
 
+
+def ble_connect_wait_timeout(command_timeout: float) -> float:
+    return max(float(command_timeout) * 3 + 5, 20)
+
+
 def ble_preset_for_request(case_id: str, request: dict[str, Any]) -> dict[str, Any] | None:
     preset = BLE_PRESETS.get(case_id)
     if not preset:
@@ -414,7 +419,10 @@ class BleConnectionSession:
         if not self.ready.wait(timeout=2):
             raise ble_protocol.ProtocolError("BLE 会话线程启动超时")
         try:
-            self._submit(self._connect())
+            self._submit(
+                self._connect(),
+                wait_timeout=ble_connect_wait_timeout(self.timeout),
+            )
         except Exception:
             if self.loop:
                 try:

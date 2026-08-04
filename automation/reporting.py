@@ -8,11 +8,48 @@ from typing import Any
 
 import ble_protocol
 import mqtt_protocol as protocol
+from automation.ble_profiles import ble_firmware_target
 
 
 REPORT_ROOT = Path(__file__).resolve().parents[1] / "reports"
 
 FIRMWARE_VERSION_FIELDS = ("version", "subVersion1", "subVersion2")
+BLE_FIRMWARE_QUERY_CASES = {
+    "devInfo.queryVersion",
+    "devInfo.querySubVersion",
+    "devInfo.querySubVersion2",
+    "devInfo.queryFirmwareSummary",
+}
+
+
+def _ble_report_model_id(records: list[dict[str, Any]]) -> str:
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        resolution = record.get("profileEvidence")
+        if not isinstance(resolution, dict):
+            eligibility = record.get("eligibility")
+            if isinstance(eligibility, dict):
+                resolution = eligibility.get("profileEvidence") or eligibility
+        if not isinstance(resolution, dict):
+            resolution = {}
+        profile = resolution.get("profile")
+        if isinstance(profile, dict) and (profile.get("modelId") or profile.get("profileId")):
+            return str(profile.get("modelId") or profile.get("profileId"))
+        if record.get("modelId"):
+            return str(record["modelId"])
+    return ""
+
+
+def _ble_tlv_version(tlv: dict[str, Any]) -> str:
+    value_text = str(tlv.get("valueText") or "").strip()
+    if value_text:
+        return value_text
+    value_hex = str(tlv.get("valueHex") or "").replace(" ", "")
+    try:
+        return bytes.fromhex(value_hex).decode("utf-8").strip("\x00 ")
+    except (ValueError, UnicodeDecodeError):
+        return ""
 
 
 def extract_firmware_versions(records: list[dict[str, Any]]) -> dict[str, str]:
@@ -49,6 +86,36 @@ def extract_firmware_versions(records: list[dict[str, Any]]) -> dict[str, str]:
                     value = source.get(field)
                     if value is not None and str(value).strip():
                         versions[field] = str(value).strip()
+    model_id = _ble_report_model_id(records)
+    ble_tags = {}
+    for field, resource_type in (("version", 0), ("subVersion1", 2), ("subVersion2", 1)):
+        target = ble_firmware_target(resource_type, model_id)
+        if target:
+            ble_tags[target.version_tag.upper()] = field
+    for record in records:
+        if not isinstance(record, dict) or record.get("caseId") not in BLE_FIRMWARE_QUERY_CASES:
+            continue
+        received = record.get("received")
+        if not isinstance(received, list):
+            continue
+        for item in received:
+            payload = item.get("payload") if isinstance(item, dict) else None
+            if not isinstance(payload, dict):
+                continue
+            if str(payload.get("command") or "").upper() != "0X01":
+                continue
+            if str(payload.get("status") or "").upper() != "0X00":
+                continue
+            tlvs = payload.get("tlv")
+            if not isinstance(tlvs, list):
+                continue
+            for tlv in tlvs:
+                if not isinstance(tlv, dict):
+                    continue
+                field = ble_tags.get(str(tlv.get("tag") or "").upper())
+                value = _ble_tlv_version(tlv)
+                if field and value:
+                    versions[field] = value
     return versions
 
 

@@ -86,6 +86,8 @@ def test_ble_verification_supports_protocol_alias_and_multi_step_closure():
     )
 
     assert [item["request"]["caseId"] for item in values["alias"]] == ["devInfo.queryLockStatus"]
+    assert values["alias"][0]["timeoutMs"] == 12000
+    assert values["alias"][0]["intervalMs"] == 2000
     assert [item["kind"] for item in values["network"]] == ["bleTlvContains"]
     assert values["network"][0]["label"] == "MQTT 连接成功后查询确认 WiFi/MQTT 配置"
     assert values["replace"][0]["request"] == {"caseId": "whitelist.queryReplacedPassword"}
