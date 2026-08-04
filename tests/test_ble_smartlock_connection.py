@@ -369,6 +369,22 @@ def test_ble_switch_pairs_run_off_before_on():
     assert cases["control.lock"]["dependencies"] == ["control.unlock"]
 
 
+def test_ble_dependencies_never_cross_automation_suites():
+    cases = {item["id"]: item for item in list_ble_cases()}
+
+    for item in cases.values():
+        for dependency_id in item["dependencies"]:
+            assert set(item["suites"]).issubset(cases[dependency_id]["suites"]), (
+                item["id"],
+                dependency_id,
+            )
+
+    assert cases["config.autoLockOn"]["dependencies"] == ["config.autoLockOff"]
+    assert cases["config.keyboardOn"]["dependencies"] == ["config.keyboardOff"]
+    assert cases["config.autoLockOn.physical"]["dependencies"] == ["config.autoLockOff.physical"]
+    assert cases["config.keyboardOn.physical"]["dependencies"] == ["config.keyboardOff.physical"]
+
+
 def test_ble_resource_start_uses_fast_update_start_metadata():
     tlv = ble_runtime.build_ble_resource_tlv(
         {},

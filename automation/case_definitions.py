@@ -1444,6 +1444,14 @@ def list_cases() -> list[dict[str, Any]]:
     return cases
 
 
+def ble_case_suites(key: str, preset: dict[str, Any]) -> list[str]:
+    if preset.get("physicalScenario"):
+        return [BLE_SUITE_FULL]
+    if key in BLE_FULL_FLOW_REPLACEMENTS:
+        return [BLE_SUITE_PROTOCOL]
+    return [BLE_SUITE_PROTOCOL, BLE_SUITE_FULL]
+
+
 def list_ble_cases() -> list[dict[str, Any]]:
     visible_presets = [
         (key, preset)
@@ -1468,17 +1476,13 @@ def list_ble_cases() -> list[dict[str, Any]]:
             run_order = default_run_orders.get(order_source, default_run_orders[key]) + int(
                 preset.get("orderOffset") or (1 if physical else 0)
             )
-        if physical:
-            suites = [BLE_SUITE_FULL]
-        elif key in BLE_FULL_FLOW_REPLACEMENTS:
-            suites = [BLE_SUITE_PROTOCOL]
-        else:
-            suites = [BLE_SUITE_PROTOCOL, BLE_SUITE_FULL]
+        suites = ble_case_suites(key, preset)
         dependencies = list(BLE_CASE_DEPENDENCIES.get(key, []))
         dependencies.extend(
             candidate_key
             for candidate_key, candidate_preset in visible_presets
             if str(candidate_preset.get("orderBeforeCaseId") or "") == key
+            and set(suites).issubset(ble_case_suites(candidate_key, candidate_preset))
         )
         cases.append(
             {
