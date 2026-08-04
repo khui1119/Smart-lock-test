@@ -1,0 +1,108 @@
+import json
+
+from automation import reporting
+
+
+def get_config_record(data, *, code="000000", reply_cmd="getConfig"):
+    return {
+        "cmd": "getConfig",
+        "sent": {"payload": {"cmd": "getConfig"}},
+        "received": [{
+            "payload": {
+                "cmd": reply_cmd,
+                "code": code,
+                "data": data,
+            },
+        }],
+    }
+
+
+def test_extract_firmware_versions_from_query_config_records():
+    records = [
+        get_config_record({
+            "sysInfo": {
+                "version": "front-1.0.0",
+                "subVersion1": "rear-2.0.0",
+                "subVersion2": "wifi-3.0.0",
+            },
+        }),
+        get_config_record({"version": "front-1.0.1"}),
+    ]
+
+    assert reporting.extract_firmware_versions(records) == {
+        "version": "front-1.0.1",
+        "subVersion1": "rear-2.0.0",
+        "subVersion2": "wifi-3.0.0",
+    }
+
+
+def test_extract_firmware_versions_ignores_non_query_and_failed_replies():
+    non_query = get_config_record({"version": "wrong-command"})
+    non_query["sent"]["payload"]["cmd"] = "setConfig"
+    records = [
+        non_query,
+        get_config_record({"version": "failed"}, code="100001"),
+        get_config_record({"version": "wrong-reply"}, reply_cmd="setConfig"),
+    ]
+
+    assert reporting.extract_firmware_versions(records) == {
+        "version": "",
+        "subVersion1": "",
+        "subVersion2": "",
+    }
+
+
+def test_save_report_persists_firmware_versions(tmp_path, monkeypatch):
+    monkeypatch.setattr(reporting, "REPORT_ROOT", tmp_path)
+    result = reporting.save_report({
+        "protocol": "mqtt",
+        "records": [get_config_record({
+            "sysInfo": {
+                "version": "front-1",
+                "subVersion1": "rear-2",
+                "subVersion2": "wifi-3",
+            },
+        })],
+    })
+
+    payload = json.loads(tmp_path.joinpath(result["json"]).read_text(encoding="utf-8"))
+    assert payload["firmwareVersions"] == {
+        "version": "front-1",
+        "subVersion1": "rear-2",
+        "subVersion2": "wifi-3",
+    }
+
+
+def test_report_headers_show_three_firmware_versions():
+    report = {
+        "protocol": "mqtt",
+        "records": [get_config_record({
+            "sysInfo": {
+                "version": "front-1",
+                "subVersion1": "rear-2",
+                "subVersion2": "wifi-3",
+            },
+        })],
+    }
+
+    markdown = reporting.render_markdown_report(report)
+    rendered = reporting.render_html_report(report)
+
+    for label, value in (
+        ("前锁固件版本", "front-1"),
+        ("后锁固件版本", "rear-2"),
+        ("WiFi 固件版本", "wifi-3"),
+    ):
+        assert f"- {label}：{value}" in markdown
+        assert f"<span>{label}：{value}</span>" in rendered
+
+
+def test_ble_report_headers_keep_empty_firmware_version_fields():
+    report = {"protocol": "ble", "records": []}
+
+    markdown = reporting.render_markdown_report(report)
+    rendered = reporting.render_html_report(report)
+
+    for label in ("前锁固件版本", "后锁固件版本", "WiFi 固件版本"):
+        assert f"- {label}：\n" in markdown
+        assert f"<span>{label}：</span>" in rendered
