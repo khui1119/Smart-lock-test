@@ -7,17 +7,28 @@
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
-    <main class="shell">
+    <div class="application-frame">
+      <aside class="application-sidebar" aria-label="测试类型导航">
+        <div class="application-brand">
+          <strong>智能锁测试</strong>
+          <span>协议与性能自动化</span>
+        </div>
+        <nav class="application-nav">
+          <button type="button" id="mqttTab" class="active" data-workspace="mqtt">MQTT 协议自动化</button>
+          <button type="button" id="bleTab" data-workspace="ble">BLE 协议自动化</button>
+          <button type="button" id="wifiPerformanceTab" data-workspace="wifi-performance">WiFi 性能</button>
+          <button type="button" id="blePerformanceTab" data-workspace="ble-performance">蓝牙性能</button>
+        </nav>
+      </aside>
+      <main class="shell">
       <header class="topbar">
         <div>
           <h1 id="pageTitle">MQTT 协议测试面板</h1>
           <p id="subtitle">选择测试项，一次执行，简洁看结果</p>
         </div>
-        <nav class="protocol-switch" aria-label="协议切换">
-          <button type="button" id="mqttTab" class="active">MQTT 自动化</button>
-          <button type="button" id="bleTab">BLE 自动化</button>
-        </nav>
       </header>
+
+      <div id="protocolWorkspace">
 
       <section class="automation-suite-switch panel" id="automationSuiteSwitch" aria-label="自动化测试方案">
         <div class="automation-suite-buttons">
@@ -500,7 +511,164 @@
           </div>
         </section>
       </section>
-    </main>
+      </div>
+
+      <section id="wifiPerformanceWorkspace" class="performance-workspace hidden" aria-labelledby="wifiPerformanceTitle">
+        <section class="panel performance-common-settings" aria-label="WiFi测试公共设置">
+          <div class="performance-common-head">
+            <div><span class="section-kicker">DA16200 / IPERF2</span><h2>测试环境</h2></div>
+            <button type="button" id="refreshSerialPorts">刷新串口</button>
+          </div>
+          <div class="performance-form-grid">
+            <label>iperf2路径<input id="wifiIperfPath" value="D:\T\iperf2\iperf.exe" autocomplete="off" /></label>
+            <label>DA16200 TTL串口<select id="wifiTtlPort"><option value="">请选择串口</option></select></label>
+            <label>TTL波特率<input id="wifiTtlBaudrate" type="number" min="1200" max="4000000" placeholder="请按锁端配置填写" /></label>
+            <label class="check-field"><input id="wifiTtlAuto" type="checkbox" checked /> 自动发送 dpm off、NET 和 iperf服务命令</label>
+          </div>
+          <p class="performance-hint">波特率未由你确认，因此不写默认值。取消自动发送后，可先用现有TTL日志工具手工启动DA16200服务。</p>
+        </section>
+        <div class="performance-tabs" role="tablist" aria-label="WiFi性能测试项">
+          <button type="button" class="active" data-performance-panel="wifiPingPanel">Ping</button>
+          <button type="button" data-performance-panel="wifiTcpPanel">TCP</button>
+          <button type="button" data-performance-panel="wifiUdpPanel">UDP</button>
+          <button type="button" data-performance-panel="wifiStressPanel">WiFi压测</button>
+        </div>
+
+        <article class="panel performance-panel" id="wifiPingPanel" data-performance-page>
+          <header class="performance-panel-head">
+            <div><span class="section-kicker">PING</span><h2 id="wifiPerformanceTitle">Ping时延与丢包</h2></div>
+            <output class="performance-state" data-performance-state>未运行</output>
+          </header>
+          <div class="performance-form-grid">
+            <label>目标IP<input id="wifiPingHost" value="192.168.0.10" autocomplete="off" /></label>
+            <label>数据长度（字节）<input id="wifiPingSize" type="number" min="0" max="65500" value="1024" /></label>
+            <label>发送次数<input id="wifiPingCount" type="number" min="1" max="100000" value="3000" /></label>
+            <label>单次超时（毫秒）<input id="wifiPingTimeout" type="number" min="100" max="60000" value="3000" /></label>
+          </div>
+          <label class="performance-scenario">测试场景<textarea id="wifiPingScenario" rows="5" placeholder="填写本次测试的前置条件、操作步骤和通过标准"></textarea></label>
+          <pre class="command-preview" id="wifiPingCommand">ping 192.168.0.10 -l 1024 -n 3000 -w 3000</pre>
+          <div class="performance-actions">
+            <button type="button" class="primary" data-performance-run="ping">开始Ping</button>
+            <button type="button" class="danger" data-performance-stop disabled>停止</button>
+            <button type="button" data-performance-export disabled>导出报告</button>
+          </div>
+        </article>
+
+        <article class="panel performance-panel hidden" id="wifiTcpPanel" data-performance-page>
+          <header class="performance-panel-head"><div><span class="section-kicker">IPERF2 TCP</span><h2>TCP吞吐量</h2></div><output class="performance-state" data-performance-state>未运行</output></header>
+          <div class="performance-form-grid">
+            <label>DA16200 IP<input id="wifiTcpHost" value="192.168.0.10" autocomplete="off" /></label>
+            <label>端口<input id="wifiTcpPort" type="number" min="1" max="65535" value="5001" /></label>
+            <label>测试时长（秒）<input id="wifiTcpDuration" type="number" min="1" max="86400" value="60" /></label>
+            <label>并行连接数<input id="wifiTcpParallel" type="number" min="1" max="32" value="1" /></label>
+            <label>统计间隔（秒）<input id="wifiTcpInterval" type="number" min="1" max="60" value="1" /></label>
+          </div>
+          <p class="performance-hint">先在DA16200的NET目录执行：<code>dpm off</code>，再执行 <code>iperf -s -I wlan0</code>。</p>
+          <label class="performance-scenario">测试场景<textarea id="wifiTcpScenario" rows="5" placeholder="填写本次TCP测试场景"></textarea></label>
+          <pre class="command-preview" id="wifiTcpCommand">iperf -c 192.168.0.10 -p 5001 -t 60 -P 1 -i 1</pre>
+          <div class="performance-actions"><button type="button" class="primary" data-performance-run="tcp">开始TCP</button><button type="button" class="danger" data-performance-stop disabled>停止</button><button type="button" data-performance-export disabled>导出报告</button></div>
+        </article>
+
+        <article class="panel performance-panel hidden" id="wifiUdpPanel" data-performance-page>
+          <header class="performance-panel-head"><div><span class="section-kicker">IPERF2 UDP</span><h2>UDP吞吐、抖动与丢包</h2></div><output class="performance-state" data-performance-state>未运行</output></header>
+          <div class="performance-form-grid">
+            <label>DA16200 IP<input id="wifiUdpHost" value="192.168.0.10" autocomplete="off" /></label>
+            <label>端口<input id="wifiUdpPort" type="number" min="1" max="65535" value="5001" /></label>
+            <label>目标带宽<input id="wifiUdpBandwidth" value="5M" autocomplete="off" /></label>
+            <label>数据报长度（字节）<input id="wifiUdpLength" type="number" min="1" max="65507" value="1470" /></label>
+            <label>测试时长（秒）<input id="wifiUdpDuration" type="number" min="1" max="86400" value="60" /></label>
+            <label>统计间隔（秒）<input id="wifiUdpInterval" type="number" min="1" max="60" value="1" /></label>
+          </div>
+          <p class="performance-hint">先在DA16200的NET目录执行：<code>dpm off</code>，再执行 <code>iperf -s -u -I wlan0</code>。</p>
+          <label class="performance-scenario">测试场景<textarea id="wifiUdpScenario" rows="5" placeholder="填写本次UDP测试场景"></textarea></label>
+          <pre class="command-preview" id="wifiUdpCommand">iperf -c 192.168.0.10 -u -p 5001 -b 5M -l 1470 -t 60 -i 1</pre>
+          <div class="performance-actions"><button type="button" class="primary" data-performance-run="udp">开始UDP</button><button type="button" class="danger" data-performance-stop disabled>停止</button><button type="button" data-performance-export disabled>导出报告</button></div>
+        </article>
+
+        <article class="panel performance-panel hidden" id="wifiStressPanel" data-performance-page>
+          <header class="performance-panel-head"><div><span class="section-kicker">WIFI STRESS</span><h2>TCP满载 + 并行Ping</h2></div><output class="performance-state" data-performance-state>未运行</output></header>
+          <div class="performance-form-grid">
+            <label>DA16200 IP<input id="wifiStressHost" value="192.168.0.10" autocomplete="off" /></label>
+            <label>端口<input id="wifiStressPort" type="number" min="1" max="65535" value="5001" /></label>
+            <label>持续时长（秒）<input id="wifiStressDuration" type="number" min="1" value="1800" /></label>
+            <label>TCP并行连接数<input id="wifiStressParallel" type="number" min="1" max="32" value="4" /></label>
+            <label>统计间隔（秒）<input id="wifiStressInterval" type="number" min="1" value="1" /></label>
+            <label>Ping数据长度（字节）<input id="wifiStressPingSize" type="number" min="0" max="65500" value="1024" /></label>
+            <label>Ping次数<input id="wifiStressPingCount" type="number" min="1" value="1800" /></label>
+            <label>Ping超时（毫秒）<input id="wifiStressPingTimeout" type="number" min="100" value="3000" /></label>
+          </div>
+          <p class="performance-hint">安全压测仅叠加TCP吞吐和Ping，不发送任何开锁、落锁、重启或配置命令。</p>
+          <label class="performance-scenario">测试场景<textarea id="wifiStressScenario" rows="6" placeholder="填写距离、隔墙、AP、干扰源、持续时间和通过标准"></textarea></label>
+          <pre class="command-preview" id="wifiStressCommand">iperf + ping</pre>
+          <div class="performance-actions"><button type="button" class="primary" data-performance-run="stress">开始压测</button><button type="button" class="danger" data-performance-stop disabled>停止</button><button type="button" data-performance-export disabled>导出报告</button></div>
+        </article>
+
+        <section class="panel performance-output">
+          <div class="performance-output-head"><h2>实时输出</h2><button type="button" data-performance-clear>清空输出</button></div>
+          <pre id="wifiPerformanceOutput">等待开始测试</pre>
+        </section>
+      </section>
+
+      <section id="blePerformanceWorkspace" class="performance-workspace hidden" aria-labelledby="blePerformanceTitle">
+        <section class="panel performance-common-settings" aria-label="ESP32蓝牙测试公共设置">
+          <div class="performance-common-head"><div><span class="section-kicker">ESP32-S3 N16R8</span><h2>右侧USB串口</h2></div><button type="button" id="refreshBlePorts">刷新串口</button></div>
+          <div class="performance-form-grid">
+            <label>USB串口<select id="blePerformancePort"><option value="">请选择ESP32串口</option></select></label>
+            <label>波特率<input id="blePerformanceBaudrate" type="number" value="115200" min="1200" max="4000000" /></label>
+            <label>目标SN/名称<input id="blePerformanceTarget" autocomplete="off" /></label>
+            <label>认证秘钥<input id="blePerformanceAuthKey" type="password" autocomplete="off" /></label>
+            <label>扫描超时（秒）<input id="blePerformanceScanTimeout" type="number" min="1" max="120" value="10" /></label>
+            <label>单阶段超时（秒）<input id="blePerformanceStageTimeout" type="number" min="1" max="120" value="10" /></label>
+          </div>
+          <p class="performance-hint">认证秘钥只发送到ESP32内存，不写入页面日志或测试报告。</p>
+        </section>
+        <div class="performance-tabs" role="tablist" aria-label="蓝牙性能测试项">
+          <button type="button" class="active" data-performance-panel="bleTimingPanel">连接时长</button>
+          <button type="button" data-performance-panel="bleStabilityPanel">连接稳定性</button>
+          <button type="button" data-performance-panel="bleCyclePanel">循环连接断开</button>
+          <button type="button" data-performance-panel="bleStressPanel">蓝牙压测</button>
+        </div>
+
+        <article class="panel performance-panel" id="bleTimingPanel" data-performance-page>
+          <header class="performance-panel-head"><div><span class="section-kicker">ESP32 BLE CENTRAL</span><h2 id="blePerformanceTitle">连接阶段计时</h2></div><output class="performance-state" data-ble-state>未运行</output></header>
+          <div class="performance-form-grid">
+            <label>连续样本数<input id="bleTimingSamples" type="number" min="1" max="10000" value="1" /></label>
+          </div>
+          <label class="performance-scenario">测试场景<textarea id="bleTimingScenario" rows="5" placeholder="填写连接计时场景"></textarea></label>
+          <div class="ble-stage-grid">
+            <div><span>扫描发现</span><output data-ble-metric="scanMs">—</output></div><div><span>建立连接</span><output data-ble-metric="connectMs">—</output></div><div><span>扫描到连接成功</span><output data-ble-metric="scanToConnectedMs">—</output></div><div><span>服务发现</span><output data-ble-metric="serviceMs">—</output></div><div><span>Notify订阅</span><output data-ble-metric="notifyMs">—</output></div><div><span>鉴权</span><output data-ble-metric="authMs">—</output></div><div><span>状态查询RTT</span><output data-ble-metric="queryRttMs">—</output></div><div><span>业务可用总时长</span><output data-ble-metric="totalMs">—</output></div>
+          </div>
+          <div class="performance-actions"><button type="button" class="primary" data-ble-run="timing">开始测试</button><button type="button" class="danger" data-ble-stop disabled>停止</button><button type="button" data-ble-export disabled>导出报告</button></div>
+        </article>
+
+        <article class="panel performance-panel hidden" id="bleStabilityPanel" data-performance-page>
+          <header class="performance-panel-head"><div><span class="section-kicker">BLE STABILITY</span><h2>连接稳定性</h2></div><output class="performance-state" data-ble-state>未运行</output></header>
+          <div class="performance-form-grid"><label>保持时长（分钟）<input id="bleStabilityDuration" type="number" min="1" value="60" /></label><label>状态查询间隔（秒）<input id="bleStabilityQueryInterval" type="number" min="0.1" step="0.1" value="5" /></label><label>RSSI采样间隔（秒）<input id="bleStabilityRssiInterval" type="number" min="0.1" step="0.1" value="5" /></label><label>断线自动重连<select id="bleStabilityAutoReconnect"><option value="1">开启</option><option value="0">关闭</option></select></label></div>
+          <label class="performance-scenario">测试场景<textarea id="bleStabilityScenario" rows="6" placeholder="填写距离、遮挡、运动方式、时长和通过标准"></textarea></label>
+          <div class="performance-actions"><button type="button" class="primary" data-ble-run="stability">开始稳定性测试</button><button type="button" class="danger" data-ble-stop disabled>停止</button><button type="button" data-ble-export disabled>导出报告</button></div>
+        </article>
+
+        <article class="panel performance-panel hidden" id="bleCyclePanel" data-performance-page>
+          <header class="performance-panel-head"><div><span class="section-kicker">BLE CYCLE</span><h2>循环连接与断开</h2></div><output class="performance-state" data-ble-state>未运行</output></header>
+          <div class="performance-form-grid"><label>循环次数<input id="bleCycleCount" type="number" min="1" max="100000" value="100" /></label><label>每轮冷却（毫秒）<input id="bleCycleCooldown" type="number" min="0" value="1000" /></label><label>失败后重试次数<input id="bleCycleRetries" type="number" min="0" value="0" /></label></div>
+          <p class="performance-hint">每轮固定执行：扫描 → 连接 → 服务发现 → Notify订阅 → 鉴权 → 状态查询 → 主动断开 → 冷却。</p>
+          <label class="performance-scenario">测试场景<textarea id="bleCycleScenario" rows="6" placeholder="填写循环次数、位置、冷却时间和通过标准"></textarea></label>
+          <div class="performance-actions"><button type="button" class="primary" data-ble-run="cycle">开始循环测试</button><button type="button" class="danger" data-ble-stop disabled>停止</button><button type="button" data-ble-export disabled>导出报告</button></div>
+        </article>
+
+        <article class="panel performance-panel hidden" id="bleStressPanel" data-performance-page>
+          <header class="performance-panel-head"><div><span class="section-kicker">BLE STRESS</span><h2>只读状态查询阶梯加压</h2></div><output class="performance-state" data-ble-state>未运行</output></header>
+          <div class="performance-form-grid"><label>持续时长（分钟）<input id="bleStressDuration" type="number" min="1" value="30" /></label><label>起始间隔（毫秒）<input id="bleStressStartInterval" type="number" min="100" value="2000" /></label><label>最小间隔（毫秒）<input id="bleStressMinInterval" type="number" min="100" value="250" /></label><label>每多少次提高一级<input id="bleStressStepEvery" type="number" min="1" value="100" /></label></div>
+          <p class="performance-hint">仅查询门状态，按 2000 → 1000 → 500 → 250 ms 阶梯加压；不发送控制类命令。</p>
+          <label class="performance-scenario">测试场景<textarea id="bleStressScenario" rows="6" placeholder="填写距离、遮挡、持续时间和丢响应停止标准"></textarea></label>
+          <div class="performance-actions"><button type="button" class="primary" data-ble-run="stress">开始压测</button><button type="button" class="danger" data-ble-stop disabled>停止</button><button type="button" data-ble-export disabled>导出报告</button></div>
+        </article>
+
+        <section class="panel performance-output"><div class="performance-output-head"><h2>ESP32实时输出</h2><button type="button" id="clearBlePerformanceOutput">清空输出</button></div><pre id="blePerformanceOutput">等待开始测试</pre></section>
+      </section>
+      </main>
+    </div>
     <script type="module" src="/app.js"></script>
+    <script type="module" src="/performance.mjs"></script>
   </body>
 </html>

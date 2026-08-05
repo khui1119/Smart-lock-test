@@ -10,3 +10,6 @@ test-results/
 config/local.json
 config/environments/*.json
 !config/environments/*.example.json
+firmware/**/build/
+firmware/**/sdkconfig
+firmware/**/sdkconfig.old

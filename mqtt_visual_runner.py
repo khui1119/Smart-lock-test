@@ -56,6 +56,18 @@ from automation.physical_runtime import (
     start_mqtt_password_door_session,
     stop_physical_session,
 )
+from automation.performance_reporting import save_performance_report
+from automation.ble_performance_runtime import (
+    poll_ble_performance,
+    start_ble_performance,
+    stop_ble_performance,
+)
+from automation.performance_runtime import (
+    poll_wifi_performance,
+    start_wifi_performance,
+    stop_wifi_performance,
+)
+from automation.serial_support import list_serial_ports
 from automation.reporting import (
     REPORT_ROOT,
     save_report,
@@ -406,6 +418,30 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.path == "/api/physical/stop":
                 self.write_json(stop_physical_session(body))
+                return
+            if self.path == "/api/performance/wifi/start":
+                self.write_json(start_wifi_performance(body))
+                return
+            if self.path == "/api/performance/ports":
+                self.write_json(list_serial_ports())
+                return
+            if self.path == "/api/performance/wifi/poll":
+                self.write_json(poll_wifi_performance(body))
+                return
+            if self.path == "/api/performance/wifi/stop":
+                self.write_json(stop_wifi_performance(body))
+                return
+            if self.path == "/api/performance/ble/start":
+                self.write_json(start_ble_performance(body))
+                return
+            if self.path == "/api/performance/ble/poll":
+                self.write_json(poll_ble_performance(body))
+                return
+            if self.path == "/api/performance/ble/stop":
+                self.write_json(stop_ble_performance(body))
+                return
+            if self.path == "/api/performance/report":
+                self.write_json(save_performance_report(body))
                 return
             if self.path == "/api/report":
                 self.write_json(save_report(body))

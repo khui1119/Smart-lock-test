@@ -14,6 +14,10 @@
 - `automation/device_profile_service.py`：Profile HTTP 数据适配、预览/草稿/发布服务，以及 MQTT 和物理闭环发送前的服务端门禁。
 - `automation/ble_profiles.py`：保留 BLE 固件目标、版本查询、升级后重连和旧设备 ID 兼容映射；产品 Capability 的正式执行依据已迁移到统一 Device Profile。
 - `automation/ble_runtime.py`：BLE 扫描、连接、认证、Notify、资源传输和 BLE 会话状态；以扫描缓存中的 Manufacturer ID 解析已发布 Profile，不信任页面提交的型号。
+- `automation/performance_runtime.py`：Windows Ping、iperf2 TCP/UDP和组合压测的参数校验、后台进程、实时输出与统计。
+- `automation/ble_performance_runtime.py`：ESP32 USB串口命令会话、事件轮询和报告记录；认证秘钥只进入发往固件的单次命令，不进入公开配置。
+- `automation/serial_support.py`：Windows串口枚举和DA16200 TTL iperf2服务启动序列。
+- `automation/performance_reporting.py`：WiFi/蓝牙性能 JSON、Markdown、HTML 报告。
 - `automation/mqtt_runtime.py`：MQTT 批次命令长连接、双 Topic SUBACK 就绪、消息收件箱、`serialNo + UUID + cmd` 回复关联和分阶段事件等待。
 - `automation/configuration.py`：加载 `config/default.json`、环境配置与本机覆盖，完成深度合并、字段校验和页面配置映射；密码与秘钥只进入被 Git 忽略的本机配置。
 - `automation/physical_runtime.py`：MQTT/BLE 密码、配置、远程开关门和 BLE 一键开锁物理闭环会话。开门、关门、自动关锁判断、主动关锁和稳定等待复用同一内部流程。
@@ -37,9 +41,11 @@
 - `web/persistence.mjs`：页面参数和 BLE 资源文件持久化；页面参数按配置环境隔离，浏览器保存值覆盖该环境的文件默认值。
 - `web/case-dependencies.mjs`：递归依赖展开、跨方案校验、循环检测、拓扑排序和失败前置识别。
 - `web/mqtt-case-catalog.mjs`：自定义 MQTT 单条/闭环用例校验、存储和运行时元数据转换。
+- `web/performance.mjs`：左侧工作区切换、WiFi/蓝牙性能参数、后台会话轮询、指标展示和报告导出。
 
 用例依赖由后端 `dependencies` 元数据声明。页面执行前递归加入同方案前置用例并做拓扑排序；前置失败时，依赖用例写入“未发送设备命令”的跳过记录。`runOrder` 只负责无依赖节点的稳定顺序，不再表达前置关系。
 - `web/index.html` / `web/styles.css`：页面结构和样式。
+- `firmware/esp32_ble_performance/`：ESP32-S3 N16R8的NimBLE Central性能测试固件，使用右侧USB转UART0与电脑交换JSON Lines。
 
 ## 修改原则
 

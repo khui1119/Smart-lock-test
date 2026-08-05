@@ -25,6 +25,216 @@ body {
   line-height: 1.45;
 }
 
+.application-frame {
+  display: grid;
+  min-height: 100vh;
+  grid-template-columns: 220px minmax(0, 1fr);
+}
+
+.application-sidebar {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  padding: 20px 14px;
+  border-right: 1px solid var(--line);
+  background: #e8eef5;
+}
+
+.application-brand {
+  display: grid;
+  gap: 3px;
+  padding: 3px 8px 18px;
+}
+
+.application-brand strong {
+  font-size: 18px;
+}
+
+.application-brand span {
+  font-size: 12px;
+}
+
+.application-nav {
+  display: grid;
+  gap: 5px;
+}
+
+.application-nav button {
+  width: 100%;
+  padding: 10px 12px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+
+.application-nav button:hover {
+  background: rgba(255, 255, 255, 0.68);
+}
+
+.application-nav button.active {
+  border-color: #b7d8e5;
+  background: var(--accent-soft);
+  color: var(--accent-dark);
+  font-weight: 700;
+}
+
+.performance-workspace {
+  display: grid;
+  max-width: 1480px;
+  margin: 0 auto;
+  gap: 12px;
+}
+
+.performance-common-settings {
+  padding: 16px;
+}
+
+.performance-common-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.performance-common-head h2 {
+  margin: 0;
+}
+
+.check-field {
+  display: flex !important;
+  min-height: 42px;
+  align-items: center;
+  grid-template-columns: auto 1fr;
+}
+
+.check-field input {
+  width: auto;
+}
+
+.performance-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.performance-tabs button.active {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+.performance-panel,
+.performance-output {
+  padding: 16px;
+}
+
+.performance-panel-head,
+.performance-output-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.performance-state {
+  min-width: 110px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--muted);
+  text-align: center;
+  font-size: 13px;
+}
+
+.performance-form-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.performance-form-grid label,
+.performance-scenario {
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.performance-scenario {
+  margin-top: 14px;
+}
+
+.performance-scenario textarea {
+  width: 100%;
+  resize: vertical;
+}
+
+.performance-hint {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-left: 3px solid var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.command-preview {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f7f9fc;
+}
+
+.performance-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.performance-output-head h2 {
+  margin: 0;
+}
+
+.performance-output pre {
+  min-height: 180px;
+  max-height: 420px;
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  border-radius: 8px;
+  background: #101923;
+  color: #dce8f5;
+  white-space: pre-wrap;
+}
+
+.ble-stage-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(140px, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.ble-stage-grid div {
+  display: grid;
+  gap: 5px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.ble-stage-grid output {
+  color: var(--text);
+  font-size: 20px;
+  font-weight: 700;
+}
+
 .shell {
   min-height: 100vh;
   padding: 18px;
@@ -1531,5 +1741,34 @@ pre {
 
   .event-log-entry span {
     grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 1100px) {
+  .performance-form-grid,
+  .ble-stage-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .application-frame {
+    grid-template-columns: 1fr;
+  }
+
+  .application-sidebar {
+    position: static;
+    height: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .application-nav {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .performance-form-grid,
+  .ble-stage-grid {
+    grid-template-columns: 1fr;
   }
 }

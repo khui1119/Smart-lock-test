@@ -30,6 +30,7 @@ def test_frontend_loads_pure_rule_modules():
     assert 'from "./case-dependencies.mjs"' in app
     assert 'from "./mqtt-case-catalog.mjs"' in app
     assert '<script type="module" src="/app.js"></script>' in index
+    assert '<script type="module" src="/performance.mjs"></script>' in index
     assert "function firmwareVersionFromUrl" not in app
     assert "function md5Bytes" not in app
     assert "function buildBlePreparationRequests" not in app
@@ -71,3 +72,4 @@ def test_javascript_modules_have_browser_compatible_mime_types():
     assert static_content_type(Path("persistence.mjs")) == "text/javascript; charset=utf-8"
     assert static_content_type(Path("case-dependencies.mjs")) == "text/javascript; charset=utf-8"
     assert static_content_type(Path("mqtt-case-catalog.mjs")) == "text/javascript; charset=utf-8"
+    assert static_content_type(Path("performance.mjs")) == "text/javascript; charset=utf-8"
