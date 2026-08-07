@@ -45,7 +45,7 @@
 
 用例依赖由后端 `dependencies` 元数据声明。页面执行前递归加入同方案前置用例并做拓扑排序；前置失败时，依赖用例写入“未发送设备命令”的跳过记录。`runOrder` 只负责无依赖节点的稳定顺序，不再表达前置关系。
 - `web/index.html` / `web/styles.css`：页面结构和样式。
-- `firmware/esp32_ble_performance/`：ESP32-S3 N16R8的NimBLE Central性能测试固件，使用右侧USB转UART0与电脑交换JSON Lines。
+- `../esp32_ble_perf_src/`：ESP32-S3 N16R8的唯一NimBLE Central性能测试固件源码，使用右侧USB转UART0与电脑交换JSON Lines；本仓库不再保存副本。
 
 ## 修改原则
 
