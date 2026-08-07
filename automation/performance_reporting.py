@@ -97,7 +97,7 @@ def evaluate_ble_result(test_type: str, summary: dict[str, Any], thresholds: dic
             _check("循环失败率", failure_rate, "<=", t.get("maxFailureRate", 1)),
             _check("平均连接时长", average, "<=", t.get("maxAverageTotalMs", 10000)),
         ])
-    else:
+    elif test_type in {"stress", "parametersweep"}:
         total = float(summary.get("querySucceeded", 0) or 0) + float(summary.get("queryFailed", 0) or 0)
         failure_rate = float(summary.get("failureRate", (summary.get("queryFailed", 0) or 0) * 100 / total if total else 100))
         checks.extend([
@@ -105,6 +105,55 @@ def evaluate_ble_result(test_type: str, summary: dict[str, Any], thresholds: dic
             _check("最大配置查询RTT", summary.get("maxRttMs"), "<=", t.get("maxQueryRttMs", 1000)),
         ])
     return _result(checks)
+
+
+def summarize_ble_performance_events(test_type: str, firmware_summary: dict[str, Any], events: list[dict[str, Any]]) -> dict[str, Any]:
+    """Build the host-side performance truth from ESP32 raw events.
+
+    Firmware only timestamps BLE activity and reports raw counters.  This keeps
+    loss, RTT, throughput, RSSI and reconnect calculations in one Python
+    implementation used by UI, JSON, Markdown and HTML reports.
+    """
+    summary = dict(firmware_summary)
+    if test_type not in {"stress", "parametersweep"}:
+        return summary
+    samples = [item for item in events if item.get("type") == "query-result"]
+    disconnects = [item for item in events if item.get("type") == "disconnect"]
+    reconnects = [item for item in events if item.get("type") == "reconnect"]
+    if samples:
+        succeeded = [item for item in samples if item.get("success") is True]
+        rtts = [_number(item.get("rttMs")) for item in succeeded]
+        rtts = [value for value in rtts if value is not None]
+        elapsed = max((_number(item.get("elapsedMs")) or 0 for item in samples), default=0)
+        duration_seconds = elapsed / 1000.0
+        down_bytes = sum(int(item.get("requestBytes") or 0) for item in samples)
+        up_bytes = sum(int(item.get("responseBytes") or 0) for item in succeeded)
+        summary.update({
+            "querySent": len(samples), "querySucceeded": len(succeeded), "queryFailed": len(samples) - len(succeeded),
+            "lossPercent": round(100.0 * (len(samples) - len(succeeded)) / len(samples), 3),
+            "averageRttMs": round(sum(rtts) / len(rtts), 3) if rtts else None,
+            "maxRttMs": round(max(rtts), 3) if rtts else None,
+            "downlinkBytes": down_bytes, "uplinkBytes": up_bytes,
+            "downlinkThroughputKbps": round(down_bytes * 8 / duration_seconds / 1000, 3) if duration_seconds else 0,
+            "uplinkThroughputKbps": round(up_bytes * 8 / duration_seconds / 1000, 3) if duration_seconds else 0,
+        })
+    rssi = [_number(item.get("value")) for item in events if item.get("type") == "rssi"]
+    rssi = [value for value in rssi if value is not None]
+    if rssi:
+        summary.update({"rssiSamples": len(rssi), "rssiMin": min(rssi), "rssiAverage": round(sum(rssi) / len(rssi), 2), "rssiMax": max(rssi)})
+    summary["disconnects"] = len(disconnects) if disconnects else int(summary.get("disconnects") or 0)
+    summary["disconnectReasons"] = [{"code": item.get("reason"), "category": item.get("category", "unknown")} for item in disconnects]
+    if reconnects:
+        durations = [_number(item.get("elapsedMs")) for item in reconnects if item.get("success")]
+        durations = [value for value in durations if value is not None]
+        summary.update({
+            "reconnects": sum(1 for item in reconnects if item.get("success")),
+            "reconnectFailures": sum(1 for item in reconnects if not item.get("success")),
+            "maxConsecutiveReconnectFailures": max((int(item.get("consecutiveFailures") or 0) for item in reconnects), default=0),
+            "averageReconnectMs": round(sum(durations) / len(durations), 3) if durations else None,
+            "maxReconnectMs": round(max(durations), 3) if durations else None,
+        })
+    return summary
 
 
 def _safe_record(record: dict[str, Any]) -> dict[str, Any]:
@@ -231,10 +280,15 @@ def _rows(summary: dict[str, Any], test_type: str) -> list[tuple[str, Any]]:
                 ("断线次数", summary.get("disconnects")), ("重连次数", summary.get("reconnects")),
                 ("RSSI 最小", summary.get("rssiMin")), ("RSSI 平均", summary.get("rssiAverage")),
                 ("RSSI 最大", summary.get("rssiMax")), ("失败率（%）", _report_number(summary.get("failureRate")))]
-    if test_type == "stress":
-        return [("查询成功", summary.get("querySucceeded")), ("查询失败", summary.get("queryFailed")),
-                ("失败率（%）", _report_number(summary.get("lossPercent"))), ("最大 RTT（s）", _report_time_ms(summary.get("maxRttMs"))),
-                ("最终间隔（s）", _report_time_ms(summary.get("finalIntervalMs"))), ("连接丢失", summary.get("connectionLost"))]
+    if test_type in {"stress", "parametersweep"}:
+        return [("查询发送", summary.get("querySent", summary.get("querySucceeded"))), ("查询成功", summary.get("querySucceeded")),
+                ("查询失败", summary.get("queryFailed")), ("丢包率（%）", _report_number(summary.get("lossPercent"))),
+                ("平均 RTT（ms）", _report_number(summary.get("averageRttMs"))), ("峰值 RTT（ms）", _report_number(summary.get("maxRttMs"))),
+                ("下行吞吐（Kbps）", _report_number(summary.get("downlinkThroughputKbps"))), ("上行吞吐（Kbps）", _report_number(summary.get("uplinkThroughputKbps"))),
+                ("RSSI 最小/平均/最大", f"{summary.get('rssiMin', '-')} / {summary.get('rssiAverage', '-')} / {summary.get('rssiMax', '-')}"),
+                ("断链次数", summary.get("disconnects", 0)), ("成功重连次数", summary.get("reconnects", 0)),
+                ("平均重连（ms）", _report_number(summary.get("averageReconnectMs"))), ("最大连续重连失败", summary.get("maxConsecutiveReconnectFailures", 0)),
+                ("最终间隔（ms）", summary.get("finalIntervalMs")), ("连接丢失", summary.get("connectionLost"))]
     if test_type == "mqtt-blocking":
         mqtt = summary.get("mqtt") or {}
         tcp, ping = summary.get("tcp") or {}, summary.get("ping") or {}
@@ -599,12 +653,52 @@ def _safe_report_record(record: dict[str, Any]) -> dict[str, Any]:
     clean_config = dict(clean.get("config") or {})
     clean_config.pop("deviceOutput", None)
     clean["config"] = clean_config
+    if clean.get("kind") == "ble-performance":
+        clean["summary"] = summarize_ble_performance_events(
+            str(clean.get("testType") or ""), clean.get("summary") or {}, clean.get("events") or []
+        )
+        if not clean.get("evaluation"):
+            clean["evaluation"] = evaluate_ble_result(clean.get("testType", ""), clean["summary"], clean_config.get("thresholds"))
     if clean.get("kind") == "wifi-performance" and not clean.get("evaluation"):
         clean["evaluation"] = evaluate_wifi_result(clean.get("testType", ""), clean.get("summary") or {}, clean_config.get("thresholds"))
     return clean
 
 
 _safe_record = _safe_report_record
+
+
+def _ble_stress_details_markdown(record: dict[str, Any]) -> list[str]:
+    events = record.get("events") or []
+    samples = [event for event in events if event.get("type") == "query-result"]
+    lines = ["", "## 阶梯查询明细", "", "| 序号 | 档位(ms) | RTT(ms) | 结果 | 请求字节 | 回复字节 |", "|---:|---:|---:|:---:|---:|---:|"]
+    lines.extend(f"| {event.get('sequence', '-')} | {event.get('intervalMs', '-')} | {_report_number(event.get('rttMs'))} | {'成功' if event.get('success') else '失败'} | {event.get('requestBytes', '-')} | {event.get('responseBytes', '-')} |" for event in samples)
+    reasons = (record.get("summary") or {}).get("disconnectReasons") or []
+    if reasons:
+        lines.extend(["", "## 断链原因", "", "| 原始码 | 分类 |", "|---:|---|"])
+        lines.extend(f"| {item.get('code', '-')} | {item.get('category', 'unknown')} |" for item in reasons)
+    groups = [event for event in events if event.get("type") == "sweep-result"]
+    if groups:
+        lines.extend(["", "## 参数遍历对比", "", "| 组 | 请求 MTU | 实际 MTU | 请求/实际连接间隔(ms) | 成功 | 失败 | 峰值 RTT(ms) |", "|---:|---:|---:|---:|---:|---:|---:|"])
+        for event in groups:
+            result = event.get("summary") or {}
+            lines.append(f"| {event.get('group', '-')} | {event.get('requestedMtu', '-')} | {event.get('actualMtu', '-')} | {event.get('requestedConnectionIntervalMs', '-')} / {event.get('actualConnectionIntervalMs', '-')} | {result.get('querySucceeded', '-')} | {result.get('queryFailed', '-')} | {_report_number(result.get('maxRttMs'))} |")
+    return lines
+
+
+def _ble_stress_details_html(record: dict[str, Any]) -> str:
+    events = record.get("events") or []
+    samples = [event for event in events if event.get("type") == "query-result"]
+    rows = "".join(f"<tr><td>{html.escape(str(event.get('sequence', '-')))}</td><td>{html.escape(str(event.get('intervalMs', '-')))}</td><td>{html.escape(_report_number(event.get('rttMs')))}</td><td>{'成功' if event.get('success') else '失败'}</td><td>{html.escape(str(event.get('requestBytes', '-')))}</td><td>{html.escape(str(event.get('responseBytes', '-')))}</td></tr>" for event in samples)
+    section = f"<h2>阶梯查询明细</h2><div class=\"table-wrap\"><table><thead><tr><th>序号</th><th>档位(ms)</th><th>RTT(ms)</th><th>结果</th><th>请求字节</th><th>回复字节</th></tr></thead><tbody>{rows}</tbody></table></div>"
+    reasons = (record.get("summary") or {}).get("disconnectReasons") or []
+    if reasons:
+        reason_rows = "".join(f"<tr><td>{html.escape(str(item.get('code', '-')))}</td><td>{html.escape(str(item.get('category', 'unknown')))}</td></tr>" for item in reasons)
+        section += f"<h2>断链原因</h2><div class=\"table-wrap\"><table><thead><tr><th>原始码</th><th>分类</th></tr></thead><tbody>{reason_rows}</tbody></table></div>"
+    groups = [event for event in events if event.get("type") == "sweep-result"]
+    if groups:
+        group_rows = "".join(f"<tr><td>{event.get('group', '-')}</td><td>{event.get('requestedMtu', '-')}</td><td>{event.get('actualMtu', '-')}</td><td>{event.get('requestedConnectionIntervalMs', '-')} / {event.get('actualConnectionIntervalMs', '-')}</td><td>{(event.get('summary') or {}).get('querySucceeded', '-')}</td><td>{(event.get('summary') or {}).get('queryFailed', '-')}</td><td>{_report_number((event.get('summary') or {}).get('maxRttMs'))}</td></tr>" for event in groups)
+        section += f"<h2>参数遍历对比</h2><div class=\"table-wrap\"><table><thead><tr><th>组</th><th>请求 MTU</th><th>实际 MTU</th><th>请求/实际连接间隔(ms)</th><th>成功</th><th>失败</th><th>峰值 RTT(ms)</th></tr></thead><tbody>{group_rows}</tbody></table></div>"
+    return section
 
 
 def _markdown(payload: dict[str, Any]) -> str:
@@ -637,6 +731,8 @@ def _markdown(payload: dict[str, Any]) -> str:
         lines.extend("| " + " | ".join(str(item if item is not None else "-") for item in row) + " |" for row in _rows(summary, record.get("testType", "")))
     if record.get("kind") == "ble-performance" and record.get("testType") in {"timing", "cycle"}:
         lines.extend(_ble_timing_details_markdown(record))
+    if record.get("kind") == "ble-performance" and record.get("testType") in {"stress", "parametersweep"}:
+        lines.extend(_ble_stress_details_markdown(record))
     lines.extend(["", f"判定：{evaluation.get('message', '失败')}"])
     return "\n".join(lines) + "\n"
 
@@ -663,6 +759,8 @@ def _html(payload: dict[str, Any]) -> str:
             sections = f'<h2>统计信息</h2><div class="table-wrap"><table><thead><tr><th>指标</th><th>数值</th></tr></thead><tbody>{rows}</tbody></table></div>'
             if record.get("testType") in {"timing", "cycle"}:
                 sections += _ble_timing_details_html(record)
+            if record.get("testType") in {"stress", "parametersweep"}:
+                sections += _ble_stress_details_html(record)
         verdict = str(evaluation.get("message", "失败"))
     verdict_class = "pass" if verdict in {"通过", "已生成"} else "fail"
     return f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{html.escape(title)}</title><style>body{{max-width:1160px;margin:32px auto;padding:0 20px;font-family:Segoe UI,Microsoft YaHei,sans-serif;color:#182230}}h1,h2{{color:#1f6fb2}}p{{line-height:1.6}}code{{display:block;padding:10px;background:#f5f7fa;border:1px solid #d8dee8;white-space:pre-wrap;word-break:break-word}}.table-wrap{{overflow-x:auto}}table{{width:100%;border-collapse:collapse;margin:12px 0 28px;min-width:760px}}th,td{{border:1px solid #cbd5e1;padding:12px 10px;text-align:center;vertical-align:middle;white-space:pre-line}}th{{background:#f1f4f8;font-weight:700}}.pass{{color:#16803c;font-weight:700}}.fail{{color:#c62828;font-weight:700}}@media(max-width:700px){{body{{margin:16px auto;padding:0 10px}}th,td{{padding:8px 6px;font-size:12px}}}}</style></head><body><h1>{html.escape(title)}</h1><p>生成时间：{html.escape(payload['generatedAt'])}</p><p><strong>测试类型：</strong>{html.escape(test_type)}</p><p><strong>测试场景：</strong>{html.escape(scenario)}</p>{sections}<h2>判定：<span class="{verdict_class}">{html.escape(verdict)}</span></h2></body></html>'''

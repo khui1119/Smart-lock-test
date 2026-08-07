@@ -393,3 +393,51 @@ def test_build_stress_command_forwards_ladder_fields():
     assert command["startIntervalMs"] == 2000
     assert command["minIntervalMs"] == 250
     assert config["thresholds"] == {}
+
+
+def test_build_parameter_sweep_uses_firmware_camel_case_and_safe_read_only_ladder():
+    command, config = ble_performance_runtime.build_ble_performance_command(
+        {
+            "testType": "parameterSweep", "port": "COM4", "target": "DDEEFF",
+            "authKey": "00112233445566778899AABBCCDDEEFF", "durationSeconds": 60,
+            "startIntervalMs": 2000, "minIntervalMs": 250, "stepEvery": 100,
+        }
+    )
+    assert command["testType"] == "parameterSweep"
+    assert config["testType"] == "parametersweep"
+    assert command["autoReconnect"] is True
+
+
+def test_host_summarizes_raw_stress_events_without_firmware_calculation():
+    summary = performance_reporting.summarize_ble_performance_events("stress", {}, [
+        {"type": "query-result", "sequence": 1, "success": True, "rttMs": 30, "elapsedMs": 1000, "requestBytes": 33, "responseBytes": 80},
+        {"type": "query-result", "sequence": 2, "success": False, "rttMs": 1000, "elapsedMs": 2000, "requestBytes": 33, "responseBytes": 0},
+        {"type": "rssi", "value": -55}, {"type": "rssi", "value": -65},
+        {"type": "disconnect", "reason": 8, "category": "remote-or-link"},
+        {"type": "reconnect", "success": True, "elapsedMs": 320, "consecutiveFailures": 0},
+    ])
+    assert summary["querySent"] == 2
+    assert summary["lossPercent"] == 50.0
+    assert summary["averageRttMs"] == 30.0
+    assert summary["downlinkThroughputKbps"] == 0.264
+    assert summary["uplinkThroughputKbps"] == 0.32
+    assert summary["rssiAverage"] == -60.0
+    assert summary["disconnectReasons"] == [{"code": 8, "category": "remote-or-link"}]
+    assert summary["averageReconnectMs"] == 320.0
+
+
+def test_stress_report_has_ladder_disconnect_and_parameter_sweep_tables(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(performance_reporting, "REPORT_ROOT", tmp_path)
+    result = performance_reporting.save_performance_report({"record": {
+        "kind": "ble-performance", "testType": "parametersweep", "config": {"scenario": "固定距离", "thresholds": {}},
+        "summary": {"querySucceeded": 1, "queryFailed": 0, "maxRttMs": 30, "lossPercent": 0},
+        "events": [
+            {"type": "query-result", "sequence": 1, "intervalMs": 2000, "success": True, "rttMs": 30, "requestBytes": 33, "responseBytes": 80},
+            {"type": "disconnect", "reason": 8, "category": "remote-or-link"},
+            {"type": "sweep-result", "group": 1, "requestedMtu": 23, "actualMtu": 23, "requestedConnectionIntervalMs": 20, "summary": {"querySucceeded": 1, "queryFailed": 0, "maxRttMs": 30}},
+        ],
+    }})
+    markdown = Path(result["markdown"]).read_text(encoding="utf-8")
+    html = Path(result["html"]).read_text(encoding="utf-8")
+    assert "阶梯查询明细" in markdown and "断链原因" in markdown and "参数遍历对比" in markdown
+    assert "请求/实际连接间隔" in html

@@ -31,8 +31,8 @@ def _integer(body: dict[str, Any], key: str, minimum: int, maximum: int, default
 
 def build_ble_performance_command(body: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     test_type = str(body.get("testType") or "").strip().lower()
-    if test_type not in {"timing", "stability", "cycle", "stress"}:
-        raise protocol.ProtocolError("蓝牙性能测试类型仅支持 timing、stability、cycle、stress")
+    if test_type not in {"timing", "stability", "cycle", "stress", "parametersweep"}:
+        raise protocol.ProtocolError("蓝牙性能测试类型仅支持 timing、stability、cycle、stress、parameterSweep")
     port = str(body.get("port") or "").strip().upper()
     if not _COM_PATTERN.fullmatch(port):
         raise protocol.ProtocolError("请选择有效的 ESP32 USB 串口")
@@ -47,7 +47,7 @@ def build_ble_performance_command(body: dict[str, Any]) -> tuple[dict[str, Any],
 
     command: dict[str, Any] = {
         "command": "run",
-        "testType": test_type,
+        "testType": "parameterSweep" if test_type == "parametersweep" else test_type,
         "target": target,
         "authKeyHex": auth_key.hex().upper(),
         "scanTimeoutMs": scan_timeout_ms,
@@ -77,12 +77,20 @@ def build_ble_performance_command(body: dict[str, Any]) -> tuple[dict[str, Any],
         command["cooldownMs"] = _integer(body, "cooldownMs", 0, 3_600_000, 1_000)
         command["retries"] = _integer(body, "retries", 0, 100, 0)
         public_config.update({key: command[key] for key in ("cycles", "cooldownMs", "retries")})
-    else:
+    elif test_type == "stress":
         command["durationSeconds"] = _integer(body, "durationSeconds", 1, 604_800, 1_800)
         command["startIntervalMs"] = _integer(body, "startIntervalMs", 100, 60_000, 2_000)
         command["minIntervalMs"] = _integer(body, "minIntervalMs", 100, 60_000, 250)
         command["stepEvery"] = _integer(body, "stepEvery", 1, 100_000, 100)
-        public_config.update({key: command[key] for key in ("durationSeconds", "startIntervalMs", "minIntervalMs", "stepEvery")})
+        command["autoReconnect"] = bool(body.get("autoReconnect", True))
+        public_config.update({key: command[key] for key in ("durationSeconds", "startIntervalMs", "minIntervalMs", "stepEvery", "autoReconnect")})
+    else:
+        command["durationSeconds"] = _integer(body, "durationSeconds", 1, 604_800, 300)
+        command["startIntervalMs"] = _integer(body, "startIntervalMs", 100, 60_000, 2_000)
+        command["minIntervalMs"] = _integer(body, "minIntervalMs", 100, 60_000, 250)
+        command["stepEvery"] = _integer(body, "stepEvery", 1, 100_000, 100)
+        command["autoReconnect"] = bool(body.get("autoReconnect", True))
+        public_config.update({key: command[key] for key in ("durationSeconds", "startIntervalMs", "minIntervalMs", "stepEvery", "autoReconnect")})
     return command, public_config
 
 
@@ -185,7 +193,10 @@ class BlePerformanceSession:
                     status = str(event.get("status") or "completed")
                     summary = event.get("summary")
                     with self.lock:
-                        self.summary = summary if isinstance(summary, dict) else {}
+                        from automation.performance_reporting import summarize_ble_performance_events
+                        self.summary = summarize_ble_performance_events(
+                            self.config["testType"], summary if isinstance(summary, dict) else {}, self.events
+                        )
                         self.state = status if status in _TERMINAL_STATES else "completed"
                     from automation.performance_reporting import evaluate_ble_result
                     evaluation = evaluate_ble_result(self.config["testType"], self.summary, self.config.get("thresholds"))
