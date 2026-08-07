@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -18,7 +19,7 @@ def test_build_ping_command_uses_validated_argument_list():
         }
     )
 
-    assert command == ["ping", "192.168.1.20", "-l", "1024", "-n", "3000", "-w", "3000"]
+    assert command == ["ping", "192.168.1.20", "-l", "1024", "-n", "3000"]
     assert config["scenario"] == "固定距离基准"
 
 
@@ -28,12 +29,13 @@ def test_build_iperf2_tcp_and_udp_commands(monkeypatch: pytest.MonkeyPatch):
     tcp, _ = performance_runtime.build_wifi_command(
         {"testType": "tcp", "host": "192.168.1.20", "port": 5001, "duration": 60, "parallel": 2, "interval": 1}
     )
-    udp, _ = performance_runtime.build_wifi_command(
-        {"testType": "udp", "host": "192.168.1.20", "port": 5001, "duration": 60, "interval": 1, "bandwidth": "5M", "length": 1470}
+    udp, udp_config = performance_runtime.build_wifi_command(
+        {"testType": "udp", "host": "192.168.1.20", "port": 5001, "duration": 60, "interval": 1, "bandwidth": "5M"}
     )
 
     assert tcp == [r"D:\T\iperf2\iperf.exe", "-c", "192.168.1.20", "-p", "5001", "-P", "2", "-t", "60", "-i", "1"]
-    assert udp == [r"D:\T\iperf2\iperf.exe", "-c", "192.168.1.20", "-u", "-p", "5001", "-b", "5M", "-l", "1470", "-t", "60", "-i", "1"]
+    assert udp == [r"D:\T\iperf2\iperf.exe", "-c", "192.168.1.20", "-u", "-p", "5001", "-b", "5M", "-t", "60", "-i", "1"]
+    assert "length" not in udp_config
 
 
 def test_build_wifi_stress_combines_tcp_and_ping(monkeypatch: pytest.MonkeyPatch):
@@ -53,7 +55,7 @@ def test_build_wifi_stress_combines_tcp_and_ping(monkeypatch: pytest.MonkeyPatch
     )
 
     assert command[-8:] == ["-c", "192.168.1.20", "-p", "5001", "-P", "4", "-t", "60", "-i", "1"][-8:]
-    assert config["pingCommand"] == ["ping", "192.168.1.20", "-l", "1024", "-n", "60", "-w", "3000"]
+    assert config["pingCommand"] == ["ping", "192.168.1.20", "-l", "1024", "-n", "60"]
 
 
 @pytest.mark.parametrize("host", ["", "192.168.1.1 & whoami", "example.com"])
@@ -109,6 +111,84 @@ def test_udp_summary_reads_last_iperf2_result():
     assert summary["lossPercent"] == 0.047
 
 
+def test_tcp_device_output_completes_server_summary():
+    parsed = performance_reporting._parse_tcp_device_output(
+        "TCP_RX:[Total] 0.00-10.04 6.226 MBytes 5.202 Mbits/sec 192.168.1.2:60450"
+    )
+
+    assert parsed == {
+        "deviceDurationSeconds": 10.04,
+        "deviceReceivedData": {"value": 6.226, "unit": "MBytes"},
+        "deviceAverageRate": {"value": 5.202, "unit": "Mbits/sec"},
+        "deviceOutputParsed": True,
+    }
+
+
+def test_udp_device_output_accepts_space_after_interval_dash():
+    parsed = performance_reporting._parse_udp_device_output(
+        "UDP_RX:[ No ] [Interval] [Transfer] [Bandwidth]\n"
+        "UDP_RX:[Total] 0.00- 5.00 3.111 MBytes 5.221 Mbits/sec 192.168.1.2:54119"
+    )
+
+    assert parsed["deviceDurationSeconds"] == 5.0
+    assert parsed["receivedData"] == {"value": 3.111, "unit": "MBytes"}
+    assert parsed["deviceAverageRate"] == {"value": 5.221, "unit": "Mbits/sec"}
+
+
+def test_wifi_report_includes_client_server_and_ping_summary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(performance_reporting, "REPORT_ROOT", tmp_path)
+    result = performance_reporting.save_performance_report(
+        {
+            "record": {
+                "kind": "wifi-performance",
+                "testType": "tcp",
+                "summary": {
+                    "durationSeconds": 10,
+                    "transfer": {"value": 6.2, "unit": "MBytes"},
+                    "averageRate": {"value": 5.2, "unit": "Mbits/sec"},
+                },
+                "command": "iperf -c 192.168.1.3 -p 5001 -t 10",
+                "config": {
+                    "host": "192.168.1.3",
+                    "duration": 10,
+                    "scenario": "固定距离",
+                    "deviceOutput": "TCP_RX:[Total] 0.00-10.04 6.226 MBytes 5.202 Mbits/sec",
+                },
+            }
+        }
+    )
+
+    html = Path(result["html"]).read_text(encoding="utf-8")
+    assert "客户端（电脑 iperf）统计信息" in html
+    assert "服务端（设备端）统计信息" in html
+    assert "6.226 MBytes" in html
+
+
+def test_ble_timing_report_includes_each_sample_and_average(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(performance_reporting, "REPORT_ROOT", tmp_path)
+    metrics_a = {"scanMs": 130, "connectMs": 270, "scanToConnectedMs": 400, "serviceMs": 750, "notifyMs": 100, "authMs": 300, "queryRttMs": 100, "totalMs": 1750}
+    metrics_b = {"scanMs": 590, "connectMs": 1250, "scanToConnectedMs": 1840, "serviceMs": 690, "notifyMs": 100, "authMs": 300, "queryRttMs": 200, "totalMs": 3250}
+    result = performance_reporting.save_performance_report(
+        {
+            "record": {
+                "kind": "ble-performance",
+                "testType": "timing",
+                "config": {"scenario": "固定距离", "thresholds": {}},
+                "summary": {"requested": 2, "succeeded": 2, "failed": 0, "metrics": {key: (metrics_a[key] + metrics_b[key]) / 2 for key in metrics_a}},
+                "events": [{"type": "sample", "sample": 1, "metrics": metrics_a}, {"type": "sample", "sample": 2, "metrics": metrics_b}],
+            }
+        }
+    )
+
+    html = Path(result["html"]).read_text(encoding="utf-8")
+    markdown = Path(result["markdown"]).read_text(encoding="utf-8")
+    assert "每轮详细数据" in html
+    assert "0.13 s" in html and "0.59 s" in html
+    assert "平均扫描发现（s）" in html
+    assert "每轮详细数据" in markdown
+    assert "| 1 | 0.13 s" in markdown
+
+
 def test_performance_report_exports_html_markdown_and_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(performance_reporting, "REPORT_ROOT", tmp_path)
     result = performance_reporting.save_performance_report(
@@ -154,6 +234,33 @@ def test_ble_command_validates_key_but_keeps_it_out_of_public_config():
     assert config["cycles"] == 100
 
 
+def test_ble_session_timeout_signals_stop_and_red_led():
+    writes: list[dict] = []
+
+    class FakeConnection:
+        is_open = True
+
+        def write(self, value: bytes) -> None:
+            writes.append(json.loads(value.decode("utf-8")))
+
+        def flush(self) -> None:
+            return None
+
+    session = ble_performance_runtime.BlePerformanceSession(
+        "session-1",
+        {"command": "run", "testType": "timing"},
+        {"testType": "timing"},
+        connection=FakeConnection(),
+    )
+
+    session._signal_failure_to_firmware()
+
+    assert writes == [
+        {"command": "stop", "id": "session-1"},
+        {"command": "led", "color": "red"},
+    ]
+
+
 def test_da16200_ttl_sends_confirmed_command_sequence(monkeypatch: pytest.MonkeyPatch):
     writes: list[bytes] = []
 
@@ -190,3 +297,99 @@ def test_existing_ui_is_wrapped_by_new_application_navigation():
     assert 'id="bleTab"' in index
     assert 'src="/performance.mjs"' in index
     assert 'postJson("/api/performance/wifi/start"' in performance
+    assert 'event.summary?.metrics || event.summary?.averageMetrics' in performance
+    assert "成功样本的平均值" in index
+
+
+# ---- ble_performance_runtime host-side behaviours ----
+
+
+def test_ble_session_quiesce_sends_stop_and_drains_until_ack():
+    writes: list[dict] = []
+    lines = [b'{"type":"some-old-event"}\n', b'{"type":"ack","command":"stop"}\n']
+
+    class FakeConnection:
+        is_open = True
+
+        def write(self, value: bytes) -> None:
+            writes.append(json.loads(value.decode("utf-8")))
+
+        def flush(self) -> None:
+            return None
+
+        def readline(self) -> bytes:
+            return lines.pop(0) if lines else b""
+
+    session = ble_performance_runtime.BlePerformanceSession(
+        "s", {}, {"testType": "timing"}, connection=FakeConnection(),
+    )
+    session._quiesce_firmware()
+
+    # Stop command must be sent; stale old-session lines are silently consumed.
+    assert writes[0] == {"command": "stop"}
+    assert len(lines) == 0  # both lines consumed
+
+
+def test_ble_session_quiesce_returns_after_ack_quiet():
+    """After the stop ack the method returns once the UART has been quiet for 0.6 s."""
+    writes: list[dict] = []
+    lines: list[bytes] = [b'{"type":"ack","command":"stop"}\n']
+
+    class FakeConnection:
+        is_open = True
+
+        def write(self, value: bytes) -> None:
+            writes.append(json.loads(value.decode("utf-8")))
+
+        def flush(self) -> None:
+            return None
+
+        def readline(self) -> bytes:
+            return lines.pop(0) if lines else b""
+
+    session = ble_performance_runtime.BlePerformanceSession(
+        "s2", {}, {"testType": "cycle"}, connection=FakeConnection(),
+    )
+    session._quiesce_firmware()
+
+    assert writes == [{"command": "stop"}]
+
+
+def test_build_stability_command_forwards_heartbeat_interval_fields():
+    command, config = ble_performance_runtime.build_ble_performance_command(
+        {
+            "testType": "stability",
+            "port": "COM3", "baudrate": 115200,
+            "target": "AABBCC",
+            "authKey": "00112233445566778899AABBCCDDEEFF",
+            "scanTimeoutMs": 10000, "stageTimeoutMs": 15000,
+            "durationSeconds": 600,
+            "queryIntervalMs": 3000,
+            "rssiIntervalMs": 2000,
+            "autoReconnect": False,
+        }
+    )
+    assert command["testType"] == "stability"
+    assert command["durationSeconds"] == 600
+    assert command["queryIntervalMs"] == 3000  # now heartbeat interval
+    assert command["rssiIntervalMs"] == 2000
+    assert command["autoReconnect"] is False
+
+
+def test_build_stress_command_forwards_ladder_fields():
+    command, config = ble_performance_runtime.build_ble_performance_command(
+        {
+            "testType": "stress",
+            "port": "COM4", "baudrate": 115200,
+            "target": "DDEEFF",
+            "authKey": "00112233445566778899AABBCCDDEEFF",
+            "durationSeconds": 1800,
+            "startIntervalMs": 2000,
+            "minIntervalMs": 250,
+            "stepEvery": 100,
+        }
+    )
+    assert command["testType"] == "stress"
+    assert command["startIntervalMs"] == 2000
+    assert command["minIntervalMs"] == 250
+    assert config["thresholds"] == {}

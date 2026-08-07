@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import atexit
 import json
 import re
 import threading
@@ -60,6 +61,7 @@ def build_ble_performance_command(body: dict[str, Any]) -> tuple[dict[str, Any],
         "scanTimeoutMs": scan_timeout_ms,
         "stageTimeoutMs": stage_timeout_ms,
         "scenario": scenario,
+        "thresholds": body.get("thresholds") if isinstance(body.get("thresholds"), dict) else {},
     }
     if test_type == "timing":
         command["samples"] = _integer(body, "samples", 1, 10_000, 1)
@@ -100,28 +102,51 @@ class BlePerformanceSession:
     stop_requested_at: float | None = None
     connection: Any = None
     lock: threading.Lock = field(default_factory=threading.Lock)
+    thread: threading.Thread | None = None
 
     def start(self) -> None:
-        threading.Thread(target=self._run, name=f"ble-performance-{self.session_id}", daemon=True).start()
+        self.thread = threading.Thread(target=self._run, name=f"ble-performance-{self.session_id}", daemon=True)
+        self.thread.start()
 
     def _run(self) -> None:
-        serial, _list_ports = serial_modules()
+        progress_seen = False
+        run_resent = False
         try:
-            self.connection = serial.Serial(
-                port=self.config["port"],
-                baudrate=self.config["baudrate"],
-                timeout=0.25,
-                write_timeout=2,
-                dsrdtr=False,
-                rtscts=False,
-            )
-            self.connection.dtr = False
-            self.connection.rts = False
-            self._wait_for_firmware()
+            with _BLE_CONNECTION_LOCK:
+                self.connection = _BLE_CONNECTION
+                firmware_ready = bool(_BLE_CONNECTION_INFO.get("hello"))
+            if self.connection is None or not getattr(self.connection, "is_open", False):
+                raise protocol.ProtocolError("请先在串口区域点击连接ESP32")
+            # The connect endpoint already performs and validates the firmware
+            # hello handshake. Requiring a second hello here can deadlock on
+            # firmware that only emits its startup hello once.
+            if not firmware_ready:
+                self._wait_for_firmware()
             wire_command = {"id": self.session_id, **self.command}
+            self._quiesce_firmware()
             self._write_json(wire_command)
             with self.lock:
                 self.state = "running"
+            # A dead UART reader must not leave the page in “正在启动/运行中”
+            # forever.  Timing/cycle emit stages continuously, whereas
+            # stability/stress can legitimately stay quiet until the configured
+            # duration completes, so their watchdog must cover that duration.
+            # The worst silent stretch inside one stage chain is the auth
+            # stage: two write+notify round trips ≈ 4 × stageTimeoutMs.
+            initial_watchdog_seconds = max(
+                8.0,
+                float(self.config.get("scanTimeoutMs", 10_000)) / 1000.0
+                + 4.0 * float(self.config.get("stageTimeoutMs", 10_000)) / 1000.0
+                + 5.0,
+            )
+            if self.config["testType"] in {"stability", "stress"}:
+                command_watchdog_seconds = initial_watchdog_seconds + float(self.config.get("durationSeconds", 0))
+            else:
+                command_watchdog_seconds = max(
+                    initial_watchdog_seconds,
+                    float(self.config.get("cooldownMs", 0)) / 1000.0 + 5.0,
+                )
+            command_deadline = time.monotonic() + command_watchdog_seconds
             while True:
                 raw = self.connection.readline()
                 if not raw:
@@ -129,6 +154,10 @@ class BlePerformanceSession:
                         with self.lock:
                             self.state = "stopped"
                         break
+                    if time.monotonic() >= command_deadline:
+                        raise protocol.ProtocolError(
+                            "ESP32在规定时间内没有返回BLE测试进度"
+                        )
                     continue
                 line = raw.decode("utf-8", errors="replace").strip()
                 if not line:
@@ -147,31 +176,108 @@ class BlePerformanceSession:
                 safe_event.pop("authKeyHex", None)
                 with self.lock:
                     self.events.append(safe_event)
+                if event.get("type") in {"progress", "sample", "rssi", "load-step", "error"}:
+                    if self.config["testType"] in {"timing", "cycle"}:
+                        command_deadline = time.monotonic() + command_watchdog_seconds
+                if event.get("type") == "progress":
+                    progress_seen = True
                 if event.get("type") == "result":
                     status = str(event.get("status") or "completed")
                     summary = event.get("summary")
                     with self.lock:
                         self.summary = summary if isinstance(summary, dict) else {}
                         self.state = status if status in _TERMINAL_STATES else "completed"
+                    from automation.performance_reporting import evaluate_ble_result
+                    evaluation = evaluate_ble_result(self.config["testType"], self.summary, self.config.get("thresholds"))
+                    try:
+                        self._write_json({"command": "led", "color": "green" if evaluation["passed"] and self.state == "completed" else "red"})
+                    except Exception:
+                        pass
                     break
                 if event.get("type") == "error":
+                    if event.get("code") == -3 and not progress_seen and not run_resent:
+                        # The previous firmware test was still unwinding when
+                        # this run arrived.  Stop it, drain its final events
+                        # and resend the run once instead of failing the new
+                        # session outright.
+                        run_resent = True
+                        self._quiesce_firmware()
+                        self._write_json(wire_command)
+                        command_deadline = time.monotonic() + command_watchdog_seconds
+                        continue
                     with self.lock:
                         self.error = str(event.get("message") or "ESP32 固件返回错误")
+                    # A run rejection occurs before the firmware has entered a
+                    # test stage (for example, its previous task is still
+                    # cleaning up).  Finish this browser session immediately
+                    # instead of leaving it in “正在启动” until a second timeout.
+                    if not progress_seen:
+                        raise protocol.ProtocolError(self.error)
         except Exception as exc:
+            self._signal_failure_to_firmware()
             with self.lock:
                 self.error = str(exc)
-                self.state = "failed"
+                self.state = "stopped" if self.stop_requested else "failed"
         finally:
-            if self.connection:
-                try:
-                    self.connection.close()
-                except Exception:
-                    pass
             self.finished_at = time.time()
 
     def _write_json(self, payload: dict[str, Any]) -> None:
         self.connection.write((json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8"))
         self.connection.flush()
+
+    def _signal_failure_to_firmware(self) -> None:
+        """Make a host-side timeout visible on the actual ESP32 board too."""
+        connection = self.connection
+        if connection is None or not getattr(connection, "is_open", False):
+            return
+        try:
+            self._write_json({"command": "stop", "id": self.session_id})
+            self._write_json({"command": "led", "color": "red"})
+        except Exception:
+            pass
+
+    def _quiesce_firmware(self, timeout: float = 4.0) -> None:
+        """Stop any leftover firmware test and drain its trailing events.
+
+        A previous session that ended on a host-side timeout leaves the
+        firmware test running; without this cleanup the new run is rejected
+        as busy and, on older firmware where the rejection carried the old
+        session id, the page stayed in “正在启动” until the watchdog fired.
+        Drained lines go to raw_lines only — they belong to the old session.
+        """
+        connection = self.connection
+        if connection is None or not getattr(connection, "is_open", False):
+            return
+        try:
+            self._write_json({"command": "stop"})
+        except Exception:
+            return
+        deadline = time.monotonic() + timeout
+        quiet_after: float | None = None
+        while time.monotonic() < deadline:
+            raw = connection.readline()
+            if not raw:
+                if quiet_after is not None and time.monotonic() >= quiet_after:
+                    return
+                continue
+            line = raw.decode("utf-8", errors="replace").strip()
+            if not line:
+                continue
+            with self.lock:
+                self.raw_lines.append(line)
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(event, dict):
+                continue
+            event_type = event.get("type")
+            if event_type in {"result", "error"}:
+                # Final event of the leftover test; a short quiet period lets
+                # trailing ack/led frames drain before the new run starts.
+                quiet_after = time.monotonic() + 0.3
+            elif event_type == "ack" and event.get("command") == "stop" and quiet_after is None:
+                quiet_after = time.monotonic() + 0.6
 
     def _wait_for_firmware(self) -> None:
         deadline = time.monotonic() + 8
@@ -226,6 +332,7 @@ class BlePerformanceSession:
             return payload
 
     def record(self) -> dict[str, Any]:
+        from automation.performance_reporting import evaluate_ble_result
         return {
             "id": self.session_id,
             "kind": "ble-performance",
@@ -234,18 +341,215 @@ class BlePerformanceSession:
             "config": self.config,
             "elapsedSeconds": round((self.finished_at or time.time()) - self.created_at, 3),
             "summary": self.summary,
+            "evaluation": evaluate_ble_result(self.config["testType"], self.summary, self.config.get("thresholds")),
             "events": list(self.events),
-            "rawOutput": list(self.raw_lines),
             "error": self.error,
         }
 
 
 _BLE_PERFORMANCE_SESSIONS: dict[str, BlePerformanceSession] = {}
 _BLE_PERFORMANCE_LOCK = threading.Lock()
+_BLE_CONNECTION: Any = None
+_BLE_CONNECTION_INFO: dict[str, Any] = {}
+_BLE_CONNECTION_LOCK = threading.Lock()
+
+
+def _wait_for_hello(connection: Any, timeout: float) -> dict[str, Any] | None:
+    """Handshake across boards that reset when the USB-UART handle opens.
+
+    Opening the FTDI port can toggle reset, so a single hello written
+    immediately after ``Serial(...)`` is often consumed while the bootloader
+    is still printing.  Retry at a low rate while draining boot text; this
+    keeps the API deterministic without treating boot logs as protocol data.
+    """
+    deadline = time.monotonic() + timeout
+    next_probe = 0.0
+    while time.monotonic() < deadline:
+        now = time.monotonic()
+        if now >= next_probe:
+            try:
+                connection.write(b'{"command":"hello"}\n')
+                connection.flush()
+            except Exception:
+                return None
+            next_probe = now + 0.75
+        raw = connection.readline()
+        if not raw:
+            continue
+        try:
+            event = json.loads(raw.decode("utf-8", errors="replace").strip())
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            continue
+        if isinstance(event, dict) and event.get("type") == "hello":
+            # A reset may have queued replies from probes sent while the
+            # firmware was booting.  They are handshake noise, not a user
+            # command response; discard them so the next manual hello gets a
+            # single, unambiguous reply.
+            try:
+                connection.reset_input_buffer()
+            except Exception:
+                pass
+            return {k: v for k, v in event.items() if k != "authKeyHex"}
+    return None
+
+
+def connect_ble_performance(body: dict[str, Any]) -> dict[str, Any]:
+    global _BLE_CONNECTION, _BLE_CONNECTION_INFO
+    port = str(body.get("port") or "").strip().upper()
+    if not _COM_PATTERN.fullmatch(port):
+        raise protocol.ProtocolError("请选择有效的ESP32 USB串口")
+    baudrate = _integer(body, "baudrate", 1_200, 4_000_000, 115_200)
+    serial, _list_ports = serial_modules()
+    with _BLE_PERFORMANCE_LOCK:
+        if any(session.state not in _TERMINAL_STATES for session in _BLE_PERFORMANCE_SESSIONS.values()):
+            raise protocol.ProtocolError("BLE性能测试正在运行，请先停止测试再重新连接ESP32")
+    with _BLE_CONNECTION_LOCK:
+        if _BLE_CONNECTION is not None and getattr(_BLE_CONNECTION, "is_open", False):
+            if _BLE_CONNECTION_INFO.get("port") == port and _BLE_CONNECTION_INFO.get("baudrate") == baudrate:
+                # The page can lose its state while the process still owns a
+                # live handle.  Validate the handle with a real firmware hello
+                # before reporting connected; a stale handle is closed and
+                # replaced below instead of forcing a USB replug.
+                try:
+                    _BLE_CONNECTION.reset_input_buffer()
+                    hello = _wait_for_hello(_BLE_CONNECTION, 4.0)
+                    if hello is not None:
+                        _BLE_CONNECTION_INFO["hello"] = hello
+                        return {"ok": True, "connected": True, "port": port, "baudrate": baudrate}
+                except Exception:
+                    pass
+            try:
+                _BLE_CONNECTION.close()
+            except Exception:
+                pass
+            _BLE_CONNECTION = None
+            _BLE_CONNECTION_INFO = {}
+        try:
+            connection = serial.Serial(port=port, baudrate=baudrate, timeout=0.25, write_timeout=2, dsrdtr=False, rtscts=False)
+            connection.dtr = False
+            connection.rts = False
+            connection.reset_input_buffer()
+            hello = _wait_for_hello(connection, 8.0)
+            if hello is None:
+                connection.close()
+                raise protocol.ProtocolError("5秒内未收到ESP32固件hello，请确认已烧录性能固件并选择右侧USB串口")
+            _BLE_CONNECTION = connection
+            _BLE_CONNECTION_INFO = {"port": port, "baudrate": baudrate, "hello": hello, "connectedAt": time.time()}
+            return {"ok": True, "connected": True, **_BLE_CONNECTION_INFO}
+        except Exception:
+            raise
+
+
+def disconnect_ble_performance(_body: dict[str, Any]) -> dict[str, Any]:
+    global _BLE_CONNECTION, _BLE_CONNECTION_INFO
+    with _BLE_PERFORMANCE_LOCK:
+        sessions = list(_BLE_PERFORMANCE_SESSIONS.values())
+    for session in sessions:
+        if session.state not in _TERMINAL_STATES:
+            session.stop_requested = True
+            session.stop_requested_at = time.monotonic()
+    with _BLE_CONNECTION_LOCK:
+        connection = _BLE_CONNECTION
+        _BLE_CONNECTION = None
+        _BLE_CONNECTION_INFO = {}
+    if connection is not None:
+        try:
+            connection.write(b'{"command":"stop"}\n')
+            connection.flush()
+        except Exception:
+            pass
+        try:
+            # Explicitly clear the board LED before releasing the serial handle.
+            # This also works when the browser disconnects after a completed test.
+            connection.reset_input_buffer()
+            connection.write(b'{"command":"led","color":"off"}\n')
+            connection.flush()
+            # Give the firmware a short, bounded window to consume the command
+            # and acknowledge it before closing the OS handle.  Closing
+            # immediately after write can drop the final UART bytes on some
+            # USB-UART bridges, leaving the status LED in its previous color.
+            deadline = time.monotonic() + 0.8
+            while time.monotonic() < deadline:
+                raw = connection.readline()
+                if not raw:
+                    continue
+                try:
+                    event = json.loads(raw.decode("utf-8", errors="replace").strip())
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    continue
+                if isinstance(event, dict) and event.get("type") == "led" and event.get("color") == "off" and event.get("status") == "ok":
+                    break
+        except Exception:
+            pass
+        try:
+            connection.close()
+        except Exception:
+            pass
+    return {"ok": True, "connected": False}
+
+
+def ble_performance_connection_status(_body: dict[str, Any]) -> dict[str, Any]:
+    with _BLE_CONNECTION_LOCK:
+        return {"ok": True, "connected": bool(_BLE_CONNECTION is not None and getattr(_BLE_CONNECTION, "is_open", False)), **_BLE_CONNECTION_INFO}
+
+
+# Ensure a normal service restart releases the OS serial handle even when the
+# browser never clicked “断开ESP32”.
+atexit.register(disconnect_ble_performance, {})
 
 
 def start_ble_performance(body: dict[str, Any]) -> dict[str, Any]:
+    global _BLE_CONNECTION, _BLE_CONNECTION_INFO
     command, config = build_ble_performance_command(body)
+    # A browser refresh or service restart can leave a cached "connected"
+    # flag while the Python process owns a stale serial handle.  Validate the
+    # handle with a real hello immediately before starting the test; if it is
+    # stale, close and transparently reopen the selected port once.
+    with _BLE_CONNECTION_LOCK:
+        current = _BLE_CONNECTION
+        same_port = bool(
+            current is not None
+            and getattr(current, "is_open", False)
+            and _BLE_CONNECTION_INFO.get("port") == config["port"]
+            and _BLE_CONNECTION_INFO.get("baudrate") == config["baudrate"]
+        )
+        healthy = False
+        if same_port:
+            try:
+                current.reset_input_buffer()
+                hello = _wait_for_hello(current, 2.5)
+                if hello is not None:
+                    _BLE_CONNECTION_INFO["hello"] = hello
+                    healthy = True
+            except Exception:
+                healthy = False
+        if not healthy:
+            if current is not None:
+                try:
+                    current.close()
+                except Exception:
+                    pass
+            _BLE_CONNECTION = None
+            _BLE_CONNECTION_INFO = {}
+    if not healthy:
+        try:
+            connect_ble_performance({"port": config["port"], "baudrate": config["baudrate"]})
+        except Exception as exc:
+            raise protocol.ProtocolError("ESP32串口连接已失效，请重新连接ESP32后再开始测试") from exc
+    # Drain any previous session threads so they do not race with the new one
+    # for UART RX or hold the firmware busy while we send the next run command.
+    with _BLE_PERFORMANCE_LOCK:
+        for old_session in list(_BLE_PERFORMANCE_SESSIONS.values()):
+            if old_session.state in _TERMINAL_STATES:
+                continue
+            old_session.stop()
+    for old_session in list(_BLE_PERFORMANCE_SESSIONS.values()):
+        if old_session.state in _TERMINAL_STATES or old_session.thread is None:
+            continue
+        try:
+            old_session.thread.join(timeout=3.0)
+        except Exception:
+            pass
     session_id = uuid.uuid4().hex
     session = BlePerformanceSession(session_id, command, config)
     with _BLE_PERFORMANCE_LOCK:

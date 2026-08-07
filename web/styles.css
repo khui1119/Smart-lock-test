@@ -81,12 +81,15 @@ body {
 
 .performance-workspace {
   display: grid;
+  grid-template-columns: minmax(300px, 0.9fr) minmax(0, 2fr);
   max-width: 1480px;
   margin: 0 auto;
   gap: 12px;
+  align-items: start;
 }
 
 .performance-common-settings {
+  grid-column: 1 / -1;
   padding: 16px;
 }
 
@@ -114,6 +117,7 @@ body {
 }
 
 .performance-tabs {
+  grid-column: 2;
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
@@ -127,7 +131,15 @@ body {
 
 .performance-panel,
 .performance-output {
+  grid-column: 2;
   padding: 16px;
+}
+
+.performance-output {
+  grid-column: 1;
+  grid-row: 2 / span 2;
+  position: sticky;
+  top: 18px;
 }
 
 .performance-panel-head,
@@ -137,6 +149,35 @@ body {
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 14px;
+}
+
+.wifi-suite-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.wifi-suite-actions output {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.performance-panel-head .performance-actions {
+  flex: 1 1 auto;
+  min-width: 0;
+  align-items: center;
+  flex-wrap: nowrap;
+  margin-top: 0;
+  justify-content: flex-end;
+}
+
+.performance-panel-head .performance-actions button {
+  flex: 0 0 auto;
+  min-width: 88px;
+  white-space: nowrap;
+  writing-mode: horizontal-tb;
 }
 
 .performance-state {
@@ -154,6 +195,31 @@ body {
   display: grid;
   grid-template-columns: repeat(4, minmax(150px, 1fr));
   gap: 10px;
+}
+
+.performance-thresholds {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(150px, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f7f9fc;
+}
+
+.performance-thresholds h3 {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--text);
+  font-size: 14px;
+}
+
+.performance-thresholds label {
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
 }
 
 .performance-form-grid label,
@@ -181,6 +247,51 @@ body {
   color: var(--text);
 }
 
+.wifi-iperf-instructions {
+  display: grid;
+  gap: 8px;
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-left: 3px solid var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.wifi-iperf-instructions p {
+  margin: 0;
+}
+
+.wifi-iperf-instructions > p code {
+  display: inline;
+  min-height: 0;
+  padding: 1px 5px;
+  white-space: nowrap;
+}
+
+.wifi-command-row {
+  display: grid;
+  grid-template-columns: auto minmax(180px, 1fr) auto minmax(180px, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+
+.wifi-command-box {
+  display: block;
+  padding: 9px 11px;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--text);
+  font-family: Consolas, "Courier New", monospace;
+  white-space: nowrap;
+}
+
+.wifi-iperf-footnote {
+  color: var(--muted);
+  font-size: 13px;
+}
+
 .command-preview {
   margin: 12px 0 0;
   padding: 10px 12px;
@@ -188,6 +299,7 @@ body {
   border: 1px solid var(--line);
   border-radius: 8px;
   background: #f7f9fc;
+  color: #111827;
 }
 
 .performance-actions {
@@ -195,6 +307,27 @@ body {
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 14px;
+}
+
+.performance-action-message {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: min(42vw, 520px);
+  overflow: hidden;
+  align-self: center;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.performance-action-message:empty {
+  display: none;
+}
+
+.performance-output {
+  margin-bottom: 14px;
 }
 
 .performance-output-head h2 {
@@ -1745,7 +1878,30 @@ pre {
 }
 
 @media (max-width: 1100px) {
+  .performance-workspace {
+    grid-template-columns: 1fr;
+  }
+
+  .performance-common-settings,
+  .performance-tabs,
+  .performance-panel,
+  .performance-output {
+    grid-column: 1;
+    grid-row: auto;
+  }
+
+  .performance-output {
+    position: static;
+  }
+
+  .performance-panel-head .performance-actions {
+    width: 100%;
+    flex-wrap: nowrap;
+    margin-top: 14px;
+  }
+
   .performance-form-grid,
+  .performance-thresholds,
   .ble-stage-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -1768,7 +1924,13 @@ pre {
   }
 
   .performance-form-grid,
+  .performance-thresholds,
   .ble-stage-grid {
     grid-template-columns: 1fr;
+  }
+
+  .wifi-command-row {
+    grid-template-columns: 1fr;
+    gap: 5px;
   }
 }

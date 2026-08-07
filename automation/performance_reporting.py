@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import html
 import json
+import re
 from datetime import datetime
 from typing import Any
 
@@ -9,81 +10,693 @@ import mqtt_protocol as protocol
 from automation.reporting import REPORT_ROOT
 
 
+def _number(value: Any) -> float | None:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _check(name: str, actual: Any, operator: str, limit: Any) -> dict[str, Any]:
+    actual_n, limit_n = _number(actual), _number(limit)
+    passed = actual_n is not None and limit_n is not None and (actual_n <= limit_n if operator == "<=" else actual_n >= limit_n)
+    return {"name": name, "actual": actual, "operator": operator, "limit": limit, "passed": passed}
+
+
+def _rate_mbps(value: Any) -> float | None:
+    if isinstance(value, dict):
+        number = _number(value.get("value"))
+        unit = str(value.get("unit") or "").lower()
+        if number is None:
+            return None
+        if unit.startswith("g"):
+            return number * 1000
+        if unit.startswith("k"):
+            return number / 1000
+        return number
+    return _number(value)
+
+
+def _result(checks: list[dict[str, Any]]) -> dict[str, Any]:
+    passed = bool(checks) and all(item["passed"] for item in checks)
+    return {"passed": passed, "checks": checks, "message": "通过" if passed else "失败"}
+
+
+def evaluate_wifi_result(test_type: str, summary: dict[str, Any], thresholds: dict[str, Any] | None = None) -> dict[str, Any]:
+    t = thresholds or {}
+    checks: list[dict[str, Any]] = []
+    if test_type == "ping":
+        checks.extend([
+            _check("平均时延", summary.get("averageMs"), "<=", t.get("maxAverageMs", 100)),
+            _check("P95时延", summary.get("p95Ms"), "<=", t.get("maxP95Ms", 200)),
+            _check("丢包率", summary.get("lossPercent"), "<=", t.get("maxLossPercent", 1)),
+        ])
+    elif test_type == "tcp":
+        checks.append(_check("平均吞吐量(Mbps)", _rate_mbps(summary.get("averageRate") or summary.get("lastRate")), ">=", t.get("minThroughput", 0)))
+        if "minPeakThroughput" in t:
+            checks.append(_check("峰值吞吐量(Mbps)", _rate_mbps(summary.get("peakRate") or summary.get("lastRate")), ">=", t["minPeakThroughput"]))
+    elif test_type == "udp":
+        checks.extend([
+            _check("平均吞吐量(Mbps)", _rate_mbps(summary.get("averageRate") or summary.get("lastRate")), ">=", t.get("minThroughput", 0)),
+            _check("抖动", summary.get("jitterMs"), "<=", t.get("maxJitterMs", 20)),
+            _check("丢包率", summary.get("lossPercent"), "<=", t.get("maxLossPercent", 1)),
+        ])
+    elif test_type in {"stress", "mqtt-blocking"}:
+        checks.extend(evaluate_wifi_result("tcp", summary.get("tcp") or {}, t)["checks"])
+        checks.extend(evaluate_wifi_result("ping", summary.get("ping") or {}, t)["checks"])
+        if test_type == "mqtt-blocking":
+            mqtt = summary.get("mqtt") or {}
+            checks.extend([
+                _check("MQTT平均RTT", mqtt.get("averageRttMs"), "<=", t.get("maxMqttRttMs", 1000)),
+                _check("MQTT丢失率", mqtt.get("lossPercent"), "<=", t.get("maxMqttLossPercent", 1)),
+            ])
+    return _result(checks)
+
+
+def evaluate_ble_result(test_type: str, summary: dict[str, Any], thresholds: dict[str, Any] | None = None) -> dict[str, Any]:
+    t = thresholds or {}
+    metrics = summary.get("metrics") or {}
+    checks: list[dict[str, Any]] = []
+    if test_type == "timing":
+        checks.extend([
+            _check("总连接时长", metrics.get("totalMs"), "<=", t.get("maxTotalMs", 10000)),
+        ])
+    elif test_type == "stability":
+        total = float(summary.get("querySucceeded", 0) or 0) + float(summary.get("queryFailed", 0) or 0)
+        failure_rate = float(summary.get("failureRate", (summary.get("queryFailed", 0) or 0) * 100 / total if total else 100))
+        checks.extend([
+            _check("心跳失败率", failure_rate, "<=", t.get("maxFailureRate", 1)),
+            _check("断线次数", summary.get("disconnects"), "<=", t.get("maxDisconnects", 0)),
+        ])
+    elif test_type == "cycle":
+        requested = float(summary.get("requested", 0) or 0)
+        failed = float(summary.get("failed", 0) or 0)
+        failure_rate = failed * 100 / requested if requested else 100
+        average = (summary.get("averageMetrics") or {}).get("totalMs")
+        checks.extend([
+            _check("循环失败率", failure_rate, "<=", t.get("maxFailureRate", 1)),
+            _check("平均连接时长", average, "<=", t.get("maxAverageTotalMs", 10000)),
+        ])
+    else:
+        total = float(summary.get("querySucceeded", 0) or 0) + float(summary.get("queryFailed", 0) or 0)
+        failure_rate = float(summary.get("failureRate", (summary.get("queryFailed", 0) or 0) * 100 / total if total else 100))
+        checks.extend([
+            _check("查询失败率", failure_rate, "<=", t.get("maxFailureRate", 1)),
+            _check("最大配置查询RTT", summary.get("maxRttMs"), "<=", t.get("maxQueryRttMs", 1000)),
+        ])
+    return _result(checks)
+
+
+def _safe_record(record: dict[str, Any]) -> dict[str, Any]:
+    clean = dict(record)
+    clean.pop("status", None)
+    clean.pop("rawOutput", None)
+    config = dict(clean.get("config") or {})
+    if "authKeyHex" in config:
+        config["authKeyHex"] = "[REDACTED]"
+    if isinstance(config.get("mqtt"), dict):
+        mqtt_config = dict(config["mqtt"])
+        if "password" in mqtt_config:
+            mqtt_config["password"] = "[REDACTED]"
+        config["mqtt"] = mqtt_config
+    clean["config"] = config
+    if not clean.get("evaluation"):
+        if clean.get("kind") == "wifi-performance":
+            clean["evaluation"] = evaluate_wifi_result(clean.get("testType", ""), clean.get("summary") or {}, config.get("thresholds"))
+        else:
+            clean["evaluation"] = evaluate_ble_result(clean.get("testType", ""), clean.get("summary") or {}, config.get("thresholds"))
+    return clean
+
+
+def _rows(summary: dict[str, Any], test_type: str) -> list[tuple[str, Any, str, Any]]:
+    if test_type == "ping":
+        return [("发送", summary.get("sent"), "接收", summary.get("received")), ("平均时延(ms)", summary.get("averageMs"), "P95(ms)", summary.get("p95Ms")), ("丢包率(%)", summary.get("lossPercent"), "最大时延(ms)", summary.get("maxMs"))]
+    if test_type == "udp":
+        return [("平均吞吐", summary.get("averageRate") or summary.get("lastRate"), "峰值吞吐", summary.get("peakRate")), ("抖动(ms)", summary.get("jitterMs"), "丢包率(%)", summary.get("lossPercent"))]
+    if test_type == "timing":
+        metrics = summary.get("metrics") or {}
+        return [("成功样本", summary.get("succeeded"), "失败样本", summary.get("failed")), ("扫描(ms)", metrics.get("scanMs"), "建立连接(ms)", metrics.get("connectMs")), ("服务发现(ms)", metrics.get("serviceMs"), "订阅通知(ms)", metrics.get("notifyMs")), ("认证(ms)", metrics.get("authMs"), "状态查询RTT(ms)", metrics.get("queryRttMs")), ("总连接时长(ms)", metrics.get("totalMs"), "扫描RSSI", summary.get("scanRssi"))]
+    if test_type == "stability":
+        return [("心跳成功", summary.get("querySucceeded"), "心跳失败", summary.get("queryFailed")), ("断线次数", summary.get("disconnects"), "重连次数", summary.get("reconnects")), ("RSSI最小", summary.get("rssiMin"), "RSSI平均", summary.get("rssiAverage")), ("RSSI最大", summary.get("rssiMax"), "失败率(%)", summary.get("failureRate"))]
+    if test_type == "cycle":
+        metrics = summary.get("averageMetrics") or {}
+        return [("请求轮数", summary.get("requested"), "成功轮数", summary.get("succeeded")), ("失败轮数", summary.get("failed"), "平均总时长(ms)", metrics.get("totalMs")), ("平均服务发现(ms)", metrics.get("serviceMs"), "平均状态查询RTT(ms)", metrics.get("queryRttMs"))]
+    if test_type == "stress":
+        return [("查询成功", summary.get("querySucceeded"), "查询失败", summary.get("queryFailed")), ("失败率(%)", summary.get("lossPercent"), "最大RTT(ms)", summary.get("maxRttMs")), ("最终间隔(ms)", summary.get("finalIntervalMs"), "连接丢失", summary.get("connectionLost"))]
+    if test_type == "mqtt-blocking":
+        mqtt = summary.get("mqtt") or {}
+        tcp, ping = summary.get("tcp") or {}, summary.get("ping") or {}
+        return [("TCP平均吞吐", tcp.get("averageRate") or tcp.get("lastRate"), "TCP峰值吞吐", tcp.get("peakRate")), ("Ping平均时延(ms)", ping.get("averageMs"), "Ping丢包率(%)", ping.get("lossPercent")), ("MQTT发送", mqtt.get("sent"), "MQTT回复", mqtt.get("received")), ("MQTT丢失率(%)", mqtt.get("lossPercent"), "MQTT平均RTT(ms)", mqtt.get("averageRttMs")), ("MQTT P95 RTT(ms)", mqtt.get("p95RttMs"), "MQTT最大RTT(ms)", mqtt.get("maxRttMs"))]
+    return [("平均吞吐", summary.get("averageRate") or summary.get("lastRate"), "峰值吞吐", summary.get("peakRate")), ("统计间隔数", len(summary.get("intervals") or []), "退出码", summary.get("exitCode"))]
+
+
 def _markdown(payload: dict[str, Any]) -> str:
     record = payload["record"]
+    config, summary, evaluation = record.get("config") or {}, record.get("summary") or {}, record.get("evaluation") or {}
     title = "蓝牙性能测试报告" if record.get("kind") == "ble-performance" else "WiFi性能测试报告"
-    summary = record.get("summary") or {}
-    config = record.get("config") or {}
-    lines = [
-        f"# {title}",
-        "",
-        f"- 生成时间：{payload['generatedAt']}",
-        f"- 测试类型：{record.get('testType', '')}",
-        f"- 状态：{record.get('status', '')}",
-        f"- 命令：`{record.get('command', '')}`",
-        f"- 测试场景：{config.get('scenario') or '未填写'}",
-        "",
-        "## 参数",
-        "",
-        "```json",
-        json.dumps(config, ensure_ascii=False, indent=2),
-        "```",
-        "",
-        "## 汇总",
-        "",
-        "```json",
-        json.dumps(summary, ensure_ascii=False, indent=2),
-        "```",
-        "",
-        "## 原始输出",
-        "",
-        "```text",
-        "\n".join(record.get("rawOutput") or []),
-        "```",
-        "",
-    ]
-    return "\n".join(lines)
+    lines = [f"# {title}", "", f"生成时间：{payload['generatedAt']}", f"测试类型：{record.get('testType', '')}", f"测试场景：{config.get('scenario') or ''}", f"判定：{evaluation.get('message', '失败')}", "", "## 统计信息", "", "| 指标 | 数值 | 指标 | 数值 |", "|---|---:|---|---:|"]
+    lines.extend("| " + " | ".join(str(item if item is not None else "-") for item in row) + " |" for row in _rows(summary, record.get("testType", "")))
+    lines.extend(["", "## 阈值判定", "", "| 项目 | 实际 | 条件 | 阈值 | 结果 |", "|---|---:|:---:|---:|:---:|"])
+    lines.extend(f"| {item['name']} | {item['actual']} | {item['operator']} | {item['limit']} | {'通过' if item['passed'] else '失败'} |" for item in evaluation.get("checks", []))
+    return "\n".join(lines) + "\n"
+
+
+def _html(payload: dict[str, Any]) -> str:
+    record = _safe_record(payload["record"])
+    config, summary, evaluation = record.get("config") or {}, record.get("summary") or {}, record.get("evaluation") or {}
+    title = "蓝牙性能测试报告" if record.get("kind") == "ble-performance" else "WiFi性能测试报告"
+    rows = "".join(f"<tr><td>{html.escape(str(a))}</td><td>{html.escape(str(b if b is not None else '-'))}</td><td>{html.escape(str(c))}</td><td>{html.escape(str(d if d is not None else '-'))}</td></tr>" for a, b, c, d in _rows(summary, record.get("testType", "")))
+    checks = "".join(f"<tr><td>{html.escape(str(item['name']))}</td><td>{html.escape(str(item['actual']))}</td><td>{item['operator']}</td><td>{html.escape(str(item['limit']))}</td><td class={'ok' if item['passed'] else 'bad'}>{'通过' if item['passed'] else '失败'}</td></tr>" for item in evaluation.get("checks", []))
+    verdict_class = "pass" if evaluation.get("passed") else "fail"
+    return f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>{html.escape(title)}</title><style>body{{max-width:1100px;margin:32px auto;padding:0 20px;font-family:Segoe UI,Microsoft YaHei,sans-serif;color:#182230}}table{{width:100%;border-collapse:collapse;margin:16px 0 28px}}th,td{{border:1px solid #d8dee8;padding:10px;text-align:left}}th{{background:#f1f4f8}}.ok,.pass{{color:#16803c;font-weight:700}}.bad,.fail{{color:#c62828;font-weight:700}}</style></head><body><h1>{html.escape(title)}</h1><p>生成时间：{html.escape(payload['generatedAt'])}</p><p>测试类型：{html.escape(str(record.get('testType','')))}　测试场景：{html.escape(str(config.get('scenario') or ''))}</p><h2>统计信息</h2><table><thead><tr><th>指标</th><th>数值</th><th>指标</th><th>数值</th></tr></thead><tbody>{rows}</tbody></table><h2>阈值判定：<span class="{verdict_class}">{html.escape(str(evaluation.get('message','失败')))}</span></h2><table><thead><tr><th>项目</th><th>实际</th><th>条件</th><th>阈值</th><th>结果</th></tr></thead><tbody>{checks}</tbody></table><h2>测试参数</h2><pre>{html.escape(json.dumps(config, ensure_ascii=False, indent=2))}</pre></body></html>'''
+
+
+_REPORT_TEST_TYPES = {
+    "ping": "Ping",
+    "tcp": "TCP 吞吐",
+    "udp": "UDP 吞吐、抖动与丢包",
+    "stress": "WiFi 压测" ,
+    "mqtt-blocking": "MQTT 消息堵塞",
+    "timing": "连接时长",
+    "stability": "连接稳定性",
+    "cycle": "循环连接断开",
+}
+
+
+def _report_number(value: Any) -> str:
+    number = _number(value)
+    if number is None:
+        return "-"
+    return f"{number:.2f}"
+
+
+def _report_time_ms(value: Any) -> str:
+    number = _number(value)
+    return "-" if number is None else f"{number / 1000:.2f} s"
+
+
+def _report_rate(value: Any) -> str:
+    if isinstance(value, dict):
+        number = _number(value.get("value"))
+        unit = str(value.get("unit") or "")
+        return "-" if number is None else f"{number:.2f} {unit}".strip()
+    return _report_number(value)
+
+
+def _report_time_check(name: str) -> bool:
+    return any(token in str(name) for token in ("时长", "RTT", "服务发现", "认证"))
+
+
+def _report_check_value(item: dict[str, Any], key: str, is_ble: bool) -> str:
+    value = item.get(key)
+    if is_ble and _report_time_check(str(item.get("name") or "")):
+        return _report_time_ms(value)
+    return _report_number(value) if isinstance(value, (int, float)) else str(value if value is not None else "-")
+
+
+def _rows(summary: dict[str, Any], test_type: str) -> list[tuple[str, Any]]:
+    if test_type == "timing":
+        metrics = summary.get("metrics") or {}
+        return [("成功样本", summary.get("succeeded")), ("失败样本", summary.get("failed")),
+                ("平均扫描发现（s）", _report_time_ms(metrics.get("scanMs"))), ("平均建立连接（s）", _report_time_ms(metrics.get("connectMs"))),
+                ("平均扫描到连接成功（s）", _report_time_ms(metrics.get("scanToConnectedMs"))), ("平均服务发现（s）", _report_time_ms(metrics.get("serviceMs"))),
+                ("平均订阅通知（s）", _report_time_ms(metrics.get("notifyMs"))), ("平均认证（s）", _report_time_ms(metrics.get("authMs"))),
+                ("平均状态查询 RTT（s）", _report_time_ms(metrics.get("queryRttMs"))), ("平均总连接时长（s）", _report_time_ms(metrics.get("totalMs")))]
+    if test_type == "cycle":
+        metrics = summary.get("averageMetrics") or {}
+        return [("请求轮数", summary.get("requested")), ("成功轮数", summary.get("succeeded")),
+                ("失败轮数", summary.get("failed")), ("平均总连接时长（s）", _report_time_ms(metrics.get("totalMs")))]
+    if test_type == "stability":
+        return [("心跳成功", summary.get("querySucceeded")), ("心跳失败", summary.get("queryFailed")),
+                ("断线次数", summary.get("disconnects")), ("重连次数", summary.get("reconnects")),
+                ("RSSI 最小", summary.get("rssiMin")), ("RSSI 平均", summary.get("rssiAverage")),
+                ("RSSI 最大", summary.get("rssiMax")), ("失败率（%）", _report_number(summary.get("failureRate")))]
+    if test_type == "stress":
+        return [("查询成功", summary.get("querySucceeded")), ("查询失败", summary.get("queryFailed")),
+                ("失败率（%）", _report_number(summary.get("lossPercent"))), ("最大 RTT（s）", _report_time_ms(summary.get("maxRttMs"))),
+                ("最终间隔（s）", _report_time_ms(summary.get("finalIntervalMs"))), ("连接丢失", summary.get("connectionLost"))]
+    if test_type == "mqtt-blocking":
+        mqtt = summary.get("mqtt") or {}
+        tcp, ping = summary.get("tcp") or {}, summary.get("ping") or {}
+        return [("TCP 平均吞吐（Mbps）", _report_rate(tcp.get("averageRate") or tcp.get("lastRate"))),
+                ("TCP 峰值吞吐（Mbps）", _report_rate(tcp.get("peakRate"))),
+                ("Ping 平均时延（ms）", _report_number(ping.get("averageMs"))), ("Ping 丢包率（%）", _report_number(ping.get("lossPercent"))),
+                ("MQTT 发送次数（次）", mqtt.get("sent")), ("MQTT 回复次数（次）", mqtt.get("received")),
+                ("MQTT 丢失率（%）", _report_number(mqtt.get("lossPercent"))), ("MQTT 平均 RTT（ms）", _report_number(mqtt.get("averageRttMs"))),
+                ("MQTT P95 RTT（ms）", _report_number(mqtt.get("p95RttMs"))), ("MQTT 最大 RTT（ms）", _report_number(mqtt.get("maxRttMs")))]
+    return _legacy_rows(summary, test_type)
+
+
+def _legacy_rows(summary: dict[str, Any], test_type: str) -> list[tuple[str, Any]]:
+    if test_type == "ping":
+        return [("发送次数", summary.get("sent")), ("接收次数", summary.get("received")),
+                ("平均时延（ms）", _report_number(summary.get("averageMs"))), ("P95 时延（ms）", _report_number(summary.get("p95Ms"))),
+                ("丢包率（%）", _report_number(summary.get("lossPercent"))), ("最大时延（ms）", _report_number(summary.get("maxMs")))]
+    if test_type == "udp":
+        return [("平均吞吐（Mbps）", _report_rate(summary.get("averageRate") or summary.get("lastRate"))),
+                ("峰值吞吐（Mbps）", _report_rate(summary.get("peakRate"))),
+                ("抖动（ms）", _report_number(summary.get("jitterMs"))), ("丢包率（%）", _report_number(summary.get("lossPercent")))]
+    return [("平均吞吐（Mbps）", _report_rate(summary.get("averageRate") or summary.get("lastRate"))),
+            ("峰值吞吐（Mbps）", _report_rate(summary.get("peakRate"))),
+            ("统计间隔数（次）", len(summary.get("intervals") or [])), ("退出码", summary.get("exitCode"))]
+
+
+def _markdown(payload: dict[str, Any]) -> str:
+    record = payload["record"]
+    config, summary, evaluation = record.get("config") or {}, record.get("summary") or {}, record.get("evaluation") or {}
+    title = "蓝牙性能测试报告" if record.get("kind") == "ble-performance" else "WiFi 性能测试报告"
+    test_type = _REPORT_TEST_TYPES.get(record.get("testType"), str(record.get("testType") or "-"))
+    lines = [f"# {title}", "", f"生成时间：{payload['generatedAt']}", f"测试类型：{test_type}", f"测试场景：{config.get('scenario') or ''}", f"判定：{evaluation.get('message', '失败')}", "", "## 统计信息", "", "| 指标 | 数值 |", "|---|---:|"]
+    lines.extend("| " + " | ".join(str(item if item is not None else "-") for item in row) + " |" for row in _rows(summary, record.get("testType", "")))
+    is_ble = record.get("kind") == "ble-performance"
+    lines.extend(["", "## 阈值判定", "", "| 项目 | 实际 | 条件 | 阈值 | 结果 |", "|---|---:|:---:|---:|:---:|"])
+    lines.extend(f"| {item['name']} | {_report_check_value(item, 'actual', is_ble)} | {item['operator']} | {_report_check_value(item, 'limit', is_ble)} | {'通过' if item['passed'] else '失败'} |" for item in evaluation.get("checks", []))
+    return "\n".join(lines) + "\n"
+
+
+def _html(payload: dict[str, Any]) -> str:
+    record = _safe_record(payload["record"])
+    config, summary, evaluation = record.get("config") or {}, record.get("summary") or {}, record.get("evaluation") or {}
+    title = "蓝牙性能测试报告" if record.get("kind") == "ble-performance" else "WiFi 性能测试报告"
+    test_type = _REPORT_TEST_TYPES.get(record.get("testType"), str(record.get("testType") or "-"))
+    rows = "".join(f"<tr><td>{html.escape(str(a))}</td><td>{html.escape(str(b if b is not None else '-'))}</td></tr>" for a, b in _rows(summary, record.get("testType", "")))
+    is_ble = record.get("kind") == "ble-performance"
+    checks = "".join(f"<tr><td>{html.escape(str(item['name']))}</td><td>{html.escape(_report_check_value(item, 'actual', is_ble))}</td><td>{item['operator']}</td><td>{html.escape(_report_check_value(item, 'limit', is_ble))}</td><td class={'ok' if item['passed'] else 'bad'}>{'通过' if item['passed'] else '失败'}</td></tr>" for item in evaluation.get("checks", []))
+    verdict_class = "pass" if evaluation.get("passed") else "fail"
+    return f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{html.escape(title)}</title><style>body{{max-width:1100px;margin:32px auto;padding:0 20px;font-family:Segoe UI,Microsoft YaHei,sans-serif;color:#182230}}table{{width:100%;border-collapse:collapse;margin:16px 0 28px}}th,td{{border:1px solid #d8dee8;padding:10px;text-align:left}}th{{background:#f1f4f8}}.ok,.pass{{color:#16803c;font-weight:700}}.bad,.fail{{color:#c62828;font-weight:700}}@media(max-width:700px){{table{{font-size:12px}}th,td{{padding:6px}}}}</style></head><body><h1>{html.escape(title)}</h1><p>生成时间：{html.escape(payload['generatedAt'])}</p><p>测试类型：{html.escape(test_type)}　测试场景：{html.escape(str(config.get('scenario') or ''))}</p><h2>统计信息</h2><table><thead><tr><th>指标</th><th>数值</th></tr></thead><tbody>{rows}</tbody></table><h2>阈值判定：<span class="{verdict_class}">{html.escape(str(evaluation.get('message','失败')))}</span></h2><table><thead><tr><th>项目</th><th>实际</th><th>条件</th><th>阈值</th><th>结果</th></tr></thead><tbody>{checks}</tbody></table><h2>测试参数</h2><pre>{html.escape(json.dumps(config, ensure_ascii=False, indent=2))}</pre></body></html>'''
+
+
+def _report_scalar(value: Any) -> str:
+    if value is None or value == "":
+        return "-"
+    number = _number(value)
+    if number is None:
+        return str(value)
+    return str(int(number)) if number.is_integer() else f"{number:.2f}"
+
+
+def _report_ms(value: Any) -> str:
+    number = _number(value)
+    return "-" if number is None else f"{number:.2f} ms"
+
+
+def _report_seconds(value: Any) -> str:
+    number = _number(value)
+    return "-" if number is None else f"{number:.2f} s"
+
+
+def _report_bytes(value: Any) -> str:
+    if not isinstance(value, dict):
+        return _report_scalar(value)
+    number = _number(value.get("value"))
+    return "-" if number is None else f"{number:.3f} {value.get('unit') or ''}".strip()
+
+
+_UDP_RX_TOTAL_RE = re.compile(
+    r"UDP_RX:\s*\[Total\]\s+(?P<start>[0-9.]+)\s*-\s*(?P<end>[0-9.]+)\s+"
+    r"(?P<bytes>[0-9.]+)\s*(?P<byte_unit>[KMG]?Bytes)\s+"
+    r"(?P<rate>[0-9.]+)\s*(?P<rate_unit>[KMG]?bits/sec)",
+    re.IGNORECASE,
+)
+
+_IPERF_DEVICE_TOTAL_RE = re.compile(
+    r"(?:(?:TCP|UDP)_RX\s*:\s*)?(?:\[Total\]\s*)?"
+    r"(?P<start>[0-9.]+)\s*-\s*(?P<end>[0-9.]+)\s*(?:sec\s+)?"
+    r"(?P<bytes>[0-9.]+)\s*(?P<byte_unit>[KMG]?Bytes)\s+"
+    r"(?P<rate>[0-9.]+)\s*(?P<rate_unit>[KMG]?bits/sec)",
+    re.IGNORECASE,
+)
+
+
+def _parse_udp_device_output(text: Any) -> dict[str, Any] | None:
+    """Parse the DA16200 NET iperf UDP_RX total line pasted by the tester."""
+    raw = str(text or "").replace("\u00a0", " ").replace("\u3000", " ")
+    match = _UDP_RX_TOTAL_RE.search(raw)
+    if not match:
+        return None
+    start, end = float(match.group("start")), float(match.group("end"))
+    return {
+        "deviceDurationSeconds": round(max(0.0, end - start), 3),
+        "receivedData": {"value": float(match.group("bytes")), "unit": match.group("byte_unit")},
+        "deviceAverageRate": {"value": float(match.group("rate")), "unit": match.group("rate_unit")},
+        "deviceOutputParsed": True,
+    }
+
+
+def _parse_tcp_device_output(text: Any) -> dict[str, Any] | None:
+    """Parse a DA16200 TCP iperf server summary or a normal iperf interval line."""
+    raw = str(text or "").replace("\u00a0", " ").replace("\u3000", " ")
+    matches = list(_IPERF_DEVICE_TOTAL_RE.finditer(raw))
+    if not matches:
+        return None
+    match = matches[-1]
+    start, end = float(match.group("start")), float(match.group("end"))
+    return {
+        "deviceDurationSeconds": round(max(0.0, end - start), 3),
+        "deviceReceivedData": {"value": float(match.group("bytes")), "unit": match.group("byte_unit")},
+        "deviceAverageRate": {"value": float(match.group("rate")), "unit": match.group("rate_unit")},
+        "deviceOutputParsed": True,
+    }
+
+
+def _enrich_udp_record(record: dict[str, Any]) -> dict[str, Any]:
+    if record.get("testType") != "udp":
+        return record
+    clean = dict(record)
+    config = dict(clean.get("config") or {})
+    parsed = _parse_udp_device_output(config.get("deviceOutput"))
+    if parsed is None:
+        return clean
+    summary = dict(clean.get("summary") or {})
+    summary.update(parsed)
+    sent_rate = _rate_mbps(summary.get("averageRate") or summary.get("lastRate"))
+    received_rate = _rate_mbps(summary.get("deviceAverageRate"))
+    if sent_rate and received_rate is not None:
+        summary["estimatedLossPercent"] = round(max(0.0, (sent_rate - received_rate) * 100 / sent_rate), 3)
+        summary["lossPercent"] = summary["estimatedLossPercent"]
+        summary["lossSource"] = "设备端 UDP_RX 收发带宽估算"
+    clean["config"] = config
+    clean["summary"] = summary
+    return clean
+
+
+def _enrich_tcp_record(record: dict[str, Any]) -> dict[str, Any]:
+    if record.get("testType") != "tcp":
+        return record
+    clean = dict(record)
+    config = dict(clean.get("config") or {})
+    parsed = _parse_tcp_device_output(config.get("deviceOutput"))
+    if parsed is None:
+        return clean
+    summary = dict(clean.get("summary") or {})
+    summary.update(parsed)
+    clean["config"] = config
+    clean["summary"] = summary
+    return clean
+
+
+def _report_rate_range(summary: dict[str, Any]) -> str:
+    low = _report_rate(summary.get("minRate"))
+    high = _report_rate(summary.get("peakRate"))
+    if low == "-":
+        return high
+    if high == "-":
+        return low
+    return f"{low} – {high}"
+
+
+def _wifi_command_lines(record: dict[str, Any]) -> list[str]:
+    values = [record.get("command"), record.get("secondaryCommand")]
+    return [str(value).strip() for value in values if str(value or "").strip()]
+
+
+def _wifi_ping_rows(record: dict[str, Any]) -> tuple[list[str], list[list[str]]]:
+    config, summary = record.get("config") or {}, record.get("summary") or {}
+    return ["发送数据包量", "包大小", "成功接收包量", "丢失数据包量", "丢包率", "最短延迟", "最长延迟", "平均延迟"], [[
+        _report_scalar(summary.get("sent")),
+        f"{_report_scalar(config.get('size'))} Bytes" if config.get("size") is not None else "-",
+        _report_scalar(summary.get("received")),
+        _report_scalar(summary.get("lost")),
+        f"{_report_scalar(summary.get('lossPercent'))}%",
+        _report_ms(summary.get("minMs")),
+        _report_ms(summary.get("maxMs")),
+        _report_ms(summary.get("averageMs")),
+    ]]
+
+
+def _wifi_tcp_rows(record: dict[str, Any]) -> tuple[list[str], list[list[str]]]:
+    config, summary = record.get("config") or {}, record.get("summary") or {}
+    duration = summary.get("durationSeconds") or config.get("duration")
+    stats_duration = summary.get("statisticsIntervalSeconds") or duration
+    return ["PC测试时长", "设备接收时长", "客户端发送数据", "服务端接收数据", "平均吞吐量（PC侧发送）", "平均吞吐量（设备侧接收）", "峰值吞吐量", "最低吞吐量", "波动范围"], [[
+        f"{_report_seconds(duration)}\n（统计区间 {_report_seconds(stats_duration)}）" if duration is not None else "-",
+        _report_seconds(summary.get("deviceDurationSeconds")),
+        _report_bytes(summary.get("transfer")),
+        _report_bytes(summary.get("deviceReceivedData")),
+        _report_rate(summary.get("averageRate") or summary.get("lastRate")),
+        _report_rate(summary.get("deviceAverageRate")),
+        _report_rate(summary.get("peakRate")),
+        _report_rate(summary.get("minRate")),
+        _report_rate_range(summary),
+    ]]
+
+
+def _wifi_udp_rows(record: dict[str, Any]) -> tuple[list[str], list[list[str]]]:
+    config, summary = record.get("config") or {}, record.get("summary") or {}
+    actual_rate = _report_rate(summary.get("averageRate") or summary.get("lastRate"))
+    requested_rate = str(config.get("bandwidth") or "-")
+    transfer = _report_bytes(summary.get("sentData") or summary.get("transfer"))
+    if summary.get("sentDatagrams") is not None:
+        transfer = f"{transfer}\n{_report_scalar(summary.get('sentDatagrams'))} 个数据报"
+    loss_value = summary.get("estimatedLossPercent", summary.get("lossPercent"))
+    loss_text = f"≈ {loss_value}%（估算）" if summary.get("lossSource") else (f"≈ {loss_value}%" if loss_value is not None else "-")
+    return ["测试时长", "测试速率", "发送数据", "接收时长", "接收数据", "接收速率", "丢包率"], [[
+        _report_seconds(summary.get("durationSeconds") or config.get("duration")),
+        f"{requested_rate}\n（实际发送 {actual_rate}）" if actual_rate != "-" else requested_rate,
+        transfer,
+        _report_seconds(summary.get("deviceDurationSeconds")),
+        _report_bytes(summary.get("receivedData")),
+        _report_rate(summary.get("deviceAverageRate") or summary.get("receiveRate") or summary.get("averageRate") or summary.get("lastRate")),
+        loss_text,
+    ]]
+
+
+def _wifi_summary_text(record: dict[str, Any]) -> str:
+    """Create a compact client/server summary without including raw logs."""
+    config, summary = record.get("config") or {}, record.get("summary") or {}
+    test_type = str(record.get("testType") or "")
+    if test_type == "ping":
+        host = str(config.get("host") or "目标设备")
+        sent = summary.get("sent", 0)
+        received = summary.get("received", 0)
+        lost = summary.get("lost", 0)
+        loss = _report_scalar(summary.get("lossPercent"))
+        return "\n".join([
+            f"{host} 的 Ping 统计信息:",
+            f"    数据包: 已发送 = {sent}，已接收 = {received}，丢失 = {lost} ({loss}% 丢失)，",
+            "往返行程的估计时间(以毫秒为单位):",
+            f"    最短 = {_report_ms(summary.get('minMs'))}，最长 = {_report_ms(summary.get('maxMs'))}，平均 = {_report_ms(summary.get('averageMs'))}",
+        ])
+    if test_type == "tcp":
+        return "\n".join([
+            "客户端（电脑 iperf）统计信息:",
+            f"    测试时长 = {_report_seconds(summary.get('durationSeconds') or config.get('duration'))}",
+            f"    发送数据 = {_report_bytes(summary.get('transfer'))}",
+            f"    平均吞吐量 = {_report_rate(summary.get('averageRate') or summary.get('lastRate'))}",
+            "服务端（设备端）统计信息:",
+            f"    接收时长 = {_report_seconds(summary.get('deviceDurationSeconds'))}",
+            f"    接收数据 = {_report_bytes(summary.get('deviceReceivedData'))}",
+            f"    平均吞吐量 = {_report_rate(summary.get('deviceAverageRate'))}",
+        ])
+    if test_type == "udp":
+        loss = summary.get("estimatedLossPercent", summary.get("lossPercent"))
+        loss_text = f"{_report_scalar(loss)}%（估算）" if summary.get("lossSource") else f"{_report_scalar(loss)}%"
+        return "\n".join([
+            "客户端（电脑 iperf）统计信息:",
+            f"    测试时长 = {_report_seconds(summary.get('durationSeconds') or config.get('duration'))}",
+            f"    发送数据 = {_report_bytes(summary.get('transfer'))}",
+            f"    平均吞吐量 = {_report_rate(summary.get('averageRate') or summary.get('lastRate'))}",
+            "服务端（设备端）统计信息:",
+            f"    接收时长 = {_report_seconds(summary.get('deviceDurationSeconds'))}",
+            f"    接收数据 = {_report_bytes(summary.get('receivedData'))}",
+            f"    平均吞吐量 = {_report_rate(summary.get('deviceAverageRate'))}",
+            f"    丢包率 = {loss_text}",
+        ])
+    return "-"
+
+
+def _wifi_table_html(title: str, headers: list[str], rows: list[list[str]]) -> str:
+    head = "".join(f"<th>{html.escape(item)}</th>" for item in headers)
+    body = "".join("<tr>" + "".join(f"<td>{html.escape(str(value)).replace(chr(10), '<br>')}</td>" for value in row) + "</tr>" for row in rows)
+    return f'<h2>{html.escape(title)}</h2><div class="table-wrap"><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>'
+
+
+def _wifi_sections_html(records: list[dict[str, Any]]) -> str:
+    output: list[str] = []
+    for record in records:
+        test_type = str(record.get("testType") or "")
+        if test_type == "ping":
+            title, rows = "Ping 测试数据", _wifi_ping_rows(record)
+        elif test_type == "tcp":
+            title, rows = "TCP 测试数据", _wifi_tcp_rows(record)
+        elif test_type == "udp":
+            title, rows = "UDP 测试数据", _wifi_udp_rows(record)
+        else:
+            continue
+        commands = "<br>".join(html.escape(item) for item in _wifi_command_lines(record)) or "-"
+        scenario = html.escape(str((record.get("config") or {}).get("scenario") or "-"))
+        output.append(f"<p><strong>执行指令：</strong><code>{commands}</code></p><p><strong>测试场景：</strong>{scenario}</p>")
+        output.append(_wifi_table_html(title, *rows))
+        output.append(f"<h3>统计摘要</h3><pre>{html.escape(_wifi_summary_text(record))}</pre>")
+    return "".join(output)
+
+
+_TIMING_DETAIL_FIELDS = (
+    ("扫描发现（s）", "scanMs"),
+    ("建立连接（s）", "connectMs"),
+    ("扫描到连接成功（s）", "scanToConnectedMs"),
+    ("服务发现（s）", "serviceMs"),
+    ("订阅通知（s）", "notifyMs"),
+    ("认证（s）", "authMs"),
+    ("状态查询 RTT（s）", "queryRttMs"),
+    ("总连接时长（s）", "totalMs"),
+)
+
+_CYCLE_DETAIL_FIELDS = (("总连接时长（s）", "totalMs"),)
+
+
+def _ble_detail_fields(record: dict[str, Any]) -> tuple[tuple[str, str], ...]:
+    return _CYCLE_DETAIL_FIELDS if record.get("testType") == "cycle" else _TIMING_DETAIL_FIELDS
+
+
+def _ble_timing_detail_rows(record: dict[str, Any]) -> tuple[list[str], list[list[str]]]:
+    fields = _ble_detail_fields(record)
+    headers = ["轮次", *(label for label, _key in fields)]
+    rows: list[list[str]] = []
+    for event in record.get("events") or []:
+        if not isinstance(event, dict) or event.get("type") != "sample":
+            continue
+        metrics = event.get("metrics") or {}
+        rows.append([
+            str(event.get("sample") or len(rows) + 1),
+            *(_report_time_ms(metrics.get(key)) for _label, key in fields),
+        ])
+    return headers, rows
+
+
+def _ble_timing_details_html(record: dict[str, Any]) -> str:
+    headers, rows = _ble_timing_detail_rows(record)
+    if not rows:
+        return ""
+    return _wifi_table_html("每轮详细数据", headers, rows)
+
+
+def _ble_timing_details_markdown(record: dict[str, Any]) -> list[str]:
+    headers, rows = _ble_timing_detail_rows(record)
+    if not rows:
+        return []
+    lines = ["", "## 每轮详细数据", "", "| " + " | ".join(headers) + " |", "|" + "|".join("---" for _ in headers) + "|"]
+    lines.extend("| " + " | ".join(row) + " |" for row in rows)
+    return lines
+
+
+def _safe_report_record(record: dict[str, Any]) -> dict[str, Any]:
+    clean = dict(record)
+    clean.pop("status", None)
+    clean.pop("rawOutput", None)
+    config = dict(clean.get("config") or {})
+    if "authKeyHex" in config:
+        config["authKeyHex"] = "[REDACTED]"
+    if isinstance(config.get("mqtt"), dict):
+        mqtt_config = dict(config["mqtt"])
+        if "password" in mqtt_config:
+            mqtt_config["password"] = "[REDACTED]"
+        config["mqtt"] = mqtt_config
+    clean["config"] = config
+    clean = _enrich_udp_record(clean)
+    clean = _enrich_tcp_record(clean)
+    # The pasted server log is only an input to parsing; keep reports summary-only.
+    clean_config = dict(clean.get("config") or {})
+    clean_config.pop("deviceOutput", None)
+    clean["config"] = clean_config
+    if clean.get("kind") == "wifi-performance" and not clean.get("evaluation"):
+        clean["evaluation"] = evaluate_wifi_result(clean.get("testType", ""), clean.get("summary") or {}, clean_config.get("thresholds"))
+    return clean
+
+
+_safe_record = _safe_report_record
+
+
+def _markdown(payload: dict[str, Any]) -> str:
+    record = payload["record"]
+    if record.get("kind") == "wifi-performance-suite":
+        lines = ["# WiFi 性能综合测试报告", "", f"生成时间：{payload['generatedAt']}", "测试类型：WiFi Ping / TCP / UDP 综合测试", f"测试场景：{(record.get('config') or {}).get('scenario') or '-'}", ""]
+        for item in record.get("records") or []:
+            test_type = _REPORT_TEST_TYPES.get(item.get("testType"), str(item.get("testType") or "-"))
+            lines.extend([f"## {test_type}", f"执行指令：{'；'.join(_wifi_command_lines(item)) or '-'}", f"测试场景：{(item.get('config') or {}).get('scenario') or '-'}", ""])
+            headers, rows = (_wifi_ping_rows(item) if item.get("testType") == "ping" else _wifi_tcp_rows(item) if item.get("testType") == "tcp" else _wifi_udp_rows(item))
+            lines.extend(["| " + " | ".join(headers) + " |", "|" + "|".join("---" for _ in headers) + "|"])
+            lines.extend("| " + " | ".join(value.replace("\n", " / ") for value in row) + " |" for row in rows)
+            lines.extend(["", "### 统计摘要", "", "```text", _wifi_summary_text(item), "```", ""])
+        return "\n".join(lines) + "\n"
+    record = _safe_report_record(record)
+    config, summary, evaluation = record.get("config") or {}, record.get("summary") or {}, record.get("evaluation") or {}
+    title = "蓝牙性能测试报告" if record.get("kind") == "ble-performance" else "WiFi 性能测试报告"
+    test_type = _REPORT_TEST_TYPES.get(record.get("testType"), str(record.get("testType") or "-"))
+    lines = [f"# {title}", "", f"生成时间：{payload['generatedAt']}", f"测试类型：{test_type}", f"测试场景：{config.get('scenario') or '-'}"]
+    if record.get("kind") == "wifi-performance":
+        lines.extend([f"执行指令：{'；'.join(_wifi_command_lines(record)) or '-'}"])
+        if record.get("testType") in {"ping", "tcp", "udp"}:
+            lines.extend(["", "## 统计信息"])
+            headers, rows = (_wifi_ping_rows(record) if record.get("testType") == "ping" else _wifi_tcp_rows(record) if record.get("testType") == "tcp" else _wifi_udp_rows(record))
+            lines.extend(["| " + " | ".join(headers) + " |", "|" + "|".join("---" for _ in headers) + "|"])
+            lines.extend("| " + " | ".join(value.replace("\n", " / ") for value in row) + " |" for row in rows)
+            lines.extend(["", "## 统计摘要", "", "```text", _wifi_summary_text(record), "```"])
+    if not (record.get("kind") == "wifi-performance" and record.get("testType") in {"ping", "tcp", "udp"}):
+        lines.extend(["", "## 统计信息", "", "| 指标 | 数值 | 指标 | 数值 |", "|---|---:|---|---:|"])
+        lines.extend("| " + " | ".join(str(item if item is not None else "-") for item in row) + " |" for row in _rows(summary, record.get("testType", "")))
+    if record.get("kind") == "ble-performance" and record.get("testType") in {"timing", "cycle"}:
+        lines.extend(_ble_timing_details_markdown(record))
+    lines.extend(["", f"判定：{evaluation.get('message', '失败')}"])
+    return "\n".join(lines) + "\n"
 
 
 def _html(payload: dict[str, Any]) -> str:
     record = payload["record"]
-    title = "蓝牙性能测试报告" if record.get("kind") == "ble-performance" else "WiFi性能测试报告"
-    config = json.dumps(record.get("config") or {}, ensure_ascii=False, indent=2)
-    summary = json.dumps(record.get("summary") or {}, ensure_ascii=False, indent=2)
-    raw_output = "\n".join(record.get("rawOutput") or [])
-    return f"""<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><title>{title}</title>
-<style>body{{max-width:1100px;margin:32px auto;padding:0 20px;font-family:Segoe UI,Microsoft YaHei,sans-serif;color:#182230}}pre{{padding:14px;border-radius:8px;background:#f1f4f8;white-space:pre-wrap}}dl{{display:grid;grid-template-columns:130px 1fr;gap:8px}}dt{{font-weight:700}}</style></head>
-<body><h1>{title}</h1><dl>
-<dt>生成时间</dt><dd>{html.escape(payload['generatedAt'])}</dd>
-<dt>测试类型</dt><dd>{html.escape(str(record.get('testType', '')))}</dd>
-<dt>状态</dt><dd>{html.escape(str(record.get('status', '')))}</dd>
-<dt>执行命令</dt><dd><code>{html.escape(str(record.get('command', '')))}</code></dd>
-<dt>测试场景</dt><dd>{html.escape(str((record.get('config') or {}).get('scenario') or '未填写'))}</dd>
-</dl><h2>参数</h2><pre>{html.escape(config)}</pre><h2>汇总</h2><pre>{html.escape(summary)}</pre><h2>原始输出</h2><pre>{html.escape(raw_output)}</pre></body></html>"""
+    suite = record.get("kind") == "wifi-performance-suite"
+    if suite:
+        title = "WiFi 性能综合测试报告"
+        scenario = str((record.get("config") or {}).get("scenario") or "-")
+        sections = _wifi_sections_html([_safe_report_record(item) for item in record.get("records") or []])
+        verdict = "已生成"
+        test_type = "WiFi Ping / TCP / UDP 综合测试"
+    else:
+        record = _safe_report_record(record)
+        config, summary, evaluation = record.get("config") or {}, record.get("summary") or {}, record.get("evaluation") or {}
+        title = "蓝牙性能测试报告" if record.get("kind") == "ble-performance" else "WiFi 性能测试报告"
+        scenario = str(config.get("scenario") or "-")
+        test_type = _REPORT_TEST_TYPES.get(record.get("testType"), str(record.get("testType") or "-"))
+        if record.get("kind") == "wifi-performance":
+            sections = _wifi_sections_html([record])
+        else:
+            rows = "".join(f"<tr><td>{html.escape(str(a))}</td><td>{html.escape(str(b if b is not None else '-'))}</td></tr>" for a, b in _rows(summary, record.get("testType", "")))
+            sections = f'<h2>统计信息</h2><div class="table-wrap"><table><thead><tr><th>指标</th><th>数值</th></tr></thead><tbody>{rows}</tbody></table></div>'
+            if record.get("testType") in {"timing", "cycle"}:
+                sections += _ble_timing_details_html(record)
+        verdict = str(evaluation.get("message", "失败"))
+    verdict_class = "pass" if verdict in {"通过", "已生成"} else "fail"
+    return f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{html.escape(title)}</title><style>body{{max-width:1160px;margin:32px auto;padding:0 20px;font-family:Segoe UI,Microsoft YaHei,sans-serif;color:#182230}}h1,h2{{color:#1f6fb2}}p{{line-height:1.6}}code{{display:block;padding:10px;background:#f5f7fa;border:1px solid #d8dee8;white-space:pre-wrap;word-break:break-word}}.table-wrap{{overflow-x:auto}}table{{width:100%;border-collapse:collapse;margin:12px 0 28px;min-width:760px}}th,td{{border:1px solid #cbd5e1;padding:12px 10px;text-align:center;vertical-align:middle;white-space:pre-line}}th{{background:#f1f4f8;font-weight:700}}.pass{{color:#16803c;font-weight:700}}.fail{{color:#c62828;font-weight:700}}@media(max-width:700px){{body{{margin:16px auto;padding:0 10px}}th,td{{padding:8px 6px;font-size:12px}}}}</style></head><body><h1>{html.escape(title)}</h1><p>生成时间：{html.escape(payload['generatedAt'])}</p><p><strong>测试类型：</strong>{html.escape(test_type)}</p><p><strong>测试场景：</strong>{html.escape(scenario)}</p>{sections}<h2>判定：<span class="{verdict_class}">{html.escape(verdict)}</span></h2></body></html>'''
 
 
 def save_performance_report(body: dict[str, Any]) -> dict[str, Any]:
     record = body.get("record")
-    if not isinstance(record, dict) or record.get("kind") not in {"wifi-performance", "ble-performance"}:
+    if not isinstance(record, dict) or record.get("kind") not in {"wifi-performance", "wifi-performance-suite", "ble-performance"}:
         raise protocol.ProtocolError("性能报告记录格式错误")
+    if record.get("kind") == "wifi-performance-suite":
+        records = record.get("records") or []
+        if not {str(item.get("testType")) for item in records}.issuperset({"ping", "tcp", "udp"}):
+            raise protocol.ProtocolError("WiFi总报告必须包含Ping、TCP和UDP测试结果")
+        if any(not str((item.get("config") or {}).get("scenario") or "").strip() for item in records):
+            raise protocol.ProtocolError("导出总报告前，Ping、TCP、UDP的测试场景都必须填写")
+        if _parse_tcp_device_output(next(item for item in records if item.get("testType") == "tcp").get("config", {}).get("deviceOutput")) is None:
+            raise protocol.ProtocolError("请填写设备端结果")
+        if _parse_udp_device_output(next(item for item in records if item.get("testType") == "udp").get("config", {}).get("deviceOutput")) is None:
+            raise protocol.ProtocolError("请填写设备端结果")
+        clean = {**record, "records": [_safe_report_record(item) for item in records]}
+    else:
+        if not str((record.get("config") or {}).get("scenario") or "").strip():
+            raise protocol.ProtocolError("导出报告前必须填写测试场景")
+        if record.get("testType") == "tcp" and _parse_tcp_device_output((record.get("config") or {}).get("deviceOutput")) is None:
+            raise protocol.ProtocolError("请填写设备端结果")
+        if record.get("testType") == "udp" and _parse_udp_device_output((record.get("config") or {}).get("deviceOutput")) is None:
+            raise protocol.ProtocolError("请填写设备端结果")
+        clean = _safe_report_record(record)
     REPORT_ROOT.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    payload = {"generatedAt": datetime.now().isoformat(timespec="seconds"), "record": record}
-    prefix = "ble_performance" if record.get("kind") == "ble-performance" else "wifi_performance"
-    json_path = REPORT_ROOT / f"{prefix}_{stamp}.json"
-    markdown_path = REPORT_ROOT / f"{prefix}_{stamp}.md"
-    html_path = REPORT_ROOT / f"{prefix}_{stamp}.html"
-    json_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    markdown_path.write_text(_markdown(payload), encoding="utf-8")
-    html_path.write_text(_html(payload), encoding="utf-8")
-    markdown_path.chmod(0o444)
-    html_path.chmod(0o444)
-    return {
-        "ok": True,
-        "json": str(json_path),
-        "markdown": str(markdown_path),
-        "html": str(html_path),
-        "viewUrl": f"/reports/{html_path.name}",
-        "readOnly": True,
-    }
+    payload = {"generatedAt": datetime.now().isoformat(timespec="seconds"), "record": clean}
+    prefix = "wifi_performance_suite" if clean.get("kind") == "wifi-performance-suite" else ("ble_performance" if clean.get("kind") == "ble-performance" else "wifi_performance")
+    paths = {ext: REPORT_ROOT / f"{prefix}_{stamp}.{ext}" for ext in ("json", "md", "html")}
+    paths["json"].write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    paths["md"].write_text(_markdown(payload), encoding="utf-8")
+    paths["html"].write_text(_html(payload), encoding="utf-8")
+    return {"ok": True, "json": str(paths["json"]), "markdown": str(paths["md"]), "html": str(paths["html"]), "viewUrl": f"/reports/{paths['html'].name}", "readOnly": True}

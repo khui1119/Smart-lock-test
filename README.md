@@ -121,7 +121,7 @@ http://127.0.0.1:8765
 
 ### WiFi 与蓝牙性能
 
-- WiFi 的 Ping、iperf2 TCP、iperf2 UDP和“TCP满载 + 并行Ping”分别启动；每项都有独立参数、测试场景、实时输出和报告。DA16200自动启动需选择TTL串口并填写实际波特率，工具按 `dpm off`、`NET`、TCP `iperf -s -I wlan0` 或UDP `iperf -s -u -I wlan0` 顺序发送。取消自动发送后也可手工启动服务。
+- WiFi 的 Ping、iperf2 TCP、iperf2 UDP和“TCP满载 + 并行Ping”分别启动；每项都有独立参数、测试场景、实时输出和报告。DA16200 服务由设备端手工执行 `dpm off`、进入 `NET` 目录，再按需启动 TCP `iperf -s -I wlan0` 或 UDP `iperf -s -u -I wlan0`；电脑端只通过 IP 运行客户端，不连接 DA16200 TTL。
 - 蓝牙性能由右侧USB连接的ESP32-S3执行，分为连接阶段计时、长时间连接稳定性、完整循环连接断开和只读门状态查询阶梯压测。电脑端只负责下发参数、显示事件和导出报告。
 - ESP32固件位于 `firmware/esp32_ble_performance`，目标为 `esp32s3`。构建、烧录与安全边界见该目录的 `README.md`。
 - 性能测试不调用机械臂，也不包含开锁、落锁、重启、重置或升级动作；真实开门/关门的物理结果仍需人工观察或后续外部传感器方案。

@@ -6,11 +6,11 @@
     "uuid": "请填写设备 UUID"
   },
   "ble": {
-    "searchSn": "请填写设备 UUID",
-    "authKey": "请填写 BLE 认证秘钥",
+    "searchSn": "1167EA",
+    "authKey": "01234567890123456789012345678901",
     "network": {
-      "wifiSsid": "请填写门锁 WiFi",
-      "wifiPassword": "请填写 WiFi 密码"
+      "wifiSsid": "koodle-test",
+      "wifiPassword": "szkdlw888"
     },
     "mqtt": {
       "host": "192.168.1.10",

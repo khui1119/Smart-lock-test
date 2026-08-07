@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ipaddress
+import json
 import locale
 import math
 import re
@@ -13,16 +14,24 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import mqtt_protocol as protocol
-from automation.serial_support import prepare_da16200_iperf, stop_da16200_iperf
 
 
 _BANDWIDTH_PATTERN = re.compile(r"^[1-9]\d*(?:\.\d+)?[KMG]?$", re.IGNORECASE)
 _PING_RTT_PATTERN = re.compile(r"(?:time|时间)([=<])\s*(\d+(?:\.\d+)?)\s*ms", re.IGNORECASE)
 _IPERF_RATE_PATTERN = re.compile(r"([0-9.]+)\s+([KMG]?bits/sec)", re.IGNORECASE)
+_IPERF_INTERVAL_PATTERN = re.compile(r"([0-9.]+)-([0-9.]+)\s+sec", re.IGNORECASE)
+_IPERF_TRANSFER_PATTERN = re.compile(r"([0-9.]+)\s+([KMG]?Bytes)", re.IGNORECASE)
 _IPERF_UDP_PATTERN = re.compile(
     r"([0-9.]+)\s*ms\s+(\d+)\s*/\s*(\d+)\s*\(([0-9.]+)%\)",
     re.IGNORECASE,
 )
+
+
+def _float_value(value: Any, default: float | None = None) -> float | None:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
 
 
 def _integer(body: dict[str, Any], key: str, minimum: int, maximum: int) -> int:
@@ -66,10 +75,9 @@ def build_wifi_command(body: dict[str, Any]) -> tuple[list[str], dict[str, Any]]
     if test_type == "ping":
         size = _integer(body, "size", 0, 65500)
         count = _integer(body, "count", 1, 100000)
-        timeout = _integer(body, "timeoutMs", 100, 60000)
-        command = ["ping", host, "-l", str(size), "-n", str(count), "-w", str(timeout)]
-        config = {"host": host, "size": size, "count": count, "timeoutMs": timeout}
-    elif test_type in {"tcp", "udp", "stress"}:
+        command = ["ping", host, "-l", str(size), "-n", str(count)]
+        config = {"host": host, "size": size, "count": count}
+    elif test_type in {"tcp", "udp", "stress", "mqtt-blocking"}:
         port = _integer(body, "port", 1, 65535)
         duration = _integer(body, "duration", 1, 86400)
         interval = _integer(body, "interval", 1, 60)
@@ -78,13 +86,13 @@ def build_wifi_command(body: dict[str, Any]) -> tuple[list[str], dict[str, Any]]
             bandwidth = str(body.get("bandwidth") or "").strip().upper()
             if not _BANDWIDTH_PATTERN.fullmatch(bandwidth):
                 raise protocol.ProtocolError("bandwidth格式错误，例如5M或500K")
-            length = _integer(body, "length", 1, 65507)
-            command.extend(["-u", "-p", str(port), "-b", bandwidth, "-l", str(length)])
+            # Let iperf2 choose its default UDP datagram size instead of
+            # exposing a caller-forced packet length in the UI.
+            command.extend(["-u", "-p", str(port), "-b", bandwidth])
             config = {
                 "host": host,
                 "port": port,
                 "bandwidth": bandwidth,
-                "length": length,
                 "duration": duration,
                 "interval": interval,
             }
@@ -99,14 +107,12 @@ def build_wifi_command(body: dict[str, Any]) -> tuple[list[str], dict[str, Any]]
                 "interval": interval,
             }
         command.extend(["-t", str(duration), "-i", str(interval)])
-        if test_type == "stress":
+        if test_type in {"stress", "mqtt-blocking"}:
             ping_size = _integer(body, "pingSize", 0, 65500)
-            ping_timeout = _integer(body, "pingTimeoutMs", 100, 60000)
             ping_count = _integer(body, "pingCount", 1, 100000)
             config.update(
                 {
                     "pingSize": ping_size,
-                    "pingTimeoutMs": ping_timeout,
                     "pingCount": ping_count,
                     "pingCommand": [
                         "ping",
@@ -115,19 +121,43 @@ def build_wifi_command(body: dict[str, Any]) -> tuple[list[str], dict[str, Any]]
                         str(ping_size),
                         "-n",
                         str(ping_count),
-                        "-w",
-                        str(ping_timeout),
                     ],
                 }
             )
+        if test_type == "mqtt-blocking":
+            broker = body.get("mqtt") or {}
+            broker_host = str(broker.get("host") or "").strip()
+            if not broker_host:
+                raise protocol.ProtocolError("MQTT堵塞压测需要填写 MQTT 地址")
+            mqtt_port = _integer({"port": broker.get("port", 1883)}, "port", 1, 65535)
+            mqtt_count = _integer(body, "mqttCount", 1, 100000)
+            mqtt_interval = _integer(body, "mqttIntervalMs", 0, 60000)
+            mqtt_timeout = _integer(body, "mqttTimeoutMs", 100, 60000)
+            mqtt_inflight = _integer(body, "mqttInflight", 1, 256)
+            mqtt_command = str(body.get("mqttCommand") or "getConfig").strip()
+            if mqtt_command != "getConfig":
+                raise protocol.ProtocolError("MQTT堵塞压测暂只允许只读 getConfig")
+            mqtt_config = {
+                "host": broker_host,
+                "port": mqtt_port,
+                "username": str(broker.get("username") or ""),
+                "clientId": str(broker.get("clientId") or ""),
+                "uuid": str(broker.get("uuid") or "").strip(),
+                "keepalive": _integer({"keepalive": broker.get("keepalive", 30)}, "keepalive", 5, 65535),
+                "command": mqtt_command,
+                "count": mqtt_count,
+                "intervalMs": mqtt_interval,
+                "timeoutMs": mqtt_timeout,
+                "inflight": mqtt_inflight,
+            }
+            if not mqtt_config["uuid"]:
+                raise protocol.ProtocolError("MQTT堵塞压测需要填写设备 UUID")
+            mqtt_config["password"] = str(broker.get("password") or "")
+            config["mqtt"] = mqtt_config
     else:
         raise protocol.ProtocolError("首版仅支持ping、tcp、udp、stress")
-    ttl = body.get("ttl") or {}
-    config["ttl"] = {
-        "enabled": bool(ttl.get("enabled")),
-        "port": str(ttl.get("port") or "").strip(),
-        "baudrate": ttl.get("baudrate"),
-    }
+    thresholds = body.get("thresholds") or {}
+    config["thresholds"] = thresholds if isinstance(thresholds, dict) else {}
     config["scenario"] = scenario
     return command, {"testType": test_type, **config}
 
@@ -172,22 +202,61 @@ def summarize_wifi_result(test_type: str, config: dict[str, Any], lines: list[st
             "p50Ms": _percentile(samples, 0.50),
             "p95Ms": _percentile(samples, 0.95),
             "p99Ms": _percentile(samples, 0.99),
+            "statistics": {
+                "sent": requested,
+                "received": received,
+                "lost": max(0, requested - received),
+                "lossPercent": round(max(0, requested - received) * 100 / requested, 3),
+                "minMs": min(samples) if samples else None,
+                "maxMs": max(samples) if samples else None,
+                "averageMs": round(sum(samples) / received, 3) if samples else None,
+            },
         }
-    if test_type == "stress":
+    if test_type in {"stress", "mqtt-blocking"}:
         ping_lines = [line.removeprefix("[ping] ") for line in lines if line.startswith("[ping] ")]
         iperf_lines = [line.removeprefix("[iperf] ") for line in lines if line.startswith("[iperf] ")]
-        return {
+        result = {
             "exitCode": exit_code,
             "ping": summarize_wifi_result("ping", {"count": config["pingCount"]}, ping_lines, exit_code),
             "tcp": summarize_wifi_result("tcp", config, iperf_lines, exit_code),
         }
+        if test_type == "mqtt-blocking":
+            result["mqtt"] = config.get("mqttSummary") or {
+                "sent": 0, "received": 0, "timedOut": 0, "lossPercent": 100.0,
+                "minRttMs": None, "averageRttMs": None, "maxRttMs": None, "p95RttMs": None,
+            }
+        return result
     rate_matches = [
         {"value": float(match.group(1)), "unit": match.group(2)}
         for line in lines
         for match in [_IPERF_RATE_PATTERN.search(line)]
         if match
     ]
-    summary: dict[str, Any] = {"exitCode": exit_code, "lastRate": rate_matches[-1] if rate_matches else None}
+    intervals = []
+    for line in lines:
+        interval = _IPERF_INTERVAL_PATTERN.search(line)
+        rate = _IPERF_RATE_PATTERN.search(line)
+        if interval and rate:
+            intervals.append({"startSec": float(interval.group(1)), "endSec": float(interval.group(2)), "value": float(rate.group(1)), "unit": rate.group(2)})
+    rates = [item["value"] for item in intervals]
+    unit = rate_matches[-1]["unit"] if rate_matches else "Mbits/sec"
+    duration_seconds = max((item["endSec"] for item in intervals), default=None)
+    transfers = []
+    for line in lines:
+        transfer = _IPERF_TRANSFER_PATTERN.search(line)
+        if transfer:
+            transfers.append({"value": float(transfer.group(1)), "unit": transfer.group(2)})
+    summary: dict[str, Any] = {
+        "exitCode": exit_code,
+        "lastRate": rate_matches[-1] if rate_matches else None,
+        "intervals": intervals,
+        "averageRate": {"value": round(sum(rates) / len(rates), 3), "unit": unit} if rates else (rate_matches[-1] if rate_matches else None),
+        "peakRate": {"value": max(rates), "unit": unit} if rates else None,
+        "minRate": {"value": min(rates), "unit": unit} if rates else None,
+        "durationSeconds": duration_seconds,
+        "statisticsIntervalSeconds": duration_seconds,
+        "transfer": transfers[-1] if transfers else None,
+    }
     if test_type == "udp":
         udp_matches = [match for line in lines for match in [_IPERF_UDP_PATTERN.search(line)] if match]
         if udp_matches:
@@ -198,6 +267,9 @@ def summarize_wifi_result(test_type: str, config: dict[str, Any], lines: list[st
                     "lostDatagrams": int(last.group(2)),
                     "totalDatagrams": int(last.group(3)),
                     "lossPercent": float(last.group(4)),
+                    "lostDatagrams": int(last.group(2)),
+                    "sentDatagrams": int(last.group(3)),
+                    "receivedDatagrams": max(0, int(last.group(3)) - int(last.group(2))),
                 }
             )
     return summary
@@ -217,6 +289,9 @@ class WifiPerformanceSession:
     secondary_process: subprocess.Popen[bytes] | None = None
     finished_at: float | None = None
     stop_requested: bool = False
+    mqtt_thread: threading.Thread | None = None
+    mqtt_stop: threading.Event = field(default_factory=threading.Event)
+    mqtt_summary: dict[str, Any] = field(default_factory=dict)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     def start(self) -> None:
@@ -225,14 +300,6 @@ class WifiPerformanceSession:
     def _run(self) -> None:
         creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         try:
-            if self.config["testType"] in {"tcp", "stress"}:
-                setup_lines = prepare_da16200_iperf(self.config, udp=False)
-                with self.lock:
-                    self.lines.extend(setup_lines)
-            elif self.config["testType"] == "udp":
-                setup_lines = prepare_da16200_iperf(self.config, udp=True)
-                with self.lock:
-                    self.lines.extend(setup_lines)
             self.process = subprocess.Popen(
                 self.command,
                 stdout=subprocess.PIPE,
@@ -242,7 +309,9 @@ class WifiPerformanceSession:
             )
             with self.lock:
                 self.state = "running"
-            if self.config["testType"] == "stress":
+            if self.config["testType"] == "mqtt-blocking":
+                self._start_mqtt_blocking()
+            if self.config["testType"] in {"stress", "mqtt-blocking"}:
                 self.secondary_process = subprocess.Popen(
                     self.config["pingCommand"],
                     stdout=subprocess.PIPE,
@@ -263,6 +332,10 @@ class WifiPerformanceSession:
             else:
                 self._capture(self.process, "")
                 self.exit_code = self.process.wait()
+            if self.config["testType"] == "mqtt-blocking":
+                self.mqtt_stop.set()
+                if self.mqtt_thread:
+                    self.mqtt_thread.join(timeout=2)
             with self.lock:
                 self.state = "stopped" if self.stop_requested else ("completed" if self.exit_code == 0 else "failed")
         except Exception as exc:
@@ -288,7 +361,73 @@ class WifiPerformanceSession:
         for candidate in (process, secondary_process):
             if candidate and candidate.poll() is None:
                 candidate.terminate()
-        stop_da16200_iperf(self.config)
+                try:
+                    candidate.wait(timeout=0.75)
+                except subprocess.TimeoutExpired:
+                    candidate.kill()
+        self.mqtt_stop.set()
+
+    def _start_mqtt_blocking(self) -> None:
+        self.mqtt_thread = threading.Thread(target=self._mqtt_blocking_worker, name=f"mqtt-blocking-{self.session_id}", daemon=True)
+        self.mqtt_thread.start()
+
+    def _mqtt_blocking_worker(self) -> None:
+        cfg = self.config.get("mqtt") or {}
+        result = {"sent": 0, "received": 0, "timedOut": 0, "lossPercent": 0.0, "minRttMs": None, "averageRttMs": None, "maxRttMs": None, "p95RttMs": None}
+        rtts: list[float] = []
+        try:
+            import importlib
+            mqtt = importlib.import_module("paho.mqtt.client")
+            pending: dict[str, float] = {}
+            lock = threading.Lock()
+            client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=cfg.get("clientId") or f"wifi-blocking-{self.session_id}")
+            if hasattr(client, "max_inflight_messages_set"):
+                client.max_inflight_messages_set(cfg.get("inflight", 1))
+            if cfg.get("username"):
+                client.username_pw_set(cfg.get("username"), cfg.get("password") or None)
+            def on_message(_client, _userdata, message):
+                try:
+                    payload = json.loads(message.payload.decode("utf-8", errors="replace"))
+                except Exception:
+                    return
+                serial = payload.get("serialNo") if isinstance(payload, dict) else None
+                with lock:
+                    started = pending.pop(str(serial), None)
+                if started is not None:
+                    rtts.append((time.monotonic() - started) * 1000)
+                    result["received"] += 1
+            client.on_message = on_message
+            client.connect(cfg["host"], cfg["port"], keepalive=cfg.get("keepalive", 30))
+            client.subscribe(protocol.CMD_REPLY_TOPIC, qos=0)
+            client.loop_start()
+            for _ in range(cfg["count"]):
+                if self.mqtt_stop.is_set():
+                    break
+                message = protocol.cmd_request(cfg["command"], cfg["uuid"])
+                serial_no = str(message.payload["serialNo"])
+                with lock:
+                    pending[serial_no] = time.monotonic()
+                client.publish(protocol.command_topic(cfg["uuid"]), json.dumps(message.payload, ensure_ascii=False, separators=(",", ":")), qos=0)
+                result["sent"] += 1
+                deadline = time.monotonic() + cfg["timeoutMs"] / 1000
+                while time.monotonic() < deadline and serial_no in pending and not self.mqtt_stop.is_set():
+                    time.sleep(0.01)
+                with lock:
+                    if serial_no in pending:
+                        pending.pop(serial_no, None)
+                        result["timedOut"] += 1
+                if cfg["intervalMs"]:
+                    time.sleep(cfg["intervalMs"] / 1000)
+            client.loop_stop()
+            client.disconnect()
+            result["lossPercent"] = round(result["timedOut"] * 100 / result["sent"], 3) if result["sent"] else 100.0
+            if rtts:
+                result.update({"minRttMs": round(min(rtts), 3), "averageRttMs": round(sum(rtts) / len(rtts), 3), "maxRttMs": round(max(rtts), 3), "p95RttMs": _percentile(rtts, 0.95)})
+        except Exception as exc:
+            result["error"] = str(exc)
+        with self.lock:
+            self.mqtt_summary = result
+            self.config["mqttSummary"] = result
 
     def payload(self, cursor: int = 0) -> dict[str, Any]:
         with self.lock:
@@ -303,7 +442,7 @@ class WifiPerformanceSession:
                 "error": self.error,
                 "command": subprocess.list2cmdline(self.command),
                 "secondaryCommand": subprocess.list2cmdline(self.config["pingCommand"])
-                if self.config["testType"] == "stress"
+                if self.config["testType"] in {"stress", "mqtt-blocking"}
                 else "",
                 "config": self.config,
             }
@@ -313,19 +452,20 @@ class WifiPerformanceSession:
 
     def record(self) -> dict[str, Any]:
         elapsed = (self.finished_at or time.time()) - self.created_at
+        summary = summarize_wifi_result(self.config["testType"], self.config, list(self.lines), self.exit_code or 0)
+        from automation.performance_reporting import evaluate_wifi_result
         return {
             "id": self.session_id,
             "kind": "wifi-performance",
             "testType": self.config["testType"],
-            "status": self.state,
             "command": subprocess.list2cmdline(self.command),
             "secondaryCommand": subprocess.list2cmdline(self.config["pingCommand"])
-            if self.config["testType"] == "stress"
+            if self.config["testType"] in {"stress", "mqtt-blocking"}
             else "",
             "config": self.config,
             "elapsedSeconds": round(elapsed, 3),
-            "summary": summarize_wifi_result(self.config["testType"], self.config, list(self.lines), self.exit_code or 0),
-            "rawOutput": list(self.lines),
+            "summary": summary,
+            "evaluation": evaluate_wifi_result(self.config["testType"], summary, self.config.get("thresholds")),
             "error": self.error,
         }
 
@@ -337,8 +477,10 @@ _WIFI_SESSIONS_LOCK = threading.Lock()
 def start_wifi_performance(body: dict[str, Any]) -> dict[str, Any]:
     command, config = build_wifi_command(body)
     session_id = uuid.uuid4().hex
-    session = WifiPerformanceSession(session_id, command, config)
     with _WIFI_SESSIONS_LOCK:
+        if any(item.state in {"starting", "running"} for item in _WIFI_SESSIONS.values()):
+            raise protocol.ProtocolError("已有WiFi性能测试正在运行，请先停止当前测试")
+        session = WifiPerformanceSession(session_id, command, config)
         _WIFI_SESSIONS[session_id] = session
     session.start()
     return {"ok": True, "sessionId": session_id, "command": subprocess.list2cmdline(command), "config": config}

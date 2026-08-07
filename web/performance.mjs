@@ -1,5 +1,4 @@
 const byId = (id) => document.getElementById(id);
-
 const navButtons = [...document.querySelectorAll("[data-workspace]")];
 const protocolWorkspace = byId("protocolWorkspace");
 const wifiWorkspace = byId("wifiPerformanceWorkspace");
@@ -8,347 +7,101 @@ const pageTitle = byId("pageTitle");
 const subtitle = byId("subtitle");
 const wifiOutput = byId("wifiPerformanceOutput");
 const bleOutput = byId("blePerformanceOutput");
-
 const wifiSession = { id: "", cursor: 0, record: null, panel: null, stopped: false };
+const wifiRecords = {};
 const bleSession = { id: "", cursor: 0, record: null, panel: null, stopped: false };
+let bleConnected = false;
+const PERFORMANCE_FORM_STORAGE_KEY = "mqtt-protocol-automation.performance-form.v1";
+const PERFORMANCE_FORM_SENSITIVE_IDS = new Set(["blePerformanceAuthKey", "wifiMqttPassword"]);
+
+function restorePerformanceForm() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PERFORMANCE_FORM_STORAGE_KEY) || "{}");
+    Object.entries(saved).forEach(([id, value]) => {
+      if (PERFORMANCE_FORM_SENSITIVE_IDS.has(id)) return;
+      const field = byId(id);
+      if (field && typeof value === "string") field.value = value;
+    });
+  } catch (_) { /* Ignore unavailable or malformed browser storage. */ }
+}
+
+function savePerformanceForm() {
+  try {
+    const values = {};
+    document.querySelectorAll("#wifiPerformanceWorkspace input, #wifiPerformanceWorkspace textarea, #wifiPerformanceWorkspace select, #blePerformanceWorkspace input, #blePerformanceWorkspace textarea, #blePerformanceWorkspace select").forEach((field) => {
+      if (field.id && !PERFORMANCE_FORM_SENSITIVE_IDS.has(field.id)) values[field.id] = field.value;
+    });
+    localStorage.setItem(PERFORMANCE_FORM_STORAGE_KEY, JSON.stringify(values));
+  } catch (_) { /* Ignore unavailable browser storage. */ }
+}
 
 async function postJson(path, body = {}) {
-  const response = await fetch(path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const payload = await response.json();
   if (!response.ok || payload.ok === false) throw new Error(payload.error || `请求失败：HTTP ${response.status}`);
   return payload;
 }
-
 function setWorkspace(workspace) {
   protocolWorkspace.classList.toggle("hidden", !["mqtt", "ble"].includes(workspace));
   wifiWorkspace.classList.toggle("hidden", workspace !== "wifi-performance");
   bleWorkspace.classList.toggle("hidden", workspace !== "ble-performance");
   navButtons.forEach((button) => button.classList.toggle("active", button.dataset.workspace === workspace));
-  if (workspace === "wifi-performance") {
-    pageTitle.textContent = "WiFi 性能测试";
-    subtitle.textContent = "Ping、iperf2 TCP/UDP和组合压测";
-  } else if (workspace === "ble-performance") {
-    pageTitle.textContent = "蓝牙性能测试";
-    subtitle.textContent = "ESP32执行连接计时、稳定性、循环连接和安全压测";
-  }
+  if (workspace === "wifi-performance") { pageTitle.textContent = "WiFi 性能测试"; subtitle.textContent = "Ping、iperf2 TCP/UDP、WiFi压测和MQTT消息堵塞"; }
+  if (workspace === "ble-performance") { pageTitle.textContent = "蓝牙性能测试"; subtitle.textContent = "ESP32执行连接计时、稳定性、循环连接和压测"; }
 }
-
-function bindWorkspaceNavigation() {
-  navButtons.forEach((button) => button.addEventListener("click", () => setWorkspace(button.dataset.workspace)));
-}
-
+navButtons.forEach((button) => button.addEventListener("click", () => setWorkspace(button.dataset.workspace)));
 function bindPerformanceTabs(workspace) {
   const buttons = [...workspace.querySelectorAll("[data-performance-panel]")];
   const pages = [...workspace.querySelectorAll("[data-performance-page]")];
-  buttons.forEach((button) => {
-    button.addEventListener("click", () => {
-      buttons.forEach((item) => item.classList.toggle("active", item === button));
-      pages.forEach((page) => page.classList.toggle("hidden", page.id !== button.dataset.performancePanel));
-    });
-  });
+  buttons.forEach((button) => button.addEventListener("click", () => { buttons.forEach((item) => item.classList.toggle("active", item === button)); pages.forEach((page) => page.classList.toggle("hidden", page.id !== button.dataset.performancePanel)); }));
 }
-
-function ttlConfig() {
-  return {
-    enabled: byId("wifiTtlAuto").checked,
-    port: byId("wifiTtlPort").value,
-    baudrate: byId("wifiTtlBaudrate").value ? Number(byId("wifiTtlBaudrate").value) : null,
-  };
+function wifiCommon() { return { iperfPath: byId("wifiIperfPath").value }; }
+function pingConfig() { return { ...wifiCommon(), testType: "ping", host: byId("wifiPingHost").value, size: Number(byId("wifiPingSize").value), count: Number(byId("wifiPingCount").value), thresholds: { maxAverageMs: Number(byId("wifiPingMaxAverage").value), maxLossPercent: Number(byId("wifiPingMaxLoss").value) }, scenario: byId("wifiPingScenario").value }; }
+function tcpConfig() { return { ...wifiCommon(), testType: "tcp", host: byId("wifiTcpHost").value, port: Number(byId("wifiTcpPort").value), duration: Number(byId("wifiTcpDuration").value), parallel: Number(byId("wifiTcpParallel").value), interval: Number(byId("wifiTcpInterval").value), thresholds: { minThroughput: Number(byId("wifiTcpMinThroughput").value), minPeakThroughput: Number(byId("wifiTcpMinPeakThroughput").value) }, scenario: byId("wifiTcpScenario").value, deviceOutput: byId("wifiTcpDeviceOutput")?.value || "" }; }
+function udpConfig() { return { ...wifiCommon(), testType: "udp", host: byId("wifiUdpHost").value, port: Number(byId("wifiUdpPort").value), bandwidth: byId("wifiUdpBandwidth").value, duration: Number(byId("wifiUdpDuration").value), interval: Number(byId("wifiUdpInterval").value), thresholds: { minThroughput: Number(byId("wifiUdpMinThroughput").value), maxJitterMs: Number(byId("wifiUdpMaxJitter").value), maxLossPercent: Number(byId("wifiUdpMaxLoss").value) }, scenario: byId("wifiUdpScenario").value, deviceOutput: byId("wifiUdpDeviceOutput").value }; }
+function stressConfig() { return { ...wifiCommon(), testType: "stress", host: byId("wifiStressHost").value, port: Number(byId("wifiStressPort").value), duration: Number(byId("wifiStressDuration").value), parallel: Number(byId("wifiStressParallel").value), interval: Number(byId("wifiStressInterval").value), pingSize: Number(byId("wifiStressPingSize").value), pingCount: Number(byId("wifiStressPingCount").value), thresholds: { maxAverageMs: Number(byId("wifiStressPingMaxAverage").value), maxLossPercent: Number(byId("wifiStressPingMaxLoss").value), minThroughput: Number(byId("wifiStressMinThroughput").value) }, scenario: byId("wifiStressScenario").value }; }
+function mqttBlockingConfig() { return { ...wifiCommon(), testType: "mqtt-blocking", host: byId("wifiMqttHost").value, port: Number(byId("wifiMqttPort").value), duration: Number(byId("wifiMqttDuration").value), parallel: Number(byId("wifiMqttParallel").value), interval: Number(byId("wifiMqttInterval").value), pingSize: 1024, pingCount: Number(byId("wifiMqttCount").value), thresholds: { maxMqttRttMs: Number(byId("wifiMqttMaxRtt").value), maxMqttLossPercent: Number(byId("wifiMqttMaxLoss").value) }, mqttCount: Number(byId("wifiMqttCount").value), mqttIntervalMs: Number(byId("wifiMqttIntervalMs").value), mqttTimeoutMs: Number(byId("wifiMqttTimeoutMs").value), mqttInflight: Number(byId("wifiMqttInflight").value), mqtt: { host: byId("wifiMqttBroker").value, port: Number(byId("wifiMqttBrokerPort").value), username: byId("wifiMqttUsername").value, password: byId("wifiMqttPassword").value, clientId: byId("wifiMqttClientId").value, uuid: byId("wifiMqttUuid").value }, scenario: byId("wifiMqttScenario").value }; }
+function wifiConfig(type) { return ({ ping: pingConfig, tcp: tcpConfig, udp: udpConfig, stress: stressConfig, "mqtt-blocking": mqttBlockingConfig })[type](); }
+function previewCommands() { const p = pingConfig(); byId("wifiPingCommand").textContent = `ping ${p.host} -l ${p.size} -n ${p.count}`; const t = tcpConfig(); byId("wifiTcpCommand").textContent = `iperf -c ${t.host} -p ${t.port} -P ${t.parallel} -t ${t.duration} -i ${t.interval}`; const u = udpConfig(); byId("wifiUdpCommand").textContent = `iperf -c ${u.host} -u -p ${u.port} -b ${u.bandwidth} -t ${u.duration} -i ${u.interval}`; const s = stressConfig(); byId("wifiStressCommand").textContent = `iperf -c ${s.host} -p ${s.port} -P ${s.parallel} -t ${s.duration} -i ${s.interval}\nping ${s.host} -l ${s.pingSize} -n ${s.pingCount}`; byId("wifiMqttCommand").textContent = "iperf + MQTT getConfig"; }
+function wifiControls(panel) { return { state: panel.querySelector("[data-performance-state]"), message: panel.querySelector("[data-performance-message]"), run: panel.querySelector("[data-performance-run]"), stop: panel.querySelector("[data-performance-stop]"), exportButton: panel.querySelector("[data-performance-export]") }; }
+function setWifiRunning(panel, running) { const controls = wifiControls(panel); wifiWorkspace.querySelectorAll("[data-performance-run]").forEach((b) => { b.disabled = running; }); controls.stop.disabled = !running; controls.exportButton.disabled = running || !wifiSession.record; }
+function appendLines(output, lines) { if (!lines?.length) return; if (["等待开始测试", "正在启动…"].includes(output.textContent)) output.textContent = ""; output.textContent += `${output.textContent ? "\n" : ""}${lines.join("\n")}`; output.scrollTop = output.scrollHeight; }
+function stateLabel(state) { return ({ starting: "准备中", running: "运行中", completed: "已完成", failed: "失败", stopped: "已停止" })[state] || state || "未运行"; }
+function formatSeconds(milliseconds) {
+  const value = Number(milliseconds);
+  return Number.isFinite(value) ? `${(value / 1000).toFixed(2)} s` : "-";
 }
-
-function wifiCommon() {
-  return { iperfPath: byId("wifiIperfPath").value, ttl: ttlConfig() };
+function formatMilliseconds(milliseconds) {
+  const value = Number(milliseconds);
+  return Number.isFinite(value) ? `${value.toFixed(0)} ms` : "-";
 }
-
-function pingConfig() {
-  return {
-    testType: "ping",
-    host: byId("wifiPingHost").value,
-    size: Number(byId("wifiPingSize").value),
-    count: Number(byId("wifiPingCount").value),
-    timeoutMs: Number(byId("wifiPingTimeout").value),
-    scenario: byId("wifiPingScenario").value,
-    ttl: { enabled: false },
-  };
+function msThreshold(id, fallback) {
+  const value = Number(byId(id)?.value);
+  return Number.isFinite(value) ? value : fallback;
 }
-
-function tcpConfig() {
-  return {
-    ...wifiCommon(), testType: "tcp", host: byId("wifiTcpHost").value,
-    port: Number(byId("wifiTcpPort").value), duration: Number(byId("wifiTcpDuration").value),
-    parallel: Number(byId("wifiTcpParallel").value), interval: Number(byId("wifiTcpInterval").value),
-    scenario: byId("wifiTcpScenario").value,
-  };
-}
-
-function udpConfig() {
-  return {
-    ...wifiCommon(), testType: "udp", host: byId("wifiUdpHost").value,
-    port: Number(byId("wifiUdpPort").value), bandwidth: byId("wifiUdpBandwidth").value,
-    length: Number(byId("wifiUdpLength").value), duration: Number(byId("wifiUdpDuration").value),
-    interval: Number(byId("wifiUdpInterval").value), scenario: byId("wifiUdpScenario").value,
-  };
-}
-
-function stressConfig() {
-  return {
-    ...wifiCommon(), testType: "stress", host: byId("wifiStressHost").value,
-    port: Number(byId("wifiStressPort").value), duration: Number(byId("wifiStressDuration").value),
-    parallel: Number(byId("wifiStressParallel").value), interval: Number(byId("wifiStressInterval").value),
-    pingSize: Number(byId("wifiStressPingSize").value), pingCount: Number(byId("wifiStressPingCount").value),
-    pingTimeoutMs: Number(byId("wifiStressPingTimeout").value), scenario: byId("wifiStressScenario").value,
-  };
-}
-
-function wifiConfig(testType) {
-  return ({ ping: pingConfig, tcp: tcpConfig, udp: udpConfig, stress: stressConfig })[testType]();
-}
-
-function previewCommands() {
-  const ping = pingConfig();
-  byId("wifiPingCommand").textContent = `ping ${ping.host} -l ${ping.size} -n ${ping.count} -w ${ping.timeoutMs}`;
-  const tcp = tcpConfig();
-  byId("wifiTcpCommand").textContent = `iperf -c ${tcp.host} -p ${tcp.port} -P ${tcp.parallel} -t ${tcp.duration} -i ${tcp.interval}`;
-  const udp = udpConfig();
-  byId("wifiUdpCommand").textContent = `iperf -c ${udp.host} -u -p ${udp.port} -b ${udp.bandwidth} -l ${udp.length} -t ${udp.duration} -i ${udp.interval}`;
-  const stress = stressConfig();
-  byId("wifiStressCommand").textContent = `iperf -c ${stress.host} -p ${stress.port} -P ${stress.parallel} -t ${stress.duration} -i ${stress.interval}\nping ${stress.host} -l ${stress.pingSize} -n ${stress.pingCount} -w ${stress.pingTimeoutMs}`;
-}
-
-function wifiControls(panel) {
-  return {
-    state: panel.querySelector("[data-performance-state]"), run: panel.querySelector("[data-performance-run]"),
-    stop: panel.querySelector("[data-performance-stop]"), exportButton: panel.querySelector("[data-performance-export]"),
-  };
-}
-
-function setWifiRunning(panel, running) {
-  const controls = wifiControls(panel);
-  wifiWorkspace.querySelectorAll("[data-performance-run]").forEach((button) => { button.disabled = running; });
-  controls.stop.disabled = !running;
-  controls.exportButton.disabled = running || !wifiSession.record;
-}
-
-function appendLines(output, lines) {
-  if (!lines?.length) return;
-  if (output.textContent === "等待开始测试" || output.textContent === "正在启动…") output.textContent = "";
-  output.textContent += `${output.textContent ? "\n" : ""}${lines.join("\n")}`;
-  output.scrollTop = output.scrollHeight;
-}
-
-function wifiResultSummary(record) {
-  const summary = record?.summary || {};
-  if (record?.testType === "ping") return `完成：接收 ${summary.received}/${summary.sent}，丢包 ${summary.lossPercent}%，平均 ${summary.averageMs ?? "—"} ms，P95 ${summary.p95Ms ?? "—"} ms`;
-  if (record?.testType === "stress") return `完成：Ping丢包 ${summary.ping?.lossPercent ?? "—"}%，TCP ${summary.tcp?.lastRate?.value ?? "—"} ${summary.tcp?.lastRate?.unit ?? ""}`;
-  const rate = summary.lastRate ? `${summary.lastRate.value} ${summary.lastRate.unit}` : "未解析到吞吐量";
-  if (record?.testType === "udp") return `完成：${rate}，抖动 ${summary.jitterMs ?? "—"} ms，丢包 ${summary.lossPercent ?? "—"}%`;
-  return `完成：${rate}`;
-}
-
-async function pollWifiSession() {
-  if (!wifiSession.id || wifiSession.stopped) return;
-  try {
-    const payload = await postJson("/api/performance/wifi/poll", { sessionId: wifiSession.id, cursor: wifiSession.cursor });
-    wifiSession.cursor = payload.cursor;
-    appendLines(wifiOutput, payload.lines);
-    const controls = wifiControls(wifiSession.panel);
-    controls.state.textContent = payload.state === "running" ? "运行中" : payload.state;
-    if (["completed", "failed", "stopped"].includes(payload.state)) {
-      wifiSession.record = payload.record || null;
-      setWifiRunning(wifiSession.panel, false);
-      controls.state.textContent = payload.state === "completed" ? wifiResultSummary(wifiSession.record) : (payload.error || payload.state);
-      return;
-    }
-    window.setTimeout(pollWifiSession, 500);
-  } catch (error) {
-    wifiControls(wifiSession.panel).state.textContent = error.message;
-    setWifiRunning(wifiSession.panel, false);
-  }
-}
-
-async function startWifiTest(testType, panel) {
-  if (wifiSession.id && !wifiSession.record) return;
-  Object.assign(wifiSession, { id: "", cursor: 0, record: null, panel, stopped: false });
-  wifiOutput.textContent = "正在启动…";
-  setWifiRunning(panel, true);
-  wifiControls(panel).state.textContent = "正在启动";
-  try {
-    const payload = await postJson("/api/performance/wifi/start", wifiConfig(testType));
-    wifiSession.id = payload.sessionId;
-    wifiOutput.textContent = `$ ${payload.command}`;
-    pollWifiSession();
-  } catch (error) {
-    wifiControls(panel).state.textContent = error.message;
-    setWifiRunning(panel, false);
-  }
-}
-
-async function stopWifiTest() {
-  if (!wifiSession.id) return;
-  wifiSession.stopped = true;
-  try {
-    await postJson("/api/performance/wifi/stop", { sessionId: wifiSession.id });
-    wifiControls(wifiSession.panel).state.textContent = "正在停止";
-    wifiSession.stopped = false;
-    pollWifiSession();
-  } catch (error) {
-    wifiControls(wifiSession.panel).state.textContent = error.message;
-  }
-}
-
-async function exportRecord(record, stateOutput) {
-  if (!record) return;
-  stateOutput.textContent = "正在导出报告";
-  try {
-    const payload = await postJson("/api/performance/report", { record });
-    stateOutput.textContent = `报告已导出：${payload.html}`;
-    window.open(payload.viewUrl, "_blank", "noopener");
-  } catch (error) {
-    stateOutput.textContent = error.message;
-  }
-}
-
-function bleCommon(testType, scenario) {
-  return {
-    testType, port: byId("blePerformancePort").value, baudrate: Number(byId("blePerformanceBaudrate").value),
-    target: byId("blePerformanceTarget").value, authKey: byId("blePerformanceAuthKey").value,
-    scanTimeoutMs: Number(byId("blePerformanceScanTimeout").value) * 1000,
-    stageTimeoutMs: Number(byId("blePerformanceStageTimeout").value) * 1000, scenario,
-  };
-}
-
-function bleConfig(testType) {
-  if (testType === "timing") return { ...bleCommon(testType, byId("bleTimingScenario").value), samples: Number(byId("bleTimingSamples").value) };
-  if (testType === "stability") return {
-    ...bleCommon(testType, byId("bleStabilityScenario").value), durationSeconds: Number(byId("bleStabilityDuration").value) * 60,
-    queryIntervalMs: Number(byId("bleStabilityQueryInterval").value) * 1000,
-    rssiIntervalMs: Number(byId("bleStabilityRssiInterval").value) * 1000,
-    autoReconnect: byId("bleStabilityAutoReconnect").value === "1",
-  };
-  if (testType === "cycle") return {
-    ...bleCommon(testType, byId("bleCycleScenario").value), cycles: Number(byId("bleCycleCount").value),
-    cooldownMs: Number(byId("bleCycleCooldown").value), retries: Number(byId("bleCycleRetries").value),
-  };
-  return {
-    ...bleCommon(testType, byId("bleStressScenario").value), durationSeconds: Number(byId("bleStressDuration").value) * 60,
-    startIntervalMs: Number(byId("bleStressStartInterval").value), minIntervalMs: Number(byId("bleStressMinInterval").value),
-    stepEvery: Number(byId("bleStressStepEvery").value),
-  };
-}
-
-function bleControls(panel) {
-  return { state: panel.querySelector("[data-ble-state]"), run: panel.querySelector("[data-ble-run]"), stop: panel.querySelector("[data-ble-stop]"), exportButton: panel.querySelector("[data-ble-export]") };
-}
-
-function setBleRunning(panel, running) {
-  const controls = bleControls(panel);
-  bleWorkspace.querySelectorAll("[data-ble-run]").forEach((button) => { button.disabled = running; });
-  controls.stop.disabled = !running;
-  controls.exportButton.disabled = running || !bleSession.record;
-}
-
-function renderBleEvent(event) {
-  appendLines(bleOutput, [JSON.stringify(event, null, 0)]);
-  const metrics = event.metrics || (event.type === "metric" ? { [event.name]: event.value } : null);
-  if (!metrics) return;
-  Object.entries(metrics).forEach(([name, value]) => {
-    const output = bleWorkspace.querySelector(`[data-ble-metric="${name}"]`);
-    if (output) output.textContent = value == null ? "—" : `${value} ms`;
-  });
-}
-
-async function pollBleSession() {
-  if (!bleSession.id || bleSession.stopped) return;
-  try {
-    const payload = await postJson("/api/performance/ble/poll", { sessionId: bleSession.id, cursor: bleSession.cursor });
-    bleSession.cursor = payload.cursor;
-    payload.events.forEach(renderBleEvent);
-    const controls = bleControls(bleSession.panel);
-    controls.state.textContent = payload.state === "running" ? "运行中" : payload.state;
-    if (["completed", "failed", "stopped"].includes(payload.state)) {
-      bleSession.record = payload.record || null;
-      setBleRunning(bleSession.panel, false);
-      controls.state.textContent = payload.state === "completed" ? "测试完成" : (payload.error || payload.state);
-      const metrics = bleSession.record?.summary?.metrics;
-      if (metrics) renderBleEvent({ type: "summary", metrics });
-      return;
-    }
-    window.setTimeout(pollBleSession, 300);
-  } catch (error) {
-    bleControls(bleSession.panel).state.textContent = error.message;
-    setBleRunning(bleSession.panel, false);
-  }
-}
-
-async function startBleTest(testType, panel) {
-  if (bleSession.id && !bleSession.record) return;
-  Object.assign(bleSession, { id: "", cursor: 0, record: null, panel, stopped: false });
-  bleOutput.textContent = "正在启动…";
-  setBleRunning(panel, true);
-  bleControls(panel).state.textContent = "正在打开ESP32串口";
-  try {
-    const payload = await postJson("/api/performance/ble/start", bleConfig(testType));
-    bleSession.id = payload.sessionId;
-    pollBleSession();
-  } catch (error) {
-    bleControls(panel).state.textContent = error.message;
-    setBleRunning(panel, false);
-  }
-}
-
-async function stopBleTest() {
-  if (!bleSession.id) return;
-  bleSession.stopped = true;
-  try {
-    await postJson("/api/performance/ble/stop", { sessionId: bleSession.id });
-    bleControls(bleSession.panel).state.textContent = "正在停止";
-    bleSession.stopped = false;
-    pollBleSession();
-  } catch (error) {
-    bleControls(bleSession.panel).state.textContent = error.message;
-  }
-}
-
-async function refreshPorts() {
-  const buttons = [byId("refreshSerialPorts"), byId("refreshBlePorts")];
-  buttons.forEach((button) => { button.disabled = true; });
-  try {
-    const payload = await postJson("/api/performance/ports");
-    for (const select of [byId("wifiTtlPort"), byId("blePerformancePort")]) {
-      const previous = select.value;
-      select.replaceChildren(new Option("请选择串口", ""));
-      payload.ports.forEach((port) => select.add(new Option(`${port.device} — ${port.description || port.hwid}`, port.device)));
-      if ([...select.options].some((option) => option.value === previous)) select.value = previous;
-    }
-  } catch (error) {
-    appendLines(wifiOutput, [`串口枚举失败：${error.message}`]);
-  } finally {
-    buttons.forEach((button) => { button.disabled = false; });
-  }
-}
-
-function bindActions() {
-  wifiWorkspace.querySelectorAll("input").forEach((input) => input.addEventListener("input", previewCommands));
-  wifiWorkspace.querySelectorAll("[data-performance-run]").forEach((button) => button.addEventListener("click", () => startWifiTest(button.dataset.performanceRun, button.closest("[data-performance-page]"))));
-  wifiWorkspace.querySelectorAll("[data-performance-stop]").forEach((button) => button.addEventListener("click", stopWifiTest));
-  wifiWorkspace.querySelectorAll("[data-performance-export]").forEach((button) => button.addEventListener("click", () => exportRecord(wifiSession.record, wifiControls(button.closest("[data-performance-page]")).state)));
-  wifiWorkspace.querySelector("[data-performance-clear]").addEventListener("click", () => { wifiOutput.textContent = "等待开始测试"; });
-  bleWorkspace.querySelectorAll("[data-ble-run]").forEach((button) => button.addEventListener("click", () => startBleTest(button.dataset.bleRun, button.closest("[data-performance-page]"))));
-  bleWorkspace.querySelectorAll("[data-ble-stop]").forEach((button) => button.addEventListener("click", stopBleTest));
-  bleWorkspace.querySelectorAll("[data-ble-export]").forEach((button) => button.addEventListener("click", () => exportRecord(bleSession.record, bleControls(button.closest("[data-performance-page]")).state)));
-  byId("clearBlePerformanceOutput").addEventListener("click", () => { bleOutput.textContent = "等待开始测试"; });
-  byId("refreshSerialPorts").addEventListener("click", refreshPorts);
-  byId("refreshBlePorts").addEventListener("click", refreshPorts);
-  previewCommands();
-}
-
-bindWorkspaceNavigation();
-bindPerformanceTabs(wifiWorkspace);
-bindPerformanceTabs(bleWorkspace);
-bindActions();
-setWorkspace("mqtt");
-refreshPorts();
+function wifiResultSummary(record) { const s = record?.summary || {}; const verdict = record?.evaluation?.message || "失败"; if (record?.testType === "ping") return `${verdict}：接收 ${s.received}/${s.sent}，丢包 ${s.lossPercent ?? "-"}% ，平均 ${s.averageMs ?? "-"} ms`; if (record?.testType === "udp") return `${verdict}：吞吐 ${s.averageRate?.value ?? s.lastRate?.value ?? "-"}，抖动 ${s.jitterMs ?? "-"} ms，丢包 ${s.lossPercent ?? "-"}%`; return `${verdict}：吞吐 ${s.tcp?.averageRate?.value ?? s.averageRate?.value ?? s.lastRate?.value ?? "-"}`; }
+async function pollWifiSession() { if (!wifiSession.id || wifiSession.stopped) return; try { const p = await postJson("/api/performance/wifi/poll", { sessionId: wifiSession.id, cursor: wifiSession.cursor }); wifiSession.cursor = p.cursor; appendLines(wifiOutput, p.lines); const c = wifiControls(wifiSession.panel); c.state.textContent = stateLabel(p.state); if (["completed", "failed", "stopped"].includes(p.state)) { wifiSession.record = p.record || null; if (wifiSession.record?.testType) { wifiRecords[wifiSession.record.testType] = wifiSession.record; updateWifiSuiteExport(); } setWifiRunning(wifiSession.panel, false); c.state.textContent = p.state === "completed" ? wifiResultSummary(wifiSession.record) : (p.error || stateLabel(p.state)); return; } setTimeout(pollWifiSession, 500); } catch (e) { wifiControls(wifiSession.panel).state.textContent = e.message; setWifiRunning(wifiSession.panel, false); } }
+async function startWifiTest(type, panel) { if (wifiSession.id && !wifiSession.record) return; Object.assign(wifiSession, { id: "", cursor: 0, record: null, panel, stopped: false }); wifiOutput.textContent = "正在启动…"; setWifiRunning(panel, true); try { const p = await postJson("/api/performance/wifi/start", wifiConfig(type)); wifiSession.id = p.sessionId; wifiOutput.textContent = `$ ${p.command}`; pollWifiSession(); } catch (e) { wifiControls(panel).state.textContent = e.message; setWifiRunning(panel, false); } }
+async function stopWifiTest() { if (!wifiSession.id) return; await postJson("/api/performance/wifi/stop", { sessionId: wifiSession.id }); wifiSession.stopped = false; pollWifiSession(); }
+function scenarioFieldId(record) { return ({ ping: "wifiPingScenario", tcp: "wifiTcpScenario", udp: "wifiUdpScenario", stress: record?.kind === "ble-performance" ? "bleStressScenario" : "wifiStressScenario", "mqtt-blocking": "wifiMqttScenario", timing: "bleTimingScenario", stability: "bleStabilityScenario", cycle: "bleCycleScenario" })[record?.testType] || ""; }
+async function exportRecord(record, output) { if (!record) return; const field = byId(scenarioFieldId(record)); const scenario = String(field?.value ?? record.config?.scenario ?? "").trim(); if (!scenario) { output.textContent = "导出前必须填写测试场景"; return; } record.config = { ...(record.config || {}), scenario }; if (record.testType === "tcp") record.config.deviceOutput = byId("wifiTcpDeviceOutput")?.value || record.config.deviceOutput || ""; if (record.testType === "udp") record.config.deviceOutput = byId("wifiUdpDeviceOutput")?.value || record.config.deviceOutput || ""; output.textContent = "正在导出报告"; try { const p = await postJson("/api/performance/report", { record }); output.textContent = `报告已导出：${p.html}`; window.open(p.viewUrl, "_blank", "noopener"); } catch (e) { output.textContent = e.message; } }
+function updateWifiSuiteExport() { const button = byId("wifiExportAll"); if (button) button.disabled = !["ping", "tcp", "udp"].every((type) => wifiRecords[type]); }
+async function exportWifiSuite() { const output = byId("wifiAggregateMessage"); const types = ["ping", "tcp", "udp"]; const missing = types.filter((type) => !wifiRecords[type]); if (missing.length) { output.textContent = `请先完成：${missing.join("、")}`; return; } const records = types.map((type) => { const original = wifiRecords[type]; const scenarioId = scenarioFieldId(original); const config = { ...(original.config || {}), scenario: String(byId(scenarioId)?.value ?? original.config?.scenario ?? "").trim() }; if (type === "tcp") config.deviceOutput = byId("wifiTcpDeviceOutput")?.value || config.deviceOutput || ""; if (type === "udp") config.deviceOutput = byId("wifiUdpDeviceOutput")?.value || config.deviceOutput || ""; return { ...original, config }; }); const missingScenario = records.filter((record) => !String(record.config?.scenario || "").trim()); if (missingScenario.length) { output.textContent = "导出总报告前，Ping、TCP、UDP的测试场景都必须填写"; return; } const missingDeviceOutput = records.filter((record) => ["tcp", "udp"].includes(record.testType) && !String(record.config?.deviceOutput || "").trim()); if (missingDeviceOutput.length) { output.textContent = "请填写设备端结果"; return; } output.textContent = "正在导出WiFi总报告"; const record = { kind: "wifi-performance-suite", testType: "wifi-suite", config: { scenario: "Ping、TCP、UDP综合测试" }, records }; try { const p = await postJson("/api/performance/report", { record }); output.textContent = `总报告已导出：${p.html}`; window.open(p.viewUrl, "_blank", "noopener"); } catch (e) { output.textContent = e.message; } }
+function bleCommon(testType, scenario) { const value = (id, fallback) => Number(byId(id)?.value || fallback); let thresholds; if (testType === "timing") thresholds = { maxTotalMs: msThreshold("bleTimingMaxTotal", 10000), maxFailureRate: value("bleTimingMaxFailure", 0) }; else if (testType === "stability") thresholds = { maxFailureRate: value("bleStabilityMaxFailure", 1), maxDisconnects: value("bleStabilityMaxDisconnects", 0), maxQueryRttMs: msThreshold("bleStabilityMaxRtt", 1000) }; else if (testType === "cycle") thresholds = { maxFailureRate: value("bleCycleMaxFailure", 1), maxAverageTotalMs: msThreshold("bleCycleMaxAverage", 10000) }; else thresholds = { maxFailureRate: value("bleStressMaxFailure", 1), maxQueryRttMs: msThreshold("bleStressMaxRtt", 1000) }; return { testType, port: byId("blePerformancePort").value, baudrate: Number(byId("blePerformanceBaudrate").value) || 115200, target: byId("blePerformanceTarget").value, authKey: byId("blePerformanceAuthKey").value, scanTimeoutMs: Number(byId("blePerformanceScanTimeout").value), stageTimeoutMs: Number(byId("blePerformanceStageTimeout").value), scenario, thresholds }; }
+function bleConfig(type) { if (type === "timing") return { ...bleCommon(type, byId("bleTimingScenario").value), samples: Number(byId("bleTimingSamples").value) }; if (type === "stability") return { ...bleCommon(type, byId("bleStabilityScenario").value), durationSeconds: Number(byId("bleStabilityDuration").value) * 60, queryIntervalMs: Number(byId("bleStabilityQueryInterval").value), rssiIntervalMs: Number(byId("bleStabilityRssiInterval").value), autoReconnect: byId("bleStabilityAutoReconnect").value === "1" }; if (type === "cycle") return { ...bleCommon(type, byId("bleCycleScenario").value), cycles: Number(byId("bleCycleCount").value), cooldownMs: Number(byId("bleCycleCooldown").value), retries: Number(byId("bleCycleRetries").value) }; return { ...bleCommon(type, byId("bleStressScenario").value), durationSeconds: Number(byId("bleStressDuration").value) * 60, startIntervalMs: Number(byId("bleStressStartInterval").value), minIntervalMs: Number(byId("bleStressMinInterval").value), stepEvery: Number(byId("bleStressStepEvery").value) }; }
+function bleControls(panel) { return { state: panel.querySelector("[data-ble-state]"), message: panel.querySelector("[data-performance-message]"), run: panel.querySelector("[data-ble-run]"), stop: panel.querySelector("[data-ble-stop]"), exportButton: panel.querySelector("[data-ble-export]") }; }
+function setBleRunning(panel, running) { const c = bleControls(panel); bleWorkspace.querySelectorAll("[data-ble-run]").forEach((b) => { b.disabled = running; }); c.stop.disabled = !running; c.exportButton.disabled = running || !bleSession.record; }
+function renderBleEvent(event) { appendLines(bleOutput, [JSON.stringify(event)]); const finalMetrics = event.type === "result" ? (event.summary?.metrics || event.summary?.averageMetrics || null) : null; const metrics = event.metrics || finalMetrics || (event.type === "metric" ? { [event.name]: event.value } : null); if (metrics) Object.entries(metrics).forEach(([name, value]) => { const out = bleWorkspace.querySelector(`[data-ble-metric="${name}"]`); if (out) out.textContent = formatMilliseconds(value); }); }
+async function pollBleSession() { if (!bleSession.id || bleSession.stopped) return; try { const p = await postJson("/api/performance/ble/poll", { sessionId: bleSession.id, cursor: bleSession.cursor }); bleSession.cursor = p.cursor; p.events.forEach(renderBleEvent); const c = bleControls(bleSession.panel); c.state.textContent = stateLabel(p.state); if (["completed", "failed", "stopped"].includes(p.state)) { bleSession.record = p.record || null; setBleRunning(bleSession.panel, false); c.state.textContent = p.state === "completed" ? (bleSession.record?.evaluation?.message || "测试完成") : (p.error || stateLabel(p.state)); if (p.error) appendLines(bleOutput, [`错误：${p.error}`]); return; } setTimeout(pollBleSession, 300); } catch (e) { appendLines(bleOutput, [`错误：${e.message}`]); bleControls(bleSession.panel).state.textContent = e.message; setBleRunning(bleSession.panel, false); } }
+async function startBleTest(type, panel) { if (!bleConnected) { const message = "请先连接ESP32"; bleControls(panel).state.textContent = message; bleOutput.textContent = message; return; } if (bleSession.id && !bleSession.record) return; Object.assign(bleSession, { id: "", cursor: 0, record: null, panel, stopped: false }); bleOutput.textContent = "正在启动…"; setBleRunning(panel, true); try { const p = await postJson("/api/performance/ble/start", bleConfig(type)); bleSession.id = p.sessionId; pollBleSession(); } catch (e) { bleOutput.textContent = e.message; bleControls(panel).state.textContent = e.message; setBleRunning(panel, false); } }
+async function stopBleTest() { if (!bleSession.id) return; await postJson("/api/performance/ble/stop", { sessionId: bleSession.id }); bleSession.stopped = false; pollBleSession(); }
+async function refreshPorts() { const button = byId("refreshBlePorts"); button.disabled = true; try { const p = await postJson("/api/performance/ports"); const select = byId("blePerformancePort"); const previous = select.value; select.replaceChildren(new Option("请选择串口", "")); p.ports.forEach((port) => select.add(new Option(`${port.device} — ${port.description || port.hwid}`, port.device))); if ([...select.options].some((o) => o.value === previous)) select.value = previous; } finally { button.disabled = false; } }
+async function connectBlePort() { const state = byId("blePerformanceConnectionState"); state.textContent = "正在连接ESP32…"; try { const p = await postJson("/api/performance/ble/connect", { port: byId("blePerformancePort").value, baudrate: Number(byId("blePerformanceBaudrate").value) || 115200 }); bleConnected = true; state.textContent = `ESP32已连接：${p.port} @ ${p.baudrate}`; byId("connectBlePerformance").disabled = true; byId("disconnectBlePerformance").disabled = false; } catch (e) { bleConnected = false; state.textContent = e.message; } }
+async function syncBleConnectionStatus() { try { const p = await postJson("/api/performance/ble/status"); bleConnected = Boolean(p.connected); const state = byId("blePerformanceConnectionState"); state.textContent = p.connected ? `ESP32已连接：${p.port} @ ${p.baudrate}` : "未连接ESP32；请先选择串口并点击连接。"; byId("connectBlePerformance").disabled = bleConnected; byId("disconnectBlePerformance").disabled = false; } catch (_) { bleConnected = false; byId("disconnectBlePerformance").disabled = false; } }
+async function disconnectBlePort() { const state = byId("blePerformanceConnectionState"); state.textContent = "正在断开ESP32…"; try { await postJson("/api/performance/ble/disconnect"); bleConnected = false; state.textContent = "未连接ESP32"; } catch (e) { state.textContent = `断开失败：${e.message}`; } finally { byId("connectBlePerformance").disabled = false; byId("disconnectBlePerformance").disabled = false; } }
+function moveActionsToHeaders() { document.querySelectorAll("[data-performance-page]").forEach((panel) => { const actions = panel.querySelector(":scope > .performance-actions"); const header = panel.querySelector(":scope > .performance-panel-head"); if (actions && header) header.append(actions); }); }
+function moveStatesToActions() { document.querySelectorAll("[data-performance-page]").forEach((panel) => { const state = panel.querySelector(":scope > .performance-panel-head [data-performance-state], :scope > .performance-panel-head [data-ble-state]"); const actions = panel.querySelector(":scope > .performance-panel-head .performance-actions"); const message = actions?.querySelector("[data-performance-message]"); if (state && actions) actions.insertBefore(state, message || actions.firstChild); }); }
+function movePerformanceOutputToTop(workspace) { const output = workspace.querySelector(":scope > .performance-output"); const tabs = workspace.querySelector(":scope > .performance-tabs"); if (output && tabs) workspace.insertBefore(output, tabs); }
+function ensureActionMessages() { document.querySelectorAll("[data-performance-page] .performance-actions").forEach((actions) => { if (actions.querySelector("[data-performance-message]")) return; const message = document.createElement("output"); message.className = "performance-action-message"; message.dataset.performanceMessage = ""; actions.prepend(message); }); }
+function bindActions() { const wifiFields = wifiWorkspace.querySelectorAll("input,textarea,select"); wifiFields.forEach((i) => { i.addEventListener("input", () => { previewCommands(); savePerformanceForm(); }); i.addEventListener("change", () => { previewCommands(); savePerformanceForm(); }); }); bleWorkspace.querySelectorAll("input,textarea,select").forEach((i) => { i.addEventListener("input", savePerformanceForm); i.addEventListener("change", savePerformanceForm); }); wifiWorkspace.querySelectorAll("[data-performance-run]").forEach((b) => b.addEventListener("click", () => startWifiTest(b.dataset.performanceRun, b.closest("[data-performance-page]")))); wifiWorkspace.querySelectorAll("[data-performance-stop]").forEach((b) => b.addEventListener("click", stopWifiTest)); wifiWorkspace.querySelectorAll("[data-performance-export]").forEach((b) => b.addEventListener("click", () => exportRecord(wifiSession.record, wifiControls(b.closest("[data-performance-page]")).message))); byId("wifiExportAll").addEventListener("click", exportWifiSuite); wifiWorkspace.querySelector("[data-performance-clear]").addEventListener("click", () => { wifiOutput.textContent = "等待开始测试"; }); bleWorkspace.querySelectorAll("[data-ble-run]").forEach((b) => b.addEventListener("click", () => startBleTest(b.dataset.bleRun, b.closest("[data-performance-page]")))); bleWorkspace.querySelectorAll("[data-ble-stop]").forEach((b) => b.addEventListener("click", stopBleTest)); bleWorkspace.querySelectorAll("[data-ble-export]").forEach((b) => b.addEventListener("click", () => exportRecord(bleSession.record, bleControls(b.closest("[data-performance-page]")).message))); byId("clearBlePerformanceOutput").addEventListener("click", () => { bleOutput.textContent = "等待开始测试"; }); byId("refreshBlePorts").addEventListener("click", refreshPorts); byId("connectBlePerformance").addEventListener("click", connectBlePort); byId("disconnectBlePerformance").addEventListener("click", disconnectBlePort); document.querySelectorAll("[data-ble-metric=notifyMs]").forEach((o) => o.previousElementSibling.textContent = "订阅通知"); document.querySelectorAll("[data-ble-metric=authMs]").forEach((o) => o.previousElementSibling.textContent = "获取随机数并完成认证"); previewCommands(); }
+restorePerformanceForm(); movePerformanceOutputToTop(wifiWorkspace); movePerformanceOutputToTop(bleWorkspace); ensureActionMessages(); bindPerformanceTabs(wifiWorkspace); bindPerformanceTabs(bleWorkspace); moveActionsToHeaders(); moveStatesToActions(); bindActions(); window.addEventListener("beforeunload", savePerformanceForm); setWorkspace("mqtt"); refreshPorts(); syncBleConnectionStatus();

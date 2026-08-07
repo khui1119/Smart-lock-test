@@ -6,6 +6,8 @@
 #include <string.h>
 
 #include "cJSON.h"
+#include "driver/uart.h"
+#include "driver/uart_vfs.h"
 #include "esp_err.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -20,6 +22,8 @@
 #include "host/ble_hs_mbuf.h"
 #include "host/ble_uuid.h"
 #include "host/util/util.h"
+#include "led_strip.h"
+#include "led_strip_rmt.h"
 #include "mbedtls/aes.h"
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
@@ -36,10 +40,13 @@
 #define BIT_DISCONNECTED    BIT7
 #define BIT_HOST_READY      BIT8
 #define BIT_MTU_DONE        BIT9
+#define BIT_SCAN_COMPLETE   BIT10
+#define BIT_STOP_REQUESTED  BIT11
 
 #define COMPANY_ID 0x0FAA
 #define RX_BUFFER_SIZE 512
 #define COMMAND_LINE_SIZE 1024
+#define STATUS_LED_GPIO 48
 
 static const char *TAG = "ble_perf";
 static EventGroupHandle_t g_events;
@@ -64,6 +71,31 @@ static uint8_t g_write_properties;
 static uint8_t g_notify_properties;
 static uint8_t g_rx_buffer[RX_BUFFER_SIZE];
 static size_t g_rx_length;
+static led_strip_handle_t g_status_led;
+
+static void status_led_set(uint8_t r, uint8_t g, uint8_t b)
+{
+    if (g_status_led == NULL) return;
+    led_strip_set_pixel(g_status_led, 0, r, g, b);
+    led_strip_refresh(g_status_led);
+}
+
+static void status_led_init(void)
+{
+    led_strip_config_t strip_config = {
+        .strip_gpio_num = STATUS_LED_GPIO,
+        .max_leds = 1,
+        .led_model = LED_MODEL_WS2812,
+        .color_component_format = LED_STRIP_COLOR_COMPONENT_FMT_GRB,
+        .flags.invert_out = false,
+    };
+    led_strip_rmt_config_t rmt_config = {
+        .resolution_hz = 10 * 1000 * 1000,
+        .flags.with_dma = false,
+    };
+    ESP_ERROR_CHECK(led_strip_new_rmt_device(&strip_config, &rmt_config, &g_status_led));
+    status_led_set(0, 0, 0);
+}
 
 static const ble_uuid128_t g_service_uuid = BLE_UUID128_INIT(
     0xA6, 0xBC, 0xE5, 0x9A, 0xA4, 0xE5, 0x86, 0xB1,
@@ -120,6 +152,22 @@ static void emit_json(cJSON *root)
     cJSON_Delete(root);
 }
 
+static void console_input_init(void)
+{
+    /* Without an explicit UART driver the ESP-IDF console VFS cannot deliver
+       stdin on this target: fgets() hits EOF immediately and the command
+       task would exit, leaving every command unanswered.  Installing the
+       driver and routing the console VFS through it makes fgets() work; the
+       driver's RX ring buffer also keeps back-to-back command bytes (e.g.
+       stop + led flushed in one write) until fgets() asks for them. */
+    setvbuf(stdin, NULL, _IONBF, 0);
+    if (!uart_is_driver_installed(UART_NUM_0)) {
+        ESP_ERROR_CHECK(uart_driver_install(UART_NUM_0, 2048, 0, 0, NULL, 0));
+    }
+    uart_vfs_dev_use_driver(UART_NUM_0);
+    uart_vfs_dev_port_set_rx_line_endings(UART_NUM_0, ESP_LINE_ENDINGS_LF);
+}
+
 static cJSON *event_root(const char *type)
 {
     cJSON *root = cJSON_CreateObject();
@@ -140,9 +188,29 @@ static void emit_progress(const char *stage, const char *message)
 
 static void emit_error(const char *message, int code)
 {
+    status_led_set(255, 0, 0);
     cJSON *root = event_root("error");
     cJSON_AddStringToObject(root, "message", message);
     cJSON_AddNumberToObject(root, "code", code);
+    emit_json(root);
+}
+
+/* Reject a new run while another test owns the board.  The error must carry
+   the *incoming* session id: the host filters events by session id, so tagging
+   the rejection with the currently running (old) id leaves the new host
+   session stuck in "starting" until its watchdog fires.  The running test
+   keeps the status LED blue, so this variant does not touch the LED. */
+static void emit_busy_error(const char *incoming_id)
+{
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddStringToObject(root, "type", "error");
+    if (incoming_id != NULL && incoming_id[0] != '\0') {
+        cJSON_AddStringToObject(root, "id", incoming_id);
+    } else if (g_session_id[0] != '\0') {
+        cJSON_AddStringToObject(root, "id", g_session_id);
+    }
+    cJSON_AddStringToObject(root, "message", "已有蓝牙性能测试正在运行");
+    cJSON_AddNumberToObject(root, "code", -3);
     emit_json(root);
 }
 
@@ -300,6 +368,9 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
             xEventGroupSetBits(g_events, BIT_SCAN_FOUND);
         }
         return 0;
+    case BLE_GAP_EVENT_DISC_COMPLETE:
+        xEventGroupSetBits(g_events, BIT_SCAN_COMPLETE);
+        return 0;
     case BLE_GAP_EVENT_CONNECT:
         g_last_status = event->connect.status;
         if (event->connect.status == 0) {
@@ -337,8 +408,11 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
 
 static bool wait_for_bit(EventBits_t wanted, uint32_t timeout_ms)
 {
-    EventBits_t bits = xEventGroupWaitBits(g_events, wanted | BIT_DISCONNECTED, pdFALSE, pdFALSE,
+    EventBits_t bits = xEventGroupWaitBits(g_events, wanted | BIT_DISCONNECTED | BIT_STOP_REQUESTED, pdFALSE, pdFALSE,
                                            pdMS_TO_TICKS(timeout_ms));
+    if (bits & BIT_STOP_REQUESTED) {
+        return false;
+    }
     if (bits & BIT_DISCONNECTED) {
         xEventGroupClearBits(g_events, BIT_DISCONNECTED);
         return false;
@@ -348,6 +422,16 @@ static bool wait_for_bit(EventBits_t wanted, uint32_t timeout_ms)
     }
     xEventGroupClearBits(g_events, wanted);
     return true;
+}
+
+static void interruptible_delay_ms(uint32_t ms)
+{
+    const uint32_t slice_ms = 50;
+    while (ms > 0 && !g_stop_requested) {
+        uint32_t delay = ms > slice_ms ? slice_ms : ms;
+        vTaskDelay(pdMS_TO_TICKS(delay));
+        ms -= delay;
+    }
 }
 
 static int write_frame(const uint8_t *frame, size_t length)
@@ -421,13 +505,39 @@ static int authenticate(void)
     return 0;
 }
 
-static int query_door_status(double *rtt_ms)
+/* config.queryAllSettings：内层 0x07 配置查询，TLV 依次查询 SN、锁声音、
+   自动开锁、自动落锁、键盘、设备时间、时区、广播间隔、告警开关、开门超时。
+   只读，压测用它代替单一项门状态查询。 */
+static int query_all_configs(double *rtt_ms)
 {
-    uint8_t inner[] = {0x01, 0x02, 0x00, 0x0D, 0x00, 0x00};
-    inner[5] = bcc(inner, 5);
-    uint8_t outer[15] = {0x55, 0xAA, 0x0F, 0x09, 0x00, 0x00, 0x00, 0x30};
+    static const uint8_t tags[] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x14, 0x15};
+    uint8_t inner[24];
+    inner[0] = 0x07;
+    inner[1] = 2 * sizeof(tags);
+    inner[2] = 0x00;
+    for (size_t i = 0; i < sizeof(tags); ++i) {
+        inner[3 + i * 2] = tags[i];
+        inner[4 + i * 2] = 0x00;
+    }
+    inner[23] = bcc(inner, 23);
+    uint8_t outer[33] = {0x55, 0xAA, 0x0F, (uint8_t)(3 + sizeof(inner)), 0x00, 0x00, 0x00, 0x30};
     memcpy(outer + 8, inner, sizeof(inner));
-    outer[14] = bcc(outer, 14);
+    outer[32] = bcc(outer, 32);
+    int64_t started = esp_timer_get_time();
+    int rc = write_frame(outer, sizeof(outer));
+    *rtt_ms = (esp_timer_get_time() - started) / 1000.0;
+    if (rc != 0 || !valid_response(g_rx_buffer, g_rx_length, 0x0F)) {
+        return rc != 0 ? rc : BLE_HS_EBADDATA;
+    }
+    return 0;
+}
+
+/* 与 PC 端 BLE 会话相同的 15 秒心跳帧：外层 0x0F 透传内层空载 0xFF。
+   设备会以 0x0F 透传回复内层 0xFF，作为链路存活依据。 */
+static int heartbeat(double *rtt_ms)
+{
+    uint8_t outer[13] = {0x55, 0xAA, 0x0F, 0x07, 0x00, 0x00, 0x00, 0x30, 0xFF, 0x00, 0x00, 0xFF, 0x00};
+    outer[12] = bcc(outer, 12);
     int64_t started = esp_timer_get_time();
     int rc = write_frame(outer, sizeof(outer));
     *rtt_ms = (esp_timer_get_time() - started) / 1000.0;
@@ -444,9 +554,23 @@ static void disconnect_peer(void)
     }
     xEventGroupClearBits(g_events, BIT_DISCONNECTED);
     ble_gap_terminate(g_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
-    xEventGroupWaitBits(g_events, BIT_DISCONNECTED, pdTRUE, pdFALSE, pdMS_TO_TICKS(g_stage_timeout_ms));
+    /* Poll in small slices so a user-issued stop can interrupt the wait
+       instead of blocking the whole stage_timeout_ms. */
+    uint32_t waited_ms = 0;
+    while (waited_ms < g_stage_timeout_ms) {
+        EventBits_t bits = xEventGroupWaitBits(g_events, BIT_DISCONNECTED | BIT_STOP_REQUESTED, pdTRUE, pdFALSE,
+                                               pdMS_TO_TICKS(200));
+        if (bits & (BIT_DISCONNECTED | BIT_STOP_REQUESTED)) {
+            break;
+        }
+        waited_ms += 200;
+    }
     g_connected = false;
     g_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+    /* Give the controller and the peer a short window to fully settle before
+       the next scan/connect; this prevents EALREADY/ETIMEOUT in cycle/timing
+       tests that start a new connection immediately after disconnect. */
+    vTaskDelay(pdMS_TO_TICKS(150));
 }
 
 static int connect_and_prepare(timing_metrics_t *metrics)
@@ -455,8 +579,8 @@ static int connect_and_prepare(timing_metrics_t *metrics)
     g_service_start = g_service_end = 0;
     g_write_handle = g_notify_handle = g_cccd_handle = 0;
     g_write_properties = g_notify_properties = 0;
-    xEventGroupClearBits(g_events, BIT_SCAN_FOUND | BIT_CONNECTED | BIT_SERVICE_DONE | BIT_CHR_DONE |
-                                  BIT_DSC_DONE | BIT_DISCONNECTED | BIT_MTU_DONE);
+    xEventGroupClearBits(g_events, BIT_SCAN_FOUND | BIT_SCAN_COMPLETE | BIT_CONNECTED | BIT_SERVICE_DONE |
+                                  BIT_CHR_DONE | BIT_DSC_DONE | BIT_DISCONNECTED | BIT_MTU_DONE | BIT_STOP_REQUESTED);
     uint8_t own_addr_type;
     int rc = ble_hs_id_infer_auto(0, &own_addr_type);
     if (rc != 0) {
@@ -470,10 +594,37 @@ static int connect_and_prepare(timing_metrics_t *metrics)
     params.passive = 0;
     params.filter_duplicates = 0;
     rc = ble_gap_disc(own_addr_type, g_scan_timeout_ms, &params, gap_event_cb, NULL);
-    if (rc != 0 || !wait_for_bit(BIT_SCAN_FOUND, g_scan_timeout_ms + 500)) {
-        return rc != 0 ? rc : BLE_HS_ETIMEOUT;
+    if (rc != 0) {
+        return rc;
+    }
+    /* Wait in 2 s slices and emit a keepalive progress between slices.  A
+       re-advertising lock can legitimately take most of scanTimeoutMs (this
+       is the common second-cycle case); the host progress watchdog must only
+       fire when the firmware is truly silent, not while a scan is running. */
+    uint32_t scan_budget_ms = g_scan_timeout_ms + 500;
+    uint32_t scan_waited_ms = 0;
+    while (!wait_for_bit(BIT_SCAN_FOUND, 2000)) {
+        if (g_stop_requested) {
+            ble_gap_disc_cancel();
+            return BLE_HS_EAPP;
+        }
+        scan_waited_ms += 2000;
+        if (scan_waited_ms >= scan_budget_ms) {
+            ble_gap_disc_cancel();
+            return BLE_HS_ETIMEOUT;
+        }
+        emit_progress("scan", "扫描中，尚未匹配到目标锁");
     }
     metrics->scan_ms = (esp_timer_get_time() - stage_started) / 1000.0;
+
+    /* The discovery callback already cancelled scanning when it matched the
+       target.  Cancel again defensively to ensure the controller has fully
+       stopped before we start a connection; this is especially important for
+       cycle/timing tests where a new scan/connect follows immediately after a
+       disconnect.  DISC_COMPLETE only fires on natural scan timeout, never
+       after a cancel, so do not wait for it here. */
+    ble_gap_disc_cancel();
+    vTaskDelay(pdMS_TO_TICKS(50));
 
     emit_progress("connect", "已发现目标，发起连接");
     stage_started = esp_timer_get_time();
@@ -518,8 +669,8 @@ static int connect_and_prepare(timing_metrics_t *metrics)
     }
     metrics->auth_ms = (esp_timer_get_time() - stage_started) / 1000.0;
 
-    emit_progress("query", "执行只读门状态查询");
-    rc = query_door_status(&metrics->query_rtt_ms);
+    emit_progress("query", "执行只读全部配置查询");
+    rc = query_all_configs(&metrics->query_rtt_ms);
     if (rc != 0) {
         return rc;
     }
@@ -552,6 +703,8 @@ static void divide_metrics(timing_metrics_t *value, uint32_t divisor)
 
 static void emit_result(cJSON *summary, const char *status)
 {
+    if (strcmp(status, "completed") == 0) status_led_set(0, 255, 0);
+    else if (strcmp(status, "failed") == 0 || strcmp(status, "stopped") == 0) status_led_set(255, 0, 0);
     cJSON *root = event_root("result");
     cJSON_AddStringToObject(root, "status", status);
     cJSON_AddItemToObject(root, "summary", summary);
@@ -560,22 +713,44 @@ static void emit_result(cJSON *summary, const char *status)
 
 static void run_timing(void)
 {
+    /* 先执行一次不计入结果的预热连接，清空前一次遗留的扫描/连接/服务数据，
+       避免第一笔样本被缓存、重连或控制器状态影响。 */
+    emit_progress("warmup", "执行预热连接，数据不计入结果");
+    timing_metrics_t warmup;
+    int rc = connect_and_prepare(&warmup);
+    disconnect_peer();
+    if (rc != 0) {
+        emit_error("预热连接失败，终止连接时长测试", rc);
+        cJSON *summary = cJSON_CreateObject();
+        cJSON_AddNumberToObject(summary, "warmupError", rc);
+        emit_result(summary, "failed");
+        return;
+    }
+    emit_progress("warmup", "预热完成，开始正式计时采样");
+
     timing_metrics_t sum = {0};
     uint32_t succeeded = 0;
     uint32_t failed = 0;
+    uint32_t consecutive_failed = 0;
     for (uint32_t i = 1; i <= g_command.samples && !g_stop_requested; ++i) {
         timing_metrics_t metrics;
         int rc = connect_and_prepare(&metrics);
         if (rc == 0) {
             ++succeeded;
+            consecutive_failed = 0;
             add_metrics(&sum, &metrics);
             emit_metric_sample(i, &metrics);
         } else {
             ++failed;
+            ++consecutive_failed;
             emit_error("连接计时样本失败", rc);
+            if (consecutive_failed >= 5) {
+                emit_error("连续 5 次样本失败，自动终止测试", rc);
+                break;
+            }
         }
         disconnect_peer();
-        if (i < g_command.samples && !g_stop_requested) vTaskDelay(pdMS_TO_TICKS(500));
+        if (i < g_command.samples) interruptible_delay_ms(500);
     }
     divide_metrics(&sum, succeeded);
     cJSON *summary = cJSON_CreateObject();
@@ -633,7 +808,8 @@ static void run_stability(void)
         int64_t now = esp_timer_get_time();
         if (now >= next_query) {
             double rtt;
-            if (query_door_status(&rtt) == 0) ++query_ok; else ++query_failed;
+            /* 保活动作使用与页面 BLE 会话一致的心跳帧，而不是门状态查询。 */
+            if (heartbeat(&rtt) == 0) ++query_ok; else ++query_failed;
             next_query = now + (int64_t)g_command.query_interval_ms * 1000;
         }
         if (now >= next_rssi && g_connected) {
@@ -649,12 +825,13 @@ static void run_stability(void)
             }
             next_rssi = now + (int64_t)g_command.rssi_interval_ms * 1000;
         }
-        vTaskDelay(pdMS_TO_TICKS(20));
+        interruptible_delay_ms(20);
     }
     disconnect_peer();
     cJSON *summary = cJSON_CreateObject();
     cJSON_AddNumberToObject(summary, "querySucceeded", query_ok);
     cJSON_AddNumberToObject(summary, "queryFailed", query_failed);
+    cJSON_AddNumberToObject(summary, "failureRate", (query_ok + query_failed) ? (100.0 * query_failed / (query_ok + query_failed)) : 100.0);
     cJSON_AddNumberToObject(summary, "disconnects", disconnects);
     cJSON_AddNumberToObject(summary, "reconnects", reconnects);
     cJSON_AddNumberToObject(summary, "rssiSamples", rssi_samples);
@@ -670,8 +847,12 @@ static void run_cycle(void)
 {
     uint32_t succeeded = 0;
     uint32_t failed = 0;
+    uint32_t consecutive_failed = 0;
     timing_metrics_t sum = {0};
     for (uint32_t cycle = 1; cycle <= g_command.cycles && !g_stop_requested; ++cycle) {
+        char cycle_msg[64];
+        snprintf(cycle_msg, sizeof(cycle_msg), "开始第 %" PRIu32 " 轮循环连接测试", cycle);
+        emit_progress("cycle", cycle_msg);
         int rc = -1;
         timing_metrics_t metrics = {0};
         for (uint32_t attempt = 0; attempt <= g_command.retries && !g_stop_requested; ++attempt) {
@@ -681,14 +862,20 @@ static void run_cycle(void)
         }
         if (rc == 0) {
             ++succeeded;
+            consecutive_failed = 0;
             add_metrics(&sum, &metrics);
             emit_metric_sample(cycle, &metrics);
         } else {
             ++failed;
+            ++consecutive_failed;
             emit_error("循环连接失败", rc);
+            if (consecutive_failed >= 5) {
+                emit_error("连续 5 轮连接失败，自动终止测试", rc);
+                break;
+            }
         }
         disconnect_peer();
-        if (!g_stop_requested && g_command.cooldown_ms > 0) vTaskDelay(pdMS_TO_TICKS(g_command.cooldown_ms));
+        if (g_command.cooldown_ms > 0) interruptible_delay_ms(g_command.cooldown_ms);
     }
     divide_metrics(&sum, succeeded);
     cJSON *summary = cJSON_CreateObject();
@@ -720,7 +907,8 @@ static void run_stress(void)
     int64_t deadline = esp_timer_get_time() + (int64_t)g_command.duration_seconds * 1000000;
     while (!g_stop_requested && g_connected && esp_timer_get_time() < deadline) {
         double rtt;
-        rc = query_door_status(&rtt);
+        /* 压测负载为只读的全部配置查询，不再是单一项门状态查询。 */
+        rc = query_all_configs(&rtt);
         if (rc == 0) {
             ++succeeded;
             rtt_sum += rtt;
@@ -733,9 +921,13 @@ static void run_stress(void)
             if (interval < g_command.min_interval_ms) interval = g_command.min_interval_ms;
             cJSON *event = event_root("load-step");
             cJSON_AddNumberToObject(event, "intervalMs", interval);
+            /* 到达最小间隔后保持该频率直到持续时长结束，明确标记一次。 */
+            if (interval == g_command.min_interval_ms) {
+                cJSON_AddBoolToObject(event, "minReached", true);
+            }
             emit_json(event);
         }
-        vTaskDelay(pdMS_TO_TICKS(interval));
+        interruptible_delay_ms(interval);
     }
     bool connection_lost = !g_connected && !g_stop_requested;
     disconnect_peer();
@@ -746,6 +938,7 @@ static void run_stress(void)
     cJSON_AddNumberToObject(summary, "averageRttMs", succeeded ? rtt_sum / succeeded : 0);
     cJSON_AddNumberToObject(summary, "maxRttMs", rtt_max);
     cJSON_AddNumberToObject(summary, "finalIntervalMs", interval);
+    cJSON_AddBoolToObject(summary, "connectionLost", connection_lost);
     emit_result(summary, g_stop_requested ? "stopped" : (connection_lost ? "failed" : "completed"));
 }
 
@@ -761,6 +954,149 @@ static void test_task(void *arg)
     memset(g_auth_key, 0, sizeof(g_auth_key));
     g_test_running = false;
     g_stop_requested = false;
+    vTaskDelete(NULL);
+}
+
+static void console_task(void *arg);
+
+static bool parse_hex_key(const char *text, uint8_t output[16]);
+static uint32_t json_u32(cJSON *root, const char *name, uint32_t fallback);
+static bool parse_run_command(cJSON *root);
+
+/* Read one JSON command from UART0.  Frame-sync on '{' so ROM boot-log noise
+   and floating-RX garbage are silently skipped instead of triggering JSON
+   parse errors.  A frame ends at the matching '}'.  Back-to-back commands in
+   one UART chunk are preserved because leftover bytes stay in the buffer. */
+static bool uart_read_command(char *line, size_t capacity)
+{
+    static char buffer[COMMAND_LINE_SIZE];
+    static size_t length;
+    static bool in_frame;
+    uint8_t chunk[128];
+    while (true) {
+        size_t i = 0;
+        while (i < length) {
+            char ch = buffer[i];
+            if (!in_frame) {
+                if (ch == '{') {
+                    /* Found frame start; shift it to buffer[0] and begin. */
+                    memmove(buffer, buffer + i, length - i);
+                    length -= i;
+                    in_frame = true;
+                    i = 0;
+                    continue;
+                }
+                ++i;  /* discard noise byte */
+                continue;
+            }
+            if (ch == '}') {
+                if (i + 1 >= capacity) {
+                    length = 0;
+                    in_frame = false;
+                    emit_error("串口命令超出长度", -6);
+                    break;
+                }
+                memcpy(line, buffer, i + 1);
+                line[i + 1] = '\0';
+                memmove(buffer, buffer + i + 1, length - i - 1);
+                length -= i + 1;
+                in_frame = false;
+                return true;
+            }
+            ++i;
+        }
+        /* Reached end of buffered data without finding a frame boundary. */
+        if (!in_frame) {
+            length = 0;  /* all noise, discard */
+        }
+        if (length >= sizeof(buffer)) {
+            length = 0;
+            in_frame = false;
+            emit_error("串口命令超出长度", -6);
+        }
+        int count = uart_read_bytes(UART_NUM_0, chunk, sizeof(chunk), pdMS_TO_TICKS(100));
+        if (count <= 0) continue;
+        size_t room = sizeof(buffer) - length;
+        size_t copy = (size_t)count < room ? (size_t)count : room;
+        memcpy(buffer + length, chunk, copy);
+        length += copy;
+    }
+}
+
+static void console_task(void *arg)
+{
+    char line[COMMAND_LINE_SIZE];
+    while (uart_read_command(line, sizeof(line))) {
+        cJSON *root = cJSON_Parse(line);
+        if (root == NULL) {
+            emit_error("串口命令不是有效JSON", -1);
+            continue;
+        }
+        cJSON *command = cJSON_GetObjectItemCaseSensitive(root, "command");
+        if (cJSON_IsString(command) && strcmp(command->valuestring, "hello") == 0) {
+            emit_hello();
+            cJSON_Delete(root);
+            continue;
+        }
+        if (cJSON_IsString(command) && strcmp(command->valuestring, "stop") == 0) {
+            g_stop_requested = true;
+            xEventGroupSetBits(g_events, BIT_STOP_REQUESTED);
+            /* Only show red when an actual test is interrupted.  The host also
+               sends stop before a new run to quiesce leftovers; that must not
+               flash red on an idle board. */
+            if (g_test_running) status_led_set(255, 0, 0);
+            ble_gap_disc_cancel();
+            if (g_conn_handle != BLE_HS_CONN_HANDLE_NONE) ble_gap_terminate(g_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+            cJSON *ack = event_root("ack");
+            cJSON_AddStringToObject(ack, "command", "stop");
+            emit_json(ack);
+            cJSON_Delete(root);
+            continue;
+        }
+        if (cJSON_IsString(command) && strcmp(command->valuestring, "led") == 0) {
+            cJSON *color = cJSON_GetObjectItemCaseSensitive(root, "color");
+            if (cJSON_IsString(color) && strcmp(color->valuestring, "yellow") == 0) status_led_set(255, 180, 0);
+            else if (cJSON_IsString(color) && strcmp(color->valuestring, "green") == 0) status_led_set(0, 255, 0);
+            else if (cJSON_IsString(color) && strcmp(color->valuestring, "red") == 0) status_led_set(255, 0, 0);
+            else if (cJSON_IsString(color) && strcmp(color->valuestring, "blue") == 0) status_led_set(0, 0, 255);
+            else if (cJSON_IsString(color) && strcmp(color->valuestring, "off") == 0) status_led_set(0, 0, 0);
+            else {
+                emit_error("LED颜色不支持", -7);
+                cJSON_Delete(root);
+                continue;
+            }
+            cJSON *ack = event_root("led");
+            cJSON_AddStringToObject(ack, "color", color->valuestring);
+            cJSON_AddStringToObject(ack, "status", "ok");
+            emit_json(ack);
+            cJSON_Delete(root);
+            continue;
+        }
+        if (!cJSON_IsString(command) || strcmp(command->valuestring, "run") != 0) {
+            emit_error("不支持的串口命令", -2);
+            cJSON_Delete(root);
+            continue;
+        }
+        if (g_test_running) {
+            cJSON *incoming_id = cJSON_GetObjectItemCaseSensitive(root, "id");
+            emit_busy_error(cJSON_IsString(incoming_id) ? incoming_id->valuestring : NULL);
+            cJSON_Delete(root);
+            continue;
+        }
+        if (!parse_run_command(root)) {
+            emit_error("run命令参数错误", -4);
+            cJSON_Delete(root);
+            continue;
+        }
+        cJSON_Delete(root);
+        g_stop_requested = false;
+        g_test_running = true;
+        status_led_set(0, 0, 255);
+        if (xTaskCreate(test_task, "ble_test", 12288, NULL, 5, NULL) != pdPASS) {
+            g_test_running = false;
+            emit_error("创建测试任务失败", -5);
+        }
+    }
     vTaskDelete(NULL);
 }
 
@@ -817,54 +1153,6 @@ static bool parse_run_command(cJSON *root)
     return true;
 }
 
-static void console_task(void *arg)
-{
-    char line[COMMAND_LINE_SIZE];
-    while (fgets(line, sizeof(line), stdin) != NULL) {
-        cJSON *root = cJSON_Parse(line);
-        if (root == NULL) {
-            emit_error("串口命令不是有效JSON", -1);
-            continue;
-        }
-        cJSON *command = cJSON_GetObjectItemCaseSensitive(root, "command");
-        if (cJSON_IsString(command) && strcmp(command->valuestring, "hello") == 0) {
-            emit_hello();
-            cJSON_Delete(root);
-            continue;
-        }
-        if (cJSON_IsString(command) && strcmp(command->valuestring, "stop") == 0) {
-            g_stop_requested = true;
-            ble_gap_disc_cancel();
-            if (g_conn_handle != BLE_HS_CONN_HANDLE_NONE) ble_gap_terminate(g_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
-            cJSON_Delete(root);
-            continue;
-        }
-        if (!cJSON_IsString(command) || strcmp(command->valuestring, "run") != 0) {
-            emit_error("不支持的串口命令", -2);
-            cJSON_Delete(root);
-            continue;
-        }
-        if (g_test_running) {
-            emit_error("已有蓝牙性能测试正在运行", -3);
-            cJSON_Delete(root);
-            continue;
-        }
-        if (!parse_run_command(root)) {
-            emit_error("run命令参数错误", -4);
-            cJSON_Delete(root);
-            continue;
-        }
-        cJSON_Delete(root);
-        g_stop_requested = false;
-        g_test_running = true;
-        if (xTaskCreate(test_task, "ble_test", 12288, NULL, 5, NULL) != pdPASS) {
-            g_test_running = false;
-            emit_error("创建测试任务失败", -5);
-        }
-    }
-    vTaskDelete(NULL);
-}
-
 static void host_reset_cb(int reason)
 {
     ESP_LOGE(TAG, "NimBLE reset: %d", reason);
@@ -892,6 +1180,7 @@ void app_main(void)
         rc = nvs_flash_init();
     }
     ESP_ERROR_CHECK(rc);
+    status_led_init();
     g_events = xEventGroupCreate();
     ESP_ERROR_CHECK(nimble_port_init());
     ble_hs_cfg.reset_cb = host_reset_cb;
@@ -899,5 +1188,6 @@ void app_main(void)
     ble_svc_gap_device_name_set("ESP32-BLE-Performance");
     nimble_port_freertos_init(host_task);
     xEventGroupWaitBits(g_events, BIT_HOST_READY, pdFALSE, pdFALSE, portMAX_DELAY);
+    console_input_init();
     xTaskCreate(console_task, "console", 6144, NULL, 5, NULL);
 }

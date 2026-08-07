@@ -58,6 +58,9 @@ from automation.physical_runtime import (
 )
 from automation.performance_reporting import save_performance_report
 from automation.ble_performance_runtime import (
+    ble_performance_connection_status,
+    connect_ble_performance,
+    disconnect_ble_performance,
     poll_ble_performance,
     start_ble_performance,
     stop_ble_performance,
@@ -433,6 +436,15 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.path == "/api/performance/ble/start":
                 self.write_json(start_ble_performance(body))
+                return
+            if self.path == "/api/performance/ble/connect":
+                self.write_json(connect_ble_performance(body))
+                return
+            if self.path == "/api/performance/ble/disconnect":
+                self.write_json(disconnect_ble_performance(body))
+                return
+            if self.path == "/api/performance/ble/status":
+                self.write_json(ble_performance_connection_status(body))
                 return
             if self.path == "/api/performance/ble/poll":
                 self.write_json(poll_ble_performance(body))
