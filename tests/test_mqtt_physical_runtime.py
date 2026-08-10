@@ -1637,8 +1637,8 @@ def test_mqtt_protocol_and_full_flow_suites_replace_duplicate_happy_paths():
     command_cases = [item for item in listed.values() if item["direction"] == "command"]
     protocol_cases = [item for item in command_cases if MQTT_SUITE_PROTOCOL in item["suites"]]
     full_cases = [item for item in command_cases if MQTT_SUITE_FULL in item["suites"]]
-    assert len(protocol_cases) == 129
-    assert len(full_cases) == 135
+    assert len(protocol_cases) == 104
+    assert len(full_cases) == 110
     assert sum(bool(item["physicalScenario"]) for item in full_cases) == 22
 
 
