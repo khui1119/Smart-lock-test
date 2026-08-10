@@ -8,6 +8,7 @@ from automation.device_profile_service import (
     device_profile_catalog_payload,
     preview_device_profile,
 )
+from automation.device_profiles import load_device_profile_catalog
 
 
 def test_catalog_has_nine_business_groups_and_api_case_counts():
@@ -49,7 +50,7 @@ def test_every_current_mqtt_and_ble_case_has_valid_capability_bindings():
             assert set(required) <= set(CAPABILITIES), case_id
 
     assert len(COMMAND_PRESETS) == 150
-    assert len(BLE_PRESETS) == 114
+    assert len(BLE_PRESETS) == 120
     assert len(BLE_EVENT_PRESETS) == 3
 
 
@@ -102,7 +103,7 @@ def test_multifunction_cases_declare_every_dependency():
     ]
 
 
-def test_baseline_v2_and_existing_profiles_cover_the_complete_catalog():
+def test_baseline_and_existing_profiles_cover_the_complete_catalog():
     payload = device_profile_catalog_payload()
     assert len(payload["templates"]) == 1
     template = payload["templates"][0]
@@ -110,17 +111,28 @@ def test_baseline_v2_and_existing_profiles_cover_the_complete_catalog():
     assert template["modelId"] == "LOCK_BASELINE"
     assert template["version"] == "2"
     assert set(template["capabilities"]) == set(CAPABILITIES)
-    assert set(template["capabilities"].values()) == {"supported"}
+    assert template["capabilities"]["credential.nfc"] == "unknown"
+    assert set(template["capabilities"].values()) == {"supported", "unknown"}
     for profile in payload["profiles"]:
         assert profile["profileVersion"] == "2"
         assert profile["actor"] == "migration:capability_catalog_v2"
         assert set(profile["capabilities"]) == set(CAPABILITIES)
+        expected_overrides = {"credential.nfc": "unsupported"}
         if profile["modelId"] == "004_FP":
-            assert profile["capabilityOverrides"] == {
-                "resource.type2": "unsupported"
-            }
-        else:
-            assert profile["capabilityOverrides"] == {}
+            expected_overrides["resource.type2"] = "unsupported"
+        assert profile["capabilityOverrides"] == expected_overrides
+
+
+def test_nfc_is_not_supported_by_every_current_published_model():
+    catalog = load_device_profile_catalog(strict=True)
+
+    for model_id in ("001", "002", "004_FP", "K004"):
+        resolution = catalog.resolve_model(model_id)
+        decision = catalog.evaluate_required_capabilities(
+            resolution.profile, ["credential.nfc"]
+        )
+        assert decision.outcome == "not-supported"
+        assert decision.allows_execution is False
 
 
 def test_no_clock_profile_keeps_plain_and_count_passwords_independent():

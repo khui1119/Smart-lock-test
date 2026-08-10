@@ -414,6 +414,24 @@ def test_ble_resource_packet_rejects_windows_oversized_chunk():
         raise AssertionError("oversized BLE resource packet should be rejected")
 
 
+@pytest.mark.parametrize(
+    "case_id",
+    [
+        "resource.error.a4.empty_file",
+        "resource.error.a4.invalid_md5",
+        "resource.error.a5.oversized_chunk",
+        "resource.error.a6.size_mismatch",
+        "resource.error.a6.md5_mismatch",
+    ],
+)
+def test_ble_resource_error_cases_validate_offline_without_a_device(case_id):
+    result = ble_runtime.run_ble_visual_case({"caseId": case_id, "ble": {"headerMode": "none"}})
+
+    assert result["ok"] is True
+    assert result["sent"] is False
+    assert result["status"] == "offline-validated"
+
+
 def test_ble_resource_full_flow_builds_fast_update_frames_and_auto_packets():
     resource = {
         "fileType": 3,

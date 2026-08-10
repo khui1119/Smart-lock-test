@@ -82,21 +82,23 @@ def test_initial_store_is_strictly_valid_and_contains_only_confirmed_facts():
         assert set(profile.capabilities) == set(CAPABILITIES)
         assert set(profile.template_snapshot.capabilities) == set(CAPABILITIES)
         assert profile.template_snapshot.template_version == "2"
+        assert profile.template_snapshot.capabilities["credential.nfc"] is CapabilityStatus.UNKNOWN
         assert all(
             value is CapabilityStatus.SUPPORTED
-            for value in profile.template_snapshot.capabilities.values()
+            for capability, value in profile.template_snapshot.capabilities.items()
+            if capability != "credential.nfc"
         )
+        assert profile.capabilities["credential.nfc"] is CapabilityStatus.UNSUPPORTED
         assert profile.capabilities["resource.type2"] is status
         assert all(
             value is CapabilityStatus.SUPPORTED
             for capability, value in profile.capabilities.items()
-            if capability != "resource.type2"
+            if capability not in {"resource.type2", "credential.nfc"}
         )
-        assert profile.capability_overrides == (
-            {"resource.type2": CapabilityStatus.UNSUPPORTED}
-            if profile_id == "004_FP"
-            else {}
-        )
+        expected_overrides = {"credential.nfc": CapabilityStatus.UNSUPPORTED}
+        if profile_id == "004_FP":
+            expected_overrides["resource.type2"] = CapabilityStatus.UNSUPPORTED
+        assert profile.capability_overrides == expected_overrides
 
 
 def test_published_resolvers_support_aliases_and_unique_manufacturer_ids():

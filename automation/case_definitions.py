@@ -405,6 +405,16 @@ BLE_PRESETS["whitelist.replacePassword"].update(
 
 BLE_PRESETS.update(build_ble_physical_presets(BLE_PRESETS))
 
+# NFC protocol command/TLV has not been supplied.  Keep this visible in the
+# capability catalog without constructing or sending an invented device frame.
+BLE_PRESETS["nfc.protocol.reserved"] = {
+    "command": -1,
+    "category": "NFC",
+    "title": "NFC 凭证协议预留（待协议定义）",
+    "offlineOnly": True,
+    "requiredCapabilities": ["credential.nfc"],
+}
+
 for _resource_type, _resource_label in BLE_RESOURCE_FILE_TYPES.items():
     BLE_PRESETS[f"resource.type{_resource_type}.full"] = {
         "command": 0xA4,
@@ -418,6 +428,46 @@ for _resource_type, _resource_label in BLE_RESOURCE_FILE_TYPES.items():
             if _resource_type == 2
             else []
         ),
+    }
+
+BLE_RESOURCE_ERROR_CASES: dict[str, dict[str, Any]] = {
+    "resource.error.a4.empty_file": {
+        "title": "资源传输异常：A4 文件大小为 0",
+        "resource": {"fileType": 0, "size": 0, "md5": "00112233445566778899AABBCCDDEEFF", "fileHex": "AA"},
+        "errorContains": "大小",
+    },
+    "resource.error.a4.invalid_md5": {
+        "title": "资源传输异常：A4 MD5 长度错误",
+        "resource": {"fileType": 0, "size": 1, "md5": "0011", "fileHex": "AA"},
+        "errorContains": "MD5",
+    },
+    "resource.error.a5.oversized_chunk": {
+        "title": "资源传输异常：A5 单包超过 128 字节",
+        "resource": {"fileType": 0, "size": 129, "md5": "00000000000000000000000000000000", "fileHex": "AA" * 129},
+        "chunkSize": 129,
+        "errorContains": "128",
+    },
+    "resource.error.a6.size_mismatch": {
+        "title": "资源传输异常：A6 前文件大小与分包不一致",
+        "resource": {"fileType": 0, "size": 2, "md5": "55A54008AD1BA589AA210D2629C1DF41", "fileHex": "AA"},
+        "errorContains": "大小",
+    },
+    "resource.error.a6.md5_mismatch": {
+        "title": "资源传输异常：A6 前 MD5 与分包不一致",
+        "resource": {"fileType": 0, "size": 1, "md5": "00000000000000000000000000000000", "fileHex": "AA"},
+        "errorContains": "MD5",
+    },
+}
+for _case_id, _error_case in BLE_RESOURCE_ERROR_CASES.items():
+    BLE_PRESETS[_case_id] = {
+        "command": 0xA4,
+        "category": "资源传输异常",
+        "dangerous": True,
+        "allowInvalid": True,
+        "offlineOnly": True,
+        "resourceErrorCase": _error_case,
+        "requiredCapabilities": [],
+        **{key: value for key, value in _error_case.items() if key == "title"},
     }
 
 BLE_CASE_TIMING: dict[str, dict[str, int]] = {

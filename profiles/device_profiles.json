@@ -47,6 +47,7 @@
             "configuration.ble_advertising": "supported",
             "configuration.alerts": "supported",
             "configuration.open_timeout": "supported",
+            "credential.nfc": "unknown",
             "credential.password.query": "supported",
             "credential.password.create": "supported",
             "credential.password.delete": "supported",
@@ -110,7 +111,9 @@
             "event.alarm": "supported"
           }
         },
-        "capabilityOverrides": {},
+        "capabilityOverrides": {
+          "credential.nfc": "unsupported"
+        },
         "finalCapabilities": {
           "device.status.read": "supported",
           "device.identity.read": "supported",
@@ -143,6 +146,7 @@
           "configuration.ble_advertising": "supported",
           "configuration.alerts": "supported",
           "configuration.open_timeout": "supported",
+          "credential.nfc": "unsupported",
           "credential.password.query": "supported",
           "credential.password.create": "supported",
           "credential.password.delete": "supported",
@@ -258,6 +262,7 @@
             "configuration.ble_advertising": "supported",
             "configuration.alerts": "supported",
             "configuration.open_timeout": "supported",
+            "credential.nfc": "unknown",
             "credential.password.query": "supported",
             "credential.password.create": "supported",
             "credential.password.delete": "supported",
@@ -321,7 +326,9 @@
             "event.alarm": "supported"
           }
         },
-        "capabilityOverrides": {},
+        "capabilityOverrides": {
+          "credential.nfc": "unsupported"
+        },
         "finalCapabilities": {
           "device.status.read": "supported",
           "device.identity.read": "supported",
@@ -354,6 +361,7 @@
           "configuration.ble_advertising": "supported",
           "configuration.alerts": "supported",
           "configuration.open_timeout": "supported",
+          "credential.nfc": "unsupported",
           "credential.password.query": "supported",
           "credential.password.create": "supported",
           "credential.password.delete": "supported",
@@ -469,6 +477,7 @@
             "configuration.ble_advertising": "supported",
             "configuration.alerts": "supported",
             "configuration.open_timeout": "supported",
+            "credential.nfc": "unknown",
             "credential.password.query": "supported",
             "credential.password.create": "supported",
             "credential.password.delete": "supported",
@@ -533,6 +542,7 @@
           }
         },
         "capabilityOverrides": {
+          "credential.nfc": "unsupported",
           "resource.type2": "unsupported"
         },
         "finalCapabilities": {
@@ -567,6 +577,7 @@
           "configuration.ble_advertising": "supported",
           "configuration.alerts": "supported",
           "configuration.open_timeout": "supported",
+          "credential.nfc": "unsupported",
           "credential.password.query": "supported",
           "credential.password.create": "supported",
           "credential.password.delete": "supported",
@@ -680,6 +691,7 @@
             "configuration.ble_advertising": "supported",
             "configuration.alerts": "supported",
             "configuration.open_timeout": "supported",
+            "credential.nfc": "unknown",
             "credential.password.query": "supported",
             "credential.password.create": "supported",
             "credential.password.delete": "supported",
@@ -743,7 +755,9 @@
             "event.alarm": "supported"
           }
         },
-        "capabilityOverrides": {},
+        "capabilityOverrides": {
+          "credential.nfc": "unsupported"
+        },
         "finalCapabilities": {
           "device.status.read": "supported",
           "device.identity.read": "supported",
@@ -776,6 +790,7 @@
           "configuration.ble_advertising": "supported",
           "configuration.alerts": "supported",
           "configuration.open_timeout": "supported",
+          "credential.nfc": "unsupported",
           "credential.password.query": "supported",
           "credential.password.create": "supported",
           "credential.password.delete": "supported",

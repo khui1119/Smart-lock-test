@@ -543,10 +543,11 @@ def test_reboot_and_reset_are_the_last_two_mqtt_cases():
     assert COMMAND_PRESETS["control.reset"].get("waitForEvent") is None
 
 
-def test_visual_presets_do_not_include_nfc_cases():
-    keys = [*COMMAND_PRESETS, *BLE_PRESETS]
+def test_visual_presets_include_nfc_protocol_reservation_without_device_frame():
+    preset = BLE_PRESETS["nfc.protocol.reserved"]
 
-    assert not any("nfc" in key.lower() for key in keys)
+    assert preset["offlineOnly"] is True
+    assert preset["requiredCapabilities"] == ["credential.nfc"]
 
 
 def test_upgrade_parameter_errors_cover_every_firmware_type():

@@ -3,6 +3,7 @@ from __future__ import annotations
 import queue
 import threading
 import time
+from hashlib import md5
 from typing import Any, Callable
 
 import ble_protocol
@@ -146,6 +147,24 @@ def build_ble_resource_flow_frames(preset: dict[str, Any], resource: dict[str, A
         frames.append((f"A5 发送数据包 #{chunk['packetNo']}", ble_protocol.build_case_request(push_preset, ble_config), wait_reply))
     frames.append(("A6 结束校验", ble_protocol.build_case_request({"command": 0xA6, "dataHex": ""}, ble_config), True))
     return frames
+
+
+def validate_ble_resource_consistency(resource: dict[str, Any]) -> None:
+    """Validate metadata against bytes for offline-only negative cases.
+
+    Normal resource flow preserves supplied A4 metadata verbatim because it may
+    reference a file that is not retained in memory by the caller.
+    """
+    chunks = build_ble_resource_chunks(resource, 128)
+    file_bytes = b"".join(bytes.fromhex(chunk["chunkHex"]) for chunk in chunks)
+    declared_size = int(resource.get("size") or 0)
+    if declared_size != len(file_bytes):
+        raise ble_protocol.ProtocolError(
+            f"资源文件大小与分包数据不一致：声明 {declared_size} 字节，实际 {len(file_bytes)} 字节"
+        )
+    declared_md5 = normalize_hex_string(str(resource.get("md5") or ""))
+    if declared_md5 != md5(file_bytes).hexdigest().upper():
+        raise ble_protocol.ProtocolError("资源文件 MD5 与分包数据不一致")
 
 
 def ble_resource_version_query_preset(file_type: int, device_type: str = "") -> dict[str, Any] | None:
@@ -1238,6 +1257,40 @@ def run_ble_visual_case(request: dict[str, Any]) -> dict[str, Any]:
     preset = ble_preset_for_request(case_id, request)
     if not preset:
         raise ble_protocol.ProtocolError("BLE 测试项不存在")
+    if preset.get("offlineOnly"):
+        error_case = preset.get("resourceErrorCase")
+        if not isinstance(error_case, dict):
+            return {
+                "ok": False,
+                "sent": False,
+                "status": "protocol-pending",
+                "error": "NFC 协议命令和 TLV 尚未定义，未发送设备命令",
+                "received": [],
+            }
+        try:
+            chunk_size = int(error_case.get("chunkSize") or 128)
+            if chunk_size != 128:
+                build_ble_resource_chunks(error_case["resource"], chunk_size)
+            else:
+                build_ble_resource_flow_frames(
+                    {"command": 0xA4, "resourceFlow": True, "fileType": error_case["resource"]["fileType"]},
+                    error_case["resource"],
+                    request.get("ble") or {},
+                )
+                validate_ble_resource_consistency(error_case["resource"])
+        except ble_protocol.ProtocolError as exc:
+            expected = str(error_case.get("errorContains") or "")
+            if expected and expected not in str(exc):
+                raise
+            return {
+                "ok": True,
+                "sent": False,
+                "status": "offline-validated",
+                "error": "",
+                "received": [],
+                "validation": {"expectedError": str(exc), "transport": "offline"},
+            }
+        raise ble_protocol.ProtocolError("资源异常用例未触发预期本地校验错误")
     frame = ble_protocol.build_case_request(preset, request.get("ble") or {})
     session_id = request.get("sessionId")
     with BLE_SESSIONS_LOCK:

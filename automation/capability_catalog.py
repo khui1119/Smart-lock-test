@@ -89,6 +89,7 @@ _CAPABILITIES = (
     ),
     *_definitions(
         "credentials",
+        ("credential.nfc", "NFC 凭证", "ble"),
         ("credential.password.query", "查询密码权限", "shared"),
         ("credential.password.create", "新增密码权限", "shared"),
         ("credential.password.delete", "删除密码权限", "shared"),
@@ -329,6 +330,8 @@ def _mqtt_capabilities(case_id: str) -> list[str]:
 
 
 def _ble_capabilities(case_id: str) -> list[str]:
+    if case_id == "nfc.protocol.reserved":
+        return ["credential.nfc"]
     device_info = {
         "devInfo.queryStatus": ["device.status.read"],
         "devInfo.queryVersion": ["firmware.main.version.read"],
@@ -506,6 +509,11 @@ def _ble_capabilities(case_id: str) -> list[str]:
         "resource.type6.full": "resource.mqtt.root_ca",
         "resource.type7.full": "resource.mqtt.client_cert",
         "resource.type8.full": "resource.mqtt.private_key",
+        "resource.error.a4.empty_file": "firmware.main.upgrade",
+        "resource.error.a4.invalid_md5": "firmware.main.upgrade",
+        "resource.error.a5.oversized_chunk": "firmware.main.upgrade",
+        "resource.error.a6.size_mismatch": "firmware.main.upgrade",
+        "resource.error.a6.md5_mismatch": "firmware.main.upgrade",
     }
     if case_id in resource_capabilities:
         return [resource_capabilities[case_id]]
