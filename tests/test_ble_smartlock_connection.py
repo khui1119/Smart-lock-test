@@ -359,7 +359,6 @@ def test_ble_switch_pairs_run_off_before_on():
         ("config.autoLockOff", "config.autoLockOn"),
         ("config.keyboardOff", "config.keyboardOn"),
         ("config.alertsOff", "config.alertsOn"),
-        ("wifi.scanOff", "wifi.scanOn"),
         ("config.autoLockOff.physical", "config.autoLockOn.physical"),
         ("config.keyboardOff.physical", "config.keyboardOn.physical"),
     ]
@@ -369,6 +368,18 @@ def test_ble_switch_pairs_run_off_before_on():
         assert off_case in cases[on_case]["dependencies"]
 
     assert cases["control.lock"]["dependencies"] == ["control.unlock"]
+
+
+def test_ble_wifi_scan_and_network_configuration_follow_safe_sequence():
+    cases = {case["id"]: case for case in list_ble_cases()}
+    ordered = ["wifi.scanOn", "wifi.list", "wifi.scanOff", "net.configWifiMqtt"]
+
+    assert [cases[case_id]["runOrder"] for case_id in ordered] == sorted(
+        cases[case_id]["runOrder"] for case_id in ordered
+    )
+    assert cases["wifi.list"]["dependencies"] == ["wifi.scanOn"]
+    assert cases["wifi.scanOff"]["dependencies"] == ["wifi.list"]
+    assert cases["net.configWifiMqtt"]["dependencies"] == ["wifi.scanOff"]
 
 
 def test_ble_dependencies_never_cross_automation_suites():

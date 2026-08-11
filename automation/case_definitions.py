@@ -126,11 +126,11 @@ BLE_PRESETS: dict[str, dict[str, Any]] = {
     "access.queryBluetoothRecords": {"command": 0x14, "dataHex": ble_access_record_filter("1234567890", 0x02), "category": "通行记录", "title": "按蓝牙凭证查询通行记录"},
     "access.deleteRecords": {"command": 0x15, "dataHex": ble_access_record_filter(), "category": "通行记录", "title": "清空通行记录", "dangerous": True},
     "net.queryWifiMqtt": {"command": 0x17, "dataHex": "", "category": "配网/MQTT", "title": "查询 WiFi 和 MQTT 配置"},
-    "net.configWifiMqtt": {"command": 0x17, "tlv": [{"tag": 0x01, "value": 0x00}, {"tag": 0x02, "value": "QA-WIFI"}, {"tag": 0x03, "value": "password"}, {"tag": 0x04, "value": 0x00}, {"tag": 0x05, "value": "broker.example.com"}, {"tag": 0x06, "valueHex": "5B07"}, {"tag": 0x08, "value": "admin"}, {"tag": 0x09, "value": "password"}, {"tag": 0x0A, "value": 0x00}, {"tag": 0x0B, "valueHex": "3C00"}, {"tag": 0x0C, "value": 0x00}], "networkConnectTimeout": 60, "category": "配网/MQTT", "title": "配置 WiFi 和 MQTT", "dangerous": True},
+    "net.configWifiMqtt": {"command": 0x17, "tlv": [{"tag": 0x01, "value": 0x00}, {"tag": 0x02, "value": "QA-WIFI"}, {"tag": 0x03, "value": "password"}, {"tag": 0x04, "value": 0x00}, {"tag": 0x05, "value": "broker.example.com"}, {"tag": 0x06, "valueHex": "5B07"}, {"tag": 0x08, "value": "admin"}, {"tag": 0x09, "value": "password"}, {"tag": 0x0A, "value": 0x00}, {"tag": 0x0B, "valueHex": "3C00"}, {"tag": 0x0C, "value": 0x00}], "networkConnectTimeout": 60, "category": "配网/MQTT", "title": "配置 WiFi 和 MQTT", "dangerous": True, "orderAfterCaseId": "wifi.scanOff", "orderOffset": 1},
     "net.configMqttHost": {"command": 0x17, "tlv": [{"tag": 0x05, "value": "broker.example.com"}, {"tag": 0x06, "valueHex": "5B07"}, {"tag": 0x08, "value": "admin"}, {"tag": 0x09, "value": "password"}, {"tag": 0x0A, "value": 0x00}], "category": "配网/MQTT", "title": "配置 MQTT 地址", "dangerous": True},
     "wifi.scanOn": {"command": 0x19, "dataHex": "01", "category": "WiFi", "title": "开启 WiFi 扫描"},
-    "wifi.scanOff": {"command": 0x19, "dataHex": "00", "category": "WiFi", "title": "关闭 WiFi 扫描", "orderBeforeCaseId": "wifi.scanOn"},
-    "wifi.list": {"command": 0x1A, "dataHex": "", "category": "WiFi", "title": "获取 WiFi 列表"},
+    "wifi.scanOff": {"command": 0x19, "dataHex": "00", "category": "WiFi", "title": "关闭 WiFi 扫描", "orderAfterCaseId": "wifi.list", "orderOffset": 1},
+    "wifi.list": {"command": 0x1A, "dataHex": "", "category": "WiFi", "title": "获取 WiFi 列表", "orderAfterCaseId": "wifi.scanOn", "orderOffset": 1},
     "event.ack": {"command": 0x70, "dataHex": "", "category": "事件上报", "title": "事件上报应答"},
     "resource.queryResume": {"command": 0xA3, "category": "资源传输", "title": "资源传输 0：查询续传点", "dangerous": True, "control": 0},
     "resource.init": {"command": 0xA3, "category": "资源传输", "title": "资源传输 1：初始化", "dangerous": True, "control": 1},
@@ -1133,6 +1133,9 @@ CASE_DEPENDENCIES = {
 
 BLE_CASE_DEPENDENCIES = {
     "control.lock": ["control.unlock"],
+    "wifi.list": ["wifi.scanOn"],
+    "wifi.scanOff": ["wifi.list"],
+    "net.configWifiMqtt": ["wifi.scanOff"],
     "config.autoLockOn.physical": ["config.autoLockOff.physical"],
     "config.keyboardOn.physical": ["config.keyboardOff.physical"],
 }
@@ -1435,6 +1438,19 @@ def list_ble_cases() -> list[dict[str, Any]]:
         if not preset.get("internal")
     ]
     default_run_orders = {key: index * 100 for index, (key, _preset) in enumerate(visible_presets)}
+    visible_by_key = {key: preset for key, preset in visible_presets}
+
+    def relative_run_order(case_id: str, chain: set[str] | None = None) -> int:
+        preset = visible_by_key.get(case_id)
+        if not preset:
+            return default_run_orders[case_id]
+        source = str(preset.get("orderAfterCaseId") or preset.get("protocolCaseId") or "")
+        visited = chain or set()
+        if not source or source not in visible_by_key or source in visited:
+            return default_run_orders[case_id]
+        offset = int(preset.get("orderOffset") or (1 if preset.get("physicalScenario") else 0))
+        return relative_run_order(source, {*visited, case_id}) + offset
+
     cases = []
     for key, preset in visible_presets:
         dangerous = is_dangerous_ble_preset(key, preset)
@@ -1446,12 +1462,9 @@ def list_ble_cases() -> list[dict[str, Any]]:
         elif key == "restore.factoryConfig":
             run_order = 999990
         elif preset.get("orderBeforeCaseId"):
-            run_order = default_run_orders[str(preset["orderBeforeCaseId"])] - 2 + (1 if physical else 0)
+            run_order = relative_run_order(str(preset["orderBeforeCaseId"])) - 2 + (1 if physical else 0)
         else:
-            order_source = str(preset.get("orderAfterCaseId") or preset.get("protocolCaseId") or key)
-            run_order = default_run_orders.get(order_source, default_run_orders[key]) + int(
-                preset.get("orderOffset") or (1 if physical else 0)
-            )
+            run_order = relative_run_order(key)
         suites = ble_case_suites(key, preset)
         dependencies = list(BLE_CASE_DEPENDENCIES.get(key, []))
         dependencies.extend(
