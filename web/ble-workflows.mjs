@@ -147,7 +147,11 @@ export function buildBlePreparationRequests(item, options = {}) {
       },
     }];
   }
-  if (!["whitelist.deletePassword", "whitelist.updatePassword", "whitelist.replacePassword"].includes(id)) return [];
+  // Replace already carries the old credential in its request.  Do not send a
+  // second add command here: some locks reject that legacy add frame with
+  // status=0x11 even when the subsequent 0x18 replacement succeeds.
+  if (id === "whitelist.replacePassword") return [];
+  if (!["whitelist.deletePassword", "whitelist.updatePassword"].includes(id)) return [];
   return [{
     label: "确认旧密码白名单 123456 存在",
     acceptableCodes: ["0x00", "0x1E", "0x1F"],

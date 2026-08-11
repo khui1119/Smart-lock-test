@@ -60,6 +60,15 @@ def test_ble_password_preparation_uses_protocol_case_requests():
     assert preparation["confirmation"]["expected"] == {"valueText": "123456"}
 
 
+def test_ble_password_replacement_does_not_repeat_old_password_addition():
+    preparation = run_ble_workflow(
+        "workflow.buildBlePreparationRequests({id:'whitelist.replacePassword'},"
+        "{presets:{},buildRequest:(caseId)=>({caseId})})"
+    )
+
+    assert preparation == []
+
+
 def test_ble_physical_preparation_and_cleanup_share_same_password_case():
     value = run_ble_workflow(
         "({prepare:workflow.buildBlePreparationRequests("
