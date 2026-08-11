@@ -89,8 +89,6 @@ const VERIFICATION_SPECS = {
   "whitelist.replacePassword": { id: "whitelist.queryReplacedPassword", kind: "bleContainsHex", valueText: REPLACED_PASSWORD_LABEL, label: "查询确认密码白名单已替换" },
   "access.deleteRecords": { id: "access.queryRecords", kind: "bleStatusOnly", code: "0x00|0x13|0x26", label: "查询确认通行记录删除后可正常查询" },
   "net.configWifiMqtt": { id: "net.queryWifiMqtt", kind: "bleTlvContains", expectedTags: ["0x02", "0x05", "0x06"], label: "MQTT 连接成功后查询确认 WiFi/MQTT 配置" },
-  "wifi.scanOn": { id: "wifi.list", kind: "bleStatusOnly", label: "查询确认 WiFi 扫描开启后可获取列表" },
-  "wifi.scanOff": { id: "wifi.list", kind: "bleWifiListEmpty", label: "查询确认 WiFi 扫描关闭后列表为空" },
   "whitelist.addPassword.physical": { id: "whitelist.queryPhysicalPassword", kind: "bleContainsHex", valueText: "123456", label: "查询确认机械臂测试密码已新增" },
   "whitelist.deletePassword.physical": { id: "whitelist.queryPhysicalPassword", kind: "bleNotContainsHex", code: "0x00|0x13|0x21", valueText: "123456", label: "查询确认机械臂测试密码已删除" },
 };

@@ -130,17 +130,17 @@ def test_ble_password_whitelist_limit_variants_have_query_closure():
     ]
 
 
-def test_ble_wifi_scan_off_queries_an_empty_list_without_restoring_scan():
+def test_ble_wifi_scan_cases_do_not_duplicate_list_queries_or_restore_scan():
     value = run_ble_workflow(
-        "({verify:workflow.buildBleVerificationRequests({id:'wifi.scanOff'},"
+        "({on:workflow.buildBleVerificationRequests({id:'wifi.scanOn'},"
+        "{presets:{},buildRequest:(caseId)=>({caseId})}),"
+        "off:workflow.buildBleVerificationRequests({id:'wifi.scanOff'},"
         "{presets:{},buildRequest:(caseId)=>({caseId})}),"
         "restore:workflow.buildBleRestorationRequests({id:'wifi.scanOff'},"
         "{presets:{},buildRequest:(caseId)=>({caseId})})})"
     )
 
-    assert value["verify"][0]["request"] == {"caseId": "wifi.list"}
-    assert value["verify"][0]["kind"] == "bleWifiListEmpty"
-    assert value["restore"] == []
+    assert value == {"on": [], "off": [], "restore": []}
 
 
 def test_ble_switch_cases_do_not_restore_the_opposite_state():

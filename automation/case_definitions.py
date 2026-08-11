@@ -502,8 +502,8 @@ BLE_CASE_TIMING: dict[str, dict[str, int]] = {
     "access.deleteRecords": {"verificationDelayMs": 1000, "postDelayMs": 500},
     "net.configWifiMqtt": {"verificationDelayMs": 1500, "postDelayMs": 500},
     "net.configMqttHost": {"verificationDelayMs": 1500, "postDelayMs": 500},
-    "wifi.scanOn": {"verificationDelayMs": 800, "postDelayMs": 500},
-    "wifi.scanOff": {"verificationDelayMs": 800, "postDelayMs": 500},
+    "wifi.scanOn": {"postDelayMs": 2000},
+    "wifi.scanOff": {"postDelayMs": 500},
 }
 
 for _timing_case, _timing in BLE_CASE_TIMING.items():

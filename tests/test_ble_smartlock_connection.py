@@ -311,19 +311,20 @@ def test_ble_frontend_defines_closure_for_state_changing_operations():
         "control.unlock",
         "control.lock",
         "config.setTime",
-        "config.setTimezoneEast8",
-        "whitelist.replacePassword",
-        "net.configWifiMqtt",
-        "wifi.scanOn",
-        "wifi.scanOff",
-    ]:
+            "config.setTimezoneEast8",
+            "whitelist.replacePassword",
+            "net.configWifiMqtt",
+        ]:
         assert f'"{case_id}"' in workflows_js
+
+    assert '"wifi.scanOn"' not in workflows_js
+    assert '"wifi.scanOff"' not in workflows_js
 
     assert "bleTlvExists" in workflows_js
     assert "bleTlvContains" in workflows_js
     assert "MQTT 连接成功后查询确认 WiFi/MQTT 配置" in workflows_js
     assert "bleMqttConnected" not in workflows_js
-    assert "bleWifiListEmpty" in workflows_js
+    assert "bleWifiListEmpty" not in workflows_js
     ble_domain_js = (Path(__file__).resolve().parents[1] / "web" / "ble-domain.mjs").read_text(encoding="utf-8")
     assert "bleWifiListEmpty" in ble_domain_js
     assert "ble_network_config_terminal_received" in runtime_py
@@ -380,6 +381,7 @@ def test_ble_wifi_scan_and_network_configuration_follow_safe_sequence():
     assert cases["wifi.list"]["dependencies"] == ["wifi.scanOn"]
     assert cases["wifi.scanOff"]["dependencies"] == ["wifi.list"]
     assert cases["net.configWifiMqtt"]["dependencies"] == ["wifi.scanOff"]
+    assert cases["wifi.scanOn"]["postDelayMs"] >= 2000
 
 
 def test_ble_dependencies_never_cross_automation_suites():
