@@ -1824,6 +1824,7 @@ function physicalPasswordsForRequest(request) {
 
 function buildPhysicalMqttRequest(request, cmd, data) {
   return {
+    caseId: request.caseId,
     modelId: request.modelId || deviceProfileManager.selectedMqttProfile()?.modelId || "",
     uuid: request.uuid,
     direction: "command",

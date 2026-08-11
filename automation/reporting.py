@@ -22,7 +22,7 @@ BLE_FIRMWARE_QUERY_CASES = {
 }
 
 
-def _ble_report_model_id(records: list[dict[str, Any]]) -> str:
+def _report_model_id(records: list[dict[str, Any]]) -> str:
     for record in records:
         if not isinstance(record, dict):
             continue
@@ -39,6 +39,30 @@ def _ble_report_model_id(records: list[dict[str, Any]]) -> str:
         if record.get("modelId"):
             return str(record["modelId"])
     return ""
+
+
+def firmware_version_labels(report: dict[str, Any]) -> dict[str, str]:
+    """Return user-facing version labels for the model recorded in a report."""
+    defaults = {
+        "version": "前锁固件版本",
+        "subVersion1": "后锁固件版本",
+        "subVersion2": "WiFi 固件版本",
+    }
+    records = report.get("records") or []
+    if not isinstance(records, list):
+        return defaults
+    model_id = _report_model_id(records)
+    if not model_id:
+        return defaults
+    for field, resource_type in (
+        ("version", 0),
+        ("subVersion1", 2),
+        ("subVersion2", 1),
+    ):
+        target = ble_firmware_target(resource_type, model_id)
+        if target:
+            defaults[field] = f"{target.label}版本"
+    return defaults
 
 
 def _ble_tlv_version(tlv: dict[str, Any]) -> str:
@@ -86,7 +110,7 @@ def extract_firmware_versions(records: list[dict[str, Any]]) -> dict[str, str]:
                     value = source.get(field)
                     if value is not None and str(value).strip():
                         versions[field] = str(value).strip()
-    model_id = _ble_report_model_id(records)
+    model_id = _report_model_id(records)
     ble_tags = {}
     for field, resource_type in (("version", 0), ("subVersion1", 2), ("subVersion2", 1)):
         target = ble_firmware_target(resource_type, model_id)
@@ -152,6 +176,7 @@ def save_report(body: dict[str, Any]) -> dict[str, Any]:
         "protocol": report_protocol,
         "suite": report_suite,
         "firmwareVersions": extract_firmware_versions(records),
+        "firmwareVersionLabels": firmware_version_labels({"records": records}),
         "summary": summary,
         "records": records,
     }
@@ -177,15 +202,16 @@ def render_markdown_report(report: dict[str, Any]) -> str:
         return render_ble_markdown_report(report)
     report_suite = str(report.get("suite") or "").strip()
     firmware_versions = report_firmware_versions(report)
+    firmware_labels = firmware_version_labels(report)
     title = f"{report_suite}测试报告" if report_suite else "MQTT 协议自动化测试报告"
     lines = [
         f"# {title}",
         "",
         f"- 生成时间：{report.get('generatedAt', '')}",
         f"- 测试方案：{report_suite or 'MQTT 协议自动化'}",
-        f"- 前锁固件版本：{firmware_versions['version']}",
-        f"- 后锁固件版本：{firmware_versions['subVersion1']}",
-        f"- WiFi 固件版本：{firmware_versions['subVersion2']}",
+        f"- {firmware_labels['version']}：{firmware_versions['version']}",
+        f"- {firmware_labels['subVersion1']}：{firmware_versions['subVersion1']}",
+        f"- {firmware_labels['subVersion2']}：{firmware_versions['subVersion2']}",
         f"- 总用例数：{summary.get('total', len(records))}",
         f"- 成功：{summary.get('passed', 0)}",
         f"- 失败：{summary.get('failed', 0)}",
@@ -446,6 +472,7 @@ def render_html_report(report: dict[str, Any]) -> str:
     protocol_name = "BLE" if report.get("protocol") == "ble" else "MQTT"
     report_suite = str(report.get("suite") or "").strip()
     firmware_versions = report_firmware_versions(report)
+    firmware_labels = firmware_version_labels(report)
     report_title = f"{report_suite}测试报告" if report_suite else f"{protocol_name} 协议自动化测试报告"
     sections = []
     for group_index, (category, group_records) in enumerate(group_report_records(records), start=1):
@@ -517,9 +544,9 @@ def render_html_report(report: dict[str, Any]) -> str:
     <section class="summary">
       <span>生成时间：{html_text(report.get('generatedAt', ''))}</span>
       <span>测试方案：{html_text(report_suite or 'MQTT 协议自动化')}</span>
-      <span>前锁固件版本：{html_text(firmware_versions['version'])}</span>
-      <span>后锁固件版本：{html_text(firmware_versions['subVersion1'])}</span>
-      <span>WiFi 固件版本：{html_text(firmware_versions['subVersion2'])}</span>
+      <span>{html_text(firmware_labels['version'])}：{html_text(firmware_versions['version'])}</span>
+      <span>{html_text(firmware_labels['subVersion1'])}：{html_text(firmware_versions['subVersion1'])}</span>
+      <span>{html_text(firmware_labels['subVersion2'])}：{html_text(firmware_versions['subVersion2'])}</span>
       <span>总用例数：{html_text(summary.get('total', len(records)))}</span>
       <span>成功：{html_text(summary.get('passed', 0))}</span>
       <span>失败：{html_text(summary.get('failed', 0))}</span>
@@ -541,6 +568,7 @@ def render_ble_html_report(report: dict[str, Any]) -> str:
     summary = report.get("summary") or {}
     records = report.get("records") or []
     firmware_versions = report_firmware_versions(report)
+    firmware_labels = firmware_version_labels(report)
     sections = []
     for group_index, (category, group_records) in enumerate(group_report_records(records), start=1):
         passed_count = sum(1 for _, record in group_records if record.get("status") == "成功")
@@ -610,9 +638,9 @@ def render_ble_html_report(report: dict[str, Any]) -> str:
     <section class="summary">
       <span>生成时间：{html_text(report.get('generatedAt', ''))}</span>
       <span>测试方案：{html_text(report.get('suite', 'BLE 自动化'))}</span>
-      <span>前锁固件版本：{html_text(firmware_versions['version'])}</span>
-      <span>后锁固件版本：{html_text(firmware_versions['subVersion1'])}</span>
-      <span>WiFi 固件版本：{html_text(firmware_versions['subVersion2'])}</span>
+      <span>{html_text(firmware_labels['version'])}：{html_text(firmware_versions['version'])}</span>
+      <span>{html_text(firmware_labels['subVersion1'])}：{html_text(firmware_versions['subVersion1'])}</span>
+      <span>{html_text(firmware_labels['subVersion2'])}：{html_text(firmware_versions['subVersion2'])}</span>
       <span>总用例数：{html_text(summary.get('total', len(records)))}</span>
       <span>成功：{html_text(summary.get('passed', 0))}</span>
       <span>失败：{html_text(summary.get('failed', 0))}</span>
@@ -630,14 +658,15 @@ def render_ble_markdown_report(report: dict[str, Any]) -> str:
     summary = report.get("summary") or {}
     records = report.get("records") or []
     firmware_versions = report_firmware_versions(report)
+    firmware_labels = firmware_version_labels(report)
     lines = [
         "# BLE 协议自动化测试报告",
         "",
         f"- 生成时间：{report.get('generatedAt', '')}",
         f"- 测试方案：{report.get('suite', 'BLE 自动化')}",
-        f"- 前锁固件版本：{firmware_versions['version']}",
-        f"- 后锁固件版本：{firmware_versions['subVersion1']}",
-        f"- WiFi 固件版本：{firmware_versions['subVersion2']}",
+        f"- {firmware_labels['version']}：{firmware_versions['version']}",
+        f"- {firmware_labels['subVersion1']}：{firmware_versions['subVersion1']}",
+        f"- {firmware_labels['subVersion2']}：{firmware_versions['subVersion2']}",
         f"- 总用例数：{summary.get('total', len(records))}",
         f"- 成功：{summary.get('passed', 0)}",
         f"- 失败：{summary.get('failed', 0)}",

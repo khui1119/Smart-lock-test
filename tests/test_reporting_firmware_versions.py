@@ -97,6 +97,29 @@ def test_report_headers_show_three_firmware_versions():
         assert f"<span>{label}：{value}</span>" in rendered
 
 
+def test_001_report_headers_use_bluetooth_and_infineon_labels():
+    record = get_config_record({
+        "sysInfo": {
+            "version": "L001_V11_2.3.4",
+            "subVersion1": "vg001_v11_lock_touch_1.0.13",
+            "subVersion2": "wifi-1.2.0",
+        },
+    })
+    record["profileEvidence"] = {"profile": {"modelId": "001"}}
+    report = {"protocol": "mqtt", "records": [record]}
+
+    markdown = reporting.render_markdown_report(report)
+    rendered = reporting.render_html_report(report)
+
+    for label, value in (
+        ("蓝牙固件版本", "L001_V11_2.3.4"),
+        ("英飞凌固件版本", "vg001_v11_lock_touch_1.0.13"),
+        ("WiFi 固件版本", "wifi-1.2.0"),
+    ):
+        assert f"- {label}：{value}" in markdown
+        assert f"<span>{label}：{value}</span>" in rendered
+
+
 def test_ble_report_headers_keep_empty_firmware_version_fields():
     report = {"protocol": "ble", "records": []}
 
