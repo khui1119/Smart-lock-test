@@ -90,12 +90,24 @@ def test_mqtt_gate_attaches_backend_profile_evidence_on_allowed_case(monkeypatch
     assert result["profileEvidence"]["profile"]["version"] == "2"
 
 
-def test_mqtt_physical_follow_up_requests_keep_originating_case_id():
+def test_mqtt_follow_up_requests_keep_originating_case_id():
     app_js = ROOT.joinpath("web", "app.js").read_text(encoding="utf-8")
-    start = app_js.index("function buildPhysicalMqttRequest")
-    end = app_js.index("\n}\n", start) + 2
+    for function_name in (
+        "function buildPhysicalMqttRequest",
+        "function buildAdHocRequest",
+    ):
+        start = app_js.index(function_name)
+        end = app_js.index("\n}\n", start) + 2
 
-    assert "caseId: request.caseId" in app_js[start:end]
+        assert "caseId:" in app_js[start:end]
+
+    ad_hoc_calls = [
+        line for line in app_js.splitlines()
+        if "buildAdHocRequest(" in line
+        and not line.lstrip().startswith("function ")
+    ]
+    assert ad_hoc_calls
+    assert all(", request)" in line for line in ad_hoc_calls)
 
 
 def test_mqtt_gate_applies_fine_grained_profile_difference_before_transport(

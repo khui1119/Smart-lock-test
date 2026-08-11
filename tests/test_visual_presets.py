@@ -636,7 +636,7 @@ def test_normal_upgrades_use_type_specific_completion_event_and_version_closure_
     assert "jsonSubsetMismatches(event?.data, expected.data)" in app_js
     assert "expectedMqttEvents(request)" in app_js
     assert 'kind: "actionConfigSnapshot"' in app_js
-    assert 'request: buildAdHocRequest("getConfig", null)' in app_js
+    assert 'request: buildAdHocRequest("getConfig", null, request)' in app_js
     assert "upgradeConfigChanges(verification.baseline, data, verification.expected.key)" in app_js
     assert "升级前后配置一致" in app_js
     for field_id in {"firmwareReconnectTimeout", "firmwareType0Url", "firmwareType1Url", "firmwareType2Url"}:

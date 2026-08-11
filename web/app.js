@@ -3323,7 +3323,7 @@ function buildPreparationRequests(item, request) {
       kind: "actionConfigSnapshot",
       actionName,
       acceptableCodes: ["000000"],
-      request: buildAdHocRequest("getConfig", null),
+      request: buildAdHocRequest("getConfig", null, request),
     }];
   }
   const id = item?.id || "";
@@ -3382,12 +3382,12 @@ function buildPreparationRequests(item, request) {
   return [{
     label: `准备权限 code=${permission.code}`,
     acceptableCodes: ["000000", "300007"],
-    request: buildAdHocRequest("insertPermission", permission),
+    request: buildAdHocRequest("insertPermission", permission, request),
     confirmation: {
       label: `查询确认准备权限 code=${permission.code}`,
       kind: "permissionContains",
       expected: { codes: [permission.code] },
-      request: buildAdHocRequest("getPermission", { page: 0, size: 5, type: permission.type, code: permission.code }),
+      request: buildAdHocRequest("getPermission", { page: 0, size: 5, type: permission.type, code: permission.code }, request),
     },
   }];
 }
@@ -3449,7 +3449,7 @@ function buildVerificationRequests(item, request) {
         completionEvents: expectedMqttEvents(request),
       },
       baseline: request.configBeforeAction,
-      request: buildAdHocRequest("getConfig", null),
+      request: buildAdHocRequest("getConfig", null, request),
       timeoutMs: 60000,
       intervalMs: 3000,
     }];
@@ -3468,14 +3468,14 @@ function buildVerificationRequests(item, request) {
           label: `查询确认 ${key}`,
           kind: key === "sysInfo.sysTime" ? "configTime" : "configEquals",
           expected: { key, value },
-          request: buildAdHocRequest("getConfig", section),
+          request: buildAdHocRequest("getConfig", section, request),
         };
       }
       return {
         label: `查询确认 ${section} 批量配置`,
         kind: "configSubsetEquals",
         expected: { values: Object.fromEntries(items.map(({ key, value }) => [key, value])) },
-        request: buildAdHocRequest("getConfig", section),
+        request: buildAdHocRequest("getConfig", section, request),
       };
     });
   }
@@ -3485,7 +3485,7 @@ function buildVerificationRequests(item, request) {
       label: request.physicalPermissionPlan ? "查询确认首阶段权限及限制字段已生效" : "查询确认权限已新增",
       kind: request.physicalPermissionPlan ? "permissionMatches" : "permissionContains",
       expected: request.physicalPermissionPlan ? { permission: { ...request.data } } : { codes },
-      request: buildAdHocRequest("getPermission", { page: 0, size: 5, type: 0, ...(codes[0] ? { code: codes[0] } : {}) }),
+      request: buildAdHocRequest("getPermission", { page: 0, size: 5, type: 0, ...(codes[0] ? { code: codes[0] } : {}) }, request),
     }];
   }
   if (request.cmd === "delPermission") {
@@ -3500,7 +3500,7 @@ function buildVerificationRequests(item, request) {
       label: clearAll ? "查询确认全部权限已清空" : deleteByType ? `查询确认 type=${request.data.type} 权限已清空` : "查询确认权限已删除",
       kind: clearAll || deleteByType ? "permissionEmpty" : "permissionNotContains",
       expected: { codes },
-      request: buildAdHocRequest("getPermission", queryData),
+      request: buildAdHocRequest("getPermission", queryData, request),
     }];
   }
   if (request.cmd === "clearPermission") {
@@ -3508,7 +3508,7 @@ function buildVerificationRequests(item, request) {
       label: "查询确认权限已清空",
       kind: "permissionNotContains",
       expected: { codes: ["133456", "654321", "654322", "654323", "654324", "654327", "654328", "654329"] },
-      request: buildAdHocRequest("getPermission", { page: 0, size: 5, type: 0 }),
+      request: buildAdHocRequest("getPermission", { page: 0, size: 5, type: 0 }, request),
     }];
   }
   return [];
@@ -3532,9 +3532,9 @@ function configParentKey(key) {
   if (typeof key !== "string" || !key.includes(".")) return key;
   return key.split(".")[0];
 }
-
-function buildAdHocRequest(cmd, data) {
+function buildAdHocRequest(cmd, data, baseRequest = null) {
   return {
+    caseId: baseRequest?.caseId || "",
     modelId: deviceProfileManager.selectedMqttProfile()?.modelId || "",
     uuid: fields.uuid.value.trim(),
     direction: "command",
