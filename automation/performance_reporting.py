@@ -148,7 +148,8 @@ def summarize_ble_performance_events(test_type: str, firmware_summary: dict[str,
             summary[f"{prefix}Succeeded"] = sum(item.get("success") is True for item in action_rows)
             summary[f"{prefix}Failed"] = sum(item.get("success") is not True for item in action_rows)
     rssi = [_number(item.get("value")) for item in events if item.get("type") == "rssi"]
-    rssi.extend(_number(item.get("scanRssi")) for item in events if item.get("type") == "sample")
+    rssi.extend(_number(item.get("scanRssi")) for item in events if item.get("type") in {"sample", "query-result", "progress"})
+    rssi.extend(_number(firmware_summary.get(key)) for key in ("scanRssi", "rssiAverage", "rssiMin", "rssiMax"))
     rssi = [value for value in rssi if value is not None]
     if rssi:
         summary.update({"rssiSamples": len(rssi), "rssiMin": min(rssi), "rssiAverage": round(sum(rssi) / len(rssi), 2), "rssiMax": max(rssi)})
@@ -214,7 +215,7 @@ def _rows(summary: dict[str, Any], test_type: str) -> list[tuple[str, Any, str, 
 def _markdown(payload: dict[str, Any]) -> str:
     record = payload["record"]
     config, summary, evaluation = record.get("config") or {}, record.get("summary") or {}, record.get("evaluation") or {}
-    title = "蓝牙性能测试报告" if record.get("kind") == "ble-performance" else "WiFi性能测试报告"
+    title = _performance_report_title(record)
     lines = [f"# {title}", "", f"生成时间：{payload['generatedAt']}", f"测试类型：{record.get('testType', '')}", f"测试场景：{config.get('scenario') or ''}", f"判定：{evaluation.get('message', '失败')}", "", "## 统计信息", "", "| 指标 | 数值 | 指标 | 数值 |", "|---|---:|---|---:|"]
     lines.extend("| " + " | ".join(str(item if item is not None else "-") for item in row) + " |" for row in _rows(summary, record.get("testType", "")))
     lines.extend(["", "## 阈值判定", "", "| 项目 | 实际 | 条件 | 阈值 | 结果 |", "|---|---:|:---:|---:|:---:|"])
@@ -225,7 +226,7 @@ def _markdown(payload: dict[str, Any]) -> str:
 def _html(payload: dict[str, Any]) -> str:
     record = _safe_record(payload["record"])
     config, summary, evaluation = record.get("config") or {}, record.get("summary") or {}, record.get("evaluation") or {}
-    title = "蓝牙性能测试报告" if record.get("kind") == "ble-performance" else "WiFi性能测试报告"
+    title = _performance_report_title(record)
     rows = "".join(f"<tr><td>{html.escape(str(a))}</td><td>{html.escape(str(b if b is not None else '-'))}</td><td>{html.escape(str(c))}</td><td>{html.escape(str(d if d is not None else '-'))}</td></tr>" for a, b, c, d in _rows(summary, record.get("testType", "")))
     checks = "".join(f"<tr><td>{html.escape(str(item['name']))}</td><td>{html.escape(str(item['actual']))}</td><td>{item['operator']}</td><td>{html.escape(str(item['limit']))}</td><td class={'ok' if item['passed'] else 'bad'}>{'通过' if item['passed'] else '失败'}</td></tr>" for item in evaluation.get("checks", []))
     verdict_class = "pass" if evaluation.get("passed") else "fail"
@@ -352,7 +353,7 @@ def _legacy_rows(summary: dict[str, Any], test_type: str) -> list[tuple[str, Any
 def _markdown(payload: dict[str, Any]) -> str:
     record = payload["record"]
     config, summary, evaluation = record.get("config") or {}, record.get("summary") or {}, record.get("evaluation") or {}
-    title = "蓝牙性能测试报告" if record.get("kind") == "ble-performance" else "WiFi 性能测试报告"
+    title = _performance_report_title(record)
     test_type = _REPORT_TEST_TYPES.get(record.get("testType"), str(record.get("testType") or "-"))
     lines = [f"# {title}", "", f"生成时间：{payload['generatedAt']}", f"测试类型：{test_type}", f"测试场景：{config.get('scenario') or ''}", f"判定：{evaluation.get('message', '失败')}", "", "## 统计信息", "", "| 指标 | 数值 |", "|---|---:|"]
     lines.extend("| " + " | ".join(str(item if item is not None else "-") for item in row) + " |" for row in _rows(summary, record.get("testType", "")))
@@ -365,7 +366,7 @@ def _markdown(payload: dict[str, Any]) -> str:
 def _html(payload: dict[str, Any]) -> str:
     record = _safe_record(payload["record"])
     config, summary, evaluation = record.get("config") or {}, record.get("summary") or {}, record.get("evaluation") or {}
-    title = "蓝牙性能测试报告" if record.get("kind") == "ble-performance" else "WiFi 性能测试报告"
+    title = _performance_report_title(record)
     test_type = _REPORT_TEST_TYPES.get(record.get("testType"), str(record.get("testType") or "-"))
     rows = "".join(f"<tr><td>{html.escape(str(a))}</td><td>{html.escape(str(b if b is not None else '-'))}</td></tr>" for a, b in _rows(summary, record.get("testType", "")))
     is_ble = record.get("kind") == "ble-performance"
@@ -615,6 +616,25 @@ def _wifi_rssi_text(record: dict[str, Any]) -> str:
     )
 
 
+def _performance_report_title(record: dict[str, Any]) -> str:
+    if record.get("kind") == "wifi-performance-suite":
+        return "WiFi Ping、TCP、UDP 综合测试报告"
+    test_type = str(record.get("testType") or "")
+    wifi_titles = {
+        "ping": "Ping 测试报告", "tcp": "TCP 吞吐测试报告",
+        "udp": "UDP 吞吐、抖动与丢包测试报告", "stress": "WiFi 压力测试报告",
+        "mqtt-blocking": "MQTT 消息堵塞压测报告", "wifi-stability": "WiFi 稳定性与 MQTT 长连接测试报告",
+    }
+    ble_titles = {
+        "timing": "蓝牙连接时长测试报告", "stability": "蓝牙连接稳定性测试报告",
+        "cycle": "蓝牙循环连接断开测试报告", "stress": "蓝牙压力测试报告",
+        "parametersweep": "蓝牙 MTU 与连接间隔遍历测试报告",
+    }
+    return (ble_titles if record.get("kind") == "ble-performance" else wifi_titles).get(
+        test_type, "蓝牙性能测试报告" if record.get("kind") == "ble-performance" else "WiFi 性能测试报告"
+    )
+
+
 def _wifi_table_html(title: str, headers: list[str], rows: list[list[str]]) -> str:
     head = "".join(f"<th>{html.escape(item)}</th>" for item in headers)
     body = "".join("<tr>" + "".join(f"<td>{html.escape(str(value)).replace(chr(10), '<br>')}</td>" for value in row) + "</tr>" for row in rows)
@@ -640,6 +660,11 @@ def _wifi_sections_html(records: list[dict[str, Any]]) -> str:
         scenario = html.escape(str((record.get("config") or {}).get("scenario") or "-"))
         output.append(f"<p><strong>执行指令：</strong><code>{commands}</code></p><p><strong>测试场景：</strong>{scenario}</p>")
         output.append(_wifi_table_html(title, headers, rows))
+        rssi = (record.get("summary") or {}).get("wifiRssi") or {}
+        output.append(_wifi_table_html("锁端 WiFi RSSI（BLE 扫描）", ["采集状态", "最小（dBm）", "平均（dBm）", "最大（dBm）"], [[
+            "已采集" if rssi.get("available") else f"未采集：{rssi.get('error') or '未知错误'}",
+            _report_scalar(rssi.get("rssiDbmMin")), _report_scalar(rssi.get("rssiDbmAverage")), _report_scalar(rssi.get("rssiDbmMax")),
+        ]]))
         output.append(f"<h3>统计摘要</h3><pre>{html.escape(_wifi_summary_text(record))}\n{html.escape(_wifi_rssi_text(record))}</pre>")
     return "".join(output)
 
@@ -804,7 +829,7 @@ def _markdown(payload: dict[str, Any]) -> str:
         return "\n".join(lines) + "\n"
     record = _safe_report_record(record)
     config, summary, evaluation = record.get("config") or {}, record.get("summary") or {}, record.get("evaluation") or {}
-    title = "蓝牙性能测试报告" if record.get("kind") == "ble-performance" else "WiFi 性能测试报告"
+    title = _performance_report_title(record)
     test_type = _REPORT_TEST_TYPES.get(record.get("testType"), str(record.get("testType") or "-"))
     lines = [f"# {title}", "", f"生成时间：{payload['generatedAt']}", f"测试类型：{test_type}", f"测试场景：{config.get('scenario') or '-'}"]
     if record.get("kind") == "wifi-performance":
@@ -832,7 +857,7 @@ def _html(payload: dict[str, Any]) -> str:
     record = payload["record"]
     suite = record.get("kind") == "wifi-performance-suite"
     if suite:
-        title = "WiFi 性能综合测试报告"
+        title = _performance_report_title(record)
         scenario = str((record.get("config") or {}).get("scenario") or "-")
         sections = _wifi_sections_html([_safe_report_record(item) for item in record.get("records") or []])
         verdict = "已生成"
@@ -840,7 +865,7 @@ def _html(payload: dict[str, Any]) -> str:
     else:
         record = _safe_report_record(record)
         config, summary, evaluation = record.get("config") or {}, record.get("summary") or {}, record.get("evaluation") or {}
-        title = "蓝牙性能测试报告" if record.get("kind") == "ble-performance" else "WiFi 性能测试报告"
+        title = _performance_report_title(record)
         scenario = str(config.get("scenario") or "-")
         test_type = _REPORT_TEST_TYPES.get(record.get("testType"), str(record.get("testType") or "-"))
         if record.get("kind") == "wifi-performance":

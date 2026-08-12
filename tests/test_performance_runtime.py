@@ -570,6 +570,20 @@ def test_lock_wifi_rssi_summary_uses_lock_scan_values_only():
     }
 
 
+def test_performance_report_titles_and_rssi_are_specific(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(performance_reporting, "REPORT_ROOT", tmp_path)
+    ping = {"kind": "wifi-performance", "testType": "ping", "command": "ping 192.168.1.1 -n 1",
+            "config": {"scenario": "baseline", "thresholds": {"maxAverageMs": 100, "maxLossPercent": 1}},
+            "summary": {"sent": 1, "received": 1, "lossPercent": 0, "averageMs": 2, "p95Ms": 2,
+                        "wifiRssi": {"available": True, "rssiDbmMin": -63, "rssiDbmAverage": -60, "rssiDbmMax": -58}}}
+    result = performance_reporting.save_performance_report({"record": ping})
+    html = Path(result["html"]).read_text(encoding="utf-8")
+    assert "Ping 测试报告" in html
+    assert "锁端 WiFi RSSI（BLE 扫描）" in html
+    assert "-63" in html and "-60" in html and "-58" in html
+    assert performance_reporting._performance_report_title({"kind": "wifi-performance-suite"}) == "WiFi Ping、TCP、UDP 综合测试报告"
+
+
 def test_build_parameter_sweep_uses_firmware_camel_case_and_safe_read_only_ladder():
     command, config = ble_performance_runtime.build_ble_performance_command(
         {
