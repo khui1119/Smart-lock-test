@@ -34,6 +34,12 @@ def _float_value(value: Any, default: float | None = None) -> float | None:
         return default
 
 
+def _mqtt_reason_code_value(reason_code: Any) -> int:
+    """Normalize paho-mqtt v1 ints and v2 ReasonCode objects."""
+    value = getattr(reason_code, "value", reason_code)
+    return int(value)
+
+
 def _integer(body: dict[str, Any], key: str, minimum: int, maximum: int) -> int:
     try:
         value = int(str(body.get(key)))
@@ -437,7 +443,7 @@ class WifiPerformanceSession:
             if cfg.get("username"):
                 client.username_pw_set(cfg["username"], cfg.get("password") or None)
             def on_connect(_client, _userdata, _flags, reason_code, _properties=None):
-                if int(reason_code) != 0:
+                if _mqtt_reason_code_value(reason_code) != 0:
                     result["consecutiveFailures"] += 1
                     result["maxConsecutiveFailures"] = max(result["maxConsecutiveFailures"], result["consecutiveFailures"])
                     with self.lock:

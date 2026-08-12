@@ -168,6 +168,14 @@ def test_wifi_stability_runtime_stops_ping_when_initial_mqtt_connection_fails():
     assert "process.terminate()" in source
 
 
+def test_mqtt_reason_code_supports_paho_v2_reason_code_objects():
+    class ReasonCode:
+        value = 0
+
+    assert performance_runtime._mqtt_reason_code_value(ReasonCode()) == 0
+    assert performance_runtime._mqtt_reason_code_value(5) == 5
+
+
 def test_wifi_stability_report_includes_metrics_and_threshold_table(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(performance_reporting, "REPORT_ROOT", tmp_path)
     result = performance_reporting.save_performance_report({"record": {
