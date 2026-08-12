@@ -165,7 +165,7 @@ def build_wifi_command(body: dict[str, Any]) -> tuple[list[str], dict[str, Any]]
                 "host": broker_host,
                 "port": mqtt_port,
                 "username": str(broker.get("username") or ""),
-                "clientId": str(broker.get("clientId") or ""),
+                "clientId": f"wifi-blocking-{uuid.uuid4().hex[:8]}",
                 "uuid": str(broker.get("uuid") or "").strip(),
                 "keepalive": _integer({"keepalive": broker.get("keepalive", 30)}, "keepalive", 5, 65535),
                 "command": mqtt_command,

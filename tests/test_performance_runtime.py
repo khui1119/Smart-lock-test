@@ -58,6 +58,20 @@ def test_build_wifi_stress_combines_tcp_and_ping(monkeypatch: pytest.MonkeyPatch
     assert config["pingCommand"] == ["ping", "192.168.1.20", "-l", "1024", "-n", "60"]
 
 
+def test_mqtt_blocking_uses_generated_client_id(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(performance_runtime.shutil, "which", lambda name: r"D:\\T\\iperf2\\iperf.exe")
+    _command, config = performance_runtime.build_wifi_command(
+        {
+            "testType": "mqtt-blocking", "host": "192.168.1.20", "port": 5001, "duration": 10, "parallel": 1, "interval": 1,
+            "pingSize": 32, "pingCount": 10, "mqttCount": 1, "mqttIntervalMs": 0, "mqttTimeoutMs": 1000, "mqttInflight": 1,
+            "mqtt": {"host": "broker.example", "port": 1883, "uuid": "device-uuid", "clientId": "ignored-user-value"},
+        }
+    )
+
+    assert config["mqtt"]["clientId"].startswith("wifi-blocking-")
+    assert config["mqtt"]["clientId"] != "ignored-user-value"
+
+
 @pytest.mark.parametrize("host", ["", "192.168.1.1 & whoami", "example.com"])
 def test_wifi_target_rejects_shell_or_hostname_input(host: str):
     with pytest.raises(protocol.ProtocolError, match="目标IP格式错误"):
