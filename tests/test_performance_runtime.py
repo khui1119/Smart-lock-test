@@ -15,6 +15,7 @@ def test_build_ping_command_uses_validated_argument_list():
             "size": 1024,
             "count": 3000,
             "timeoutMs": 3000,
+            "lockWifiSsid": "test-ap",
             "scenario": "固定距离基准",
         }
     )
@@ -27,10 +28,10 @@ def test_build_iperf2_tcp_and_udp_commands(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(performance_runtime.shutil, "which", lambda name: r"D:\T\iperf2\iperf.exe")
 
     tcp, _ = performance_runtime.build_wifi_command(
-        {"testType": "tcp", "host": "192.168.1.20", "port": 5001, "duration": 60, "parallel": 2, "interval": 1}
+        {"testType": "tcp", "host": "192.168.1.20", "port": 5001, "duration": 60, "parallel": 2, "interval": 1, "lockWifiSsid": "test-ap"}
     )
     udp, udp_config = performance_runtime.build_wifi_command(
-        {"testType": "udp", "host": "192.168.1.20", "port": 5001, "duration": 60, "interval": 1, "bandwidth": "5M"}
+        {"testType": "udp", "host": "192.168.1.20", "port": 5001, "duration": 60, "interval": 1, "bandwidth": "5M", "lockWifiSsid": "test-ap"}
     )
 
     assert tcp == [r"D:\T\iperf2\iperf.exe", "-c", "192.168.1.20", "-p", "5001", "-P", "2", "-t", "60", "-i", "1"]
@@ -51,6 +52,7 @@ def test_build_wifi_stress_combines_tcp_and_ping(monkeypatch: pytest.MonkeyPatch
             "pingSize": 1024,
             "pingCount": 60,
             "pingTimeoutMs": 3000,
+            "lockWifiSsid": "test-ap",
         }
     )
 
@@ -65,6 +67,7 @@ def test_mqtt_blocking_uses_generated_client_id(monkeypatch: pytest.MonkeyPatch)
             "testType": "mqtt-blocking", "host": "192.168.1.20", "port": 5001, "duration": 10, "parallel": 1, "interval": 1,
             "pingSize": 32, "pingCount": 10, "mqttCount": 1, "mqttIntervalMs": 0, "mqttTimeoutMs": 1000, "mqttInflight": 1,
             "mqtt": {"host": "broker.example", "port": 1883, "uuid": "device-uuid", "clientId": "ignored-user-value"},
+            "lockWifiSsid": "test-ap",
         }
     )
 
@@ -189,7 +192,7 @@ def test_mqtt_reason_code_supports_paho_v2_reason_code_objects():
 def test_wifi_stability_uses_random_client_id_and_shared_serial_matching():
     command, config = performance_runtime.build_wifi_command({
         "testType": "wifi-stability", "host": "192.168.1.1", "duration": 10, "pingSize": 32,
-        "mqttProbeIntervalMs": 100, "mqttProbeTimeoutMs": 100, "mqtt": {"host": "192.168.1.5", "port": 1883, "uuid": "1167EA"},
+        "mqttProbeIntervalMs": 100, "mqttProbeTimeoutMs": 100, "mqtt": {"host": "192.168.1.5", "port": 1883, "uuid": "1167EA"}, "lockWifiSsid": "test-ap",
     })
     source = Path(performance_runtime.__file__).read_text(encoding="utf-8")
 
@@ -548,9 +551,23 @@ def test_build_ble_command_forwards_supported_tx_power_and_rejects_unsupported_p
     command, config = ble_performance_runtime.build_ble_performance_command(body)
     assert command["txPowerDbm"] == -9
     assert config["txPowerDbm"] == -9
+    body["txPowerDbm"] = -24
+    command, config = ble_performance_runtime.build_ble_performance_command(body)
+    assert command["actualTxPowerDbm"] == -12
+    assert config["actualTxPowerDbm"] == -12
     body["txPowerDbm"] = -8
     with pytest.raises(protocol.ProtocolError, match="txPowerDbm"):
         ble_performance_runtime.build_ble_performance_command(body)
+
+
+def test_lock_wifi_rssi_summary_uses_lock_scan_values_only():
+    summary = performance_runtime._summarize_lock_wifi_rssi([
+        {"rssiDbm": -62.0}, {"rssiDbm": -58.0}, {"error": "SSID not found"},
+    ])
+    assert summary == {
+        "samples": 2, "source": "lock-ble-wifi-scan", "available": True,
+        "rssiDbmMin": -62.0, "rssiDbmAverage": -60.0, "rssiDbmMax": -58.0,
+    }
 
 
 def test_build_parameter_sweep_uses_firmware_camel_case_and_safe_read_only_ladder():

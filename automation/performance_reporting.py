@@ -322,7 +322,7 @@ def _base_rows(summary: dict[str, Any], test_type: str) -> list[tuple[str, Any]]
                 ("MQTT 发送次数（次）", mqtt.get("sent")), ("MQTT 回复次数（次）", mqtt.get("received")),
                 ("MQTT 丢失率（%）", _report_number(mqtt.get("lossPercent"))), ("MQTT 平均 RTT（ms）", _report_number(mqtt.get("averageRttMs"))),
                 ("MQTT P95 RTT（ms）", _report_number(mqtt.get("p95RttMs"))), ("MQTT 最大 RTT（ms）", _report_number(mqtt.get("maxRttMs")))]
-    return _legacy_rows(summary, test_type) + _wifi_rssi_rows(summary)
+    return _legacy_rows(summary, test_type)
 
 
 def _rows(summary: dict[str, Any], test_type: str) -> list[tuple[str, Any]]:
@@ -330,7 +330,7 @@ def _rows(summary: dict[str, Any], test_type: str) -> list[tuple[str, Any]]:
     if "wifiRssi" in summary:
         rows.extend(_wifi_rssi_rows(summary))
     if test_type in {"timing", "cycle", "stability", "stress", "parametersweep"}:
-        rows.append(("ESP32 发射功率（dBm）", summary.get("txPowerDbm", "-")))
+        rows.append(("ESP32 发射功率 请求/实际（dBm）", f"{summary.get('requestedTxPowerDbm', summary.get('txPowerDbm', '-'))} / {summary.get('txPowerDbm', '-')}"))
         rows.append(("BLE RSSI 最小/平均/最大（dBm）", f"{summary.get('rssiMin', '-')} / {summary.get('rssiAverage', '-')} / {summary.get('rssiMax', '-')}"))
     return rows
 
@@ -386,10 +386,9 @@ def _report_scalar(value: Any) -> str:
 def _wifi_rssi_rows(summary: dict[str, Any]) -> list[tuple[str, str]]:
     rssi = summary.get("wifiRssi") or {}
     if not rssi.get("available"):
-        return [("本机 WiFi RSSI", "未采集到；Windows 未返回当前 WiFi 信号")]
+        return [("锁端 WiFi RSSI", f"未采集到；{rssi.get('error') or 'BLE 扫描未返回目标 SSID'}")]
     return [
-        ("本机 WiFi RSSI 估算最小/平均/最大（dBm）", f"{rssi.get('estimatedDbmMin', '-')} / {rssi.get('estimatedDbmAverage', '-')} / {rssi.get('estimatedDbmMax', '-')}") ,
-        ("本机 WiFi 信号最小/平均/最大（%）", f"{rssi.get('signalPercentMin', '-')} / {rssi.get('signalPercentAverage', '-')} / {rssi.get('signalPercentMax', '-')}") ,
+        ("锁端 WiFi RSSI 最小/平均/最大（dBm）", f"{rssi.get('rssiDbmMin', '-')} / {rssi.get('rssiDbmAverage', '-')} / {rssi.get('rssiDbmMax', '-')}") ,
     ]
 def _report_ms(value: Any) -> str:
     number = _number(value)
@@ -609,11 +608,10 @@ def _wifi_summary_text(record: dict[str, Any]) -> str:
 def _wifi_rssi_text(record: dict[str, Any]) -> str:
     rssi = (record.get("summary") or {}).get("wifiRssi") or {}
     if not rssi.get("available"):
-        return "本机 WiFi RSSI：未采集到（Windows 未返回当前 WiFi 接口信号）"
+        return f"锁端 WiFi RSSI：未采集到（{rssi.get('error') or 'BLE 扫描未返回目标 SSID'}）"
     return (
-        "本机 WiFi RSSI（Windows 信号百分比估算，非锁端 RSSI）："
-        f" {rssi.get('estimatedDbmMin', '-')} / {rssi.get('estimatedDbmAverage', '-')} / {rssi.get('estimatedDbmMax', '-')} dBm"
-        f"；原始信号 {rssi.get('signalPercentMin', '-')} / {rssi.get('signalPercentAverage', '-')} / {rssi.get('signalPercentMax', '-')}%"
+        "锁端 WiFi RSSI（BLE 扫描）："
+        f" {rssi.get('rssiDbmMin', '-')} / {rssi.get('rssiDbmAverage', '-')} / {rssi.get('rssiDbmMax', '-')} dBm"
     )
 
 

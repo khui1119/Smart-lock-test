@@ -79,6 +79,9 @@ def build_wifi_command(body: dict[str, Any]) -> tuple[list[str], dict[str, Any]]
     test_type = str(body.get("testType") or "").strip().lower()
     host = _ipv4(body)
     scenario = str(body.get("scenario") or "").strip()
+    lock_wifi_ssid = str(body.get("lockWifiSsid") or "").strip()
+    if not lock_wifi_ssid:
+        raise protocol.ProtocolError("请填写锁端 WiFi SSID，用于 BLE 扫描采集 RSSI")
     if test_type == "ping":
         size = _integer(body, "size", 0, 65500)
         count = _integer(body, "count", 1, 100000)
@@ -190,6 +193,7 @@ def build_wifi_command(body: dict[str, Any]) -> tuple[list[str], dict[str, Any]]
     thresholds = body.get("thresholds") or {}
     config["thresholds"] = thresholds if isinstance(thresholds, dict) else {}
     config["scenario"] = scenario
+    config["lockWifiSsid"] = lock_wifi_ssid
     return command, {"testType": test_type, **config}
 
 
@@ -211,39 +215,42 @@ def _percentile(values: list[float], percentile: float) -> float | None:
     return round(ordered[index], 3)
 
 
-def _wifi_signal_snapshot() -> dict[str, Any] | None:
-    """Return current Windows WiFi signal, clearly scoped to this PC adapter."""
-    creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+def _lock_wifi_rssi_snapshot(ssid: str) -> dict[str, Any]:
+    """Read target AP RSSI from lock-side WiFi scan through active BLE."""
+    from automation.ble_runtime import BLE_SESSIONS, BLE_SESSIONS_LOCK, run_ble_visual_case
+    with BLE_SESSIONS_LOCK:
+        sessions = list(BLE_SESSIONS.values())
+    if len(sessions) != 1:
+        return {"source": "lock-ble-wifi-scan", "available": False, "error": "需要且只能有一个已连接的 BLE 门锁会话"}
+    session_id = sessions[0].session_id
     try:
-        completed = subprocess.run(
-            ["netsh", "wlan", "show", "interfaces"], capture_output=True, check=False,
-            timeout=5, creationflags=creation_flags,
-        )
-        output = _decode_line(completed.stdout)
-        match = _WIFI_SIGNAL_PATTERN.search(output)
-        if not match:
-            return None
-        percent = int(match.group(1))
-        # Windows exposes a percentage, not dBm.  This common approximation
-        # is reported with its source so it is never mistaken for lock RSSI.
-        return {"source": "pc-wifi-adapter", "signalPercent": percent, "estimatedDbm": percent / 2 - 100}
-    except (OSError, subprocess.SubprocessError):
-        return None
+        run_ble_visual_case({"caseId": "wifi.scanOn", "sessionId": session_id, "ble": {"headerMode": "none"}, "timeout": 8})
+        time.sleep(2)
+        result = run_ble_visual_case({"caseId": "wifi.list", "sessionId": session_id, "ble": {"headerMode": "none"}, "timeout": 12})
+        wifi_list = next((message.get("payload", {}).get("wifiList") for message in result.get("received") or [] if isinstance(message, dict) and isinstance(message.get("payload", {}).get("wifiList"), list)), [])
+        matched = [item for item in wifi_list if str(item.get("ssid") or "") == ssid]
+        if not matched:
+            return {"source": "lock-ble-wifi-scan", "available": False, "ssid": ssid, "error": "锁端扫描列表未找到目标 SSID"}
+        best = max(matched, key=lambda item: _float_value(item.get("rssi"), -999) or -999)
+        return {"source": "lock-ble-wifi-scan", "available": True, "ssid": ssid, "rssiDbm": _float_value(best.get("rssi")), "bssid": best.get("bssid")}
+    except Exception as exc:
+        return {"source": "lock-ble-wifi-scan", "available": False, "ssid": ssid, "error": str(exc)}
+    finally:
+        try:
+            run_ble_visual_case({"caseId": "wifi.scanOff", "sessionId": session_id, "ble": {"headerMode": "none"}, "timeout": 8})
+        except Exception:
+            pass
 
 
-def _summarize_wifi_signal(samples: list[dict[str, Any]]) -> dict[str, Any]:
-    values = [_float_value(item.get("estimatedDbm")) for item in samples]
+def _summarize_lock_wifi_rssi(samples: list[dict[str, Any]]) -> dict[str, Any]:
+    values = [_float_value(item.get("rssiDbm")) for item in samples]
     values = [value for value in values if value is not None]
-    percents = [_float_value(item.get("signalPercent")) for item in samples]
-    percents = [value for value in percents if value is not None]
     if not values:
-        return {"samples": 0, "source": "pc-wifi-adapter", "available": False}
+        errors = [str(item.get("error")) for item in samples if item.get("error")]
+        return {"samples": 0, "source": "lock-ble-wifi-scan", "available": False, "error": errors[-1] if errors else "未采集到锁端 WiFi RSSI"}
     return {
-        "samples": len(values), "source": "pc-wifi-adapter", "available": True,
-        "estimatedDbmMin": min(values), "estimatedDbmAverage": round(sum(values) / len(values), 2), "estimatedDbmMax": max(values),
-        "signalPercentMin": min(percents) if percents else None,
-        "signalPercentAverage": round(sum(percents) / len(percents), 2) if percents else None,
-        "signalPercentMax": max(percents) if percents else None,
+        "samples": len(values), "source": "lock-ble-wifi-scan", "available": True,
+        "rssiDbmMin": min(values), "rssiDbmAverage": round(sum(values) / len(values), 2), "rssiDbmMax": max(values),
     }
 
 
@@ -375,7 +382,7 @@ class WifiPerformanceSession:
     mqtt_thread: threading.Thread | None = None
     mqtt_stop: threading.Event = field(default_factory=threading.Event)
     mqtt_summary: dict[str, Any] = field(default_factory=dict)
-    wifi_signal_samples: list[dict[str, Any]] = field(default_factory=list)
+    lock_wifi_rssi_samples: list[dict[str, Any]] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     def start(self) -> None:
@@ -394,9 +401,7 @@ class WifiPerformanceSession:
             )
             with self.lock:
                 self.state = "running"
-            self._sample_wifi_signal()
-            signal_thread = threading.Thread(target=self._wifi_signal_worker, name=f"wifi-rssi-{self.session_id}", daemon=True)
-            signal_thread.start()
+            self._sample_lock_wifi_rssi("开始")
             if test_type == "mqtt-blocking":
                 self._start_mqtt_blocking()
             elif test_type == "wifi-stability":
@@ -426,7 +431,7 @@ class WifiPerformanceSession:
                 self.mqtt_stop.set()
                 if self.mqtt_thread:
                     self.mqtt_thread.join(timeout=2)
-            signal_thread.join(timeout=2)
+            self._sample_lock_wifi_rssi("结束")
             with self.lock:
                 self.state = "stopped" if self.stop_requested else ("completed" if self.exit_code == 0 else "failed")
         except Exception as exc:
@@ -445,23 +450,18 @@ class WifiPerformanceSession:
                 with self.lock:
                     self.lines.append(f"[{label}] {line}" if label else line)
 
-    def _sample_wifi_signal(self) -> None:
-        sample = _wifi_signal_snapshot()
-        if sample is None:
-            return
+    def _sample_lock_wifi_rssi(self, stage: str) -> None:
+        sample = _lock_wifi_rssi_snapshot(str(self.config.get("lockWifiSsid") or ""))
         sample["elapsedSeconds"] = round(time.time() - self.created_at, 3)
+        sample["stage"] = stage
         with self.lock:
-            self.wifi_signal_samples.append(sample)
-            self.lines.append(
-                f"[wifi-rssi] 本机 WiFi 信号={sample['signalPercent']}%，估算 RSSI={sample['estimatedDbm']:.1f} dBm"
-            )
-
-    def _wifi_signal_worker(self) -> None:
-        while not self.stop_requested and self.state in {"starting", "running"}:
-            time.sleep(5)
-            if self.stop_requested or self.state not in {"starting", "running"}:
-                break
-            self._sample_wifi_signal()
+            self.lock_wifi_rssi_samples.append(sample)
+            if sample.get("available"):
+                self.lines.append(
+                    f"[lock-wifi-rssi] {stage}：SSID={sample.get('ssid') or '-'} RSSI={sample.get('rssiDbm'):.1f} dBm"
+                )
+            else:
+                self.lines.append(f"[lock-wifi-rssi] {stage}未采集：{sample.get('error') or '未知错误'}")
 
     def stop(self) -> None:
         with self.lock:
@@ -717,7 +717,7 @@ class WifiPerformanceSession:
     def record(self) -> dict[str, Any]:
         elapsed = (self.finished_at or time.time()) - self.created_at
         summary = summarize_wifi_result(self.config["testType"], self.config, list(self.lines), self.exit_code or 0)
-        summary["wifiRssi"] = _summarize_wifi_signal(list(self.wifi_signal_samples))
+        summary["wifiRssi"] = _summarize_lock_wifi_rssi(list(self.lock_wifi_rssi_samples))
         from automation.performance_reporting import evaluate_wifi_result
         return {
             "id": self.session_id,
