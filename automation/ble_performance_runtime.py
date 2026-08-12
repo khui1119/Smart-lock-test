@@ -121,8 +121,6 @@ def build_ble_performance_command(body: dict[str, Any]) -> tuple[dict[str, Any],
         command["retries"] = _integer(body, "retries", 0, 100, 0)
         public_config.update({key: command[key] for key in ("cycles", "cooldownMs", "retries")})
     elif test_type == "stress":
-        if body.get("allowActuator") is not True:
-            raise protocol.ProtocolError("蓝牙压测会真实开锁和落锁，必须确认设备已处于安全测试工装")
         command["durationSeconds"] = _integer(body, "durationSeconds", 1, 604_800, 1_800)
         command["startIntervalMs"] = _integer(body, "startIntervalMs", 100, 60_000, 2_000)
         command["minIntervalMs"] = _integer(body, "minIntervalMs", 100, 60_000, 250)
@@ -130,14 +128,10 @@ def build_ble_performance_command(body: dict[str, Any]) -> tuple[dict[str, Any],
             command["durationSeconds"], command["startIntervalMs"], command["minIntervalMs"]
         )
         command["autoReconnect"] = bool(body.get("autoReconnect", True))
-        command["allowActuator"] = True
         public_config.update({key: command[key] for key in ("durationSeconds", "startIntervalMs", "minIntervalMs", "stepEvery", "autoReconnect")})
         public_config["stepEveryMode"] = "adaptive"
         public_config["ladderRampPercent"] = int(_LADDER_RAMP_FRACTION * 100)
-        public_config["dangerousActuatorTest"] = True
     else:
-        if body.get("allowActuator") is not True:
-            raise protocol.ProtocolError("参数遍历会真实开锁和落锁，必须确认设备已处于安全测试工装")
         command["durationSeconds"] = _integer(body, "durationSeconds", 1, 604_800, 300)
         command["startIntervalMs"] = _integer(body, "startIntervalMs", 100, 60_000, 2_000)
         command["minIntervalMs"] = _integer(body, "minIntervalMs", 100, 60_000, 250)
@@ -145,11 +139,9 @@ def build_ble_performance_command(body: dict[str, Any]) -> tuple[dict[str, Any],
             command["durationSeconds"], command["startIntervalMs"], command["minIntervalMs"]
         )
         command["autoReconnect"] = bool(body.get("autoReconnect", True))
-        command["allowActuator"] = True
         public_config.update({key: command[key] for key in ("durationSeconds", "startIntervalMs", "minIntervalMs", "stepEvery", "autoReconnect")})
         public_config["stepEveryMode"] = "adaptive"
         public_config["ladderRampPercent"] = int(_LADDER_RAMP_FRACTION * 100)
-        public_config["dangerousActuatorTest"] = True
     return command, public_config
 
 

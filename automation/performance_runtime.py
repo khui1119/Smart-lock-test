@@ -89,7 +89,7 @@ def build_wifi_command(body: dict[str, Any]) -> tuple[list[str], dict[str, Any]]
             "port": _integer({"port": broker.get("port", 1883)}, "port", 1, 65535),
             "username": str(broker.get("username") or ""),
             "password": str(broker.get("password") or ""),
-            "clientId": str(broker.get("clientId") or ""),
+            "clientId": str(broker.get("uuid") or "").strip(),
             "uuid": str(broker.get("uuid") or "").strip(),
             "keepalive": _integer({"keepalive": broker.get("keepalive", 30)}, "keepalive", 5, 65535),
             "intervalMs": _integer(body, "mqttProbeIntervalMs", 100, 3_600_000),
@@ -351,7 +351,7 @@ class WifiPerformanceSession:
                 self._start_mqtt_blocking()
             elif test_type == "wifi-stability":
                 self._start_mqtt_stability()
-            if test_type in {"stress", "mqtt-blocking", "wifi-stability"}:
+            if test_type in {"stress", "mqtt-blocking"}:
                 self.secondary_process = subprocess.Popen(
                     self.config["pingCommand"],
                     stdout=subprocess.PIPE,
@@ -360,7 +360,7 @@ class WifiPerformanceSession:
                     creationflags=creation_flags,
                 )
                 readers = [
-                    threading.Thread(target=self._capture, args=(self.process, "ping" if test_type == "wifi-stability" else "iperf"), daemon=True),
+                    threading.Thread(target=self._capture, args=(self.process, "iperf"), daemon=True),
                     threading.Thread(target=self._capture, args=(self.secondary_process, "ping"), daemon=True),
                 ]
                 for reader in readers:
