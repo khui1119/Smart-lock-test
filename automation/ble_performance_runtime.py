@@ -18,6 +18,7 @@ _COM_PATTERN = re.compile(r"^COM\d+$", re.IGNORECASE)
 _TERMINAL_STATES = {"completed", "failed", "stopped"}
 _PARAMETER_SWEEP_GROUP_COUNT = 20
 _LADDER_RAMP_FRACTION = 0.60
+_BLE_SESSION_ID_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 _PROGRESS_EVENT_TYPES = {
     "progress", "sample", "rssi", "load-step", "query-result",
     "reconnect", "sweep-result", "error",
@@ -66,7 +67,7 @@ def _command_watchdog_seconds(config: dict[str, Any], initial_watchdog_seconds: 
 def _new_ble_session_id() -> str:
     """Generate a short, case-insensitive UART session id without collisions."""
     while True:
-        session_id = f"{secrets.randbelow(1_000_000):06d}"
+        session_id = "".join(secrets.choice(_BLE_SESSION_ID_ALPHABET) for _ in range(6))
         if session_id not in _BLE_PERFORMANCE_SESSIONS:
             return session_id
 

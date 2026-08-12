@@ -261,10 +261,11 @@ def test_ble_session_timeout_signals_stop_and_red_led():
     ]
 
 
-def test_ble_session_ids_are_six_digit_random_numbers(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(ble_performance_runtime.secrets, "randbelow", lambda _limit: 12_345)
+def test_ble_session_ids_are_six_character_random_alphanumeric_values(monkeypatch: pytest.MonkeyPatch):
+    values = iter("A2B3C4")
+    monkeypatch.setattr(ble_performance_runtime.secrets, "choice", lambda _alphabet: next(values))
     with ble_performance_runtime._BLE_PERFORMANCE_LOCK:
-        assert ble_performance_runtime._new_ble_session_id() == "012345"
+        assert ble_performance_runtime._new_ble_session_id() == "A2B3C4"
 
 
 def test_ble_poll_includes_redacted_transmitted_commands():
