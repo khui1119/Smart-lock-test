@@ -261,6 +261,21 @@ def test_ble_session_timeout_signals_stop_and_red_led():
     ]
 
 
+def test_ble_session_ids_are_six_digit_random_numbers(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(ble_performance_runtime.secrets, "randbelow", lambda _limit: 12_345)
+    with ble_performance_runtime._BLE_PERFORMANCE_LOCK:
+        assert ble_performance_runtime._new_ble_session_id() == "012345"
+
+
+def test_ble_poll_includes_redacted_transmitted_commands():
+    session = ble_performance_runtime.BlePerformanceSession("123456", {}, {"testType": "timing"})
+    session.transmitted.append({"command": "run", "id": "123456"})
+    payload = session.payload(0, 0)
+
+    assert payload["transmittedCursor"] == 1
+    assert payload["transmitted"] == [{"command": "run", "id": "123456"}]
+
+
 def test_da16200_ttl_sends_confirmed_command_sequence(monkeypatch: pytest.MonkeyPatch):
     writes: list[bytes] = []
 

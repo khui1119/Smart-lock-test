@@ -3,9 +3,9 @@ from __future__ import annotations
 import atexit
 import json
 import re
+import secrets
 import threading
 import time
-import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -61,6 +61,14 @@ def _command_watchdog_seconds(config: dict[str, Any], initial_watchdog_seconds: 
     if test_type in {"stability", "stress"}:
         return initial_watchdog_seconds + float(config.get("durationSeconds", 0))
     return max(initial_watchdog_seconds, float(config.get("cooldownMs", 0)) / 1000.0 + 5.0)
+
+
+def _new_ble_session_id() -> str:
+    """Generate a short, case-insensitive UART session id without collisions."""
+    while True:
+        session_id = f"{secrets.randbelow(1_000_000):06d}"
+        if session_id not in _BLE_PERFORMANCE_SESSIONS:
+            return session_id
 
 
 def build_ble_performance_command(body: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -144,6 +152,7 @@ class BlePerformanceSession:
     created_at: float = field(default_factory=time.time)
     state: str = "starting"
     events: list[dict[str, Any]] = field(default_factory=list)
+    transmitted: list[dict[str, Any]] = field(default_factory=list)
     raw_lines: list[str] = field(default_factory=list)
     summary: dict[str, Any] = field(default_factory=dict)
     error: str | None = None
@@ -270,6 +279,9 @@ class BlePerformanceSession:
             self.finished_at = time.time()
 
     def _write_json(self, payload: dict[str, Any]) -> None:
+        safe_payload = {key: value for key, value in payload.items() if key != "authKeyHex"}
+        with self.lock:
+            self.transmitted.append(safe_payload)
         self.connection.write((json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8"))
         self.connection.flush()
 
@@ -363,15 +375,18 @@ class BlePerformanceSession:
             except Exception:
                 return
 
-    def payload(self, cursor: int) -> dict[str, Any]:
+    def payload(self, cursor: int, transmitted_cursor: int = 0) -> dict[str, Any]:
         with self.lock:
             cursor = max(0, min(cursor, len(self.events)))
+            transmitted_cursor = max(0, min(transmitted_cursor, len(self.transmitted)))
             payload: dict[str, Any] = {
                 "ok": True,
                 "sessionId": self.session_id,
                 "state": self.state,
                 "cursor": len(self.events),
                 "events": self.events[cursor:],
+                "transmittedCursor": len(self.transmitted),
+                "transmitted": self.transmitted[transmitted_cursor:],
                 "error": self.error,
                 "config": self.config,
             }
@@ -391,6 +406,7 @@ class BlePerformanceSession:
             "summary": self.summary,
             "evaluation": evaluate_ble_result(self.config["testType"], self.summary, self.config.get("thresholds")),
             "events": list(self.events),
+            "transmitted": list(self.transmitted),
             "error": self.error,
         }
 
@@ -598,9 +614,9 @@ def start_ble_performance(body: dict[str, Any]) -> dict[str, Any]:
             old_session.thread.join(timeout=3.0)
         except Exception:
             pass
-    session_id = uuid.uuid4().hex
-    session = BlePerformanceSession(session_id, command, config)
     with _BLE_PERFORMANCE_LOCK:
+        session_id = _new_ble_session_id()
+        session = BlePerformanceSession(session_id, command, config)
         _BLE_PERFORMANCE_SESSIONS[session_id] = session
     session.start()
     return {"ok": True, "sessionId": session_id, "config": config}
@@ -620,7 +636,11 @@ def poll_ble_performance(body: dict[str, Any]) -> dict[str, Any]:
         cursor = int(body.get("cursor", 0))
     except (TypeError, ValueError) as exc:
         raise protocol.ProtocolError("cursor 必须是整数") from exc
-    return _session(body).payload(cursor)
+    try:
+        transmitted_cursor = int(body.get("transmittedCursor", 0))
+    except (TypeError, ValueError) as exc:
+        raise protocol.ProtocolError("transmittedCursor 必须是整数") from exc
+    return _session(body).payload(cursor, transmitted_cursor)
 
 
 def stop_ble_performance(body: dict[str, Any]) -> dict[str, Any]:
