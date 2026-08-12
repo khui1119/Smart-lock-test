@@ -273,7 +273,18 @@ def _report_check_value(item: dict[str, Any], key: str, is_ble: bool) -> str:
     value = item.get(key)
     if is_ble and _report_time_check(str(item.get("name") or "")):
         return _report_time_ms(value)
-    return _report_number(value) if isinstance(value, (int, float)) else str(value if value is not None else "-")
+    if not isinstance(value, (int, float)):
+        return str(value if value is not None else "-")
+    name = str(item.get("name") or "")
+    if "吞吐" in name:
+        return f"{_report_number(value)} Mbps"
+    if "丢包" in name or "丢失" in name or "失败率" in name:
+        return f"{_report_number(value)}%"
+    if "时延" in name or "RTT" in name:
+        return f"{_report_number(value)} ms"
+    if "次数" in name:
+        return f"{_report_number(value)} 次"
+    return _report_number(value)
 
 
 def _rows(summary: dict[str, Any], test_type: str) -> list[tuple[str, Any]]:
@@ -484,7 +495,7 @@ def _wifi_command_lines(record: dict[str, Any]) -> list[str]:
 
 def _wifi_ping_rows(record: dict[str, Any]) -> tuple[list[str], list[list[str]]]:
     config, summary = record.get("config") or {}, record.get("summary") or {}
-    return ["发送数据包量", "包大小", "成功接收包量", "丢失数据包量", "丢包率", "最短延迟", "最长延迟", "平均延迟"], [[
+    return ["发送数据包量（个）", "包大小（Bytes）", "成功接收包量（个）", "丢失数据包量（个）", "丢包率（%）", "最短延迟（ms）", "最长延迟（ms）", "平均延迟（ms）"], [[
         _report_scalar(summary.get("sent")),
         f"{_report_scalar(config.get('size'))} Bytes" if config.get("size") is not None else "-",
         _report_scalar(summary.get("received")),
@@ -500,7 +511,7 @@ def _wifi_tcp_rows(record: dict[str, Any]) -> tuple[list[str], list[list[str]]]:
     config, summary = record.get("config") or {}, record.get("summary") or {}
     duration = summary.get("durationSeconds") or config.get("duration")
     stats_duration = summary.get("statisticsIntervalSeconds") or duration
-    return ["PC测试时长", "设备接收时长", "客户端发送数据", "服务端接收数据", "平均吞吐量（PC侧发送）", "平均吞吐量（设备侧接收）", "峰值吞吐量", "最低吞吐量", "波动范围"], [[
+    return ["PC测试时长（s）", "设备接收时长（s）", "客户端发送数据（Bytes）", "服务端接收数据（Bytes）", "平均吞吐量（Mbps，PC侧发送）", "平均吞吐量（Mbps，设备侧接收）", "峰值吞吐量（Mbps）", "最低吞吐量（Mbps）", "波动范围（Mbps）"], [[
         f"{_report_seconds(duration)}\n（统计区间 {_report_seconds(stats_duration)}）" if duration is not None else "-",
         _report_seconds(summary.get("deviceDurationSeconds")),
         _report_bytes(summary.get("transfer")),
@@ -522,7 +533,7 @@ def _wifi_udp_rows(record: dict[str, Any]) -> tuple[list[str], list[list[str]]]:
         transfer = f"{transfer}\n{_report_scalar(summary.get('sentDatagrams'))} 个数据报"
     loss_value = summary.get("estimatedLossPercent", summary.get("lossPercent"))
     loss_text = f"≈ {loss_value}%（估算）" if summary.get("lossSource") else (f"≈ {loss_value}%" if loss_value is not None else "-")
-    return ["测试时长", "测试速率", "发送数据", "接收时长", "接收数据", "接收速率", "丢包率"], [[
+    return ["测试时长（s）", "测试速率（Mbps）", "发送数据（Bytes）", "接收时长（s）", "接收数据（Bytes）", "接收速率（Mbps）", "丢包率（%）"], [[
         _report_seconds(summary.get("durationSeconds") or config.get("duration")),
         f"{requested_rate}\n（实际发送 {actual_rate}）" if actual_rate != "-" else requested_rate,
         transfer,
@@ -609,7 +620,7 @@ def _wifi_sections_html(records: list[dict[str, Any]]) -> str:
 def _wifi_stability_rows(record: dict[str, Any]) -> tuple[list[str], list[list[str]]]:
     summary = record.get("summary") or {}
     ping, mqtt = summary.get("ping") or {}, summary.get("mqtt") or {}
-    return ["Ping 发送/接收", "Ping 丢包率", "Ping 平均/P95 时延", "MQTT 发送/应答", "MQTT 丢失率", "MQTT 平均/P95 RTT", "MQTT 断开/重连"], [[
+    return ["Ping 发送/接收（个）", "Ping 丢包率（%）", "Ping 平均/P95 时延（ms）", "MQTT 发送/应答（次）", "MQTT 丢失率（%）", "MQTT 平均/P95 RTT（ms）", "MQTT 断开/重连（次）"], [[
         f"{_report_scalar(ping.get('sent'))} / {_report_scalar(ping.get('received'))}",
         f"{_report_scalar(ping.get('lossPercent'))}%",
         f"{_report_ms(ping.get('averageMs'))} / {_report_ms(ping.get('p95Ms'))}",

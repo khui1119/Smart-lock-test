@@ -201,6 +201,21 @@ def test_wifi_stability_report_includes_metrics_and_threshold_table(tmp_path: Pa
     assert "阈值判定明细" in html
 
 
+def test_wifi_report_labels_and_thresholds_include_units(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(performance_reporting, "REPORT_ROOT", tmp_path)
+    result = performance_reporting.save_performance_report({"record": {
+        "kind": "wifi-performance", "testType": "ping", "command": "ping 192.168.1.1 -n 1",
+        "config": {"scenario": "基准", "size": 32, "thresholds": {"maxAverageMs": 100, "maxLossPercent": 1}},
+        "summary": {"sent": 1, "received": 1, "lost": 0, "lossPercent": 0, "minMs": 2, "averageMs": 2, "maxMs": 2, "p95Ms": 2},
+    }})
+
+    html = Path(result["html"]).read_text(encoding="utf-8")
+    markdown = Path(result["markdown"]).read_text(encoding="utf-8")
+    assert "平均延迟（ms）" in html
+    assert "2.00 ms" in html and "1.00%" in html
+    assert "包大小（Bytes）" in markdown
+
+
 def test_udp_summary_reads_last_iperf2_result():
     summary = performance_runtime.summarize_wifi_result(
         "udp",
