@@ -126,6 +126,19 @@ def test_wifi_stability_summary_uses_primary_ping_output():
     assert summary["ping"]["averageMs"] == 2
 
 
+def test_wifi_stability_report_does_not_duplicate_primary_ping_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(performance_reporting, "REPORT_ROOT", tmp_path)
+    result = performance_reporting.save_performance_report({"record": {
+        "kind": "wifi-performance", "testType": "wifi-stability", "command": "ping 192.168.1.1 -n 2", "secondaryCommand": "ping 192.168.1.1 -n 2",
+        "config": {"scenario": "基准", "thresholds": {"maxAverageMs": 100, "maxP95Ms": 200, "maxLossPercent": 1, "maxMqttRttMs": 1000, "maxMqttLossPercent": 1, "maxMqttDisconnects": 0}},
+        "summary": {"ping": {"sent": 2, "received": 2, "lossPercent": 0, "averageMs": 2, "p95Ms": 3}, "mqtt": {"sent": 1, "received": 1, "lossPercent": 0, "averageRttMs": 10, "p95RttMs": 10, "disconnects": 0, "reconnects": 0}},
+    }})
+
+    markdown = Path(result["markdown"]).read_text(encoding="utf-8")
+    assert markdown.count("ping 192.168.1.1 -n 2") == 1
+    assert "MQTT 平均 RTT" in markdown
+
+
 def test_wifi_stability_evaluation_has_configured_thresholds():
     result = performance_reporting.evaluate_wifi_result(
         "wifi-stability",

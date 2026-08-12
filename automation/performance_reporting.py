@@ -73,9 +73,9 @@ def evaluate_wifi_result(test_type: str, summary: dict[str, Any], thresholds: di
     if test_type == "wifi-stability":
         checks.extend(evaluate_wifi_result("ping", summary.get("ping") or {}, t)["checks"])
         mqtt = summary.get("mqtt") or {}
-        checks.extend([_check("MQTT average RTT", mqtt.get("averageRttMs"), "<=", t.get("maxMqttRttMs", 1000)),
-                       _check("MQTT loss", mqtt.get("lossPercent"), "<=", t.get("maxMqttLossPercent", 1)),
-                       _check("MQTT disconnects", mqtt.get("disconnects"), "<=", t.get("maxMqttDisconnects", 0))])
+        checks.extend([_check("MQTT 平均 RTT", mqtt.get("averageRttMs"), "<=", t.get("maxMqttRttMs", 1000)),
+                       _check("MQTT 丢失率", mqtt.get("lossPercent"), "<=", t.get("maxMqttLossPercent", 1)),
+                       _check("MQTT 断开次数", mqtt.get("disconnects"), "<=", t.get("maxMqttDisconnects", 0))])
     return _result(checks)
 
 

@@ -439,6 +439,8 @@ class WifiPerformanceSession:
                 if int(reason_code) != 0:
                     result["consecutiveFailures"] += 1
                     result["maxConsecutiveFailures"] = max(result["maxConsecutiveFailures"], result["consecutiveFailures"])
+                    with self.lock:
+                        self.lines.append(f"[mqtt] MQTT 连接被 Broker 拒绝，原因码={reason_code}")
                     return
                 result["connects"] += 1
                 if result["connects"] > 1:
@@ -459,6 +461,11 @@ class WifiPerformanceSession:
                 connected.clear()
                 with self.lock:
                     self.lines.append(f"[mqtt] MQTT 已断开，原因码={_reason_code}")
+            def on_connect_fail(_client, _userdata):
+                result["consecutiveFailures"] += 1
+                result["maxConsecutiveFailures"] = max(result["maxConsecutiveFailures"], result["consecutiveFailures"])
+                with self.lock:
+                    self.lines.append("[mqtt] 无法连接 MQTT Broker：请检查地址、端口、网络和认证信息")
             def on_message(_client, _userdata, message):
                 try: payload = json.loads(message.payload.decode("utf-8", errors="replace"))
                 except Exception: return
@@ -469,11 +476,12 @@ class WifiPerformanceSession:
                     rtts.append(rtt_ms)
                     with self.lock:
                         self.lines.append(f"[mqtt] getConfig 应答 serialNo={payload.get('serialNo')} RTT={rtt_ms:.1f}ms")
-            client.on_connect, client.on_disconnect, client.on_message = on_connect, on_disconnect, on_message
+            client.on_connect, client.on_disconnect, client.on_connect_fail, client.on_message = on_connect, on_disconnect, on_connect_fail, on_message
             client.connect_async(cfg["host"], cfg["port"], keepalive=cfg.get("keepalive", 30))
             client.reconnect_delay_set(min_delay=1, max_delay=10)
             client.loop_start()
             deadline = time.monotonic() + self.config["duration"]
+            waiting_logged = False
             while time.monotonic() < deadline and not self.mqtt_stop.is_set():
                 if connected.wait(timeout=0.1):
                     message = protocol.cmd_request("getConfig", cfg["uuid"])
@@ -494,6 +502,10 @@ class WifiPerformanceSession:
                             with self.lock:
                                 self.lines.append(f"[mqtt] getConfig 超时 serialNo={serial_no}")
                     self.mqtt_stop.wait(cfg["intervalMs"] / 1000)
+                elif not waiting_logged and time.monotonic() + 5 < deadline:
+                    waiting_logged = True
+                    with self.lock:
+                        self.lines.append("[mqtt] 等待 MQTT 连接成功；连接成功后才会发送 getConfig")
             client.loop_stop()
             client.disconnect()
         except Exception as exc:
@@ -577,7 +589,7 @@ class WifiPerformanceSession:
                 "error": self.error,
                 "command": subprocess.list2cmdline(self.command),
                 "secondaryCommand": subprocess.list2cmdline(self.config["pingCommand"])
-                if self.config["testType"] in {"stress", "mqtt-blocking", "wifi-stability"}
+                if self.config["testType"] in {"stress", "mqtt-blocking"}
                 else "",
                 "config": self.config,
             }
@@ -595,7 +607,7 @@ class WifiPerformanceSession:
             "testType": self.config["testType"],
             "command": subprocess.list2cmdline(self.command),
             "secondaryCommand": subprocess.list2cmdline(self.config["pingCommand"])
-            if self.config["testType"] in {"stress", "mqtt-blocking", "wifi-stability"}
+            if self.config["testType"] in {"stress", "mqtt-blocking"}
             else "",
             "config": self.config,
             "elapsedSeconds": round(elapsed, 3),
