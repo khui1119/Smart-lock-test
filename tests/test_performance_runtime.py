@@ -540,6 +540,19 @@ def test_build_stress_command_forwards_ladder_fields():
     assert config["thresholds"] == {}
 
 
+def test_build_ble_command_forwards_supported_tx_power_and_rejects_unsupported_power():
+    body = {
+        "testType": "timing", "port": "COM4", "target": "DDEEFF",
+        "authKey": "00112233445566778899AABBCCDDEEFF", "txPowerDbm": -9,
+    }
+    command, config = ble_performance_runtime.build_ble_performance_command(body)
+    assert command["txPowerDbm"] == -9
+    assert config["txPowerDbm"] == -9
+    body["txPowerDbm"] = -8
+    with pytest.raises(protocol.ProtocolError, match="txPowerDbm"):
+        ble_performance_runtime.build_ble_performance_command(body)
+
+
 def test_build_parameter_sweep_uses_firmware_camel_case_and_safe_read_only_ladder():
     command, config = ble_performance_runtime.build_ble_performance_command(
         {

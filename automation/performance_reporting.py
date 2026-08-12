@@ -121,13 +121,11 @@ def summarize_ble_performance_events(test_type: str, firmware_summary: dict[str,
     implementation used by UI, JSON, Markdown and HTML reports.
     """
     summary = dict(firmware_summary)
-    if test_type not in {"stress", "parametersweep"}:
-        return summary
     samples = [item for item in events if item.get("type") == "query-result"]
     actuator_samples = [item for item in events if item.get("type") == "actuator-result"]
     disconnects = [item for item in events if item.get("type") == "disconnect"]
     reconnects = [item for item in events if item.get("type") == "reconnect"]
-    if samples:
+    if test_type in {"stress", "parametersweep"} and samples:
         succeeded = [item for item in samples if item.get("success") is True]
         rtts = [_number(item.get("rttMs")) for item in succeeded]
         rtts = [value for value in rtts if value is not None]
@@ -144,18 +142,20 @@ def summarize_ble_performance_events(test_type: str, firmware_summary: dict[str,
             "downlinkThroughputKbps": round(down_bytes * 8 / duration_seconds / 1000, 3) if duration_seconds else 0,
             "uplinkThroughputKbps": round(up_bytes * 8 / duration_seconds / 1000, 3) if duration_seconds else 0,
         })
-    if actuator_samples:
+    if test_type in {"stress", "parametersweep"} and actuator_samples:
         for action, prefix in (("unlock", "unlock"), ("lock", "lock")):
             action_rows = [item for item in actuator_samples if item.get("action") == action]
             summary[f"{prefix}Succeeded"] = sum(item.get("success") is True for item in action_rows)
             summary[f"{prefix}Failed"] = sum(item.get("success") is not True for item in action_rows)
     rssi = [_number(item.get("value")) for item in events if item.get("type") == "rssi"]
+    rssi.extend(_number(item.get("scanRssi")) for item in events if item.get("type") == "sample")
     rssi = [value for value in rssi if value is not None]
     if rssi:
         summary.update({"rssiSamples": len(rssi), "rssiMin": min(rssi), "rssiAverage": round(sum(rssi) / len(rssi), 2), "rssiMax": max(rssi)})
-    summary["disconnects"] = len(disconnects) if disconnects else int(summary.get("disconnects") or 0)
-    summary["disconnectReasons"] = [{"code": item.get("reason"), "category": item.get("category", "unknown")} for item in disconnects]
-    if reconnects:
+    if test_type in {"stress", "parametersweep"}:
+        summary["disconnects"] = len(disconnects) if disconnects else int(summary.get("disconnects") or 0)
+        summary["disconnectReasons"] = [{"code": item.get("reason"), "category": item.get("category", "unknown")} for item in disconnects]
+    if test_type in {"stress", "parametersweep"} and reconnects:
         durations = [_number(item.get("elapsedMs")) for item in reconnects if item.get("success")]
         durations = [value for value in durations if value is not None]
         summary.update({
@@ -287,7 +287,7 @@ def _report_check_value(item: dict[str, Any], key: str, is_ble: bool) -> str:
     return _report_number(value)
 
 
-def _rows(summary: dict[str, Any], test_type: str) -> list[tuple[str, Any]]:
+def _base_rows(summary: dict[str, Any], test_type: str) -> list[tuple[str, Any]]:
     if test_type == "timing":
         metrics = summary.get("metrics") or {}
         return [("成功样本", summary.get("succeeded")), ("失败样本", summary.get("failed")),
@@ -322,7 +322,17 @@ def _rows(summary: dict[str, Any], test_type: str) -> list[tuple[str, Any]]:
                 ("MQTT 发送次数（次）", mqtt.get("sent")), ("MQTT 回复次数（次）", mqtt.get("received")),
                 ("MQTT 丢失率（%）", _report_number(mqtt.get("lossPercent"))), ("MQTT 平均 RTT（ms）", _report_number(mqtt.get("averageRttMs"))),
                 ("MQTT P95 RTT（ms）", _report_number(mqtt.get("p95RttMs"))), ("MQTT 最大 RTT（ms）", _report_number(mqtt.get("maxRttMs")))]
-    return _legacy_rows(summary, test_type)
+    return _legacy_rows(summary, test_type) + _wifi_rssi_rows(summary)
+
+
+def _rows(summary: dict[str, Any], test_type: str) -> list[tuple[str, Any]]:
+    rows = _base_rows(summary, test_type)
+    if "wifiRssi" in summary:
+        rows.extend(_wifi_rssi_rows(summary))
+    if test_type in {"timing", "cycle", "stability", "stress", "parametersweep"}:
+        rows.append(("ESP32 发射功率（dBm）", summary.get("txPowerDbm", "-")))
+        rows.append(("BLE RSSI 最小/平均/最大（dBm）", f"{summary.get('rssiMin', '-')} / {summary.get('rssiAverage', '-')} / {summary.get('rssiMax', '-')}"))
+    return rows
 
 
 def _legacy_rows(summary: dict[str, Any], test_type: str) -> list[tuple[str, Any]]:
@@ -373,6 +383,14 @@ def _report_scalar(value: Any) -> str:
     return str(int(number)) if number.is_integer() else f"{number:.2f}"
 
 
+def _wifi_rssi_rows(summary: dict[str, Any]) -> list[tuple[str, str]]:
+    rssi = summary.get("wifiRssi") or {}
+    if not rssi.get("available"):
+        return [("本机 WiFi RSSI", "未采集到；Windows 未返回当前 WiFi 信号")]
+    return [
+        ("本机 WiFi RSSI 估算最小/平均/最大（dBm）", f"{rssi.get('estimatedDbmMin', '-')} / {rssi.get('estimatedDbmAverage', '-')} / {rssi.get('estimatedDbmMax', '-')}") ,
+        ("本机 WiFi 信号最小/平均/最大（%）", f"{rssi.get('signalPercentMin', '-')} / {rssi.get('signalPercentAverage', '-')} / {rssi.get('signalPercentMax', '-')}") ,
+    ]
 def _report_ms(value: Any) -> str:
     number = _number(value)
     return "-" if number is None else f"{number:.2f} ms"
@@ -588,6 +606,17 @@ def _wifi_summary_text(record: dict[str, Any]) -> str:
     return "-"
 
 
+def _wifi_rssi_text(record: dict[str, Any]) -> str:
+    rssi = (record.get("summary") or {}).get("wifiRssi") or {}
+    if not rssi.get("available"):
+        return "本机 WiFi RSSI：未采集到（Windows 未返回当前 WiFi 接口信号）"
+    return (
+        "本机 WiFi RSSI（Windows 信号百分比估算，非锁端 RSSI）："
+        f" {rssi.get('estimatedDbmMin', '-')} / {rssi.get('estimatedDbmAverage', '-')} / {rssi.get('estimatedDbmMax', '-')} dBm"
+        f"；原始信号 {rssi.get('signalPercentMin', '-')} / {rssi.get('signalPercentAverage', '-')} / {rssi.get('signalPercentMax', '-')}%"
+    )
+
+
 def _wifi_table_html(title: str, headers: list[str], rows: list[list[str]]) -> str:
     head = "".join(f"<th>{html.escape(item)}</th>" for item in headers)
     body = "".join("<tr>" + "".join(f"<td>{html.escape(str(value)).replace(chr(10), '<br>')}</td>" for value in row) + "</tr>" for row in rows)
@@ -613,7 +642,7 @@ def _wifi_sections_html(records: list[dict[str, Any]]) -> str:
         scenario = html.escape(str((record.get("config") or {}).get("scenario") or "-"))
         output.append(f"<p><strong>执行指令：</strong><code>{commands}</code></p><p><strong>测试场景：</strong>{scenario}</p>")
         output.append(_wifi_table_html(title, headers, rows))
-        output.append(f"<h3>统计摘要</h3><pre>{html.escape(_wifi_summary_text(record))}</pre>")
+        output.append(f"<h3>统计摘要</h3><pre>{html.escape(_wifi_summary_text(record))}\n{html.escape(_wifi_rssi_text(record))}</pre>")
     return "".join(output)
 
 
@@ -787,7 +816,7 @@ def _markdown(payload: dict[str, Any]) -> str:
             headers, rows = (_wifi_ping_rows(record) if record.get("testType") == "ping" else _wifi_tcp_rows(record) if record.get("testType") == "tcp" else _wifi_udp_rows(record) if record.get("testType") == "udp" else _wifi_stability_rows(record))
             lines.extend(["| " + " | ".join(headers) + " |", "|" + "|".join("---" for _ in headers) + "|"])
             lines.extend("| " + " | ".join(value.replace("\n", " / ") for value in row) + " |" for row in rows)
-            lines.extend(["", "## 统计摘要", "", "```text", _wifi_summary_text(record), "```"])
+            lines.extend(["", "## 统计摘要", "", "```text", _wifi_summary_text(record), _wifi_rssi_text(record), "```"])
     if not (record.get("kind") == "wifi-performance" and record.get("testType") in {"ping", "tcp", "udp", "wifi-stability"}):
         lines.extend(["", "## 统计信息", "", "| 指标 | 数值 | 指标 | 数值 |", "|---|---:|---|---:|"])
         lines.extend("| " + " | ".join(str(item if item is not None else "-") for item in row) + " |" for row in _rows(summary, record.get("testType", "")))

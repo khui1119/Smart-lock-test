@@ -25,6 +25,7 @@ _IPERF_UDP_PATTERN = re.compile(
     r"([0-9.]+)\s*ms\s+(\d+)\s*/\s*(\d+)\s*\(([0-9.]+)%\)",
     re.IGNORECASE,
 )
+_WIFI_SIGNAL_PATTERN = re.compile(r"^\s*(?:Signal|信号)\s*:\s*(\d+)\s*%\s*$", re.IGNORECASE | re.MULTILINE)
 
 
 def _float_value(value: Any, default: float | None = None) -> float | None:
@@ -210,6 +211,42 @@ def _percentile(values: list[float], percentile: float) -> float | None:
     return round(ordered[index], 3)
 
 
+def _wifi_signal_snapshot() -> dict[str, Any] | None:
+    """Return current Windows WiFi signal, clearly scoped to this PC adapter."""
+    creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        completed = subprocess.run(
+            ["netsh", "wlan", "show", "interfaces"], capture_output=True, check=False,
+            timeout=5, creationflags=creation_flags,
+        )
+        output = _decode_line(completed.stdout)
+        match = _WIFI_SIGNAL_PATTERN.search(output)
+        if not match:
+            return None
+        percent = int(match.group(1))
+        # Windows exposes a percentage, not dBm.  This common approximation
+        # is reported with its source so it is never mistaken for lock RSSI.
+        return {"source": "pc-wifi-adapter", "signalPercent": percent, "estimatedDbm": percent / 2 - 100}
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _summarize_wifi_signal(samples: list[dict[str, Any]]) -> dict[str, Any]:
+    values = [_float_value(item.get("estimatedDbm")) for item in samples]
+    values = [value for value in values if value is not None]
+    percents = [_float_value(item.get("signalPercent")) for item in samples]
+    percents = [value for value in percents if value is not None]
+    if not values:
+        return {"samples": 0, "source": "pc-wifi-adapter", "available": False}
+    return {
+        "samples": len(values), "source": "pc-wifi-adapter", "available": True,
+        "estimatedDbmMin": min(values), "estimatedDbmAverage": round(sum(values) / len(values), 2), "estimatedDbmMax": max(values),
+        "signalPercentMin": min(percents) if percents else None,
+        "signalPercentAverage": round(sum(percents) / len(percents), 2) if percents else None,
+        "signalPercentMax": max(percents) if percents else None,
+    }
+
+
 def _empty_mqtt_stability_summary() -> dict[str, Any]:
     return {"sent": 0, "received": 0, "timedOut": 0, "lossPercent": 100.0,
             "clientConnects": 0, "clientDisconnects": 0,
@@ -338,6 +375,7 @@ class WifiPerformanceSession:
     mqtt_thread: threading.Thread | None = None
     mqtt_stop: threading.Event = field(default_factory=threading.Event)
     mqtt_summary: dict[str, Any] = field(default_factory=dict)
+    wifi_signal_samples: list[dict[str, Any]] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     def start(self) -> None:
@@ -356,6 +394,9 @@ class WifiPerformanceSession:
             )
             with self.lock:
                 self.state = "running"
+            self._sample_wifi_signal()
+            signal_thread = threading.Thread(target=self._wifi_signal_worker, name=f"wifi-rssi-{self.session_id}", daemon=True)
+            signal_thread.start()
             if test_type == "mqtt-blocking":
                 self._start_mqtt_blocking()
             elif test_type == "wifi-stability":
@@ -385,6 +426,7 @@ class WifiPerformanceSession:
                 self.mqtt_stop.set()
                 if self.mqtt_thread:
                     self.mqtt_thread.join(timeout=2)
+            signal_thread.join(timeout=2)
             with self.lock:
                 self.state = "stopped" if self.stop_requested else ("completed" if self.exit_code == 0 else "failed")
         except Exception as exc:
@@ -402,6 +444,24 @@ class WifiPerformanceSession:
             if line:
                 with self.lock:
                     self.lines.append(f"[{label}] {line}" if label else line)
+
+    def _sample_wifi_signal(self) -> None:
+        sample = _wifi_signal_snapshot()
+        if sample is None:
+            return
+        sample["elapsedSeconds"] = round(time.time() - self.created_at, 3)
+        with self.lock:
+            self.wifi_signal_samples.append(sample)
+            self.lines.append(
+                f"[wifi-rssi] 本机 WiFi 信号={sample['signalPercent']}%，估算 RSSI={sample['estimatedDbm']:.1f} dBm"
+            )
+
+    def _wifi_signal_worker(self) -> None:
+        while not self.stop_requested and self.state in {"starting", "running"}:
+            time.sleep(5)
+            if self.stop_requested or self.state not in {"starting", "running"}:
+                break
+            self._sample_wifi_signal()
 
     def stop(self) -> None:
         with self.lock:
@@ -657,6 +717,7 @@ class WifiPerformanceSession:
     def record(self) -> dict[str, Any]:
         elapsed = (self.finished_at or time.time()) - self.created_at
         summary = summarize_wifi_result(self.config["testType"], self.config, list(self.lines), self.exit_code or 0)
+        summary["wifiRssi"] = _summarize_wifi_signal(list(self.wifi_signal_samples))
         from automation.performance_reporting import evaluate_wifi_result
         return {
             "id": self.session_id,

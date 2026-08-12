@@ -19,6 +19,7 @@ _TERMINAL_STATES = {"completed", "failed", "stopped"}
 _PARAMETER_SWEEP_GROUP_COUNT = 20
 _LADDER_RAMP_FRACTION = 0.60
 _BLE_SESSION_ID_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+_BLE_TX_POWER_DBM = frozenset({-12, -9, -6, -3, 0, 3, 6, 9})
 _PROGRESS_EVENT_TYPES = {
     "progress", "sample", "rssi", "load-step", "query-result",
     "reconnect", "sweep-result", "error",
@@ -87,6 +88,9 @@ def build_ble_performance_command(body: dict[str, Any]) -> tuple[dict[str, Any],
     scan_timeout_ms = _integer(body, "scanTimeoutMs", 1_000, 120_000, 10_000)
     stage_timeout_ms = _integer(body, "stageTimeoutMs", 1_000, 120_000, 10_000)
     scenario = str(body.get("scenario") or "").strip()
+    tx_power_dbm = _integer(body, "txPowerDbm", -12, 9, 9)
+    if tx_power_dbm not in _BLE_TX_POWER_DBM:
+        raise protocol.ProtocolError("txPowerDbm 仅支持 -12/-9/-6/-3/0/+3/+6/+9 dBm")
 
     command: dict[str, Any] = {
         "command": "run",
@@ -95,6 +99,7 @@ def build_ble_performance_command(body: dict[str, Any]) -> tuple[dict[str, Any],
         "authKeyHex": auth_key.hex().upper(),
         "scanTimeoutMs": scan_timeout_ms,
         "stageTimeoutMs": stage_timeout_ms,
+        "txPowerDbm": tx_power_dbm,
     }
     public_config: dict[str, Any] = {
         "testType": test_type,
@@ -104,6 +109,7 @@ def build_ble_performance_command(body: dict[str, Any]) -> tuple[dict[str, Any],
         "scanTimeoutMs": scan_timeout_ms,
         "stageTimeoutMs": stage_timeout_ms,
         "scenario": scenario,
+        "txPowerDbm": tx_power_dbm,
         "thresholds": body.get("thresholds") if isinstance(body.get("thresholds"), dict) else {},
     }
     if test_type == "timing":
@@ -243,6 +249,7 @@ class BlePerformanceSession:
                         self.summary = summarize_ble_performance_events(
                             self.config["testType"], summary if isinstance(summary, dict) else {}, self.events
                         )
+                        self.summary.setdefault("txPowerDbm", self.config["txPowerDbm"])
                         self.state = status if status in _TERMINAL_STATES else "completed"
                     from automation.performance_reporting import evaluate_ble_result
                     evaluation = evaluate_ble_result(self.config["testType"], self.summary, self.config.get("thresholds"))
