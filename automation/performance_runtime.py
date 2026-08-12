@@ -95,7 +95,7 @@ def build_wifi_command(body: dict[str, Any]) -> tuple[list[str], dict[str, Any]]
             "port": _integer({"port": broker.get("port", 1883)}, "port", 1, 65535),
             "username": str(broker.get("username") or ""),
             "password": str(broker.get("password") or ""),
-            "clientId": str(broker.get("uuid") or "").strip(),
+            "clientId": f"wifi-stability-{uuid.uuid4().hex[:8]}",
             "uuid": str(broker.get("uuid") or "").strip(),
             "keepalive": _integer({"keepalive": broker.get("keepalive", 30)}, "keepalive", 5, 65535),
             "intervalMs": _integer(body, "mqttProbeIntervalMs", 100, 3_600_000),
@@ -432,6 +432,7 @@ class WifiPerformanceSession:
         pending: dict[str, float] = {}
         guard = threading.Lock()
         connected = threading.Event()
+        subscribed = threading.Event()
         initial_connection_failed = threading.Event()
         last_disconnect = [None]
         try:
@@ -458,7 +459,7 @@ class WifiPerformanceSession:
                     last_disconnect[0] = None
                 result["consecutiveFailures"] = 0
                 connected.set()
-                _client.subscribe(protocol.CMD_REPLY_TOPIC, qos=0)
+                _client.subscribe(protocol.CMD_REPLY_TOPIC, qos=1)
                 with self.lock:
                     self.lines.append("[mqtt] 已连接 MQTT，订阅命令应答主题")
             def on_disconnect(_client, _userdata, _flags, _reason_code, _properties=None):
@@ -475,25 +476,38 @@ class WifiPerformanceSession:
                 with self.lock:
                     self.lines.append("[mqtt] 无法连接 MQTT Broker：请检查地址、端口、网络和认证信息")
                 initial_connection_failed.set()
+            def on_subscribe(_client, _userdata, _mid, reason_codes, _properties=None):
+                subscribed.set()
+                with self.lock:
+                    self.lines.append(f"[mqtt] 已订阅 {protocol.CMD_REPLY_TOPIC}")
             def on_message(_client, _userdata, message):
-                try: payload = json.loads(message.payload.decode("utf-8", errors="replace"))
-                except Exception: return
-                with guard: started = pending.pop(str(payload.get("serialNo")), None) if isinstance(payload, dict) else None
+                try:
+                    payload = json.loads(message.payload.decode("utf-8", errors="replace"))
+                except Exception as exc:
+                    with self.lock:
+                        self.lines.append(f"[mqtt] 收到非 JSON 应答，忽略：{exc}")
+                    return
+                reply_serial = payload.get("serialNo") if isinstance(payload, dict) else None
+                with self.lock:
+                    self.lines.append(f"[mqtt] 收到应答 topic={message.topic} cmd={payload.get('cmd') if isinstance(payload, dict) else '-'} serialNo={reply_serial}")
+                with guard:
+                    request_serial = next((serial for serial in pending if protocol.serial_matches(serial, reply_serial)), None)
+                    started = pending.pop(request_serial, None) if request_serial else None
                 if started is not None:
                     result["received"] += 1
                     rtt_ms = (time.monotonic() - started) * 1000
                     rtts.append(rtt_ms)
                     with self.lock:
                         self.lines.append(f"[mqtt] getConfig 应答 serialNo={payload.get('serialNo')} RTT={rtt_ms:.1f}ms")
-            client.on_connect, client.on_disconnect, client.on_connect_fail, client.on_message = on_connect, on_disconnect, on_connect_fail, on_message
+            client.on_connect, client.on_disconnect, client.on_connect_fail, client.on_subscribe, client.on_message = on_connect, on_disconnect, on_connect_fail, on_subscribe, on_message
             client.connect_async(cfg["host"], cfg["port"], keepalive=cfg.get("keepalive", 30))
             client.reconnect_delay_set(min_delay=1, max_delay=10)
             client.loop_start()
             initial_deadline = time.monotonic() + max(5.0, cfg["timeoutMs"] / 1000.0)
             while not connected.is_set() and not initial_connection_failed.is_set() and time.monotonic() < initial_deadline:
                 time.sleep(0.05)
-            if not connected.is_set():
-                reason = "MQTT 初始连接失败" if initial_connection_failed.is_set() else "MQTT 初始连接超时"
+            if not connected.is_set() or not subscribed.wait(timeout=max(1.0, cfg["timeoutMs"] / 1000.0)):
+                reason = "MQTT 初始连接失败" if initial_connection_failed.is_set() else "MQTT 订阅应答主题失败" if connected.is_set() else "MQTT 初始连接超时"
                 result["error"] = reason
                 result["lossPercent"] = 100.0
                 with self.lock:

@@ -176,6 +176,19 @@ def test_mqtt_reason_code_supports_paho_v2_reason_code_objects():
     assert performance_runtime._mqtt_reason_code_value(5) == 5
 
 
+def test_wifi_stability_uses_random_client_id_and_shared_serial_matching():
+    command, config = performance_runtime.build_wifi_command({
+        "testType": "wifi-stability", "host": "192.168.1.1", "duration": 10, "pingSize": 32,
+        "mqttProbeIntervalMs": 100, "mqttProbeTimeoutMs": 100, "mqtt": {"host": "192.168.1.5", "port": 1883, "uuid": "1167EA"},
+    })
+    source = Path(performance_runtime.__file__).read_text(encoding="utf-8")
+
+    assert command[:2] == ["ping", "192.168.1.1"]
+    assert config["mqtt"]["clientId"].startswith("wifi-stability-")
+    assert config["mqtt"]["clientId"] != config["mqtt"]["uuid"]
+    assert "protocol.serial_matches(serial, reply_serial)" in source
+
+
 def test_wifi_stability_report_includes_metrics_and_threshold_table(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(performance_reporting, "REPORT_ROOT", tmp_path)
     result = performance_reporting.save_performance_report({"record": {
