@@ -474,7 +474,12 @@ def _report_rate_range(summary: dict[str, Any]) -> str:
 
 def _wifi_command_lines(record: dict[str, Any]) -> list[str]:
     values = [record.get("command"), record.get("secondaryCommand")]
-    return [str(value).strip() for value in values if str(value or "").strip()]
+    lines: list[str] = []
+    for value in values:
+        line = str(value or "").strip()
+        if line and line not in lines:
+            lines.append(line)
+    return lines
 
 
 def _wifi_ping_rows(record: dict[str, Any]) -> tuple[list[str], list[list[str]]]:
