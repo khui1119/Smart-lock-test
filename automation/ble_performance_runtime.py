@@ -16,6 +16,12 @@ from automation.serial_support import serial_modules
 
 _COM_PATTERN = re.compile(r"^COM\d+$", re.IGNORECASE)
 _TERMINAL_STATES = {"completed", "failed", "stopped"}
+_PARAMETER_SWEEP_GROUP_COUNT = 20
+_LADDER_RAMP_FRACTION = 0.60
+_PROGRESS_EVENT_TYPES = {
+    "progress", "sample", "rssi", "load-step", "query-result",
+    "reconnect", "sweep-result", "error",
+}
 
 
 def _integer(body: dict[str, Any], key: str, minimum: int, maximum: int, default: int | None = None) -> int:
@@ -27,6 +33,34 @@ def _integer(body: dict[str, Any], key: str, minimum: int, maximum: int, default
     if not minimum <= value <= maximum:
         raise protocol.ProtocolError(f"{key} 必须在 {minimum}~{maximum} 之间")
     return value
+
+
+def adaptive_ladder_step_every(duration_seconds: int, start_interval_ms: int, min_interval_ms: int) -> int:
+    """Return queries per ladder level so the minimum interval gets useful dwell time."""
+    if start_interval_ms <= min_interval_ms:
+        return 1
+
+    pre_minimum_intervals: list[int] = []
+    interval = start_interval_ms
+    while interval > min_interval_ms:
+        pre_minimum_intervals.append(interval)
+        interval = max(min_interval_ms, interval // 2)
+
+    ramp_budget_ms = duration_seconds * 1_000 * _LADDER_RAMP_FRACTION
+    return max(1, int(ramp_budget_ms // sum(pre_minimum_intervals)))
+
+
+def _command_watchdog_seconds(config: dict[str, Any], initial_watchdog_seconds: float) -> float:
+    test_type = config["testType"]
+    if test_type == "parametersweep":
+        # Every combination reconnects before its own duration begins.  Reserve
+        # one complete connection/stage watchdog for each of the 20 groups.
+        return _PARAMETER_SWEEP_GROUP_COUNT * (
+            initial_watchdog_seconds + float(config.get("durationSeconds", 0))
+        )
+    if test_type in {"stability", "stress"}:
+        return initial_watchdog_seconds + float(config.get("durationSeconds", 0))
+    return max(initial_watchdog_seconds, float(config.get("cooldownMs", 0)) / 1000.0 + 5.0)
 
 
 def build_ble_performance_command(body: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -81,16 +115,24 @@ def build_ble_performance_command(body: dict[str, Any]) -> tuple[dict[str, Any],
         command["durationSeconds"] = _integer(body, "durationSeconds", 1, 604_800, 1_800)
         command["startIntervalMs"] = _integer(body, "startIntervalMs", 100, 60_000, 2_000)
         command["minIntervalMs"] = _integer(body, "minIntervalMs", 100, 60_000, 250)
-        command["stepEvery"] = _integer(body, "stepEvery", 1, 100_000, 100)
+        command["stepEvery"] = adaptive_ladder_step_every(
+            command["durationSeconds"], command["startIntervalMs"], command["minIntervalMs"]
+        )
         command["autoReconnect"] = bool(body.get("autoReconnect", True))
         public_config.update({key: command[key] for key in ("durationSeconds", "startIntervalMs", "minIntervalMs", "stepEvery", "autoReconnect")})
+        public_config["stepEveryMode"] = "adaptive"
+        public_config["ladderRampPercent"] = int(_LADDER_RAMP_FRACTION * 100)
     else:
         command["durationSeconds"] = _integer(body, "durationSeconds", 1, 604_800, 300)
         command["startIntervalMs"] = _integer(body, "startIntervalMs", 100, 60_000, 2_000)
         command["minIntervalMs"] = _integer(body, "minIntervalMs", 100, 60_000, 250)
-        command["stepEvery"] = _integer(body, "stepEvery", 1, 100_000, 100)
+        command["stepEvery"] = adaptive_ladder_step_every(
+            command["durationSeconds"], command["startIntervalMs"], command["minIntervalMs"]
+        )
         command["autoReconnect"] = bool(body.get("autoReconnect", True))
         public_config.update({key: command[key] for key in ("durationSeconds", "startIntervalMs", "minIntervalMs", "stepEvery", "autoReconnect")})
+        public_config["stepEveryMode"] = "adaptive"
+        public_config["ladderRampPercent"] = int(_LADDER_RAMP_FRACTION * 100)
     return command, public_config
 
 
@@ -147,14 +189,9 @@ class BlePerformanceSession:
                 + 4.0 * float(self.config.get("stageTimeoutMs", 10_000)) / 1000.0
                 + 5.0,
             )
-            if self.config["testType"] in {"stability", "stress"}:
-                command_watchdog_seconds = initial_watchdog_seconds + float(self.config.get("durationSeconds", 0))
-            else:
-                command_watchdog_seconds = max(
-                    initial_watchdog_seconds,
-                    float(self.config.get("cooldownMs", 0)) / 1000.0 + 5.0,
-                )
+            command_watchdog_seconds = _command_watchdog_seconds(self.config, initial_watchdog_seconds)
             command_deadline = time.monotonic() + command_watchdog_seconds
+            activity_deadline = time.monotonic() + initial_watchdog_seconds
             while True:
                 raw = self.connection.readline()
                 if not raw:
@@ -162,7 +199,7 @@ class BlePerformanceSession:
                         with self.lock:
                             self.state = "stopped"
                         break
-                    if time.monotonic() >= command_deadline:
+                    if time.monotonic() >= command_deadline or time.monotonic() >= activity_deadline:
                         raise protocol.ProtocolError(
                             "ESP32在规定时间内没有返回BLE测试进度"
                         )
@@ -184,9 +221,8 @@ class BlePerformanceSession:
                 safe_event.pop("authKeyHex", None)
                 with self.lock:
                     self.events.append(safe_event)
-                if event.get("type") in {"progress", "sample", "rssi", "load-step", "error"}:
-                    if self.config["testType"] in {"timing", "cycle"}:
-                        command_deadline = time.monotonic() + command_watchdog_seconds
+                if event.get("type") in _PROGRESS_EVENT_TYPES:
+                    activity_deadline = time.monotonic() + initial_watchdog_seconds
                 if event.get("type") == "progress":
                     progress_seen = True
                 if event.get("type") == "result":
@@ -215,6 +251,7 @@ class BlePerformanceSession:
                         self._quiesce_firmware()
                         self._write_json(wire_command)
                         command_deadline = time.monotonic() + command_watchdog_seconds
+                        activity_deadline = time.monotonic() + initial_watchdog_seconds
                         continue
                     with self.lock:
                         self.error = str(event.get("message") or "ESP32 固件返回错误")

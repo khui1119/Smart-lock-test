@@ -386,12 +386,13 @@ def test_build_stress_command_forwards_ladder_fields():
             "durationSeconds": 1800,
             "startIntervalMs": 2000,
             "minIntervalMs": 250,
-            "stepEvery": 100,
         }
     )
     assert command["testType"] == "stress"
     assert command["startIntervalMs"] == 2000
     assert command["minIntervalMs"] == 250
+    assert command["stepEvery"] == 308
+    assert config["stepEveryMode"] == "adaptive"
     assert config["thresholds"] == {}
 
 
@@ -400,12 +401,24 @@ def test_build_parameter_sweep_uses_firmware_camel_case_and_safe_read_only_ladde
         {
             "testType": "parameterSweep", "port": "COM4", "target": "DDEEFF",
             "authKey": "00112233445566778899AABBCCDDEEFF", "durationSeconds": 60,
-            "startIntervalMs": 2000, "minIntervalMs": 250, "stepEvery": 100,
+            "startIntervalMs": 2000, "minIntervalMs": 250,
         }
     )
     assert command["testType"] == "parameterSweep"
     assert config["testType"] == "parametersweep"
     assert command["autoReconnect"] is True
+    assert command["stepEvery"] == 10
+
+
+def test_adaptive_ladder_uses_sixty_percent_of_each_group_before_minimum_interval():
+    assert ble_performance_runtime.adaptive_ladder_step_every(60, 2000, 250) == 10
+    assert ble_performance_runtime.adaptive_ladder_step_every(60, 250, 250) == 1
+
+
+def test_parameter_sweep_watchdog_reserves_all_twenty_groups():
+    assert ble_performance_runtime._command_watchdog_seconds(
+        {"testType": "parametersweep", "durationSeconds": 60}, 55.0
+    ) == 2300.0
 
 
 def test_host_summarizes_raw_stress_events_without_firmware_calculation():
