@@ -238,6 +238,7 @@ _REPORT_TEST_TYPES = {
     "udp": "UDP 吞吐、抖动与丢包",
     "stress": "WiFi 压测" ,
     "mqtt-blocking": "MQTT 消息堵塞",
+    "wifi-stability": "WiFi 稳定性与 MQTT 长连接",
     "timing": "连接时长",
     "stability": "连接稳定性",
     "cycle": "循环连接断开",
@@ -582,19 +583,52 @@ def _wifi_sections_html(records: list[dict[str, Any]]) -> str:
     for record in records:
         test_type = str(record.get("testType") or "")
         if test_type == "ping":
-            title, rows = "Ping 测试数据", _wifi_ping_rows(record)
+            title, table = "Ping 测试数据", _wifi_ping_rows(record)
         elif test_type == "tcp":
-            title, rows = "TCP 测试数据", _wifi_tcp_rows(record)
+            title, table = "TCP 测试数据", _wifi_tcp_rows(record)
         elif test_type == "udp":
-            title, rows = "UDP 测试数据", _wifi_udp_rows(record)
+            title, table = "UDP 测试数据", _wifi_udp_rows(record)
+        elif test_type == "wifi-stability":
+            title, table = "WiFi 稳定性与 MQTT 长连接数据", _wifi_stability_rows(record)
         else:
             continue
+        headers, rows = table
         commands = "<br>".join(html.escape(item) for item in _wifi_command_lines(record)) or "-"
         scenario = html.escape(str((record.get("config") or {}).get("scenario") or "-"))
         output.append(f"<p><strong>执行指令：</strong><code>{commands}</code></p><p><strong>测试场景：</strong>{scenario}</p>")
-        output.append(_wifi_table_html(title, *rows))
+        output.append(_wifi_table_html(title, headers, rows))
         output.append(f"<h3>统计摘要</h3><pre>{html.escape(_wifi_summary_text(record))}</pre>")
     return "".join(output)
+
+
+def _wifi_stability_rows(record: dict[str, Any]) -> tuple[list[str], list[list[str]]]:
+    summary = record.get("summary") or {}
+    ping, mqtt = summary.get("ping") or {}, summary.get("mqtt") or {}
+    return ["Ping 发送/接收", "Ping 丢包率", "Ping 平均/P95 时延", "MQTT 发送/应答", "MQTT 丢失率", "MQTT 平均/P95 RTT", "MQTT 断开/重连"], [[
+        f"{_report_scalar(ping.get('sent'))} / {_report_scalar(ping.get('received'))}",
+        f"{_report_scalar(ping.get('lossPercent'))}%",
+        f"{_report_ms(ping.get('averageMs'))} / {_report_ms(ping.get('p95Ms'))}",
+        f"{_report_scalar(mqtt.get('sent'))} / {_report_scalar(mqtt.get('received'))}",
+        f"{_report_scalar(mqtt.get('lossPercent'))}%",
+        f"{_report_ms(mqtt.get('averageRttMs'))} / {_report_ms(mqtt.get('p95RttMs'))}",
+        f"{_report_scalar(mqtt.get('disconnects'))} / {_report_scalar(mqtt.get('reconnects'))}",
+    ]]
+
+
+def _threshold_sections(record: dict[str, Any]) -> tuple[str, list[str]]:
+    evaluation = record.get("evaluation") or {}
+    checks = evaluation.get("checks") or []
+    if not checks:
+        return "<p>未配置判定阈值。</p>", ["未配置判定阈值。"]
+    is_ble = record.get("kind") == "ble-performance"
+    rows = "".join(
+        f"<tr><td>{html.escape(str(item.get('name', '-')))}</td><td>{html.escape(_report_check_value(item, 'actual', is_ble))}</td><td>{html.escape(str(item.get('operator', '-')))}</td><td>{html.escape(_report_check_value(item, 'limit', is_ble))}</td><td class={'pass' if item.get('passed') else 'fail'}>{'通过' if item.get('passed') else '失败'}</td></tr>"
+        for item in checks
+    )
+    html_section = f'<h2>阈值判定明细</h2><div class="table-wrap"><table><thead><tr><th>指标</th><th>实际</th><th>条件</th><th>阈值</th><th>结果</th></tr></thead><tbody>{rows}</tbody></table></div>'
+    markdown = ["", "## 阈值判定明细", "", "| 指标 | 实际 | 条件 | 阈值 | 结果 |", "|---|---:|:---:|---:|:---:|"]
+    markdown.extend(f"| {item.get('name', '-')} | {_report_check_value(item, 'actual', is_ble)} | {item.get('operator', '-')} | {_report_check_value(item, 'limit', is_ble)} | {'通过' if item.get('passed') else '失败'} |" for item in checks)
+    return html_section, markdown
 
 
 _TIMING_DETAIL_FIELDS = (
@@ -732,19 +766,21 @@ def _markdown(payload: dict[str, Any]) -> str:
     lines = [f"# {title}", "", f"生成时间：{payload['generatedAt']}", f"测试类型：{test_type}", f"测试场景：{config.get('scenario') or '-'}"]
     if record.get("kind") == "wifi-performance":
         lines.extend([f"执行指令：{'；'.join(_wifi_command_lines(record)) or '-'}"])
-        if record.get("testType") in {"ping", "tcp", "udp"}:
+        if record.get("testType") in {"ping", "tcp", "udp", "wifi-stability"}:
             lines.extend(["", "## 统计信息"])
-            headers, rows = (_wifi_ping_rows(record) if record.get("testType") == "ping" else _wifi_tcp_rows(record) if record.get("testType") == "tcp" else _wifi_udp_rows(record))
+            headers, rows = (_wifi_ping_rows(record) if record.get("testType") == "ping" else _wifi_tcp_rows(record) if record.get("testType") == "tcp" else _wifi_udp_rows(record) if record.get("testType") == "udp" else _wifi_stability_rows(record))
             lines.extend(["| " + " | ".join(headers) + " |", "|" + "|".join("---" for _ in headers) + "|"])
             lines.extend("| " + " | ".join(value.replace("\n", " / ") for value in row) + " |" for row in rows)
             lines.extend(["", "## 统计摘要", "", "```text", _wifi_summary_text(record), "```"])
-    if not (record.get("kind") == "wifi-performance" and record.get("testType") in {"ping", "tcp", "udp"}):
+    if not (record.get("kind") == "wifi-performance" and record.get("testType") in {"ping", "tcp", "udp", "wifi-stability"}):
         lines.extend(["", "## 统计信息", "", "| 指标 | 数值 | 指标 | 数值 |", "|---|---:|---|---:|"])
         lines.extend("| " + " | ".join(str(item if item is not None else "-") for item in row) + " |" for row in _rows(summary, record.get("testType", "")))
     if record.get("kind") == "ble-performance" and record.get("testType") in {"timing", "cycle"}:
         lines.extend(_ble_timing_details_markdown(record))
     if record.get("kind") == "ble-performance" and record.get("testType") in {"stress", "parametersweep"}:
         lines.extend(_ble_stress_details_markdown(record))
+    _threshold_html, threshold_markdown = _threshold_sections(record)
+    lines.extend(threshold_markdown)
     lines.extend(["", f"判定：{evaluation.get('message', '失败')}"])
     return "\n".join(lines) + "\n"
 
@@ -773,6 +809,8 @@ def _html(payload: dict[str, Any]) -> str:
                 sections += _ble_timing_details_html(record)
             if record.get("testType") in {"stress", "parametersweep"}:
                 sections += _ble_stress_details_html(record)
+        threshold_html, _threshold_markdown = _threshold_sections(record)
+        sections += threshold_html
         verdict = str(evaluation.get("message", "失败"))
     verdict_class = "pass" if verdict in {"通过", "已生成"} else "fail"
     return f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{html.escape(title)}</title><style>body{{max-width:1160px;margin:32px auto;padding:0 20px;font-family:Segoe UI,Microsoft YaHei,sans-serif;color:#182230}}h1,h2{{color:#1f6fb2}}p{{line-height:1.6}}code{{display:block;padding:10px;background:#f5f7fa;border:1px solid #d8dee8;white-space:pre-wrap;word-break:break-word}}.table-wrap{{overflow-x:auto}}table{{width:100%;border-collapse:collapse;margin:12px 0 28px;min-width:760px}}th,td{{border:1px solid #cbd5e1;padding:12px 10px;text-align:center;vertical-align:middle;white-space:pre-line}}th{{background:#f1f4f8;font-weight:700}}.pass{{color:#16803c;font-weight:700}}.fail{{color:#c62828;font-weight:700}}@media(max-width:700px){{body{{margin:16px auto;padding:0 10px}}th,td{{padding:8px 6px;font-size:12px}}}}</style></head><body><h1>{html.escape(title)}</h1><p>生成时间：{html.escape(payload['generatedAt'])}</p><p><strong>测试类型：</strong>{html.escape(test_type)}</p><p><strong>测试场景：</strong>{html.escape(scenario)}</p>{sections}<h2>判定：<span class="{verdict_class}">{html.escape(verdict)}</span></h2></body></html>'''

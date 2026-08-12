@@ -259,7 +259,9 @@ def summarize_wifi_result(test_type: str, config: dict[str, Any], lines: list[st
             }
         return result
     if test_type == "wifi-stability":
-        ping_lines = [line.removeprefix("[ping] ") for line in lines if line.startswith("[ping] ")]
+        # WiFi stability runs Ping as the primary process, so its output is not
+        # prefixed with [ping] (that prefix is only used by dual-process tests).
+        ping_lines = [line.removeprefix("[ping] ") for line in lines]
         return {"exitCode": exit_code,
                 "ping": summarize_wifi_result("ping", {"count": config["pingCount"]}, ping_lines, exit_code),
                 "mqtt": config.get("mqttSummary") or _empty_mqtt_stability_summary()}
@@ -444,19 +446,26 @@ class WifiPerformanceSession:
                 result["consecutiveFailures"] = 0
                 connected.set()
                 _client.subscribe(protocol.CMD_REPLY_TOPIC, qos=0)
+                with self.lock:
+                    self.lines.append("[mqtt] 已连接 MQTT，订阅命令应答主题")
             def on_disconnect(_client, _userdata, _flags, _reason_code, _properties=None):
                 result["disconnects"] += 1
                 result["consecutiveFailures"] += 1
                 result["maxConsecutiveFailures"] = max(result["maxConsecutiveFailures"], result["consecutiveFailures"])
                 last_disconnect[0] = time.monotonic()
                 connected.clear()
+                with self.lock:
+                    self.lines.append(f"[mqtt] MQTT 已断开，原因码={_reason_code}")
             def on_message(_client, _userdata, message):
                 try: payload = json.loads(message.payload.decode("utf-8", errors="replace"))
                 except Exception: return
                 with guard: started = pending.pop(str(payload.get("serialNo")), None) if isinstance(payload, dict) else None
                 if started is not None:
                     result["received"] += 1
-                    rtts.append((time.monotonic() - started) * 1000)
+                    rtt_ms = (time.monotonic() - started) * 1000
+                    rtts.append(rtt_ms)
+                    with self.lock:
+                        self.lines.append(f"[mqtt] getConfig 应答 serialNo={payload.get('serialNo')} RTT={rtt_ms:.1f}ms")
             client.on_connect, client.on_disconnect, client.on_message = on_connect, on_disconnect, on_message
             client.connect_async(cfg["host"], cfg["port"], keepalive=cfg.get("keepalive", 30))
             client.reconnect_delay_set(min_delay=1, max_delay=10)
@@ -469,6 +478,8 @@ class WifiPerformanceSession:
                     with guard: pending[serial_no] = time.monotonic()
                     client.publish(protocol.command_topic(cfg["uuid"]), json.dumps(message.payload, ensure_ascii=False, separators=(",", ":")), qos=0)
                     result["sent"] += 1
+                    with self.lock:
+                        self.lines.append(f"[mqtt] 发送 getConfig serialNo={serial_no}")
                     timeout = time.monotonic() + cfg["timeoutMs"] / 1000
                     while time.monotonic() < timeout and not self.mqtt_stop.is_set():
                         with guard: waiting = serial_no in pending
@@ -477,6 +488,8 @@ class WifiPerformanceSession:
                     with guard:
                         if serial_no in pending:
                             pending.pop(serial_no, None); result["timedOut"] += 1
+                            with self.lock:
+                                self.lines.append(f"[mqtt] getConfig 超时 serialNo={serial_no}")
                     self.mqtt_stop.wait(cfg["intervalMs"] / 1000)
             client.loop_stop()
             client.disconnect()

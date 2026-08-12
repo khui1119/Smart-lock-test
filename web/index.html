@@ -565,7 +565,7 @@
 
         <article class="panel performance-panel hidden" id="wifiStabilityPanel" data-performance-page>
           <header class="performance-panel-head"><div><span class="section-kicker">WIFI + MQTT STABILITY</span><h2>WiFi 稳定性与 MQTT 长连接</h2></div><output class="performance-state" data-performance-state>未运行</output></header>
-          <div class="performance-form-grid"><label>目标 IPv4<input id="wifiStabilityHost" value="192.168.1.1" /></label><label>持续时长（秒）<input id="wifiStabilityDuration" type="number" min="10" value="600" /></label><label>Ping 包大小<input id="wifiStabilityPingSize" type="number" min="0" value="32" /></label><label>MQTT 地址<input id="wifiStabilityBroker" /></label><label>MQTT 端口<input id="wifiStabilityBrokerPort" type="number" value="1883" /></label><label>MQTT 用户名<input id="wifiStabilityUsername" /></label><label>MQTT 密码<input id="wifiStabilityPassword" type="password" /></label><label>设备 UUID（同时用作 Client ID）<input id="wifiStabilityUuid" /></label><label>getConfig 间隔（ms）<input id="wifiStabilityProbeIntervalMs" type="number" min="100" value="5000" /></label><label>应答超时（ms）<input id="wifiStabilityProbeTimeoutMs" type="number" min="100" value="3000" /></label></div>
+          <div class="performance-form-grid"><label>目标IP<input id="wifiStabilityHost" value="192.168.1.1" /></label><label>持续时长（秒）<input id="wifiStabilityDuration" type="number" min="10" value="600" /></label><label>Ping 包大小<input id="wifiStabilityPingSize" type="number" min="0" value="32" /></label><label>MQTT 地址<input id="wifiStabilityBroker" /></label><label>MQTT 端口<input id="wifiStabilityBrokerPort" type="number" value="1883" /></label><label>MQTT 用户名<input id="wifiStabilityUsername" /></label><label>MQTT 密码<input id="wifiStabilityPassword" type="password" /></label><label>设备 UUID（同时用作 Client ID）<input id="wifiStabilityUuid" /></label><label>getConfig 间隔（ms）<input id="wifiStabilityProbeIntervalMs" type="number" min="100" value="5000" /></label><label>应答超时（ms）<input id="wifiStabilityProbeTimeoutMs" type="number" min="100" value="3000" /></label><label>最大 Ping 平均时延（ms）<input id="wifiStabilityMaxAverage" type="number" min="0" value="100" /></label><label>最大 Ping P95 时延（ms）<input id="wifiStabilityMaxP95" type="number" min="0" value="200" /></label><label>最大 Ping 丢包率（%）<input id="wifiStabilityMaxLoss" type="number" min="0" max="100" step="0.1" value="1" /></label><label>最大 MQTT 平均 RTT（ms）<input id="wifiStabilityMaxMqttRtt" type="number" min="0" value="1000" /></label><label>最大 MQTT 丢失率（%）<input id="wifiStabilityMaxMqttLoss" type="number" min="0" max="100" step="0.1" value="1" /></label><label>最大 MQTT 断开次数<input id="wifiStabilityMaxMqttDisconnects" type="number" min="0" value="0" /></label></div>
           <p class="performance-hint">持续 Ping 网关，同时保持 MQTT 自动重连；仅发送只读 getConfig。</p><label class="performance-scenario">测试场景<textarea id="wifiStabilityScenario" rows="4"></textarea></label>
           <div class="performance-actions"><button type="button" class="primary" data-performance-run="wifi-stability">开始稳定性测试</button><button type="button" class="danger" data-performance-stop disabled>停止</button><button type="button" data-performance-export disabled>导出报告</button></div>
         </article>
@@ -573,7 +573,7 @@
         <article class="panel performance-panel hidden" id="wifiTcpPanel" data-performance-page>
           <header class="performance-panel-head"><div><span class="section-kicker">IPERF2 TCP</span><h2>TCP吞吐量</h2></div><output class="performance-state" data-performance-state>未运行</output></header>
           <div class="performance-form-grid">
-            <label>DA16200 IP<input id="wifiTcpHost" value="192.168.0.10" autocomplete="off" /></label>
+            <label>目标IP<input id="wifiTcpHost" value="192.168.0.10" autocomplete="off" /></label>
             <label>端口<input id="wifiTcpPort" type="number" min="1" max="65535" value="5001" /></label>
             <label>测试时长（秒）<input id="wifiTcpDuration" type="number" min="1" max="86400" value="60" /></label>
             <label>并行连接数<input id="wifiTcpParallel" type="number" min="1" max="32" value="1" /></label>
@@ -593,7 +593,7 @@
         <article class="panel performance-panel hidden" id="wifiUdpPanel" data-performance-page>
           <header class="performance-panel-head"><div><span class="section-kicker">IPERF2 UDP</span><h2>UDP吞吐、抖动与丢包</h2></div><output class="performance-state" data-performance-state>未运行</output></header>
           <div class="performance-form-grid">
-            <label>DA16200 IP<input id="wifiUdpHost" value="192.168.0.10" autocomplete="off" /></label>
+            <label>目标IP<input id="wifiUdpHost" value="192.168.0.10" autocomplete="off" /></label>
             <label>端口<input id="wifiUdpPort" type="number" min="1" max="65535" value="5001" /></label>
             <label>目标带宽<input id="wifiUdpBandwidth" value="5M" autocomplete="off" /></label>
             <label>测试时长（秒）<input id="wifiUdpDuration" type="number" min="1" max="86400" value="60" /></label>
@@ -614,7 +614,7 @@
         <article class="panel performance-panel hidden" id="wifiStressPanel" data-performance-page>
           <header class="performance-panel-head"><div><span class="section-kicker">WIFI STRESS</span><h2>TCP满载 + 并行Ping</h2></div><output class="performance-state" data-performance-state>未运行</output></header>
           <div class="performance-form-grid">
-            <label>DA16200 IP<input id="wifiStressHost" value="192.168.0.10" autocomplete="off" /></label>
+            <label>目标IP<input id="wifiStressHost" value="192.168.0.10" autocomplete="off" /></label>
             <label>端口<input id="wifiStressPort" type="number" min="1" max="65535" value="5001" /></label>
             <label>持续时长（秒）<input id="wifiStressDuration" type="number" min="1" value="1800" /></label>
             <label>TCP并行连接数<input id="wifiStressParallel" type="number" min="1" max="32" value="4" /></label>
@@ -637,7 +637,7 @@
         <article class="panel performance-panel hidden" id="wifiMqttBlockingPanel" data-performance-page>
           <header class="performance-panel-head"><div><span class="section-kicker">MQTT BLOCKING</span><h2>MQTT消息堵塞压测</h2></div><output class="performance-state" data-performance-state>未运行</output></header>
           <div class="performance-form-grid">
-            <label>DA16200 IP<input id="wifiMqttHost" value="192.168.0.10" autocomplete="off" /></label>
+            <label>目标IP<input id="wifiMqttHost" value="192.168.0.10" autocomplete="off" /></label>
             <label>iperf端口<input id="wifiMqttPort" type="number" min="1" max="65535" value="5001" /></label>
             <label>持续时长（秒）<input id="wifiMqttDuration" type="number" min="1" value="60" /></label>
             <label>TCP并行连接数<input id="wifiMqttParallel" type="number" min="1" max="32" value="4" /></label>
@@ -658,7 +658,7 @@
             <label>最大平均RTT（毫秒）<input id="wifiMqttMaxRtt" type="number" min="0" value="1000" /></label>
             <label>最大丢失率（%）<input id="wifiMqttMaxLoss" type="number" min="0" max="100" step="0.1" value="1" /></label>
           </div>
-          <p class="performance-hint">仅发送只读 getConfig，不发送开锁、落锁、重启或写配置命令。</p>
+          <p class="performance-hint">仅发送只读 getConfig。</p>
           <label class="performance-scenario">测试场景<textarea id="wifiMqttScenario" rows="5" placeholder="填写并发连接、消息频率、网络环境和通过标准"></textarea></label>
           <pre class="command-preview" id="wifiMqttCommand">iperf + MQTT getConfig</pre>
           <div class="performance-actions"><button type="button" class="primary" data-performance-run="mqtt-blocking">开始压测</button><button type="button" class="danger" data-performance-stop disabled>停止</button><button type="button" data-performance-export disabled>导出报告</button></div>

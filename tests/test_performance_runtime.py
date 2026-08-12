@@ -97,6 +97,44 @@ def test_ping_summary_represents_less_than_one_millisecond_as_half_millisecond()
     assert summary["averageMs"] == 0.5
 
 
+def test_wifi_stability_summary_uses_primary_ping_output():
+    summary = performance_runtime.summarize_wifi_result(
+        "wifi-stability",
+        {"pingCount": 2},
+        [
+            "Reply from 192.168.1.1: bytes=32 time=1ms TTL=64",
+            "Reply from 192.168.1.1: bytes=32 time=3ms TTL=64",
+        ],
+        0,
+    )
+
+    assert summary["ping"]["received"] == 2
+    assert summary["ping"]["averageMs"] == 2
+
+
+def test_wifi_stability_evaluation_has_configured_thresholds():
+    result = performance_reporting.evaluate_wifi_result(
+        "wifi-stability",
+        {"ping": {"averageMs": 2, "p95Ms": 3, "lossPercent": 0}, "mqtt": {"averageRttMs": 10, "lossPercent": 0, "disconnects": 0}},
+        {"maxAverageMs": 100, "maxP95Ms": 200, "maxLossPercent": 1, "maxMqttRttMs": 1000, "maxMqttLossPercent": 1, "maxMqttDisconnects": 0},
+    )
+
+    assert result["passed"] is True
+    assert len(result["checks"]) == 6
+
+
+def test_wifi_stability_report_includes_metrics_and_threshold_table(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(performance_reporting, "REPORT_ROOT", tmp_path)
+    result = performance_reporting.save_performance_report({"record": {
+        "kind": "wifi-performance", "testType": "wifi-stability", "config": {"scenario": "基准", "thresholds": {"maxAverageMs": 100, "maxP95Ms": 200, "maxLossPercent": 1, "maxMqttRttMs": 1000, "maxMqttLossPercent": 1, "maxMqttDisconnects": 0}},
+        "summary": {"ping": {"sent": 2, "received": 2, "lossPercent": 0, "averageMs": 2, "p95Ms": 3}, "mqtt": {"sent": 2, "received": 2, "lossPercent": 0, "averageRttMs": 10, "p95RttMs": 12, "disconnects": 0, "reconnects": 0}},
+    }})
+
+    html = Path(result["html"]).read_text(encoding="utf-8")
+    assert "WiFi 稳定性与 MQTT 长连接数据" in html
+    assert "阈值判定明细" in html
+
+
 def test_udp_summary_reads_last_iperf2_result():
     summary = performance_runtime.summarize_wifi_result(
         "udp",
