@@ -402,6 +402,7 @@ def test_build_stress_command_forwards_ladder_fields():
             "durationSeconds": 1800,
             "startIntervalMs": 2000,
             "minIntervalMs": 250,
+            "allowActuator": True,
         }
     )
     assert command["testType"] == "stress"
@@ -418,12 +419,23 @@ def test_build_parameter_sweep_uses_firmware_camel_case_and_safe_read_only_ladde
             "testType": "parameterSweep", "port": "COM4", "target": "DDEEFF",
             "authKey": "00112233445566778899AABBCCDDEEFF", "durationSeconds": 60,
             "startIntervalMs": 2000, "minIntervalMs": 250,
+            "allowActuator": True,
         }
     )
     assert command["testType"] == "parameterSweep"
     assert config["testType"] == "parametersweep"
     assert command["autoReconnect"] is True
     assert command["stepEvery"] == 10
+
+
+@pytest.mark.parametrize("test_type", ["stress", "parametersweep"])
+def test_ble_pressure_modes_require_explicit_actuator_confirmation(test_type: str):
+    with pytest.raises(protocol.ProtocolError, match="安全测试工装"):
+        ble_performance_runtime.build_ble_performance_command({
+            "testType": test_type, "port": "COM4", "target": "DDEEFF",
+            "authKey": "00112233445566778899AABBCCDDEEFF", "durationSeconds": 60,
+            "startIntervalMs": 2000, "minIntervalMs": 250,
+        })
 
 
 def test_adaptive_ladder_uses_sixty_percent_of_each_group_before_minimum_interval():

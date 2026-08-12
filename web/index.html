@@ -689,7 +689,6 @@
           <button type="button" data-performance-panel="bleCyclePanel">循环连接断开</button>
           <button type="button" data-performance-panel="bleStressPanel">蓝牙压测</button>
           <button type="button" data-performance-panel="bleParameterSweepPanel">参数遍历</button>
-          <button type="button" data-performance-panel="bleActuatorCyclePanel">开锁/落锁压力</button>
         </div>
 
         <article class="panel performance-panel" id="bleTimingPanel" data-performance-page>
@@ -730,7 +729,7 @@
         <article class="panel performance-panel hidden" id="bleStressPanel" data-performance-page>
           <header class="performance-panel-head"><div><span class="section-kicker">BLE STRESS</span><h2>只读状态查询阶梯加压</h2></div><output class="performance-state" data-ble-state>未运行</output></header>
           <div class="performance-form-grid"><label>持续时长（分钟）<input id="bleStressDuration" type="number" min="1" value="30" /></label><label>起始间隔（毫秒）<input id="bleStressStartInterval" type="number" min="100" step="1" value="2000" /></label><label>最小间隔（毫秒）<input id="bleStressMinInterval" type="number" min="100" step="1" value="250" /></label></div>
-          <p class="performance-hint">仅查询全部设备配置（只读），按 2000 → 1000 → 500 → 250 ms 阶梯加压。平台会根据持续时长自动计算每档次数，约在 60% 时长内降至最小间隔，剩余时间保持最高压力；不发送控制类命令。</p>
+          <p class="performance-hint">每轮依次执行：全配置查询、远程开锁、远程落锁；按 2000 → 1000 → 500 → 250 ms 连续加压。会真实驱动锁体，必须处于安全测试工装。</p><label><input id="bleStressAllowActuator" type="checkbox" /> 我确认允许本压测真实开锁和落锁</label>
           <label class="performance-scenario">测试场景<textarea id="bleStressScenario" rows="6" placeholder="填写距离、遮挡、持续时间和丢响应停止标准"></textarea></label>
           <div class="performance-thresholds"><h3>结果判定阈值</h3><label>最大查询失败率（%）<input id="bleStressMaxFailure" type="number" min="0" max="100" step="0.1" value="1" /></label><label>最大状态查询RTT（毫秒）<input id="bleStressMaxRtt" type="number" min="0" step="1" value="1000" /></label></div>
           <div class="performance-actions"><button type="button" class="primary" data-ble-run="stress">开始压测</button><button type="button" class="danger" data-ble-stop disabled>停止</button><button type="button" data-ble-export disabled>导出报告</button></div>
@@ -739,16 +738,12 @@
         <article class="panel performance-panel hidden" id="bleParameterSweepPanel" data-performance-page>
           <header class="performance-panel-head"><div><span class="section-kicker">BLE PARAMETER SWEEP</span><h2>MTU 与连接间隔遍历压测</h2></div><output class="performance-state" data-ble-state>未运行</output></header>
           <div class="performance-form-grid"><label>每组持续时长（分钟）<input id="bleSweepDuration" type="number" min="1" value="5" /></label><label>起始间隔（毫秒）<input id="bleSweepStartInterval" type="number" min="100" value="2000" /></label><label>最小间隔（毫秒）<input id="bleSweepMinInterval" type="number" min="100" value="250" /></label></div>
-          <p class="performance-hint">自动遍历 MTU 23/64/128/256/512 与连接间隔 20/50/100/200 ms，共 20 组；每组仅发送只读全部配置查询并等待业务 Notify 应答。阶梯档位会按每组持续时长自动计算，报告记录请求值、实际 MTU 与分组结果。</p>
+          <p class="performance-hint">自动遍历 MTU 23/64/128/256/512 与连接间隔 20/50/100/200 ms，共 20 组；每轮执行全配置查询、远程开锁、远程落锁。会真实驱动锁体，报告记录请求值、实际 MTU 与分组结果。</p><label><input id="bleSweepAllowActuator" type="checkbox" /> 我确认允许本遍历真实开锁和落锁</label>
           <label class="performance-scenario">测试场景<textarea id="bleSweepScenario" rows="6" placeholder="填写距离、遮挡、每组时长和通过标准"></textarea></label>
           <div class="performance-thresholds"><h3>结果判定阈值</h3><label>最大查询失败率（%）<input id="bleSweepMaxFailure" type="number" min="0" max="100" step="0.1" value="1" /></label><label>最大查询 RTT（毫秒）<input id="bleSweepMaxRtt" type="number" min="0" value="1000" /></label></div>
           <div class="performance-actions"><button type="button" class="primary" data-ble-run="parametersweep">开始 20 组遍历</button><button type="button" class="danger" data-ble-stop disabled>停止</button><button type="button" data-ble-export disabled>导出报告</button></div>
         </article>
 
-        <article class="panel performance-panel hidden" id="bleActuatorCyclePanel" data-performance-page>
-          <header class="performance-panel-head"><div><span class="section-kicker">DANGEROUS ACTUATOR TEST</span><h2>开锁/落锁循环压力</h2></div><output class="performance-state" data-ble-state>未运行</output></header>
-          <p class="performance-hint">会真实驱动锁体。仅限安全测试工装、无人通行场景；未勾选确认无法启动。</p><div class="performance-form-grid"><label>循环次数<input id="bleActuatorCycleCount" type="number" min="1" max="10000" value="10" /></label><label>动作间隔（ms）<input id="bleActuatorCycleCooldown" type="number" min="0" value="1000" /></label><label><input id="bleActuatorAllow" type="checkbox" /> 我确认允许真实开锁和落锁</label></div><label class="performance-scenario">测试场景<textarea id="bleActuatorScenario" rows="4"></textarea></label><div class="performance-actions"><button type="button" class="danger" data-ble-run="actuatorcycle">开始真实动作测试</button><button type="button" class="danger" data-ble-stop disabled>停止</button><button type="button" data-ble-export disabled>导出报告</button></div>
-        </article>
 
         <section class="panel performance-output"><div class="performance-output-head"><h2>ESP32实时输出</h2><button type="button" id="clearBlePerformanceOutput">清空输出</button></div><pre id="blePerformanceOutput">等待开始测试</pre></section>
       </section>

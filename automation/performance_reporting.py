@@ -110,11 +110,6 @@ def evaluate_ble_result(test_type: str, summary: dict[str, Any], thresholds: dic
             _check("查询失败率", failure_rate, "<=", t.get("maxFailureRate", 1)),
             _check("最大配置查询RTT", summary.get("maxRttMs"), "<=", t.get("maxQueryRttMs", 1000)),
         ])
-    if test_type == "actuatorcycle":
-        actions = sum(float(summary.get(key, 0) or 0) for key in ("unlockSucceeded", "unlockFailed", "lockSucceeded", "lockFailed"))
-        failed = sum(float(summary.get(key, 0) or 0) for key in ("unlockFailed", "lockFailed"))
-        checks.extend([_check("Actuator failure rate", failed * 100 / actions if actions else 100, "<=", t.get("maxFailureRate", 1)),
-                       _check("Actuator peak RTT", summary.get("maxRttMs"), "<=", t.get("maxActionRttMs", 5000))])
     return _result(checks)
 
 
@@ -126,9 +121,10 @@ def summarize_ble_performance_events(test_type: str, firmware_summary: dict[str,
     implementation used by UI, JSON, Markdown and HTML reports.
     """
     summary = dict(firmware_summary)
-    if test_type not in {"stress", "parametersweep", "actuatorcycle"}:
+    if test_type not in {"stress", "parametersweep"}:
         return summary
-    samples = [item for item in events if item.get("type") == ("actuator-result" if test_type == "actuatorcycle" else "query-result")]
+    samples = [item for item in events if item.get("type") == "query-result"]
+    actuator_samples = [item for item in events if item.get("type") == "actuator-result"]
     disconnects = [item for item in events if item.get("type") == "disconnect"]
     reconnects = [item for item in events if item.get("type") == "reconnect"]
     if samples:
@@ -148,11 +144,11 @@ def summarize_ble_performance_events(test_type: str, firmware_summary: dict[str,
             "downlinkThroughputKbps": round(down_bytes * 8 / duration_seconds / 1000, 3) if duration_seconds else 0,
             "uplinkThroughputKbps": round(up_bytes * 8 / duration_seconds / 1000, 3) if duration_seconds else 0,
         })
-        if test_type == "actuatorcycle":
-            for action, prefix in (("unlock", "unlock"), ("lock", "lock")):
-                action_rows = [item for item in samples if item.get("action") == action]
-                summary[f"{prefix}Succeeded"] = sum(item.get("success") is True for item in action_rows)
-                summary[f"{prefix}Failed"] = sum(item.get("success") is not True for item in action_rows)
+    if actuator_samples:
+        for action, prefix in (("unlock", "unlock"), ("lock", "lock")):
+            action_rows = [item for item in actuator_samples if item.get("action") == action]
+            summary[f"{prefix}Succeeded"] = sum(item.get("success") is True for item in action_rows)
+            summary[f"{prefix}Failed"] = sum(item.get("success") is not True for item in action_rows)
     rssi = [_number(item.get("value")) for item in events if item.get("type") == "rssi"]
     rssi = [value for value in rssi if value is not None]
     if rssi:
