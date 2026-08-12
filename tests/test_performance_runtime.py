@@ -130,8 +130,8 @@ def test_wifi_stability_report_does_not_duplicate_primary_ping_command(tmp_path:
     monkeypatch.setattr(performance_reporting, "REPORT_ROOT", tmp_path)
     result = performance_reporting.save_performance_report({"record": {
         "kind": "wifi-performance", "testType": "wifi-stability", "command": "ping 192.168.1.1 -n 2", "secondaryCommand": "ping 192.168.1.1 -n 2",
-        "config": {"scenario": "基准", "thresholds": {"maxAverageMs": 100, "maxP95Ms": 200, "maxLossPercent": 1, "maxMqttRttMs": 1000, "maxMqttLossPercent": 1, "maxMqttDisconnects": 0}},
-        "summary": {"ping": {"sent": 2, "received": 2, "lossPercent": 0, "averageMs": 2, "p95Ms": 3}, "mqtt": {"sent": 1, "received": 1, "lossPercent": 0, "averageRttMs": 10, "p95RttMs": 10, "disconnects": 0, "reconnects": 0}},
+        "config": {"scenario": "基准", "thresholds": {"maxAverageMs": 100, "maxP95Ms": 200, "maxLossPercent": 1, "maxMqttRttMs": 1000, "maxMqttLossPercent": 1, "maxDeviceDisconnects": 0}},
+        "summary": {"ping": {"sent": 2, "received": 2, "lossPercent": 0, "averageMs": 2, "p95Ms": 3}, "mqtt": {"sent": 1, "received": 1, "lossPercent": 0, "averageRttMs": 10, "p95RttMs": 10, "deviceDisconnectReports": 0, "deviceReconnectReports": 0}},
     }})
 
     markdown = Path(result["markdown"]).read_text(encoding="utf-8")
@@ -142,12 +142,22 @@ def test_wifi_stability_report_does_not_duplicate_primary_ping_command(tmp_path:
 def test_wifi_stability_evaluation_has_configured_thresholds():
     result = performance_reporting.evaluate_wifi_result(
         "wifi-stability",
-        {"ping": {"averageMs": 2, "p95Ms": 3, "lossPercent": 0}, "mqtt": {"averageRttMs": 10, "lossPercent": 0, "disconnects": 0}},
-        {"maxAverageMs": 100, "maxP95Ms": 200, "maxLossPercent": 1, "maxMqttRttMs": 1000, "maxMqttLossPercent": 1, "maxMqttDisconnects": 0},
+        {"ping": {"averageMs": 2, "p95Ms": 3, "lossPercent": 0}, "mqtt": {"averageRttMs": 10, "lossPercent": 0, "deviceDisconnectReports": 0}},
+        {"maxAverageMs": 100, "maxP95Ms": 200, "maxLossPercent": 1, "maxMqttRttMs": 1000, "maxMqttLossPercent": 1, "maxDeviceDisconnects": 0},
     )
 
     assert result["passed"] is True
     assert len(result["checks"]) == 6
+
+
+def test_wifi_stability_uses_only_device_disconnect_reports_for_verdict():
+    thresholds = {"maxAverageMs": 100, "maxP95Ms": 200, "maxLossPercent": 1, "maxMqttRttMs": 1000, "maxMqttLossPercent": 1, "maxDeviceDisconnects": 0}
+    summary = {"ping": {"averageMs": 2, "p95Ms": 3, "lossPercent": 0}, "mqtt": {"averageRttMs": 10, "lossPercent": 0, "clientDisconnects": 9, "deviceDisconnectReports": 0}}
+
+    result = performance_reporting.evaluate_wifi_result("wifi-stability", summary, thresholds)
+
+    assert result["passed"] is True
+    assert result["checks"][-1]["name"] == "锁与 Broker 断开次数"
 
 
 def test_wifi_session_records_startup_error_in_realtime_output(monkeypatch: pytest.MonkeyPatch):
@@ -192,8 +202,8 @@ def test_wifi_stability_uses_random_client_id_and_shared_serial_matching():
 def test_wifi_stability_report_includes_metrics_and_threshold_table(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(performance_reporting, "REPORT_ROOT", tmp_path)
     result = performance_reporting.save_performance_report({"record": {
-        "kind": "wifi-performance", "testType": "wifi-stability", "config": {"scenario": "基准", "thresholds": {"maxAverageMs": 100, "maxP95Ms": 200, "maxLossPercent": 1, "maxMqttRttMs": 1000, "maxMqttLossPercent": 1, "maxMqttDisconnects": 0}},
-        "summary": {"ping": {"sent": 2, "received": 2, "lossPercent": 0, "averageMs": 2, "p95Ms": 3}, "mqtt": {"sent": 2, "received": 2, "lossPercent": 0, "averageRttMs": 10, "p95RttMs": 12, "disconnects": 0, "reconnects": 0}},
+        "kind": "wifi-performance", "testType": "wifi-stability", "config": {"scenario": "基准", "thresholds": {"maxAverageMs": 100, "maxP95Ms": 200, "maxLossPercent": 1, "maxMqttRttMs": 1000, "maxMqttLossPercent": 1, "maxDeviceDisconnects": 0}},
+        "summary": {"ping": {"sent": 2, "received": 2, "lossPercent": 0, "averageMs": 2, "p95Ms": 3}, "mqtt": {"sent": 2, "received": 2, "lossPercent": 0, "averageRttMs": 10, "p95RttMs": 12, "deviceDisconnectReports": 0, "deviceReconnectReports": 0}},
     }})
 
     html = Path(result["html"]).read_text(encoding="utf-8")

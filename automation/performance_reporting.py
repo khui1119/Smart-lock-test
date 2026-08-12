@@ -75,7 +75,7 @@ def evaluate_wifi_result(test_type: str, summary: dict[str, Any], thresholds: di
         mqtt = summary.get("mqtt") or {}
         checks.extend([_check("MQTT 平均 RTT", mqtt.get("averageRttMs"), "<=", t.get("maxMqttRttMs", 1000)),
                        _check("MQTT 丢失率", mqtt.get("lossPercent"), "<=", t.get("maxMqttLossPercent", 1)),
-                       _check("MQTT 断开次数", mqtt.get("disconnects"), "<=", t.get("maxMqttDisconnects", 0))])
+                        _check("锁与 Broker 断开次数", mqtt.get("deviceDisconnectReports"), "<=", t.get("maxDeviceDisconnects", 0))])
     return _result(checks)
 
 
@@ -620,14 +620,14 @@ def _wifi_sections_html(records: list[dict[str, Any]]) -> str:
 def _wifi_stability_rows(record: dict[str, Any]) -> tuple[list[str], list[list[str]]]:
     summary = record.get("summary") or {}
     ping, mqtt = summary.get("ping") or {}, summary.get("mqtt") or {}
-    return ["Ping 发送/接收（个）", "Ping 丢包率（%）", "Ping 平均/P95 时延（ms）", "MQTT 发送/应答（次）", "MQTT 丢失率（%）", "MQTT 平均/P95 RTT（ms）", "MQTT 断开/重连（次）"], [[
+    return ["Ping 发送/接收（个）", "Ping 丢包率（%）", "Ping 平均/P95 时延（ms）", "MQTT 发送/应答（次）", "MQTT 丢失率（%）", "MQTT 平均/P95 RTT（ms）", "锁与 Broker 断开/重连（次）"], [[
         f"{_report_scalar(ping.get('sent'))} / {_report_scalar(ping.get('received'))}",
         f"{_report_scalar(ping.get('lossPercent'))}%",
         f"{_report_ms(ping.get('averageMs'))} / {_report_ms(ping.get('p95Ms'))}",
         f"{_report_scalar(mqtt.get('sent'))} / {_report_scalar(mqtt.get('received'))}",
         f"{_report_scalar(mqtt.get('lossPercent'))}%",
         f"{_report_ms(mqtt.get('averageRttMs'))} / {_report_ms(mqtt.get('p95RttMs'))}",
-        f"{_report_scalar(mqtt.get('disconnects'))} / {_report_scalar(mqtt.get('reconnects'))}",
+        f"{_report_scalar(mqtt.get('deviceDisconnectReports'))} / {_report_scalar(mqtt.get('deviceReconnectReports'))}",
     ]]
 
 

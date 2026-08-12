@@ -212,7 +212,8 @@ def _percentile(values: list[float], percentile: float) -> float | None:
 
 def _empty_mqtt_stability_summary() -> dict[str, Any]:
     return {"sent": 0, "received": 0, "timedOut": 0, "lossPercent": 100.0,
-            "connects": 0, "disconnects": 0, "reconnects": 0,
+            "clientConnects": 0, "clientDisconnects": 0,
+            "deviceConnectReports": 0, "deviceDisconnectReports": 0, "deviceReconnectReports": 0,
             "consecutiveFailures": 0, "maxConsecutiveFailures": 0,
             "averageReconnectMs": None, "maxReconnectMs": None,
             "minRttMs": None, "averageRttMs": None, "maxRttMs": None, "p95RttMs": None}
@@ -433,6 +434,8 @@ class WifiPerformanceSession:
         guard = threading.Lock()
         connected = threading.Event()
         subscribed = threading.Event()
+        subscription_count = [0]
+        device_was_disconnected = [False]
         initial_connection_failed = threading.Event()
         last_disconnect = [None]
         try:
@@ -451,19 +454,18 @@ class WifiPerformanceSession:
                         self.lines.append(f"[mqtt] MQTT 连接被 Broker 拒绝，原因码={reason_code}")
                     initial_connection_failed.set()
                     return
-                result["connects"] += 1
-                if result["connects"] > 1:
-                    result["reconnects"] += 1
+                result["clientConnects"] += 1
                 if last_disconnect[0] is not None:
                     reconnect_times.append((time.monotonic() - last_disconnect[0]) * 1000)
                     last_disconnect[0] = None
                 result["consecutiveFailures"] = 0
                 connected.set()
                 _client.subscribe(protocol.CMD_REPLY_TOPIC, qos=1)
+                _client.subscribe(protocol.EVENT_TOPIC, qos=1)
                 with self.lock:
                     self.lines.append("[mqtt] 已连接 MQTT，订阅命令应答主题")
             def on_disconnect(_client, _userdata, _flags, _reason_code, _properties=None):
-                result["disconnects"] += 1
+                result["clientDisconnects"] += 1
                 result["consecutiveFailures"] += 1
                 result["maxConsecutiveFailures"] = max(result["maxConsecutiveFailures"], result["consecutiveFailures"])
                 last_disconnect[0] = time.monotonic()
@@ -477,9 +479,11 @@ class WifiPerformanceSession:
                     self.lines.append("[mqtt] 无法连接 MQTT Broker：请检查地址、端口、网络和认证信息")
                 initial_connection_failed.set()
             def on_subscribe(_client, _userdata, _mid, reason_codes, _properties=None):
-                subscribed.set()
+                subscription_count[0] += 1
+                if subscription_count[0] >= 2:
+                    subscribed.set()
                 with self.lock:
-                    self.lines.append(f"[mqtt] 已订阅 {protocol.CMD_REPLY_TOPIC}")
+                    self.lines.append(f"[mqtt] 已订阅主题（{subscription_count[0]}/2）")
             def on_message(_client, _userdata, message):
                 try:
                     payload = json.loads(message.payload.decode("utf-8", errors="replace"))
@@ -488,8 +492,24 @@ class WifiPerformanceSession:
                         self.lines.append(f"[mqtt] 收到非 JSON 应答，忽略：{exc}")
                     return
                 reply_serial = payload.get("serialNo") if isinstance(payload, dict) else None
+                event_cmd = str(payload.get("cmd") or "") if isinstance(payload, dict) else ""
+                event_uuid = str(payload.get("uuid") or "") if isinstance(payload, dict) else ""
+                if message.topic == protocol.EVENT_TOPIC and event_uuid == cfg["uuid"]:
+                    if event_cmd == "connect":
+                        result["deviceConnectReports"] += 1
+                        if device_was_disconnected[0]:
+                            result["deviceReconnectReports"] += 1
+                            device_was_disconnected[0] = False
+                        with self.lock:
+                            self.lines.append("[device] 锁上报已连接 Broker")
+                    elif event_cmd in {"disconnect", "breakLink", "offline"}:
+                        result["deviceDisconnectReports"] += 1
+                        device_was_disconnected[0] = True
+                        with self.lock:
+                            self.lines.append(f"[device] 锁上报与 Broker 断开 cmd={event_cmd}")
                 with self.lock:
-                    self.lines.append(f"[mqtt] 收到应答 topic={message.topic} cmd={payload.get('cmd') if isinstance(payload, dict) else '-'} serialNo={reply_serial}")
+                    source = "[device]" if message.topic == protocol.EVENT_TOPIC and event_uuid == cfg["uuid"] else "[mqtt]"
+                    self.lines.append(f"{source} 收到消息 topic={message.topic} cmd={event_cmd or '-'} serialNo={reply_serial}")
                 with guard:
                     request_serial = next((serial for serial in pending if protocol.serial_matches(serial, reply_serial)), None)
                     started = pending.pop(request_serial, None) if request_serial else None
