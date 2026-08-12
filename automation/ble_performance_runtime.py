@@ -74,7 +74,7 @@ def _new_ble_session_id() -> str:
 
 def build_ble_performance_command(body: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     test_type = str(body.get("testType") or "").strip().lower()
-    if test_type not in {"timing", "stability", "cycle", "stress", "parametersweep"}:
+    if test_type not in {"timing", "stability", "cycle", "stress", "parametersweep", "actuatorcycle"}:
         raise protocol.ProtocolError("蓝牙性能测试类型仅支持 timing、stability、cycle、stress、parameterSweep")
     port = str(body.get("port") or "").strip().upper()
     if not _COM_PATTERN.fullmatch(port):
@@ -120,6 +120,14 @@ def build_ble_performance_command(body: dict[str, Any]) -> tuple[dict[str, Any],
         command["cooldownMs"] = _integer(body, "cooldownMs", 0, 3_600_000, 1_000)
         command["retries"] = _integer(body, "retries", 0, 100, 0)
         public_config.update({key: command[key] for key in ("cycles", "cooldownMs", "retries")})
+    elif test_type == "actuatorcycle":
+        if body.get("allowActuator") is not True:
+            raise protocol.ProtocolError("开锁/落锁压力测试必须确认设备已处于安全测试工装")
+        command["cycles"] = _integer(body, "cycles", 1, 10_000, 10)
+        command["cooldownMs"] = _integer(body, "cooldownMs", 0, 3_600_000, 1_000)
+        command["allowActuator"] = True
+        public_config.update({key: command[key] for key in ("cycles", "cooldownMs")})
+        public_config["dangerousActuatorTest"] = True
     elif test_type == "stress":
         command["durationSeconds"] = _integer(body, "durationSeconds", 1, 604_800, 1_800)
         command["startIntervalMs"] = _integer(body, "startIntervalMs", 100, 60_000, 2_000)

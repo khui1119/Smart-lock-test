@@ -77,6 +77,30 @@ def build_wifi_command(body: dict[str, Any]) -> tuple[list[str], dict[str, Any]]
         count = _integer(body, "count", 1, 100000)
         command = ["ping", host, "-l", str(size), "-n", str(count)]
         config = {"host": host, "size": size, "count": count}
+    elif test_type == "wifi-stability":
+        duration = _integer(body, "duration", 10, 86_400)
+        ping_size = _integer(body, "pingSize", 0, 65_500)
+        broker = body.get("mqtt") or {}
+        broker_host = str(broker.get("host") or "").strip()
+        if not broker_host:
+            raise protocol.ProtocolError("WiFi 稳定性测试需要填写 MQTT 地址")
+        mqtt_config = {
+            "host": broker_host,
+            "port": _integer({"port": broker.get("port", 1883)}, "port", 1, 65535),
+            "username": str(broker.get("username") or ""),
+            "password": str(broker.get("password") or ""),
+            "clientId": str(broker.get("clientId") or ""),
+            "uuid": str(broker.get("uuid") or "").strip(),
+            "keepalive": _integer({"keepalive": broker.get("keepalive", 30)}, "keepalive", 5, 65535),
+            "intervalMs": _integer(body, "mqttProbeIntervalMs", 100, 3_600_000),
+            "timeoutMs": _integer(body, "mqttProbeTimeoutMs", 100, 60_000),
+        }
+        if not mqtt_config["uuid"]:
+            raise protocol.ProtocolError("WiFi 稳定性测试需要填写设备 UUID")
+        count = max(1, duration)
+        command = ["ping", host, "-l", str(ping_size), "-n", str(count)]
+        config = {"host": host, "duration": duration, "pingSize": ping_size, "pingCount": count,
+                  "pingCommand": command, "mqtt": mqtt_config}
     elif test_type in {"tcp", "udp", "stress", "mqtt-blocking"}:
         port = _integer(body, "port", 1, 65535)
         duration = _integer(body, "duration", 1, 86400)
@@ -155,7 +179,7 @@ def build_wifi_command(body: dict[str, Any]) -> tuple[list[str], dict[str, Any]]
             mqtt_config["password"] = str(broker.get("password") or "")
             config["mqtt"] = mqtt_config
     else:
-        raise protocol.ProtocolError("首版仅支持ping、tcp、udp、stress")
+        raise protocol.ProtocolError("仅支持 ping、tcp、udp、stress、mqtt-blocking、wifi-stability")
     thresholds = body.get("thresholds") or {}
     config["thresholds"] = thresholds if isinstance(thresholds, dict) else {}
     config["scenario"] = scenario
@@ -178,6 +202,14 @@ def _percentile(values: list[float], percentile: float) -> float | None:
     ordered = sorted(values)
     index = max(0, math.ceil(percentile * len(ordered)) - 1)
     return round(ordered[index], 3)
+
+
+def _empty_mqtt_stability_summary() -> dict[str, Any]:
+    return {"sent": 0, "received": 0, "timedOut": 0, "lossPercent": 100.0,
+            "connects": 0, "disconnects": 0, "reconnects": 0,
+            "consecutiveFailures": 0, "maxConsecutiveFailures": 0,
+            "averageReconnectMs": None, "maxReconnectMs": None,
+            "minRttMs": None, "averageRttMs": None, "maxRttMs": None, "p95RttMs": None}
 
 
 def summarize_wifi_result(test_type: str, config: dict[str, Any], lines: list[str], exit_code: int) -> dict[str, Any]:
@@ -226,6 +258,11 @@ def summarize_wifi_result(test_type: str, config: dict[str, Any], lines: list[st
                 "minRttMs": None, "averageRttMs": None, "maxRttMs": None, "p95RttMs": None,
             }
         return result
+    if test_type == "wifi-stability":
+        ping_lines = [line.removeprefix("[ping] ") for line in lines if line.startswith("[ping] ")]
+        return {"exitCode": exit_code,
+                "ping": summarize_wifi_result("ping", {"count": config["pingCount"]}, ping_lines, exit_code),
+                "mqtt": config.get("mqttSummary") or _empty_mqtt_stability_summary()}
     rate_matches = [
         {"value": float(match.group(1)), "unit": match.group(2)}
         for line in lines
@@ -300,6 +337,7 @@ class WifiPerformanceSession:
     def _run(self) -> None:
         creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         try:
+            test_type = self.config["testType"]
             self.process = subprocess.Popen(
                 self.command,
                 stdout=subprocess.PIPE,
@@ -309,9 +347,11 @@ class WifiPerformanceSession:
             )
             with self.lock:
                 self.state = "running"
-            if self.config["testType"] == "mqtt-blocking":
+            if test_type == "mqtt-blocking":
                 self._start_mqtt_blocking()
-            if self.config["testType"] in {"stress", "mqtt-blocking"}:
+            elif test_type == "wifi-stability":
+                self._start_mqtt_stability()
+            if test_type in {"stress", "mqtt-blocking", "wifi-stability"}:
                 self.secondary_process = subprocess.Popen(
                     self.config["pingCommand"],
                     stdout=subprocess.PIPE,
@@ -320,7 +360,7 @@ class WifiPerformanceSession:
                     creationflags=creation_flags,
                 )
                 readers = [
-                    threading.Thread(target=self._capture, args=(self.process, "iperf"), daemon=True),
+                    threading.Thread(target=self._capture, args=(self.process, "ping" if test_type == "wifi-stability" else "iperf"), daemon=True),
                     threading.Thread(target=self._capture, args=(self.secondary_process, "ping"), daemon=True),
                 ]
                 for reader in readers:
@@ -332,7 +372,7 @@ class WifiPerformanceSession:
             else:
                 self._capture(self.process, "")
                 self.exit_code = self.process.wait()
-            if self.config["testType"] == "mqtt-blocking":
+            if test_type in {"mqtt-blocking", "wifi-stability"}:
                 self.mqtt_stop.set()
                 if self.mqtt_thread:
                     self.mqtt_thread.join(timeout=2)
@@ -370,6 +410,83 @@ class WifiPerformanceSession:
     def _start_mqtt_blocking(self) -> None:
         self.mqtt_thread = threading.Thread(target=self._mqtt_blocking_worker, name=f"mqtt-blocking-{self.session_id}", daemon=True)
         self.mqtt_thread.start()
+
+    def _start_mqtt_stability(self) -> None:
+        self.mqtt_thread = threading.Thread(target=self._mqtt_stability_worker, name=f"mqtt-stability-{self.session_id}", daemon=True)
+        self.mqtt_thread.start()
+
+    def _mqtt_stability_worker(self) -> None:
+        cfg = self.config.get("mqtt") or {}
+        result = _empty_mqtt_stability_summary()
+        rtts: list[float] = []
+        reconnect_times: list[float] = []
+        pending: dict[str, float] = {}
+        guard = threading.Lock()
+        connected = threading.Event()
+        last_disconnect = [None]
+        try:
+            import importlib
+            mqtt = importlib.import_module("paho.mqtt.client")
+            client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=cfg.get("clientId") or f"wifi-stability-{self.session_id}")
+            if cfg.get("username"):
+                client.username_pw_set(cfg["username"], cfg.get("password") or None)
+            def on_connect(_client, _userdata, _flags, reason_code, _properties=None):
+                if int(reason_code) != 0:
+                    result["consecutiveFailures"] += 1
+                    result["maxConsecutiveFailures"] = max(result["maxConsecutiveFailures"], result["consecutiveFailures"])
+                    return
+                result["connects"] += 1
+                if result["connects"] > 1:
+                    result["reconnects"] += 1
+                if last_disconnect[0] is not None:
+                    reconnect_times.append((time.monotonic() - last_disconnect[0]) * 1000)
+                    last_disconnect[0] = None
+                result["consecutiveFailures"] = 0
+                connected.set()
+                _client.subscribe(protocol.CMD_REPLY_TOPIC, qos=0)
+            def on_disconnect(_client, _userdata, _flags, _reason_code, _properties=None):
+                result["disconnects"] += 1
+                result["consecutiveFailures"] += 1
+                result["maxConsecutiveFailures"] = max(result["maxConsecutiveFailures"], result["consecutiveFailures"])
+                last_disconnect[0] = time.monotonic()
+                connected.clear()
+            def on_message(_client, _userdata, message):
+                try: payload = json.loads(message.payload.decode("utf-8", errors="replace"))
+                except Exception: return
+                with guard: started = pending.pop(str(payload.get("serialNo")), None) if isinstance(payload, dict) else None
+                if started is not None:
+                    result["received"] += 1
+                    rtts.append((time.monotonic() - started) * 1000)
+            client.on_connect, client.on_disconnect, client.on_message = on_connect, on_disconnect, on_message
+            client.connect_async(cfg["host"], cfg["port"], keepalive=cfg.get("keepalive", 30))
+            client.reconnect_delay_set(min_delay=1, max_delay=10)
+            client.loop_start()
+            deadline = time.monotonic() + self.config["duration"]
+            while time.monotonic() < deadline and not self.mqtt_stop.is_set():
+                if connected.wait(timeout=0.1):
+                    message = protocol.cmd_request("getConfig", cfg["uuid"])
+                    serial_no = str(message.payload["serialNo"])
+                    with guard: pending[serial_no] = time.monotonic()
+                    client.publish(protocol.command_topic(cfg["uuid"]), json.dumps(message.payload, ensure_ascii=False, separators=(",", ":")), qos=0)
+                    result["sent"] += 1
+                    timeout = time.monotonic() + cfg["timeoutMs"] / 1000
+                    while time.monotonic() < timeout and not self.mqtt_stop.is_set():
+                        with guard: waiting = serial_no in pending
+                        if not waiting: break
+                        time.sleep(0.01)
+                    with guard:
+                        if serial_no in pending:
+                            pending.pop(serial_no, None); result["timedOut"] += 1
+                    self.mqtt_stop.wait(cfg["intervalMs"] / 1000)
+            client.loop_stop()
+            client.disconnect()
+        except Exception as exc:
+            result["error"] = str(exc)
+        result["lossPercent"] = round(result["timedOut"] * 100 / result["sent"], 3) if result["sent"] else 100.0
+        if rtts: result.update({"minRttMs": round(min(rtts), 3), "averageRttMs": round(sum(rtts) / len(rtts), 3), "maxRttMs": round(max(rtts), 3), "p95RttMs": _percentile(rtts, .95)})
+        if reconnect_times: result.update({"averageReconnectMs": round(sum(reconnect_times) / len(reconnect_times), 3), "maxReconnectMs": round(max(reconnect_times), 3)})
+        with self.lock:
+            self.mqtt_summary = result; self.config["mqttSummary"] = result
 
     def _mqtt_blocking_worker(self) -> None:
         cfg = self.config.get("mqtt") or {}
@@ -442,7 +559,7 @@ class WifiPerformanceSession:
                 "error": self.error,
                 "command": subprocess.list2cmdline(self.command),
                 "secondaryCommand": subprocess.list2cmdline(self.config["pingCommand"])
-                if self.config["testType"] in {"stress", "mqtt-blocking"}
+                if self.config["testType"] in {"stress", "mqtt-blocking", "wifi-stability"}
                 else "",
                 "config": self.config,
             }
@@ -460,7 +577,7 @@ class WifiPerformanceSession:
             "testType": self.config["testType"],
             "command": subprocess.list2cmdline(self.command),
             "secondaryCommand": subprocess.list2cmdline(self.config["pingCommand"])
-            if self.config["testType"] in {"stress", "mqtt-blocking"}
+            if self.config["testType"] in {"stress", "mqtt-blocking", "wifi-stability"}
             else "",
             "config": self.config,
             "elapsedSeconds": round(elapsed, 3),
