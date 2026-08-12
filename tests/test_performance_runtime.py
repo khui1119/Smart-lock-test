@@ -408,8 +408,8 @@ def test_build_stress_command_forwards_ladder_fields():
     assert command["testType"] == "stress"
     assert command["startIntervalMs"] == 2000
     assert command["minIntervalMs"] == 250
-    assert command["stepEvery"] == 308
-    assert config["stepEveryMode"] == "adaptive"
+    assert command["allowActuator"] is True
+    assert config["dangerousActuatorTest"] is True
     assert config["thresholds"] == {}
 
 
@@ -425,7 +425,7 @@ def test_build_parameter_sweep_uses_firmware_camel_case_and_safe_read_only_ladde
     assert command["testType"] == "parameterSweep"
     assert config["testType"] == "parametersweep"
     assert command["autoReconnect"] is True
-    assert command["stepEvery"] == 10
+    assert command["allowActuator"] is True
 
 
 @pytest.mark.parametrize("test_type", ["stress", "parametersweep"])
@@ -436,11 +436,6 @@ def test_ble_pressure_modes_require_explicit_actuator_confirmation(test_type: st
             "authKey": "00112233445566778899AABBCCDDEEFF", "durationSeconds": 60,
             "startIntervalMs": 2000, "minIntervalMs": 250,
         })
-
-
-def test_adaptive_ladder_uses_sixty_percent_of_each_group_before_minimum_interval():
-    assert ble_performance_runtime.adaptive_ladder_step_every(60, 2000, 250) == 10
-    assert ble_performance_runtime.adaptive_ladder_step_every(60, 250, 250) == 1
 
 
 def test_parameter_sweep_watchdog_reserves_all_twenty_groups():
