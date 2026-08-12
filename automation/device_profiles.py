@@ -10,10 +10,10 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
+from automation.runtime_paths import seed_data_file
 
-DEFAULT_DEVICE_PROFILES_PATH = (
-    Path(__file__).resolve().parent.parent / "profiles" / "device_profiles.json"
-)
+
+DEFAULT_DEVICE_PROFILES_PATH = seed_data_file("profiles", "device_profiles.json")
 
 _MODEL_SEPARATOR = re.compile(r"[^A-Z0-9]+")
 _CAPABILITY_ID = re.compile(r"^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)+$")

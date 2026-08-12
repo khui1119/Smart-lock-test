@@ -9,9 +9,10 @@ from typing import Any
 import ble_protocol
 import mqtt_protocol as protocol
 from automation.ble_profiles import ble_firmware_target
+from automation.runtime_paths import data_path
 
 
-REPORT_ROOT = Path(__file__).resolve().parents[1] / "reports"
+REPORT_ROOT = data_path("reports")
 
 FIRMWARE_VERSION_FIELDS = ("version", "subVersion1", "subVersion2")
 BLE_FIRMWARE_QUERY_CASES = {

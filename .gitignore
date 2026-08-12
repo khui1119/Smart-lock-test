@@ -13,3 +13,6 @@ config/environments/*.json
 firmware/**/build/
 firmware/**/sdkconfig
 firmware/**/sdkconfig.old
+build/
+dist/
+*.spec

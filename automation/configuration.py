@@ -7,10 +7,11 @@ import re
 from pathlib import Path
 from typing import Any
 
+from automation.runtime_paths import data_path, resource_path, seed_data_file
 
-ROOT = Path(__file__).resolve().parents[1]
-CONFIG_ROOT = ROOT / "config"
-DEFAULT_CONFIG_PATH = CONFIG_ROOT / "default.json"
+
+CONFIG_ROOT = data_path("config")
+DEFAULT_CONFIG_PATH = seed_data_file("config", "default.json")
 LOCAL_CONFIG_PATH = CONFIG_ROOT / "local.json"
 ENVIRONMENT_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
 

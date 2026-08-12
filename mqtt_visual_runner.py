@@ -6,6 +6,7 @@ import mimetypes
 import queue
 import threading
 import time
+import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -80,10 +81,11 @@ from automation.service_logging import (
     SERVICE_LOGGER,
     configure_service_logging,
 )
+from automation.runtime_paths import is_frozen, resource_path
 
 
-ROOT = Path(__file__).resolve().parent
-WEB_ROOT = ROOT / "web"
+ROOT = resource_path()
+WEB_ROOT = resource_path("web")
 LISTEN_SESSIONS: dict[str, "ListenSession"] = {}
 LISTEN_SESSIONS_LOCK = threading.Lock()
 APP_CONFIGURATION = load_configuration()
@@ -538,6 +540,8 @@ def main() -> None:
         APP_CONFIGURATION["environment"],
         SERVICE_LOG_PATH,
     )
+    if is_frozen():
+        webbrowser.open(f"http://{args.host}:{args.port}", new=2)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

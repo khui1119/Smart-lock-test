@@ -5,9 +5,10 @@ import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
+from automation.runtime_paths import data_path
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-LOG_ROOT = PROJECT_ROOT / "logs"
+
+LOG_ROOT = data_path("logs")
 SERVICE_LOG_DIR = LOG_ROOT / "service"
 SERVICE_LOG_PATH = SERVICE_LOG_DIR / "service.log"
 SERVICE_LOGGER = logging.getLogger("protocol_automation.service")
@@ -48,4 +49,3 @@ def configure_service_logging(
     SERVICE_LOGGER.setLevel(logging.INFO)
     SERVICE_LOGGER.propagate = False
     return SERVICE_LOGGER
-
