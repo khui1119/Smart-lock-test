@@ -137,6 +137,16 @@ def test_wifi_stability_evaluation_has_configured_thresholds():
     assert len(result["checks"]) == 6
 
 
+def test_wifi_session_records_startup_error_in_realtime_output(monkeypatch: pytest.MonkeyPatch):
+    session = performance_runtime.WifiPerformanceSession("session", ["missing-command"], {"testType": "ping", "count": 1})
+    monkeypatch.setattr(performance_runtime.subprocess, "Popen", lambda *_args, **_kwargs: (_ for _ in ()).throw(FileNotFoundError("missing-command")))
+
+    session._run()
+
+    assert session.state == "failed"
+    assert session.lines == ["[system] 测试启动或执行失败：missing-command"]
+
+
 def test_wifi_stability_report_includes_metrics_and_threshold_table(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(performance_reporting, "REPORT_ROOT", tmp_path)
     result = performance_reporting.save_performance_report({"record": {

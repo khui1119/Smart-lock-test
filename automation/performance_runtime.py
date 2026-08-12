@@ -383,6 +383,7 @@ class WifiPerformanceSession:
         except Exception as exc:
             with self.lock:
                 self.error = str(exc)
+                self.lines.append(f"[system] 测试启动或执行失败：{exc}")
                 self.state = "failed"
         finally:
             self.finished_at = time.time()
@@ -427,6 +428,8 @@ class WifiPerformanceSession:
         connected = threading.Event()
         last_disconnect = [None]
         try:
+            with self.lock:
+                self.lines.append(f"[mqtt] 正在连接 {cfg.get('host')}:{cfg.get('port')}，Client ID={cfg.get('clientId')}")
             import importlib
             mqtt = importlib.import_module("paho.mqtt.client")
             client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=cfg.get("clientId") or f"wifi-stability-{self.session_id}")
@@ -495,6 +498,8 @@ class WifiPerformanceSession:
             client.disconnect()
         except Exception as exc:
             result["error"] = str(exc)
+            with self.lock:
+                self.lines.append(f"[mqtt] MQTT 工作线程失败：{exc}")
         result["lossPercent"] = round(result["timedOut"] * 100 / result["sent"], 3) if result["sent"] else 100.0
         if rtts: result.update({"minRttMs": round(min(rtts), 3), "averageRttMs": round(sum(rtts) / len(rtts), 3), "maxRttMs": round(max(rtts), 3), "p95RttMs": _percentile(rtts, .95)})
         if reconnect_times: result.update({"averageReconnectMs": round(sum(reconnect_times) / len(reconnect_times), 3), "maxReconnectMs": round(max(reconnect_times), 3)})
