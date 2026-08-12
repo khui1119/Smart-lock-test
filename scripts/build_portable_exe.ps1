@@ -31,6 +31,9 @@ New-Item -ItemType Directory -Force -Path $output, $buildRoot, $specRoot | Out-N
     --collect-all bleak `
     --collect-all Crypto `
     --collect-all serial `
+    --collect-all webview `
+    --collect-all clr_loader `
+    --collect-all pythonnet `
     "$projectRoot\mqtt_visual_runner.py"
 
 if ($LASTEXITCODE -ne 0) {

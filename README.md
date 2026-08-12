@@ -114,7 +114,7 @@ http://127.0.0.1:8765
 
 ### 便携 EXE 发布包
 
-执行 `scripts\build_portable_exe.ps1` 后，会生成 `dist\SmartLockTestPlatform\` 便携文件夹，EXE 位于 `SmartLockTestPlatform.exe`。该 EXE 已内置 Python、网页资源和运行依赖，复制整个文件夹到其他 Windows 10/11 64 位电脑后可直接双击运行，无需预装 Python。
+执行 `scripts\build_portable_exe.ps1` 后，会生成 `dist\SmartLockTestPlatform\` 便携文件夹，EXE 位于 `SmartLockTestPlatform.exe`。该 EXE 已内置 Python、网页资源和运行依赖，复制整个文件夹到其他 Windows 10/11 64 位电脑后可直接双击运行，无需预装 Python。EXE 使用内嵌 Microsoft Edge WebView 窗口显示测试平台，不会启动 Chrome、Edge 或其他外部浏览器；目标电脑需有 Windows WebView2 Runtime。
 
 所有可写数据都在 EXE 同级目录：`config`、`profiles`、`reports` 和 `logs`。本机 `config\local.json`、MQTT/BLE 密钥、历史报告与日志不会打包；目标电脑请把 `config.local.example.json` 复制为 `config\local.json` 后填写本机配置。可用环境变量 `SMARTLOCK_AUTOMATION_DATA_DIR` 改为指定数据目录。
 

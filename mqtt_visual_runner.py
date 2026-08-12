@@ -6,7 +6,6 @@ import mimetypes
 import queue
 import threading
 import time
-import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -527,6 +526,22 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 
+def run_desktop_window(address: str) -> None:
+    """Host the visual panel in the EXE's native WebView window."""
+    try:
+        import webview
+    except ImportError as exc:
+        raise RuntimeError("缺少桌面窗口组件 pywebview") from exc
+    window = webview.create_window(
+        "智能锁测试平台",
+        address,
+        width=1440,
+        height=960,
+        min_size=(1100, 720),
+    )
+    webview.start(gui="edgechromium", debug=False)
+
+
 def main() -> None:
     global APP_CONFIGURATION
     args = parse_args()
@@ -541,7 +556,19 @@ def main() -> None:
         SERVICE_LOG_PATH,
     )
     if is_frozen():
-        webbrowser.open(f"http://{args.host}:{args.port}", new=2)
+        service_thread = threading.Thread(
+            target=server.serve_forever,
+            name="SmartLockLocalService",
+            daemon=True,
+        )
+        service_thread.start()
+        try:
+            run_desktop_window(f"http://{args.host}:{args.port}")
+        finally:
+            server.shutdown()
+            server.server_close()
+            SERVICE_LOGGER.info("桌面窗口关闭，服务停止")
+        return
     try:
         server.serve_forever()
     except KeyboardInterrupt:

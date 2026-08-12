@@ -16,6 +16,7 @@ def test_portable_build_script_bundles_only_safe_runtime_assets():
     assert "--onefile" in text
     assert '--name "SmartLockTestPlatform"' in text
     assert "--collect-all bleak" in text
+    assert "--collect-all webview" in text
     assert "config\\default.json;config" in text
     assert "profiles\\device_profiles.json;profiles" in text
     assert "local.json;config" not in text
@@ -30,3 +31,12 @@ def test_frozen_app_stores_data_next_to_its_executable(monkeypatch, tmp_path):
     monkeypatch.delenv("SMARTLOCK_AUTOMATION_DATA_DIR", raising=False)
 
     assert runtime_paths.data_root() == tmp_path
+
+
+def test_frozen_runner_uses_embedded_desktop_webview_not_system_browser():
+    runner = Path(__file__).resolve().parents[1] / "mqtt_visual_runner.py"
+    text = runner.read_text(encoding="utf-8")
+
+    assert "def run_desktop_window" in text
+    assert 'webview.start(gui="edgechromium", debug=False)' in text
+    assert "webbrowser.open" not in text
