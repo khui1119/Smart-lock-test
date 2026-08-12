@@ -160,6 +160,14 @@ def test_wifi_session_records_startup_error_in_realtime_output(monkeypatch: pyte
     assert session.lines == ["[system] 测试启动或执行失败：missing-command"]
 
 
+def test_wifi_stability_runtime_stops_ping_when_initial_mqtt_connection_fails():
+    source = Path(performance_runtime.__file__).read_text(encoding="utf-8")
+
+    assert "MQTT 初始连接失败" in source
+    assert "未发送 getConfig，测试已停止" in source
+    assert "process.terminate()" in source
+
+
 def test_wifi_stability_report_includes_metrics_and_threshold_table(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(performance_reporting, "REPORT_ROOT", tmp_path)
     result = performance_reporting.save_performance_report({"record": {
