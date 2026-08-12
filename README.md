@@ -114,9 +114,9 @@ http://127.0.0.1:8765
 
 ### 便携 EXE 发布包
 
-执行 `scripts\build_portable_exe.ps1` 后，会在 `dist\SmartLockTestPlatform.exe` 生成单文件 Windows EXE。该 EXE 已内置 Python、网页资源和运行依赖，复制到其他 Windows 10/11 64 位电脑后可直接双击运行，无需预装 Python。
+执行 `scripts\build_portable_exe.ps1` 后，会生成 `dist\SmartLockTestPlatform\` 便携文件夹，EXE 位于 `SmartLockTestPlatform.exe`。该 EXE 已内置 Python、网页资源和运行依赖，复制整个文件夹到其他 Windows 10/11 64 位电脑后可直接双击运行，无需预装 Python。
 
-首次启动会在 `%LOCALAPPDATA%\智能锁测试平台\` 创建可写数据目录：`config`、`profiles`、`reports` 和 `logs`。本机 `config\local.json`、MQTT/BLE 密钥、历史报告与日志不会打包；目标电脑请在该目录的 `config\local.json` 填入本机配置。可用环境变量 `SMARTLOCK_AUTOMATION_DATA_DIR` 改为指定数据目录。
+所有可写数据都在 EXE 同级目录：`config`、`profiles`、`reports` 和 `logs`。本机 `config\local.json`、MQTT/BLE 密钥、历史报告与日志不会打包；目标电脑请把 `config.local.example.json` 复制为 `config\local.json` 后填写本机配置。可用环境变量 `SMARTLOCK_AUTOMATION_DATA_DIR` 改为指定数据目录。
 
 页面最左侧固定提供 `MQTT 协议自动化`、`BLE 协议自动化`、`WiFi 性能` 和 `蓝牙性能` 四个入口。原 MQTT/BLE 协议用例与执行方式保持不变；进入 MQTT 后仍可选择两套独立方案：
 

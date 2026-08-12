@@ -19,3 +19,14 @@ def test_portable_build_script_bundles_only_safe_runtime_assets():
     assert "config\\default.json;config" in text
     assert "profiles\\device_profiles.json;profiles" in text
     assert "local.json;config" not in text
+    assert '"SmartLockTestPlatform"' in text
+    assert '"$output\\reports"' in text
+
+
+def test_frozen_app_stores_data_next_to_its_executable(monkeypatch, tmp_path):
+    executable = tmp_path / "SmartLockTestPlatform.exe"
+    monkeypatch.setattr(runtime_paths.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(runtime_paths.sys, "executable", str(executable))
+    monkeypatch.delenv("SMARTLOCK_AUTOMATION_DATA_DIR", raising=False)
+
+    assert runtime_paths.data_root() == tmp_path

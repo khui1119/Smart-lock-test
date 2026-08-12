@@ -20,13 +20,12 @@ def resource_root() -> Path:
 
 
 def data_root() -> Path:
-    """Persistent per-user directory; may be overridden for lab deployments."""
+    """Portable EXE directory; may be overridden for lab deployments."""
     configured = os.getenv("SMARTLOCK_AUTOMATION_DATA_DIR", "").strip()
     if configured:
         return Path(configured).expanduser().resolve()
     if is_frozen():
-        local_app_data = os.getenv("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-        return Path(local_app_data) / "智能锁测试平台"
+        return Path(sys.executable).resolve().parent
     return resource_root()
 
 

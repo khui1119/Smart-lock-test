@@ -4,7 +4,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-$output = [System.IO.Path]::GetFullPath($OutputDirectory)
+$output = Join-Path ([System.IO.Path]::GetFullPath($OutputDirectory)) "SmartLockTestPlatform"
 $buildRoot = Join-Path $projectRoot "build\pyinstaller"
 $specRoot = Join-Path $projectRoot "build\spec"
 
@@ -37,4 +37,6 @@ if ($LASTEXITCODE -ne 0) {
     throw "EXE build failed, exit code: $LASTEXITCODE"
 }
 
-Write-Host "EXE built: $(Join-Path $output 'SmartLockTestPlatform.exe')"
+Copy-Item "$projectRoot\config\local.example.json" "$output\config.local.example.json" -Force
+New-Item -ItemType Directory -Force -Path "$output\config", "$output\profiles", "$output\reports", "$output\logs" | Out-Null
+Write-Host "Portable folder built: $output"
