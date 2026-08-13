@@ -116,7 +116,7 @@ body {
 
 .consistency-items {
   display: grid;
-  grid-template-columns: repeat(5, minmax(130px, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 10px;
   margin: 20px 0 0;
   padding: 16px;
@@ -128,8 +128,8 @@ body {
 .consistency-items legend { padding: 0 6px; font-weight: 700; color: var(--text); }
 .consistency-items label { display: flex; min-width: 0; gap: 9px; align-items: center; padding: 9px 10px; border: 1px solid transparent; border-radius: 8px; background: #fff; color: var(--text); cursor: pointer; }
 .consistency-items label:hover { border-color: #b7d8e5; background: var(--accent-soft); }
-.consistency-items label span { white-space: nowrap; }
-.consistency-items input { flex: 0 0 auto; margin: 0; }
+.consistency-items label span { min-width: 0; line-height: 1.35; overflow-wrap: anywhere; }
+.consistency-items input[type="checkbox"] { flex: 0 0 16px; width: 16px; height: 16px; margin: 0; padding: 0; }
 .consistency-actions { align-items: center; margin-top: 16px; }
 .consistency-actions .performance-action-message { max-width: none; }
 .consistency-results { display: grid; gap: 8px; margin-top: 18px; }

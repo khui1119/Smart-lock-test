@@ -68,7 +68,8 @@ def test_consistency_page_uses_dedicated_responsive_layout():
     styles = (ROOT / "web" / "styles.css").read_text(encoding="utf-8")
     assert 'class="performance-form-grid consistency-form-grid"' in index
     assert 'class="performance-actions consistency-actions"' in index
-    assert "grid-template-columns: repeat(5, minmax(130px, 1fr))" in styles
+    assert "grid-template-columns: repeat(5, minmax(0, 1fr))" in styles
+    assert '.consistency-items input[type="checkbox"] { flex: 0 0 16px; width: 16px; height: 16px;' in styles
     assert ".consistency-results:empty" in styles
 
 
