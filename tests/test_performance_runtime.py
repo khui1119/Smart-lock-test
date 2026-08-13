@@ -110,6 +110,16 @@ def test_ble_concurrency_config_uses_selected_ports_and_public_rssi_interval():
     assert config["rssiIntervalMs"] == 7000
 
 
+def test_mqtt_concurrency_report_contains_stage_comparison():
+    record = {"kind": "wifi-performance", "testType": "mqtt-concurrency", "config": {"scenario": "lab", "thresholds": {}},
+              "summary": {"mqtt": {"totalRequests": 1, "succeeded": 1, "timedOut": 0, "lossPercent": 0,
+                                    "p95RttMs": 10, "crossedReplies": 0, "stages": [{"concurrency": 1, "totalRequests": 1,
+                                    "succeeded": 1, "timedOut": 0, "tps": 1, "averageRttMs": 10, "p95RttMs": 10,
+                                    "maxRttMs": 10, "lossPercent": 0}]}}}
+    markdown = performance_reporting._markdown({"generatedAt": "now", "record": record})
+    assert "阶梯对比表" in markdown and "| 1 | 1 | 1 | 0 |" in markdown
+
+
 @pytest.mark.parametrize("host", ["", "192.168.1.1 & whoami", "example.com"])
 def test_wifi_target_rejects_shell_or_hostname_input(host: str):
     with pytest.raises(protocol.ProtocolError, match="目标IP格式错误"):

@@ -826,7 +826,8 @@ def _ble_stress_details_markdown(record: dict[str, Any]) -> list[str]:
 
 
 def _concurrency_details_markdown(record: dict[str, Any]) -> list[str]:
-    stages = (record.get("summary") or {}).get("stages") or []
+    summary = record.get("summary") or {}
+    stages = ((summary.get("mqtt") or {}).get("stages") if record.get("testType") == "mqtt-concurrency" else summary.get("stages")) or []
     if not stages: return []
     if record.get("testType") == "mqtt-concurrency":
         headers = ["并发档位", "请求", "成功", "超时", "TPS", "平均/P95/最大 RTT(ms)", "丢包率(%)", "串包/重复/异常"]
@@ -842,7 +843,8 @@ def _concurrency_details_markdown(record: dict[str, Any]) -> list[str]:
 def _concurrency_details_html(record: dict[str, Any]) -> str:
     lines = _concurrency_details_markdown(record)
     if not lines: return ""
-    stages = (record.get("summary") or {}).get("stages") or []
+    summary = record.get("summary") or {}
+    stages = ((summary.get("mqtt") or {}).get("stages") if record.get("testType") == "mqtt-concurrency" else summary.get("stages")) or []
     if record.get("testType") == "mqtt-concurrency":
         headers = ["并发档位", "请求", "成功", "超时", "TPS", "平均/P95/最大 RTT(ms)", "丢包率(%)", "串包/重复/异常"]
         rows = [[stage.get("concurrency"), stage.get("totalRequests"), stage.get("succeeded"), stage.get("timedOut"), stage.get("tps"), f"{stage.get('averageRttMs', '-')} / {stage.get('p95RttMs', '-')} / {stage.get('maxRttMs', '-')}", stage.get("lossPercent"), f"{stage.get('crossedReplies', 0)} / {stage.get('duplicateReplies', 0)} / {stage.get('abnormalReplies', 0)}"] for stage in stages]
