@@ -632,8 +632,9 @@ def test_normal_upgrades_use_type_specific_completion_event_and_version_closure_
     assert "hasExpectedMqttEvent(result, request)" in app_js
     assert "mqttUpgradeFailureEvent(result, request)" in app_js
     assert "设备上报升级失败 alarm(type=5,value=" in app_js
-    assert "message?.retain !== true" in app_js
-    assert "jsonSubsetMismatches(event?.data, expected.data)" in app_js
+    judgement_js = (root / "web" / "automation-judgement.mjs").read_text(encoding="utf-8")
+    assert "message?.retain !== true" in judgement_js
+    assert "subsetMismatches(message.payload?.data, item.data)" in judgement_js
     assert "expectedMqttEvents(request)" in app_js
     assert 'kind: "actionConfigSnapshot"' in app_js
     assert 'request: buildAdHocRequest("getConfig", null, request)' in app_js
@@ -682,8 +683,9 @@ def test_password_fields_and_reports_use_plain_text_except_ble_auth_key():
     assert '<input id="password" type="text"' in index_html
     assert '<input id="wifiPassword" type="text"' in index_html
     assert '<input id="bleMqttPassword" type="text"' in index_html
-    assert 'password: broker.password || ""' in app_js
-    assert 'authKey: broker.authKey ? "******" : ""' in app_js
+    judgement_js = (root / "web" / "automation-judgement.mjs").read_text(encoding="utf-8")
+    assert 'password: broker.password || ""' in judgement_js
+    assert 'authKey: broker.authKey ? "******" : ""' in judgement_js
     assert "WiFi 密码：******" not in app_js
     assert "MQTT 密码：******" not in app_js
 

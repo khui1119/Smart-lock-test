@@ -419,6 +419,7 @@ class BleConnectionSession:
         self.write_with_response = False
         self.authenticated = False
         self.timeout = float(config.get("timeout") or 8)
+        self.auth_timeout = float(config.get("authTimeout") or self.timeout)
         self.messages: queue.Queue[bytes] = queue.Queue()
         self.event_messages: queue.Queue[dict[str, Any]] = queue.Queue()
         self._event_notify_buffer = b""
@@ -569,11 +570,11 @@ class BleConnectionSession:
 
         if not self.auth_key:
             raise ble_protocol.ProtocolError("请填写认证秘钥")
-        random_resp = await self._write_raw_and_wait(ble_protocol.smartlock_auth_get_random_frame(), self.timeout)
+        random_resp = await self._write_raw_and_wait(ble_protocol.smartlock_auth_get_random_frame(), self.auth_timeout)
         random_packet = ble_protocol.parse_response(random_resp, ble_protocol.HEADER_55AA)
         if random_packet.command != 0x07 or random_packet.status != 0x00:
             raise ble_protocol.ProtocolError(f"获取认证随机数失败：{random_packet.as_dict()}")
-        auth_resp = await self._write_raw_and_wait(ble_protocol.smartlock_auth_frame(random_packet.data, self.auth_key), self.timeout)
+        auth_resp = await self._write_raw_and_wait(ble_protocol.smartlock_auth_frame(random_packet.data, self.auth_key), self.auth_timeout)
         auth_packet = ble_protocol.parse_response(auth_resp, ble_protocol.HEADER_55AA)
         if auth_packet.command != 0x08 or auth_packet.status != 0x00:
             raise ble_protocol.ProtocolError(f"认证失败：{auth_packet.as_dict()}")

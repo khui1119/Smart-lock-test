@@ -2,6 +2,7 @@ const byId = (id) => document.getElementById(id);
 const navButtons = [...document.querySelectorAll("[data-workspace]")];
 const protocolWorkspace = byId("protocolWorkspace");
 const consistencyWorkspace = byId("consistencyWorkspace");
+const advancedWorkspace = byId("advancedWorkspace");
 const wifiWorkspace = byId("wifiPerformanceWorkspace");
 const bleWorkspace = byId("blePerformanceWorkspace");
 const pageTitle = byId("pageTitle");
@@ -45,12 +46,14 @@ async function postJson(path, body = {}) {
 function setWorkspace(workspace) {
   protocolWorkspace.classList.toggle("hidden", !["mqtt", "ble"].includes(workspace));
   consistencyWorkspace.classList.toggle("hidden", workspace !== "consistency");
+  advancedWorkspace.classList.toggle("hidden", workspace !== "advanced");
   wifiWorkspace.classList.toggle("hidden", workspace !== "wifi-performance");
   bleWorkspace.classList.toggle("hidden", workspace !== "ble-performance");
   navButtons.forEach((button) => button.classList.toggle("active", button.dataset.workspace === workspace));
   if (workspace === "wifi-performance") { pageTitle.textContent = "WiFi 性能测试"; subtitle.textContent = "Ping、iperf2 TCP/UDP、WiFi压测和MQTT消息堵塞"; }
   if (workspace === "ble-performance") { pageTitle.textContent = "蓝牙性能测试"; subtitle.textContent = "ESP32执行连接计时、稳定性、循环连接和压测"; }
   if (workspace === "consistency") { pageTitle.textContent = "BLE/MQTT 一致性验证"; subtitle.textContent = "仅执行可自动回查的正向一致性项目"; }
+  if (workspace === "advanced") { pageTitle.textContent = "MQTT / BLE 高级自动化"; subtitle.textContent = "边界、会话、资源异常、上报和幂等性统一闭环"; }
 }
 navButtons.forEach((button) => button.addEventListener("click", () => setWorkspace(button.dataset.workspace)));
 function bindPerformanceTabs(workspace) {

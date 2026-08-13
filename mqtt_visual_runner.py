@@ -73,6 +73,7 @@ from automation.performance_runtime import (
     stop_wifi_performance,
 )
 from automation.consistency_runtime import poll_consistency_session, start_consistency_session
+from automation.advanced_runtime import poll_advanced_session, save_advanced_report, start_advanced_session
 from automation.serial_support import list_serial_ports
 from automation.reporting import (
     REPORT_ROOT,
@@ -460,6 +461,15 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.path == "/api/consistency/poll":
                 self.write_json(poll_consistency_session(body))
+                return
+            if self.path == "/api/advanced/start":
+                self.write_json(start_advanced_session(body, run_mqtt_case_with_profile))
+                return
+            if self.path == "/api/advanced/poll":
+                self.write_json(poll_advanced_session(body))
+                return
+            if self.path == "/api/advanced/report":
+                self.write_json(save_advanced_report(body))
                 return
             if self.path == "/api/performance/ports":
                 self.write_json(list_serial_ports())

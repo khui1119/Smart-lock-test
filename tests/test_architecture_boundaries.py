@@ -29,6 +29,8 @@ def test_frontend_loads_pure_rule_modules():
     assert 'from "./persistence.mjs"' in app
     assert 'from "./case-dependencies.mjs"' in app
     assert 'from "./mqtt-case-catalog.mjs"' in app
+    assert 'from "./automation-judgement.mjs"' in app
+    assert 'from "./ble-plain-format.mjs"' in app
     assert '<script type="module" src="/app.js"></script>' in index
     assert '<script type="module" src="/performance.mjs"></script>' in index
     assert "function firmwareVersionFromUrl" not in app
@@ -38,6 +40,9 @@ def test_frontend_loads_pure_rule_modules():
     assert "function buildBleRestorationRequests" not in app
     assert "function readMqttCaseCatalog" not in app
     assert "function resolveCaseExecutionPlan" not in app
+    assert (ROOT / "web" / "advanced-automation.mjs").is_file()
+    assert (ROOT / "web" / "ble-plain-format.mjs").is_file()
+    assert (ROOT / "automation" / "advanced_runtime.py").is_file()
 
 
 def test_large_runtime_files_keep_extracted_boundaries():
@@ -47,6 +52,14 @@ def test_large_runtime_files_keep_extracted_boundaries():
     assert len(app.splitlines()) < 5850
     assert len(physical_runtime.splitlines()) < 2300
     assert "class RobotHttpClient" not in physical_runtime
+
+
+def test_advanced_automation_stays_out_of_main_web_runtime():
+    app = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+    advanced = (ROOT / "web" / "advanced-automation.mjs").read_text(encoding="utf-8")
+    assert "/api/advanced/start" not in app
+    assert "/api/advanced/start" in advanced
+    assert len(app.splitlines()) < 5850
 
 
 def test_device_profile_is_the_only_runtime_capability_source():

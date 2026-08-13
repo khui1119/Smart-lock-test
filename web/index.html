@@ -17,6 +17,7 @@
           <button type="button" id="mqttTab" class="active" data-workspace="mqtt">MQTT 协议自动化</button>
           <button type="button" id="bleTab" data-workspace="ble">BLE 协议自动化</button>
           <button type="button" id="consistencyTab" data-workspace="consistency">BLE/MQTT 一致性</button>
+          <button type="button" id="advancedTab" data-workspace="advanced">高级自动化</button>
           <button type="button" id="wifiPerformanceTab" data-workspace="wifi-performance">WiFi 性能</button>
           <button type="button" id="blePerformanceTab" data-workspace="ble-performance">蓝牙性能</button>
         </nav>
@@ -534,6 +535,18 @@
         </article>
       </section>
 
+      <section id="advancedWorkspace" class="consistency-workspace hidden" aria-labelledby="advancedTitle">
+        <article class="panel consistency-panel">
+          <header class="performance-panel-head"><div><span class="section-kicker">ADVANCED AUTOMATION</span><h2 id="advancedTitle">MQTT / BLE 高级自动化</h2><p>一次执行权限与配置边界、BLE 会话与资源异常、上报校验和幂等性。复用当前 BLE 连接；资源异常不上传固件。</p></div><output id="advancedState" class="performance-state">未运行</output></header>
+          <div class="performance-form-grid">
+            <label>设备 UUID<input id="advancedUuid" autocomplete="off" /></label><label>已发布型号<select id="advancedModel"><option value="">请选择型号</option></select></label><label>MQTT 地址<input id="advancedBroker" autocomplete="off" /></label><label>MQTT 端口<input id="advancedBrokerPort" type="number" min="1" max="65535" value="1883" /></label><label>MQTT 用户名<input id="advancedUsername" autocomplete="off" /></label><label>MQTT 密码<input id="advancedPassword" type="password" autocomplete="off" /></label><label>单步超时（秒）<input id="advancedTimeout" type="number" min="1" max="60" value="8" /></label><label>上报等待（秒）<input id="advancedEventTimeout" type="number" min="1" max="60" value="10" /></label><label>权限容量（0=跳过填满）<input id="advancedPermissionCapacity" type="number" min="0" max="500" value="0" /></label>
+          </div>
+          <fieldset class="consistency-items"><legend>测试项目</legend><label><input type="checkbox" data-advanced-item="permission" checked /> 权限边界闭环</label><label><input type="checkbox" data-advanced-item="config" checked /> 配置异常未改写</label><label><input type="checkbox" data-advanced-item="bleSession" checked /> BLE 会话健壮性</label><label><input type="checkbox" data-advanced-item="bleResource" checked /> BLE 资源异常响应</label><label><input type="checkbox" data-advanced-item="report" checked /> 上报自动校验</label><label><input type="checkbox" data-advanced-item="idempotency" checked /> 命令幂等性</label></fieldset>
+          <p class="performance-hint">容量测试仅删除本轮创建的数据，不会清空锁内原有权限。上报和幂等性测试会真实执行开锁/落锁。</p>
+          <div class="performance-actions"><output id="advancedMessage" class="performance-action-message"></output><button type="button" id="advancedRun" class="primary">执行全部高级测试</button><button type="button" id="advancedExport" disabled>导出 HTML/MD/JSON</button></div><div id="advancedResults" class="consistency-results" aria-live="polite"></div>
+        </article>
+      </section>
+
       <section id="wifiPerformanceWorkspace" class="performance-workspace hidden" aria-labelledby="wifiPerformanceTitle">
         <section class="panel performance-common-settings" aria-label="WiFi测试公共设置">
           <div class="performance-common-head">
@@ -772,6 +785,7 @@
     </div>
     <script type="module" src="/app.js"></script>
     <script type="module" src="/consistency.mjs"></script>
+    <script type="module" src="/advanced-automation.mjs"></script>
     <script type="module" src="/ble-auth-key-history.mjs"></script>
     <script type="module" src="/performance.mjs"></script>
   </body>
