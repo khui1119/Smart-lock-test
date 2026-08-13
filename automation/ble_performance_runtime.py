@@ -19,13 +19,11 @@ _TERMINAL_STATES = {"completed", "failed", "stopped"}
 _PARAMETER_SWEEP_GROUP_COUNT = 20
 _LADDER_RAMP_FRACTION = 0.60
 _BLE_SESSION_ID_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
-_BLE_TX_POWER_ACTUAL_DBM = (-12, -9, -6, -3, 0, 3, 6, 9)
-_BLE_TX_POWER_DBM = frozenset(range(-24, 10, 3))
+_BLE_TX_POWER_DBM = frozenset({-12, -9, -6, -3, 0, 3, 6, 9})
 
 
 def _actual_tx_power_dbm(requested_dbm: int) -> int:
-    """Return ESP32-S3 supported power level nearest to requested display value."""
-    return min(_BLE_TX_POWER_ACTUAL_DBM, key=lambda value: (abs(value - requested_dbm), -value))
+    return requested_dbm
 _PROGRESS_EVENT_TYPES = {
     "progress", "sample", "rssi", "load-step", "query-result",
     "reconnect", "sweep-result", "error",
@@ -94,9 +92,9 @@ def build_ble_performance_command(body: dict[str, Any]) -> tuple[dict[str, Any],
     scan_timeout_ms = _integer(body, "scanTimeoutMs", 1_000, 120_000, 10_000)
     stage_timeout_ms = _integer(body, "stageTimeoutMs", 1_000, 120_000, 10_000)
     scenario = str(body.get("scenario") or "").strip()
-    tx_power_dbm = _integer(body, "txPowerDbm", -24, 9, 9)
+    tx_power_dbm = _integer(body, "txPowerDbm", -12, 9, 9)
     if tx_power_dbm not in _BLE_TX_POWER_DBM:
-        raise protocol.ProtocolError("txPowerDbm 仅支持 -24 至 +9 dBm，步进 3 dBm")
+        raise protocol.ProtocolError("txPowerDbm 仅支持 -12/-9/-6/-3/0/+3/+6/+9 dBm")
     actual_tx_power_dbm = _actual_tx_power_dbm(tx_power_dbm)
 
     command: dict[str, Any] = {

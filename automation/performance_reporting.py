@@ -628,7 +628,7 @@ def _performance_report_title(record: dict[str, Any]) -> str:
     ble_titles = {
         "timing": "蓝牙连接时长测试报告", "stability": "蓝牙连接稳定性测试报告",
         "cycle": "蓝牙循环连接断开测试报告", "stress": "蓝牙压力测试报告",
-        "parametersweep": "蓝牙 MTU 与连接间隔遍历测试报告",
+        "parametersweep": "BLE 链路参数组合压力测试报告",
     }
     return (ble_titles if record.get("kind") == "ble-performance" else wifi_titles).get(
         test_type, "蓝牙性能测试报告" if record.get("kind") == "ble-performance" else "WiFi 性能测试报告"
@@ -792,7 +792,7 @@ def _ble_stress_details_markdown(record: dict[str, Any]) -> list[str]:
         lines.extend(f"| {item.get('code', '-')} | {item.get('category', 'unknown')} |" for item in reasons)
     groups = [event for event in events if event.get("type") == "sweep-result"]
     if groups:
-        lines.extend(["", "## 参数遍历对比", "", "| 组 | 请求 MTU | 实际 MTU | 请求/实际连接间隔(ms) | 成功 | 失败 | 峰值 RTT(ms) |", "|---:|---:|---:|---:|---:|---:|---:|"])
+        lines.extend(["", "## BLE 链路参数组合对比", "", "| 组 | 请求 MTU | 实际 MTU | 请求/实际连接间隔(ms) | 成功 | 失败 | 峰值 RTT(ms) |", "|---:|---:|---:|---:|---:|---:|---:|"])
         for event in groups:
             result = event.get("summary") or {}
             lines.append(f"| {event.get('group', '-')} | {event.get('requestedMtu', '-')} | {event.get('actualMtu', '-')} | {event.get('requestedConnectionIntervalMs', '-')} / {event.get('actualConnectionIntervalMs', '-')} | {result.get('querySucceeded', '-')} | {result.get('queryFailed', '-')} | {_report_number(result.get('maxRttMs'))} |")
@@ -811,7 +811,7 @@ def _ble_stress_details_html(record: dict[str, Any]) -> str:
     groups = [event for event in events if event.get("type") == "sweep-result"]
     if groups:
         group_rows = "".join(f"<tr><td>{event.get('group', '-')}</td><td>{event.get('requestedMtu', '-')}</td><td>{event.get('actualMtu', '-')}</td><td>{event.get('requestedConnectionIntervalMs', '-')} / {event.get('actualConnectionIntervalMs', '-')}</td><td>{(event.get('summary') or {}).get('querySucceeded', '-')}</td><td>{(event.get('summary') or {}).get('queryFailed', '-')}</td><td>{_report_number((event.get('summary') or {}).get('maxRttMs'))}</td></tr>" for event in groups)
-        section += f"<h2>参数遍历对比</h2><div class=\"table-wrap\"><table><thead><tr><th>组</th><th>请求 MTU</th><th>实际 MTU</th><th>请求/实际连接间隔(ms)</th><th>成功</th><th>失败</th><th>峰值 RTT(ms)</th></tr></thead><tbody>{group_rows}</tbody></table></div>"
+        section += f"<h2>BLE 链路参数组合对比</h2><div class=\"table-wrap\"><table><thead><tr><th>组</th><th>请求 MTU</th><th>实际 MTU</th><th>请求/实际连接间隔(ms)</th><th>成功</th><th>失败</th><th>峰值 RTT(ms)</th></tr></thead><tbody>{group_rows}</tbody></table></div>"
     return section
 
 

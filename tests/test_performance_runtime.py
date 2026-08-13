@@ -551,11 +551,7 @@ def test_build_ble_command_forwards_supported_tx_power_and_rejects_unsupported_p
     command, config = ble_performance_runtime.build_ble_performance_command(body)
     assert command["txPowerDbm"] == -9
     assert config["txPowerDbm"] == -9
-    body["txPowerDbm"] = -24
-    command, config = ble_performance_runtime.build_ble_performance_command(body)
-    assert command["actualTxPowerDbm"] == -12
-    assert config["actualTxPowerDbm"] == -12
-    body["txPowerDbm"] = -8
+    body["txPowerDbm"] = -15
     with pytest.raises(protocol.ProtocolError, match="txPowerDbm"):
         ble_performance_runtime.build_ble_performance_command(body)
 
@@ -635,5 +631,5 @@ def test_stress_report_has_ladder_disconnect_and_parameter_sweep_tables(tmp_path
     }})
     markdown = Path(result["markdown"]).read_text(encoding="utf-8")
     html = Path(result["html"]).read_text(encoding="utf-8")
-    assert "阶梯查询明细" in markdown and "断链原因" in markdown and "参数遍历对比" in markdown
+    assert "阶梯查询明细" in markdown and "断链原因" in markdown and "BLE 链路参数组合对比" in markdown
     assert "请求/实际连接间隔" in html
