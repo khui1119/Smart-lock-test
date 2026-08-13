@@ -101,7 +101,7 @@ def build_wifi_command(body: dict[str, Any]) -> tuple[list[str], dict[str, Any]]
     if not lock_wifi_ssid:
         raise protocol.ProtocolError("请填写锁端 WiFi SSID，用于 BLE 扫描采集 RSSI")
     if test_type == "mqtt-concurrency":
-        from automation.mqtt_business_concurrency import parse_stages, parse_weights
+        from automation.mqtt_business_concurrency import parse_stages
         broker = body.get("mqtt") or {}
         broker_host = str(broker.get("host") or "").strip()
         device_uuid = str(broker.get("uuid") or "").strip()
@@ -115,9 +115,7 @@ def build_wifi_command(body: dict[str, Any]) -> tuple[list[str], dict[str, Any]]
             "stages": parse_stages(body.get("concurrencyStages")),
             "stageDurationSeconds": _integer(body, "stageDurationSeconds", 1, 86_400),
             "clientIntervalMs": _integer(body, "clientIntervalMs", 0, 60_000),
-            "maxInflight": _integer(body, "maxInflight", 1, 256),
             "requestTimeoutMs": _integer(body, "requestTimeoutMs", 100, 60_000),
-            "commandWeights": parse_weights(body.get("commandWeights")),
         }
     if test_type == "ping":
         size = _integer(body, "size", 0, 65500)
@@ -440,8 +438,8 @@ class WifiPerformanceSession:
                 runner_config = {
                     **mqtt_config, "stages": self.config["stages"],
                     "stageDurationSeconds": self.config["stageDurationSeconds"],
-                    "intervalMs": self.config["clientIntervalMs"], "maxInflight": self.config["maxInflight"],
-                    "timeoutMs": self.config["requestTimeoutMs"], "weights": self.config["commandWeights"],
+                    "intervalMs": self.config["clientIntervalMs"],
+                    "timeoutMs": self.config["requestTimeoutMs"],
                 }
                 runner = MqttBusinessConcurrencyRunner(runner_config, self._append_line, self.mqtt_stop)
                 self.mqtt_summary = runner.run()

@@ -5,7 +5,7 @@ import pytest
 
 import mqtt_protocol as protocol
 from automation import ble_concurrency_runtime, ble_performance_runtime, performance_reporting, performance_runtime, serial_support
-from automation.mqtt_business_concurrency import BUSINESS_SEQUENCE, operation_for, parse_stages, parse_weights, summarize_stage
+from automation.mqtt_business_concurrency import BUSINESS_SEQUENCE, operation_for, parse_stages, summarize_stage
 
 
 def test_build_ping_command_uses_validated_argument_list():
@@ -84,19 +84,18 @@ def test_mqtt_blocking_uses_generated_client_id(monkeypatch: pytest.MonkeyPatch)
 def test_mqtt_business_concurrency_config_and_stage_summary():
     command, config = performance_runtime.build_wifi_command({
         "testType": "mqtt-concurrency", "lockWifiSsid": "test-ap", "concurrencyStages": "1,2,5,10,20",
-        "stageDurationSeconds": 60, "clientIntervalMs": 100, "requestTimeoutMs": 3000, "maxInflight": 4,
-        "commandWeights": "1,1,1,1,1,1,1,1", "mqtt": {"host": "broker", "port": 1883, "uuid": "LOCK001"},
+        "stageDurationSeconds": 60, "clientIntervalMs": 100, "requestTimeoutMs": 3000,
+        "mqtt": {"host": "broker", "port": 1883, "uuid": "LOCK001"},
     })
     assert command == []
     assert config["stages"] == [1, 2, 5, 10, 20]
-    assert len(config["commandWeights"]) == len(BUSINESS_SEQUENCE)
+    assert "maxInflight" not in config and "commandWeights" not in config
     result = summarize_stage(2, 10, 11, [{"status": "success", "rttMs": 20, "code": "000000"}, {"status": "timeout"}])
     assert result["totalRequests"] == 2 and result["succeeded"] == 1 and result["lossPercent"] == 50
 
 
 def test_mqtt_business_sequence_keeps_permission_code_for_add_delete_query_cycle():
-    weights = parse_weights("1,1,1,1,1,1,1,1")
-    add, delete, query = operation_for(2, 1, weights), operation_for(3, 1, weights), operation_for(4, 1, weights)
+    add, delete, query = operation_for(2, 1), operation_for(3, 1), operation_for(4, 1)
     assert add["data"]["code"] == delete["data"]["code"] == query["data"]["code"]
     assert parse_stages("1→2→4") == [1, 2, 4]
 
@@ -121,11 +120,11 @@ def test_ble_concurrency_rejects_more_than_three_esp32_clients():
 def test_mqtt_concurrency_report_contains_stage_comparison():
     record = {"kind": "wifi-performance", "testType": "mqtt-concurrency", "config": {"scenario": "lab", "thresholds": {}},
               "summary": {"mqtt": {"totalRequests": 1, "succeeded": 1, "timedOut": 0, "lossPercent": 0,
-                                    "p95RttMs": 10, "crossedReplies": 0, "stages": [{"concurrency": 1, "totalRequests": 1,
+                                    "p95RttMs": 10, "crossedReplies": 0, "stages": [{"concurrency": 1, "roundsCompleted": 1, "totalRequests": 1,
                                     "succeeded": 1, "timedOut": 0, "tps": 1, "averageRttMs": 10, "p95RttMs": 10,
                                     "maxRttMs": 10, "lossPercent": 0}]}}}
     markdown = performance_reporting._markdown({"generatedAt": "now", "record": record})
-    assert "阶梯对比表" in markdown and "| 1 | 1 | 1 | 0 |" in markdown
+    assert "阶梯对比表" in markdown and "| 1 | 1 | 1 | 1 | 0 |" in markdown
 
 
 @pytest.mark.parametrize("host", ["", "192.168.1.1 & whoami", "example.com"])

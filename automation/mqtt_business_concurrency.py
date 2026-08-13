@@ -35,26 +35,14 @@ def parse_stages(value: Any, maximum: int = 100) -> list[int]:
     return list(dict.fromkeys(stages))
 
 
-def parse_weights(value: Any) -> list[int]:
-    raw = value if isinstance(value, list) else str(value or "1,1,1,1,1,1,1,1").split(",")
-    try:
-        weights = [int(str(item).strip()) for item in raw]
-    except ValueError as exc:
-        raise protocol.ProtocolError("指令比例必须是 8 个非负整数") from exc
-    if len(weights) != len(BUSINESS_SEQUENCE) or any(item < 0 for item in weights) or not any(weights):
-        raise protocol.ProtocolError("指令比例必须是 8 个非负整数，且至少一项大于 0")
-    return weights
-
-
 def percentile(values: list[float], ratio: float) -> float | None:
     if not values:
         return None
     return round(sorted(values)[max(0, math.ceil(len(values) * ratio) - 1)], 3)
 
 
-def operation_for(sequence: int, client_index: int, weights: list[int]) -> dict[str, Any]:
-    expanded = [index for index, weight in enumerate(weights) for _ in range(weight)]
-    name, command, data = BUSINESS_SEQUENCE[expanded[sequence % len(expanded)]]
+def operation_for(sequence: int, client_index: int) -> dict[str, Any]:
+    name, command, data = BUSINESS_SEQUENCE[sequence % len(BUSINESS_SEQUENCE)]
     code = f"8{client_index:02d}{(sequence // len(BUSINESS_SEQUENCE)) % 1000:03d}"
     if command == "insertPermission":
         data = {"type": 0, "code": code, "repeat": 0}
@@ -72,7 +60,7 @@ def summarize_stage(stage: int, started: float, finished: float, requests: list[
     rtts = [float(item["rttMs"]) for item in successes if item.get("rttMs") is not None]
     duration = max(0.001, finished - started)
     return {
-        "concurrency": stage, "durationSeconds": round(duration, 3), "totalRequests": total,
+        "concurrency": stage, "durationSeconds": round(duration, 3), "roundsCompleted": len({item.get("round") for item in requests if item.get("round") is not None}), "totalRequests": total,
         "succeeded": len(successes), "timedOut": timeouts,
         "tps": round(len(successes) / duration, 3),
         "averageRttMs": round(sum(rtts) / len(rtts), 3) if rtts else None,
@@ -110,7 +98,9 @@ class MqttBusinessConcurrencyRunner:
             start_gate = threading.Event()
             ready_events = [threading.Event() for _ in range(stage)]
             stage_clock = {"started": 0.0}
-            workers = [threading.Thread(target=self._client_worker, args=(mqtt, stage, index + 1, ready_events[index], start_gate, stage_clock, stage_requests), daemon=True) for index in range(stage)]
+            send_barrier = threading.Barrier(stage)
+            complete_barrier = threading.Barrier(stage)
+            workers = [threading.Thread(target=self._client_worker, args=(mqtt, stage, index + 1, ready_events[index], start_gate, send_barrier, complete_barrier, stage_clock, stage_requests), daemon=True) for index in range(stage)]
             for worker in workers: worker.start()
             connection_deadline = time.monotonic() + min(10, self.config["timeoutMs"] / 1000 + 2)
             while not all(event.is_set() for event in ready_events) and time.monotonic() < connection_deadline and not self.stop_event.wait(.02):
@@ -144,7 +134,7 @@ class MqttBusinessConcurrencyRunner:
             "stages": stage_results, "clients": [{"clientId": key, **value} for key, value in self.client_summaries.items()],
         }
 
-    def _client_worker(self, mqtt: Any, stage: int, client_index: int, ready_event: threading.Event, start_gate: threading.Event, stage_clock: dict[str, float], stage_requests: list[dict[str, Any]]) -> None:
+    def _client_worker(self, mqtt: Any, stage: int, client_index: int, ready_event: threading.Event, start_gate: threading.Event, send_barrier: threading.Barrier, complete_barrier: threading.Barrier, stage_clock: dict[str, float], stage_requests: list[dict[str, Any]]) -> None:
         client_id = f"load-{secrets.token_hex(5)}"
         stats = self.client_summaries.setdefault(client_id, {"sent": 0, "received": 0, "timedOut": 0})
         pending: dict[str, dict[str, Any]] = {}
@@ -152,7 +142,6 @@ class MqttBusinessConcurrencyRunner:
         condition = threading.Condition()
         ready = threading.Event()
         client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=client_id)
-        if hasattr(client, "max_inflight_messages_set"): client.max_inflight_messages_set(self.config["maxInflight"])
         if self.config.get("username"): client.username_pw_set(self.config["username"], self.config.get("password") or None)
         def on_connect(c, _u, _f, reason, _p=None):
             if int(getattr(reason, "value", reason)) == 0:
@@ -194,26 +183,31 @@ class MqttBusinessConcurrencyRunner:
                 self.emit(f"[{client_id}] 等待并发统一起跑超时"); return
             sequence = 0; deadline = stage_clock["started"] + self.config["stageDurationSeconds"]
             while time.monotonic() < deadline and not self.stop_event.is_set():
-                with condition:
-                    condition.wait_for(lambda: len(pending) < self.config["maxInflight"] or self.stop_event.is_set(), timeout=.1)
-                if self.stop_event.is_set(): break
-                operation = operation_for(sequence, client_index, self.config["weights"]); sequence += 1
+                try:
+                    send_barrier.wait(timeout=self.config["timeoutMs"] / 1000 + 5)
+                except threading.BrokenBarrierError:
+                    break
+                if self.stop_event.is_set() or time.monotonic() >= deadline: break
+                operation = operation_for(sequence, client_index); sequence += 1
                 message = protocol.cmd_request(operation["cmd"], self.config["uuid"], operation["data"])
                 serial = str(message.payload["serialNo"])
-                item = {**operation, "clientId": client_id, "stage": stage, "serialNo": serial, "sentAtMono": time.monotonic(), "status": "pending", "duplicates": 0}
+                round_number = sequence
+                item = {**operation, "clientId": client_id, "stage": stage, "round": round_number, "serialNo": serial, "sentAtMono": time.monotonic(), "status": "pending", "duplicates": 0}
                 with condition: pending[serial] = item
                 with self.serial_lock: self.serial_owners[serial] = client_id
                 self.requests.append(item); stage_requests.append(item); stats["sent"] += 1
                 client.publish(message.topic, json.dumps(message.payload, ensure_ascii=False, separators=(",", ":")), qos=1)
-                self.emit(f"[{client_id}] → {operation['name']} cmd={operation['cmd']} serialNo={serial}")
-                self.stop_event.wait(self.config["intervalMs"] / 1000)
-                now = time.monotonic()
+                self.emit(f"[并发{stage} 第{round_number}轮] [{client_id}] → {operation['name']} cmd={operation['cmd']} serialNo={serial}")
                 with condition:
-                    expired = [(serial_no, entry) for serial_no, entry in pending.items() if (now - entry["sentAtMono"]) * 1000 >= self.config["timeoutMs"]]
-                    for serial_no, entry in expired:
-                        entry["status"] = "timeout"; pending.pop(serial_no, None); completed.add(serial_no); stats["timedOut"] += 1
-                        self.emit(f"[{client_id}] × 超时 {entry['name']} serialNo={serial_no}")
-                    condition.notify_all()
+                    condition.wait_for(lambda: serial not in pending or self.stop_event.is_set(), timeout=self.config["timeoutMs"] / 1000)
+                    if serial in pending:
+                        item["status"] = "timeout"; pending.pop(serial, None); completed.add(serial); stats["timedOut"] += 1
+                        self.emit(f"[{client_id}] × 超时 {item['name']} serialNo={serial}")
+                try:
+                    complete_barrier.wait(timeout=self.config["timeoutMs"] / 1000 + 5)
+                except threading.BrokenBarrierError:
+                    break
+                if self.stop_event.wait(self.config["intervalMs"] / 1000): break
             end = time.monotonic() + self.config["timeoutMs"] / 1000
             while pending and time.monotonic() < end and not self.stop_event.is_set():
                 with condition: condition.wait(.05)

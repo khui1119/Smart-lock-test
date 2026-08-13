@@ -704,10 +704,8 @@
             <label>设备UUID<input id="wifiMqttUuid" /></label>
             <label>并发阶梯<input id="wifiMqttStages" value="1,2,5,10,20" /></label>
             <label>每档持续时长（秒）<input id="wifiMqttStageDuration" type="number" min="1" value="60" /></label>
-            <label>每客户端发送间隔（毫秒）<input id="wifiMqttIntervalMs" type="number" min="0" value="100" /></label>
+            <label>并发轮次间隔（毫秒）<input id="wifiMqttIntervalMs" type="number" min="0" value="100" /></label>
             <label>单条超时（毫秒）<input id="wifiMqttTimeoutMs" type="number" min="100" value="3000" /></label>
-            <label>每客户端最大在途请求数<input id="wifiMqttInflight" type="number" min="1" max="256" value="4" /></label>
-            <label>8项指令比例<input id="wifiMqttWeights" value="1,1,1,1,1,1,1,1" /></label>
           </div>
           <div class="performance-thresholds">
             <h3>结果判定阈值</h3>
@@ -715,7 +713,7 @@
             <label>最大丢失率（%）<input id="wifiMqttMaxLoss" type="number" min="0" max="100" step="0.1" value="1" /></label>
             <label>最大串包数量<input id="wifiMqttMaxCrossed" type="number" min="0" value="0" /></label>
           </div>
-          <p class="performance-hint">每个随机 Client ID 客户端持续执行：全配置 → 设备信息 → 白名单增/删/查 → 开锁 → 设备信息 → 落锁。每条请求独立 serialNo，严格匹配回复；仅用于专用测试锁。</p>
+          <p class="performance-hint">每轮所有随机 Client ID 客户端同时发送一条指令，全部收到回复或超时后才统一进入下一轮；固定循环：全配置 → 设备信息 → 白名单增/删/查 → 开锁 → 设备信息 → 落锁。每条请求独立 serialNo，严格匹配回复；仅用于专用测试锁。</p>
           <label class="performance-scenario">测试场景<textarea id="wifiMqttScenario" rows="5" placeholder="填写并发连接、消息频率、网络环境和通过标准"></textarea></label>
           <pre class="command-preview" id="wifiMqttCommand">MQTT 虚拟客户端阶梯：1 → 2 → 5 → 10 → 20</pre>
           <div class="performance-actions"><button type="button" class="primary" data-performance-run="mqtt-concurrency">开始压测</button><button type="button" class="danger" data-performance-stop disabled>停止</button><button type="button" data-performance-export disabled>导出报告</button></div>
