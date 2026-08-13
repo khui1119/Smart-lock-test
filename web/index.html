@@ -16,6 +16,7 @@
         <nav class="application-nav">
           <button type="button" id="mqttTab" class="active" data-workspace="mqtt">MQTT 协议自动化</button>
           <button type="button" id="bleTab" data-workspace="ble">BLE 协议自动化</button>
+          <button type="button" id="consistencyTab" data-workspace="consistency">BLE/MQTT 一致性</button>
           <button type="button" id="wifiPerformanceTab" data-workspace="wifi-performance">WiFi 性能</button>
           <button type="button" id="blePerformanceTab" data-workspace="ble-performance">蓝牙性能</button>
         </nav>
@@ -518,6 +519,17 @@
       </section>
       </div>
 
+      <section id="consistencyWorkspace" class="consistency-workspace hidden" aria-labelledby="consistencyTitle">
+        <article class="panel consistency-panel">
+          <header class="performance-panel-head"><div><span class="section-kicker">BLE + MQTT CONSISTENCY</span><h2 id="consistencyTitle">BLE/MQTT 正向一致性验证</h2><p>同一门锁先通过 BLE 执行正向操作与回查，再通过 MQTT 查询最终状态。只验证正常路径。</p></div><output id="consistencyState" class="performance-state">未运行</output></header>
+          <div class="performance-form-grid">
+            <label>设备 UUID<input id="consistencyUuid" autocomplete="off" /></label><label>MQTT 地址<input id="consistencyBroker" autocomplete="off" /></label><label>MQTT 端口<input id="consistencyBrokerPort" type="number" min="1" max="65535" value="1883" /></label><label>MQTT 用户名<input id="consistencyUsername" autocomplete="off" /></label><label>MQTT 密码<input id="consistencyPassword" type="password" autocomplete="off" /></label><label>单条超时（秒）<input id="consistencyTimeout" type="number" min="1" max="30" value="8" /></label>
+          </div>
+          <fieldset class="consistency-items"><legend>验证项目</legend><label><input type="checkbox" data-consistency-item="devInfo.queryStatus" checked /> 设备状态读取</label><label><input type="checkbox" data-consistency-item="config.soundOn" checked /> 锁声音开/关</label><label><input type="checkbox" data-consistency-item="config.autoUnlockOn" checked /> 自动开锁开启</label><label><input type="checkbox" data-consistency-item="config.autoLockOn" checked /> 自动落锁开启</label><label><input type="checkbox" data-consistency-item="config.keyboardOn" checked /> 键盘启用</label></fieldset>
+          <div class="performance-actions"><output id="consistencyMessage" class="performance-action-message"></output><button type="button" id="consistencyRun" class="primary">开始一致性验证</button></div><div id="consistencyResults" class="consistency-results" aria-live="polite"></div>
+        </article>
+      </section>
+
       <section id="wifiPerformanceWorkspace" class="performance-workspace hidden" aria-labelledby="wifiPerformanceTitle">
         <section class="panel performance-common-settings" aria-label="WiFi测试公共设置">
           <div class="performance-common-head">
@@ -663,9 +675,9 @@
             <label>最大平均RTT（毫秒）<input id="wifiMqttMaxRtt" type="number" min="0" value="1000" /></label>
             <label>最大丢失率（%）<input id="wifiMqttMaxLoss" type="number" min="0" max="100" step="0.1" value="1" /></label>
           </div>
-          <p class="performance-hint">仅发送只读 getConfig。</p>
+          <p class="performance-hint">每条应答后再发送下一条：全配置、系统/门锁配置、权限查询、测试密码增查删、开锁、门锁状态查询、落锁。仅用于安全测试锁环境。</p>
           <label class="performance-scenario">测试场景<textarea id="wifiMqttScenario" rows="5" placeholder="填写并发连接、消息频率、网络环境和通过标准"></textarea></label>
-          <pre class="command-preview" id="wifiMqttCommand">iperf + MQTT getConfig</pre>
+          <pre class="command-preview" id="wifiMqttCommand">iperf + MQTT 业务轮询</pre>
           <div class="performance-actions"><button type="button" class="primary" data-performance-run="mqtt-blocking">开始压测</button><button type="button" class="danger" data-performance-stop disabled>停止</button><button type="button" data-performance-export disabled>导出报告</button></div>
         </article>
 
@@ -755,6 +767,7 @@
       </main>
     </div>
     <script type="module" src="/app.js"></script>
+    <script type="module" src="/consistency.mjs"></script>
     <script type="module" src="/ble-auth-key-history.mjs"></script>
     <script type="module" src="/performance.mjs"></script>
   </body>

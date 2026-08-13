@@ -70,6 +70,7 @@ from automation.performance_runtime import (
     start_wifi_performance,
     stop_wifi_performance,
 )
+from automation.consistency_runtime import poll_consistency_session, start_consistency_session
 from automation.serial_support import list_serial_ports
 from automation.reporting import (
     REPORT_ROOT,
@@ -425,6 +426,12 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.path == "/api/performance/wifi/start":
                 self.write_json(start_wifi_performance(body))
+                return
+            if self.path == "/api/consistency/start":
+                self.write_json(start_consistency_session(body))
+                return
+            if self.path == "/api/consistency/poll":
+                self.write_json(poll_consistency_session(body))
                 return
             if self.path == "/api/performance/ports":
                 self.write_json(list_serial_ports())

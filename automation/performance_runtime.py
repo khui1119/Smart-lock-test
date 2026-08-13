@@ -16,6 +16,23 @@ from typing import Any
 import mqtt_protocol as protocol
 
 
+def _mqtt_blocking_operations() -> list[dict[str, Any]]:
+    """Safe, response-driven business sequence used by MQTT load testing."""
+    pressure_code = f"8{uuid.uuid4().int % 100_000:05d}"
+    return [
+        {"name": "all-config", "cmd": "getConfig", "data": None},
+        {"name": "system-info", "cmd": "getConfig", "data": "sysInfo"},
+        {"name": "door-config", "cmd": "getConfig", "data": "doorInfo"},
+        {"name": "permission-list", "cmd": "getPermission", "data": {"page": 0, "size": 5}},
+        {"name": "add-pressure-password", "cmd": "insertPermission", "data": {"type": 0, "code": pressure_code, "repeat": 0}},
+        {"name": "query-pressure-password", "cmd": "getPermission", "data": {"page": 0, "size": 5, "code": pressure_code}},
+        {"name": "delete-pressure-password", "cmd": "delPermission", "data": {"type": 0, "code": pressure_code}},
+        {"name": "unlock", "cmd": "control", "data": {"command": 1}},
+        {"name": "door-status", "cmd": "getConfig", "data": "doorInfo"},
+        {"name": "lock", "cmd": "control", "data": {"command": 2}},
+    ]
+
+
 _BANDWIDTH_PATTERN = re.compile(r"^[1-9]\d*(?:\.\d+)?[KMG]?$", re.IGNORECASE)
 _PING_RTT_PATTERN = re.compile(r"(?:time|时间)([=<])\s*(\d+(?:\.\d+)?)\s*ms", re.IGNORECASE)
 _IPERF_RATE_PATTERN = re.compile(r"([0-9.]+)\s+([KMG]?bits/sec)", re.IGNORECASE)
@@ -168,9 +185,6 @@ def build_wifi_command(body: dict[str, Any]) -> tuple[list[str], dict[str, Any]]
             mqtt_interval = _integer(body, "mqttIntervalMs", 0, 60000)
             mqtt_timeout = _integer(body, "mqttTimeoutMs", 100, 60000)
             mqtt_inflight = _integer(body, "mqttInflight", 1, 256)
-            mqtt_command = str(body.get("mqttCommand") or "getConfig").strip()
-            if mqtt_command != "getConfig":
-                raise protocol.ProtocolError("MQTT堵塞压测暂只允许只读 getConfig")
             mqtt_config = {
                 "host": broker_host,
                 "port": mqtt_port,
@@ -178,7 +192,7 @@ def build_wifi_command(body: dict[str, Any]) -> tuple[list[str], dict[str, Any]]
                 "clientId": f"wifi-blocking-{uuid.uuid4().hex[:8]}",
                 "uuid": str(broker.get("uuid") or "").strip(),
                 "keepalive": _integer({"keepalive": broker.get("keepalive", 30)}, "keepalive", 5, 65535),
-                "command": mqtt_command,
+                "operations": _mqtt_blocking_operations(),
                 "count": mqtt_count,
                 "intervalMs": mqtt_interval,
                 "timeoutMs": mqtt_timeout,
@@ -664,15 +678,21 @@ class WifiPerformanceSession:
             client.connect(cfg["host"], cfg["port"], keepalive=cfg.get("keepalive", 30))
             client.subscribe(protocol.CMD_REPLY_TOPIC, qos=0)
             client.loop_start()
-            for _ in range(cfg["count"]):
+            operations = list(cfg.get("operations") or [])
+            if not operations:
+                raise protocol.ProtocolError("MQTT 堵塞压测没有可执行业务指令")
+            for index in range(cfg["count"]):
                 if self.mqtt_stop.is_set():
                     break
-                message = protocol.cmd_request(cfg["command"], cfg["uuid"])
+                operation = operations[index % len(operations)]
+                message = protocol.cmd_request(operation["cmd"], cfg["uuid"], operation.get("data"))
                 serial_no = str(message.payload["serialNo"])
                 with lock:
                     pending[serial_no] = time.monotonic()
                 client.publish(protocol.command_topic(cfg["uuid"]), json.dumps(message.payload, ensure_ascii=False, separators=(",", ":")), qos=0)
                 result["sent"] += 1
+                with self.lock:
+                    self.lines.append(f"[mqtt] send {operation['name']} serialNo={serial_no}")
                 deadline = time.monotonic() + cfg["timeoutMs"] / 1000
                 while time.monotonic() < deadline and serial_no in pending and not self.mqtt_stop.is_set():
                     time.sleep(0.01)
@@ -680,6 +700,8 @@ class WifiPerformanceSession:
                     if serial_no in pending:
                         pending.pop(serial_no, None)
                         result["timedOut"] += 1
+                        with self.lock:
+                            self.lines.append(f"[mqtt] timeout {operation['name']} serialNo={serial_no}")
                 if cfg["intervalMs"]:
                     time.sleep(cfg["intervalMs"] / 1000)
             client.loop_stop()

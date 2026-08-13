@@ -73,6 +73,11 @@ def test_mqtt_blocking_uses_generated_client_id(monkeypatch: pytest.MonkeyPatch)
 
     assert config["mqtt"]["clientId"].startswith("wifi-blocking-")
     assert config["mqtt"]["clientId"] != "ignored-user-value"
+    assert [item["cmd"] for item in config["mqtt"]["operations"]] == [
+        "getConfig", "getConfig", "getConfig", "getPermission", "insertPermission",
+        "getPermission", "delPermission", "control", "getConfig", "control",
+    ]
+    assert config["mqtt"]["operations"][-2]["data"] == "doorInfo"
 
 
 @pytest.mark.parametrize("host", ["", "192.168.1.1 & whoami", "example.com"])

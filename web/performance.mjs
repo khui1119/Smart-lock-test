@@ -1,6 +1,7 @@
 const byId = (id) => document.getElementById(id);
 const navButtons = [...document.querySelectorAll("[data-workspace]")];
 const protocolWorkspace = byId("protocolWorkspace");
+const consistencyWorkspace = byId("consistencyWorkspace");
 const wifiWorkspace = byId("wifiPerformanceWorkspace");
 const bleWorkspace = byId("blePerformanceWorkspace");
 const pageTitle = byId("pageTitle");
@@ -43,11 +44,13 @@ async function postJson(path, body = {}) {
 }
 function setWorkspace(workspace) {
   protocolWorkspace.classList.toggle("hidden", !["mqtt", "ble"].includes(workspace));
+  consistencyWorkspace.classList.toggle("hidden", workspace !== "consistency");
   wifiWorkspace.classList.toggle("hidden", workspace !== "wifi-performance");
   bleWorkspace.classList.toggle("hidden", workspace !== "ble-performance");
   navButtons.forEach((button) => button.classList.toggle("active", button.dataset.workspace === workspace));
   if (workspace === "wifi-performance") { pageTitle.textContent = "WiFi 性能测试"; subtitle.textContent = "Ping、iperf2 TCP/UDP、WiFi压测和MQTT消息堵塞"; }
   if (workspace === "ble-performance") { pageTitle.textContent = "蓝牙性能测试"; subtitle.textContent = "ESP32执行连接计时、稳定性、循环连接和压测"; }
+  if (workspace === "consistency") { pageTitle.textContent = "BLE/MQTT 一致性验证"; subtitle.textContent = "仅执行可自动回查的正向一致性项目"; }
 }
 navButtons.forEach((button) => button.addEventListener("click", () => setWorkspace(button.dataset.workspace)));
 function bindPerformanceTabs(workspace) {
@@ -63,7 +66,7 @@ function stressConfig() { return { ...wifiCommon(), testType: "stress", host: by
 function mqttBlockingConfig() { return { ...wifiCommon(), testType: "mqtt-blocking", host: byId("wifiMqttHost").value, port: Number(byId("wifiMqttPort").value), duration: Number(byId("wifiMqttDuration").value), parallel: Number(byId("wifiMqttParallel").value), interval: Number(byId("wifiMqttInterval").value), pingSize: 1024, pingCount: Number(byId("wifiMqttCount").value), thresholds: { maxMqttRttMs: Number(byId("wifiMqttMaxRtt").value), maxMqttLossPercent: Number(byId("wifiMqttMaxLoss").value) }, mqttCount: Number(byId("wifiMqttCount").value), mqttIntervalMs: Number(byId("wifiMqttIntervalMs").value), mqttTimeoutMs: Number(byId("wifiMqttTimeoutMs").value), mqttInflight: Number(byId("wifiMqttInflight").value), mqtt: { host: byId("wifiMqttBroker").value, port: Number(byId("wifiMqttBrokerPort").value), username: byId("wifiMqttUsername").value, password: byId("wifiMqttPassword").value, uuid: byId("wifiMqttUuid").value }, scenario: byId("wifiMqttScenario").value }; }
 function wifiStabilityConfig() { return { ...wifiCommon(), testType: "wifi-stability", host: byId("wifiStabilityHost").value, duration: Number(byId("wifiStabilityDuration").value), pingSize: Number(byId("wifiStabilityPingSize").value), mqttProbeIntervalMs: Number(byId("wifiStabilityProbeIntervalMs").value), mqttProbeTimeoutMs: Number(byId("wifiStabilityProbeTimeoutMs").value), thresholds: { maxAverageMs: Number(byId("wifiStabilityMaxAverage").value), maxP95Ms: Number(byId("wifiStabilityMaxP95").value), maxLossPercent: Number(byId("wifiStabilityMaxLoss").value), maxMqttRttMs: Number(byId("wifiStabilityMaxMqttRtt").value), maxMqttLossPercent: Number(byId("wifiStabilityMaxMqttLoss").value), maxDeviceDisconnects: Number(byId("wifiStabilityMaxDeviceDisconnects").value) }, mqtt: { host: byId("wifiStabilityBroker").value, port: Number(byId("wifiStabilityBrokerPort").value), username: byId("wifiStabilityUsername").value, password: byId("wifiStabilityPassword").value, uuid: byId("wifiStabilityUuid").value }, scenario: byId("wifiStabilityScenario").value }; }
 function wifiConfig(type) { return ({ ping: pingConfig, tcp: tcpConfig, udp: udpConfig, stress: stressConfig, "mqtt-blocking": mqttBlockingConfig, "wifi-stability": wifiStabilityConfig })[type](); }
-function previewCommands() { const p = pingConfig(); byId("wifiPingCommand").textContent = `ping ${p.host} -l ${p.size} -n ${p.count}`; const t = tcpConfig(); byId("wifiTcpCommand").textContent = `iperf -c ${t.host} -p ${t.port} -P ${t.parallel} -t ${t.duration} -i ${t.interval}`; const u = udpConfig(); byId("wifiUdpCommand").textContent = `iperf -c ${u.host} -u -p ${u.port} -b ${u.bandwidth} -t ${u.duration} -i ${u.interval}`; const s = stressConfig(); byId("wifiStressCommand").textContent = `iperf -c ${s.host} -p ${s.port} -P ${s.parallel} -t ${s.duration} -i ${s.interval}\nping ${s.host} -l ${s.pingSize} -n ${s.pingCount}`; byId("wifiMqttCommand").textContent = "iperf + MQTT getConfig"; }
+function previewCommands() { const p = pingConfig(); byId("wifiPingCommand").textContent = `ping ${p.host} -l ${p.size} -n ${p.count}`; const t = tcpConfig(); byId("wifiTcpCommand").textContent = `iperf -c ${t.host} -p ${t.port} -P ${t.parallel} -t ${t.duration} -i ${t.interval}`; const u = udpConfig(); byId("wifiUdpCommand").textContent = `iperf -c ${u.host} -u -p ${u.port} -b ${u.bandwidth} -t ${u.duration} -i ${u.interval}`; const s = stressConfig(); byId("wifiStressCommand").textContent = `iperf -c ${s.host} -p ${s.port} -P ${s.parallel} -t ${s.duration} -i ${s.interval}\nping ${s.host} -l ${s.pingSize} -n ${s.pingCount}`; byId("wifiMqttCommand").textContent = "iperf + MQTT 业务轮询：配置/权限增查删/开锁/落锁"; }
 function wifiControls(panel) { return { state: panel.querySelector("[data-performance-state]"), message: panel.querySelector("[data-performance-message]"), run: panel.querySelector("[data-performance-run]"), stop: panel.querySelector("[data-performance-stop]"), exportButton: panel.querySelector("[data-performance-export]") }; }
 function setWifiRunning(panel, running) { const controls = wifiControls(panel); wifiWorkspace.querySelectorAll("[data-performance-run]").forEach((b) => { b.disabled = running; }); controls.stop.disabled = !running; controls.exportButton.disabled = running || !wifiSession.record; }
 function appendLines(output, lines) { if (!lines?.length) return; if (["等待开始测试", "正在启动…"].includes(output.textContent)) output.textContent = ""; output.textContent += `${output.textContent ? "\n" : ""}${lines.join("\n")}`; output.scrollTop = output.scrollHeight; }
