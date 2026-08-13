@@ -33,13 +33,13 @@ function renderDevices(selected = "") {
     if ([...select.options].some((option) => option.value === selected)) select.value = selected;
   });
 }
-function setConnected(connected) {
+function setConnected(connected, detail = {}) {
   cards.forEach((card) => {
     field(card, "scan").disabled = connected;
     field(card, "connect").disabled = connected;
     field(card, "disconnect").disabled = !connected;
   });
-  window.dispatchEvent(new CustomEvent("shared-ble-connection-change", { detail: { connected, sessionId: window.sharedBleSessionId } }));
+  window.dispatchEvent(new CustomEvent("shared-ble-connection-change", { detail: { connected, sessionId: window.sharedBleSessionId, ...detail } }));
 }
 
 async function scan(card) {
@@ -55,13 +55,19 @@ async function scan(card) {
 
 async function connect(card) {
   syncInputs(card); const values = sourceValues(card);
-  if (!values.address) { setStatus("请先扫描并选择设备", "warn"); return; }
+  if (!values.address && !values.keyword) { setStatus("请先输入 SN/名称，或扫描并选择设备", "warn"); return; }
   setStatus("正在连接并认证", "warn");
   cards.forEach((item) => { field(item, "connect").disabled = true; field(item, "scan").disabled = true; });
   try {
-    const result = await postJson("/api/ble/connect", { ble: { address: values.address, authKey: values.authKey, timeout: values.timeout, scanTimeout: values.timeout, headerMode: "none", writeWithResponse: true } });
+    const result = await postJson("/api/ble/connect", { ble: { address: values.address, scanSn: values.address ? "" : values.keyword, authKey: values.authKey, timeout: values.timeout, scanTimeout: values.timeout, headerMode: "none", writeWithResponse: true } });
     window.sharedBleSessionId = result.sessionId;
-    renderDevices(values.address); setConnected(true); setStatus(`已连接：${result.address || values.address}`, "ok");
+    if (result.matchedDevice?.address) {
+      const index = devices.findIndex((item) => item.address === result.matchedDevice.address);
+      if (index >= 0) devices[index] = result.matchedDevice;
+      else devices.unshift(result.matchedDevice);
+    }
+    const address = result.address || result.matchedDevice?.address || values.address;
+    renderDevices(address); setConnected(true, { address, matchedDevice: result.matchedDevice || null, profile: result.profile || null }); setStatus(`已连接：${address}`, "ok");
   } catch (error) { window.sharedBleSessionId = ""; setConnected(false); setStatus(error.message, "bad"); }
 }
 
@@ -79,5 +85,17 @@ cards.forEach((card) => {
   field(card, "connect").addEventListener("click", () => connect(card));
   field(card, "disconnect").addEventListener("click", disconnect);
   ["keyword", "auth", "timeout"].forEach((name) => field(card, name).addEventListener("change", () => syncInputs(card)));
+});
+window.addEventListener("ble-automation-connection-change", (event) => {
+  const detail = event.detail || {};
+  window.sharedBleSessionId = detail.sessionId || "";
+  if (detail.matchedDevice?.address) {
+    const index = devices.findIndex((item) => item.address === detail.matchedDevice.address);
+    if (index >= 0) devices[index] = detail.matchedDevice;
+    else devices.unshift(detail.matchedDevice);
+    renderDevices(detail.matchedDevice.address);
+  }
+  setConnected(Boolean(detail.connected));
+  setStatus(detail.connected ? `已连接：${detail.address || detail.matchedDevice?.address || "已认证设备"}` : "未连接", detail.connected ? "ok" : "");
 });
 setConnected(Boolean(window.sharedBleSessionId));

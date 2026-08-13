@@ -1203,6 +1203,29 @@ span {
 
 .ble-auth-key-control input {
   width: 100%;
+  padding-right: 38px;
+}
+
+.ble-auth-key-history-toggle {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  transform: translateY(-50%);
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+}
+
+.ble-auth-key-history-toggle:hover,
+.ble-auth-key-history-toggle:focus-visible,
+.ble-auth-key-history-toggle[aria-expanded="true"] {
+  color: var(--primary);
+  background: #edf5ff;
 }
 
 .ble-auth-key-history {

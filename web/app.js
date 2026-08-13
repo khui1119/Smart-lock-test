@@ -285,6 +285,7 @@ function bindActions() {
   fields.bleSearchConnect.addEventListener("click", searchAndConnectBleDevice);
   fields.bleConnect.addEventListener("click", connectBleDevice);
   fields.bleDisconnect.addEventListener("click", disconnectBleDevice);
+  window.addEventListener("shared-ble-connection-change", syncSharedBleConnection);
   fields.bleDeviceSelect.addEventListener("change", () => {
     deviceProfileManager.clearConnectedBleProfile();
     updateBleUpgradeUi();
@@ -818,10 +819,12 @@ async function connectBleDevice() {
     return;
   }
   state.bleSessionId = response.sessionId;
+  window.sharedBleSessionId = response.sessionId;
   deviceProfileManager.setConnectedBleProfile(response.profile);
   updateBleConnectionUi();
   updateBleUpgradeUi();
   setBleConnectionStatus(`已连接：${deviceLabelByAddress(response.address) || response.address}`, "ok");
+  publishBleAutomationConnection(response);
 }
 
 async function scanBleDevices() {
@@ -877,6 +880,7 @@ async function searchAndConnectBleDevice() {
     return;
   }
   state.bleSessionId = response.sessionId;
+  window.sharedBleSessionId = response.sessionId;
   deviceProfileManager.setConnectedBleProfile(response.profile);
   if (response.matchedDevice) {
     upsertBleDevice(response.matchedDevice);
@@ -885,17 +889,47 @@ async function searchAndConnectBleDevice() {
   updateBleConnectionUi();
   updateBleUpgradeUi();
   setBleConnectionStatus(`已连接：${deviceLabelByAddress(response.address) || response.address}`, "ok");
+  publishBleAutomationConnection(response);
 }
 
 async function disconnectBleDevice() {
   if (!state.bleSessionId) return;
   const sessionId = state.bleSessionId;
   state.bleSessionId = "";
+  window.sharedBleSessionId = "";
   deviceProfileManager.clearConnectedBleProfile();
   updateBleConnectionUi();
   await postJson("/api/ble/disconnect", { sessionId });
   updateBleUpgradeUi();
   setBleConnectionStatus("已断开", "");
+  publishBleAutomationConnection({ connected: false });
+}
+
+function publishBleAutomationConnection(response = {}) {
+  const matchedDevice = response.matchedDevice || connectedBleDevice();
+  window.dispatchEvent(new CustomEvent("ble-automation-connection-change", {
+    detail: {
+      connected: Boolean(state.bleSessionId),
+      sessionId: state.bleSessionId,
+      address: response.address || matchedDevice?.address || "",
+      matchedDevice: matchedDevice || null,
+      profile: response.profile || null,
+    },
+  }));
+}
+
+function syncSharedBleConnection(event) {
+  const detail = event.detail || {};
+  state.bleSessionId = detail.connected ? String(detail.sessionId || "") : "";
+  window.sharedBleSessionId = state.bleSessionId;
+  if (detail.matchedDevice?.address) {
+    upsertBleDevice(detail.matchedDevice);
+    fields.bleDeviceSelect.value = detail.matchedDevice.address;
+  }
+  if (detail.profile) deviceProfileManager.setConnectedBleProfile(detail.profile);
+  else if (!detail.connected) deviceProfileManager.clearConnectedBleProfile();
+  updateBleConnectionUi();
+  updateBleUpgradeUi();
 }
 
 function updateBleConnectionUi() {

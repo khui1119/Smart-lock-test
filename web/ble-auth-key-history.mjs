@@ -1,6 +1,6 @@
 import { readBleAuthKeyHistory, writeBleAuthKeyHistory } from "./persistence.mjs";
 
-export function createBleAuthKeyHistory({ input, history }) {
+export function createBleAuthKeyHistory({ input, history, toggle }) {
   function render() {
     history.innerHTML = "";
     readBleAuthKeyHistory().forEach((value) => {
@@ -24,7 +24,10 @@ export function createBleAuthKeyHistory({ input, history }) {
     });
   }
 
-  function hide() { history.classList.add("hidden"); }
+  function hide() {
+    history.classList.add("hidden");
+    toggle?.setAttribute("aria-expanded", "false");
+  }
 
   function remember() {
     const value = input.value.trim();
@@ -35,7 +38,15 @@ export function createBleAuthKeyHistory({ input, history }) {
 
   function show() {
     render();
-    if (history.childElementCount > 0) history.classList.remove("hidden");
+    if (history.childElementCount > 0) {
+      history.classList.remove("hidden");
+      toggle?.setAttribute("aria-expanded", "true");
+    }
+  }
+
+  function toggleHistory() {
+    if (history.classList.contains("hidden")) show();
+    else hide();
   }
 
   function selectOrRemove(event) {
@@ -54,13 +65,13 @@ export function createBleAuthKeyHistory({ input, history }) {
     hide();
   }
 
-  return { hide, remember, render, selectOrRemove, show };
+  return { hide, remember, render, selectOrRemove, show, toggleHistory };
 }
 
 function bindBleAuthKeyHistory(fields) {
   const controller = createBleAuthKeyHistory(fields);
-  fields.input.addEventListener("focus", controller.show);
   fields.input.addEventListener("change", controller.remember);
+  fields.toggle.addEventListener("click", controller.toggleHistory);
   fields.history.addEventListener("click", controller.selectOrRemove);
   document.addEventListener("click", (event) => {
     if (!event.target.closest(".ble-auth-key-control")) controller.hide();
@@ -70,4 +81,5 @@ function bindBleAuthKeyHistory(fields) {
 
 const input = document.getElementById("bleAuthKey");
 const history = document.getElementById("bleAuthKeyHistory");
-if (input && history) bindBleAuthKeyHistory({ input, history }).render();
+const toggle = document.getElementById("bleAuthKeyHistoryToggle");
+if (input && history && toggle) bindBleAuthKeyHistory({ input, history, toggle }).render();
