@@ -992,6 +992,8 @@ def test_ble_page_uses_grouped_connection_collapsible_resources_and_shared_robot
     assert 'class="ble-actions"' in connection_card
     assert 'id="bleScan"' in connection_card
     assert ".ble-connection-title" in styles
+    assert "overflow-wrap: anywhere" in styles
+    assert ".ble-connection-title .ble-actions" in styles
     assert '<details class="ble-resource-panel panel hidden" id="bleResourcePanel">' in index_html
     assert 'class="ble-resource-grid"' in index_html
     assert '<section class="panel physical-group hidden" id="robotConfigGroup">' in index_html
