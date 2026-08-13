@@ -43,6 +43,7 @@ from automation.mqtt_runtime import (
     contains_expected_events,
     event_data_matches,
     run_mqtt_case as execute_mqtt_case,
+    run_mqtt_concurrent_queries,
     serial_matches,
     start_mqtt_batch_session,
     stop_mqtt_batch_session,
@@ -56,6 +57,7 @@ from automation.physical_runtime import (
     start_mqtt_password_door_session,
     stop_physical_session,
 )
+from automation.device_profile_service import mqtt_case_eligibility
 from automation.performance_reporting import save_performance_report
 from automation.ble_performance_runtime import (
     ble_performance_connection_status,
@@ -132,6 +134,29 @@ def build_message(request: dict[str, Any]) -> protocol.MqttMessage:
 def run_mqtt_case(request: dict[str, Any]) -> dict[str, Any]:
     message = build_message(request)
     return execute_mqtt_case(request, message, import_paho())
+
+
+def run_mqtt_concurrent_query(request: dict[str, Any]) -> dict[str, Any]:
+    """Run safe read requests together; no state-changing MQTT command allowed."""
+    raw_queries = request.get("queries") or [
+        {"caseId": "getConfig.doorInfo", "cmd": "getConfig", "data": "doorInfo"},
+        {"caseId": "getPermission", "cmd": "getPermission", "data": {"page": 0, "size": 5}},
+    ]
+    if not isinstance(raw_queries, list) or not raw_queries:
+        raise protocol.ProtocolError("并发查询参数无效")
+    messages = []
+    for query in raw_queries:
+        if not isinstance(query, dict):
+            raise protocol.ProtocolError("并发查询项必须是对象")
+        case_id = str(query.get("caseId") or "").strip()
+        eligibility = mqtt_case_eligibility({**request, "caseId": case_id})
+        if not eligibility.get("sendAllowed"):
+            return {"ok": False, "error": "；".join(eligibility.get("reasons") or []), "eligibility": eligibility}
+        cmd = str(query.get("cmd") or "")
+        if cmd not in {"getConfig", "getPermission"}:
+            raise protocol.ProtocolError("并发查询只允许 getConfig 或 getPermission")
+        messages.append(protocol.cmd_request(cmd, request["uuid"], query.get("data")))
+    return run_mqtt_concurrent_queries(request, messages, import_paho())
 
 
 def run_mqtt_listen(request: dict[str, Any]) -> dict[str, Any]:
@@ -377,6 +402,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.path == "/api/run":
                 self.write_json(run_mqtt_case_with_profile(body))
+                return
+            if self.path == "/api/mqtt/concurrent-query":
+                self.write_json(run_mqtt_concurrent_query(body))
                 return
             if self.path == "/api/mqtt/session/start":
                 self.write_json(start_mqtt_batch_session(body, import_paho()))

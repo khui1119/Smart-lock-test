@@ -398,6 +398,88 @@ class MqttBatchSession:
                 "upgradeFailure": _public_message(upgrade_failure) if upgrade_failure else None,
             }
 
+    def execute_concurrent(self, request: dict[str, Any], messages: list[protocol.MqttMessage]) -> dict[str, Any]:
+        """Publish independent read commands together and correlate every reply.
+
+        This deliberately does not call :meth:`execute`: that method serializes a
+        command while it waits for its reply.  A concurrent query must first
+        publish the whole group, then match every reply by serialNo, UUID and cmd.
+        """
+        if not messages:
+            raise protocol.ProtocolError("MQTT 并发查询至少需要一条命令")
+        serials = [str(message.payload.get("serialNo") or "") for message in messages]
+        if not all(serials) or len(set(serials)) != len(serials):
+            raise protocol.ProtocolError("MQTT 并发查询 serialNo 必须唯一")
+        with self._command_lock:
+            if self._stopped:
+                raise protocol.ProtocolError("MQTT 批次会话已停止")
+            timeout = max(0.1, float(request.get("timeout") or 5))
+            if not self._ready.wait(timeout):
+                raise protocol.ProtocolError("MQTT 批次连接或订阅尚未就绪")
+            started = time.time()
+            start_sequence = self._last_sequence()
+            for message in messages:
+                published = self.client.publish(message.topic, message.json(), qos=MQTT_COMMAND_QOS)
+                published.wait_for_publish(timeout=timeout)
+
+            deadline = time.monotonic() + timeout
+            matched: dict[str, dict[str, Any]] = {}
+            duplicates: list[dict[str, Any]] = []
+            unrelated: list[dict[str, Any]] = []
+            expected = {str(message.payload["serialNo"]): message for message in messages}
+            with self._condition:
+                while not self._stopped and len(matched) < len(expected):
+                    for item in self._messages:
+                        if item["sequence"] <= start_sequence:
+                            continue
+                        payload = item.get("payload")
+                        serial = str(payload.get("serialNo") or "") if isinstance(payload, dict) else ""
+                        message = expected.get(serial)
+                        if message is None:
+                            if item.get("topic") == protocol.CMD_REPLY_TOPIC:
+                                unrelated.append(item)
+                            continue
+                        if not _reply_matches(item, protocol.CMD_REPLY_TOPIC, serial, request["uuid"], message.payload.get("cmd")):
+                            unrelated.append(item)
+                            continue
+                        if serial in matched:
+                            duplicates.append(item)
+                        else:
+                            matched[serial] = item
+                    if len(matched) == len(expected):
+                        break
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    self._condition.wait(min(0.1, remaining))
+
+            result_items = []
+            for message in messages:
+                serial = str(message.payload["serialNo"])
+                reply = matched.get(serial)
+                result_items.append({
+                    "serialNo": serial,
+                    "cmd": message.payload.get("cmd"),
+                    "data": message.payload.get("data"),
+                    "ok": bool(reply and reply.get("payload", {}).get("code") == protocol.SUCCESS_CODE),
+                    "reply": _public_message(reply) if reply else None,
+                })
+            missing = [item["serialNo"] for item in result_items if item["reply"] is None]
+            return {
+                "ok": not missing and not duplicates and not unrelated,
+                "elapsedMs": int((time.time() - started) * 1000),
+                "mqttSessionId": self.session_id,
+                "published": [{"topic": message.topic, "payload": message.payload} for message in messages],
+                "results": result_items,
+                "summary": {
+                    "requested": len(messages), "received": len(matched), "missing": len(missing),
+                    "duplicate": len(duplicates), "unrelated": len(unrelated), "crossed": 0,
+                },
+                "missingSerialNos": missing,
+                "duplicateReplies": [_public_message(item) for item in duplicates],
+                "unrelatedReplies": [_public_message(item) for item in unrelated],
+            }
+
     def _last_sequence(self) -> int:
         with self._condition:
             return self._next_sequence - 1
@@ -521,6 +603,25 @@ def run_mqtt_case(
     session = MqttBatchSession(request, mqtt_module)
     try:
         return session.execute(request, message)
+    finally:
+        session.stop()
+
+
+def run_mqtt_concurrent_queries(
+    request: dict[str, Any],
+    messages: list[protocol.MqttMessage],
+    mqtt_module: Any,
+) -> dict[str, Any]:
+    session_id = str(request.get("mqttSessionId") or "")
+    if session_id:
+        with MQTT_BATCH_SESSIONS_LOCK:
+            session = MQTT_BATCH_SESSIONS.get(session_id)
+        if not session:
+            raise protocol.ProtocolError("MQTT 批次会话不存在或已停止")
+        return session.execute_concurrent(request, messages)
+    session = MqttBatchSession(request, mqtt_module)
+    try:
+        return session.execute_concurrent(request, messages)
     finally:
         session.stop()
 

@@ -217,7 +217,7 @@
           </div>
           <span class="mqtt-config-note">连接参数</span>
         </header>
-        <div class="mqtt-connection-card">
+          <div class="mqtt-connection-card">
           <div class="subsection-title">
             <div>
               <h3>Broker 连接</h3>
@@ -236,6 +236,10 @@
               </select>
             </label>
             <label>等待回复秒数<input id="timeout" type="number" min="1" max="60" value="15" /></label>
+          </div>
+          <div class="performance-actions mqtt-concurrent-query-action">
+            <button type="button" id="mqttConcurrentQuery" class="primary">并发查询 getConfig / getPermission</button>
+            <output id="mqttConcurrentQueryMessage" aria-live="polite"></output>
           </div>
         </div>
       </section>

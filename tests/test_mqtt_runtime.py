@@ -289,3 +289,31 @@ def test_late_reply_within_grace_is_kept_in_original_case():
     assert result["lateReplyRecovered"] is True
     assert result["replyGraceMs"] == 100
     mqtt_runtime.stop_mqtt_batch_session({"sessionId": session_id})
+
+
+def test_concurrent_queries_match_reversed_replies_without_crossing():
+    FakeClient.instances.clear()
+    started = mqtt_runtime.start_mqtt_batch_session(request_payload(), FAKE_MQTT)
+    session_id = started["sessionId"]
+    client = FakeClient.instances[0]
+    pending = []
+
+    def reply_in_reverse(client, topic, message):
+        pending.append(message)
+        if len(pending) == 2:
+            for current in reversed(pending):
+                successful_reply(client, topic, current)
+
+    client.publish_hook = reply_in_reverse
+    request = request_payload(mqttSessionId=session_id)
+    messages = [
+        protocol.cmd_request("getConfig", request["uuid"], "doorInfo"),
+        protocol.cmd_request("getPermission", request["uuid"], {"page": 0, "size": 5}),
+    ]
+    result = mqtt_runtime.run_mqtt_concurrent_queries(request, messages, FAKE_MQTT)
+
+    assert result["ok"] is True
+    assert result["summary"] == {"requested": 2, "received": 2, "missing": 0, "duplicate": 0, "unrelated": 0, "crossed": 0}
+    assert [item["cmd"] for item in result["results"]] == ["getConfig", "getPermission"]
+    assert all(item["ok"] for item in result["results"])
+    mqtt_runtime.stop_mqtt_batch_session({"sessionId": session_id})
