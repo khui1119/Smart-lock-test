@@ -464,6 +464,83 @@ def start_advanced_session(body: dict[str, Any], mqtt_executor: Callable[[dict[s
     return {"ok": True, "sessionId": session.session_id}
 
 
+def run_integrated_advanced_case(
+    body: dict[str, Any],
+    mqtt_executor: Callable[[dict[str, Any]], dict[str, Any]],
+) -> dict[str, Any]:
+    """Run one advanced group from the normal MQTT/BLE case list."""
+    group = str(body.get("advancedGroup") or "")
+    methods = {
+        "permission": "_permission_boundaries",
+        "config": "_config_boundaries",
+        "report": "_report_validation",
+        "idempotency": "_idempotency",
+        "bleSession": "_ble_session_robustness",
+        "bleResource": "_ble_resource_errors",
+    }
+    method_name = methods.get(group)
+    if not method_name:
+        raise protocol.ProtocolError("未知的集成自动化测试项")
+    needs_mqtt = group in {"permission", "config", "report", "idempotency"}
+    if needs_mqtt:
+        if not str(body.get("uuid") or "").strip():
+            raise protocol.ProtocolError("请填写设备 UUID")
+        if not str((body.get("broker") or {}).get("host") or "").strip():
+            raise protocol.ProtocolError("请填写 MQTT 地址")
+    else:
+        require_ble_session(str(body.get("bleSessionId") or ""))
+
+    session = AdvancedAutomationSession(uuid.uuid4().hex[:8], body, mqtt_executor)
+    started = time.time()
+    owns_mqtt_session = False
+    try:
+        session.mqtt_session_id = str(body.get("mqttSessionId") or "")
+        if needs_mqtt and not session.mqtt_session_id:
+            import paho.mqtt.client as mqtt
+            created = start_mqtt_batch_session(
+                {"broker": body["broker"], "timeout": body.get("timeout", 8)},
+                mqtt,
+            )
+            session.mqtt_session_id = str(created["sessionId"])
+            owns_mqtt_session = True
+        getattr(session, method_name)()
+    except Exception as exc:
+        session.error = str(exc)
+    finally:
+        if owns_mqtt_session and session.mqtt_session_id:
+            stop_mqtt_batch_session({"sessionId": session.mqtt_session_id})
+
+    passed = sum(item["status"] == "成功" for item in session.records)
+    failed = len(session.records) - passed
+    ok = not session.error and bool(session.records) and failed == 0
+    serial = protocol.serial_no()
+    protocol_name = "mqtt" if needs_mqtt else "ble"
+    return {
+        "ok": True,
+        "advancedOk": ok,
+        "advancedError": session.error,
+        "advancedRecords": session.records,
+        "advancedSummary": {"total": len(session.records), "passed": passed, "failed": failed},
+        "elapsedMs": int((time.time() - started) * 1000),
+        "published": {
+            "topic": "集成自动化流程",
+            "payload": {"serialNo": serial, "cmd": f"advanced.{group}", "group": group},
+        },
+        "replyTopic": "集成自动化结果",
+        "received": [{
+            "topic": "集成自动化结果",
+            "payload": (
+                {"serialNo": serial, "cmd": f"advanced.{group}", "code": "000000" if ok else "200000"}
+                if protocol_name == "mqtt"
+                else {"command": "*", "status": "0x00" if ok else "0x01", "businessLines": [session.error] if session.error else []}
+            ),
+        }, *[
+            {"topic": "集成自动化子项", "payload": record}
+            for record in session.records
+        ]],
+    }
+
+
 def poll_advanced_session(body: dict[str, Any]) -> dict[str, Any]:
     with ADVANCED_SESSIONS_LOCK:
         session = ADVANCED_SESSIONS.get(str(body.get("sessionId") or ""))

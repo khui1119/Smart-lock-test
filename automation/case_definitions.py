@@ -415,6 +415,21 @@ BLE_PRESETS["nfc.protocol.reserved"] = {
     "requiredCapabilities": ["credential.nfc"],
 }
 
+BLE_PRESETS.update({
+    "advanced.bleSession": {
+        "command": -2,
+        "category": "会话健壮性",
+        "title": "错误密钥、认证超时与重复读写",
+        "advancedGroup": "bleSession",
+    },
+    "advanced.bleResource": {
+        "command": -2,
+        "category": "资源传输异常",
+        "title": "A4/A5/A6 错误流程协议响应",
+        "advancedGroup": "bleResource",
+    },
+})
+
 for _resource_type, _resource_label in BLE_RESOURCE_FILE_TYPES.items():
     BLE_PRESETS[f"resource.type{_resource_type}.full"] = {
         "command": 0xA4,
@@ -622,6 +637,10 @@ def physical_permission_preset(
 
 
 COMMAND_PRESETS: dict[str, dict[str, Any]] = {
+    "advanced.permission": {"direction": "command", "cmd": "advanced.permission", "data": None, "advancedGroup": "permission"},
+    "advanced.config": {"direction": "command", "cmd": "advanced.config", "data": None, "advancedGroup": "config"},
+    "advanced.report": {"direction": "command", "cmd": "advanced.report", "data": None, "advancedGroup": "report"},
+    "advanced.idempotency": {"direction": "command", "cmd": "advanced.idempotency", "data": None, "advancedGroup": "idempotency"},
     "getConfig": {"direction": "command", "data": None},
     "getConfig.sysInfo": {"direction": "command", "cmd": "getConfig", "data": "sysInfo"},
     "getConfig.netInfo": {"direction": "command", "cmd": "getConfig", "data": "netInfo"},
@@ -1239,6 +1258,10 @@ for _case_id, _preset in {**BLE_PRESETS, **BLE_EVENT_PRESETS}.items():
     )
 
 CASE_META = {
+    "advanced.permission": ("权限", "权限容量、分页与增删边界闭环"),
+    "advanced.config": ("配置设置", "配置异常值未改写闭环"),
+    "advanced.report": ("事件上报", "开锁/落锁状态上报自动校验"),
+    "advanced.idempotency": ("远程控制", "开锁、落锁与配置命令幂等性"),
     "getConfig": ("配置查询", "查询全部配置"),
     "getConfig.sysInfo": ("配置查询", "查询系统信息"),
     "getConfig.netInfo": ("配置查询", "查询网络信息"),
@@ -1418,6 +1441,7 @@ def list_cases() -> list[dict[str, Any]]:
                 "replaces": sorted(MQTT_FULL_FLOW_REPLACEMENTS.get(key, set())),
                 "requiredCapabilities": list(preset.get("requiredCapabilities") or []),
                 "allowInvalid": bool(preset.get("allowInvalid") or preset.get("caseVariant") == "abnormal"),
+                "advancedGroup": preset.get("advancedGroup"),
             }
         )
     return cases
@@ -1493,6 +1517,7 @@ def list_ble_cases() -> list[dict[str, Any]]:
                 "physicalPasswords": preset.get("physicalPasswords"),
                 "verificationDelayMs": int(preset.get("verificationDelayMs") or 0),
                 "postDelayMs": int(preset.get("postDelayMs") or 0),
+                "advancedGroup": preset.get("advancedGroup"),
             }
         )
     return cases

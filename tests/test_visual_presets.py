@@ -10,6 +10,7 @@ from automation.cases import (
     COMMAND_PRESETS,
     DANGEROUS_PRESETS,
     list_cases,
+    list_ble_cases,
 )
 from automation.reporting import render_html_report, render_markdown_report
 from mqtt_protocol import WRITABLE_CONFIG_KEYS, cmd_request
@@ -30,6 +31,17 @@ def flatten_config_data(data):
         else:
             items[section] = value
     return items
+
+
+def test_integrated_automation_cases_are_in_existing_protocol_catalogs():
+    mqtt = {item["id"]: item for item in list_cases()}
+    ble = {item["id"]: item for item in list_ble_cases()}
+    assert mqtt["advanced.permission"]["category"] == "权限"
+    assert mqtt["advanced.config"]["category"] == "配置设置"
+    assert mqtt["advanced.report"]["category"] == "事件上报"
+    assert mqtt["advanced.idempotency"]["category"] == "远程控制"
+    assert ble["advanced.bleSession"]["category"] == "会话健壮性"
+    assert ble["advanced.bleResource"]["category"] == "资源传输异常"
 
 
 def test_custom_mqtt_command_uses_standard_envelope_without_source_code_registration():

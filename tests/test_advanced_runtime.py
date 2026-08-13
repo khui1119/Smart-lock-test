@@ -46,3 +46,22 @@ def test_start_without_ble_when_ble_groups_unselected(monkeypatch):
     result = advanced_runtime.start_advanced_session({"uuid": "LOCK001", "modelId": "001", "broker": {"host": "broker"}, "items": {"permission": True, "config": True, "bleSession": False, "bleResource": False, "report": False, "idempotency": False}}, lambda request: {})
     assert result["ok"] is True
     assert created[0].body["uuid"] == "LOCK001"
+
+
+def test_integrated_mqtt_group_uses_existing_batch_session(monkeypatch):
+    seen = []
+    monkeypatch.setattr(advanced_runtime.AdvancedAutomationSession, "_config_boundaries", lambda self: self.add("配置", "异常值", True, "通过"))
+    result = advanced_runtime.run_integrated_advanced_case({
+        "advancedGroup": "config", "uuid": "LOCK001", "broker": {"host": "broker"},
+        "mqttSessionId": "existing", "timeout": 1,
+    }, lambda request: seen.append(request) or {})
+    assert result["advancedOk"] is True
+    assert result["advancedSummary"] == {"total": 1, "passed": 1, "failed": 0}
+
+
+def test_integrated_ble_group_requires_existing_session(monkeypatch):
+    monkeypatch.setattr(advanced_runtime, "require_ble_session", lambda session_id: object() if session_id == "ble1" else None)
+    monkeypatch.setattr(advanced_runtime.AdvancedAutomationSession, "_ble_resource_errors", lambda self: self.add("BLE", "资源异常", True, "通过"))
+    result = advanced_runtime.run_integrated_advanced_case({"advancedGroup": "bleResource", "bleSessionId": "ble1"}, lambda request: {})
+    assert result["advancedOk"] is True
+    assert result["received"][0]["payload"]["status"] == "0x00"

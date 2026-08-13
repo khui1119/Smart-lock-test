@@ -184,6 +184,7 @@ const fields = {
   bleMqttKeepAlive: el("bleMqttKeepAlive"),
   bleMqttTls: el("bleMqttTls"),
   timeout: el("timeout"),
+  mqttPermissionCapacity: el("mqttPermissionCapacity"),
   mqttConcurrentQuery: el("mqttConcurrentQuery"),
   mqttConcurrentQueryMessage: el("mqttConcurrentQueryMessage"),
   firmwareReconnectTimeout: el("firmwareReconnectTimeout"),
@@ -326,6 +327,7 @@ function persistentPageFields() {
     fields.uuid,
     deviceProfileManager.mqttProfileField,
     fields.timeout,
+    fields.mqttPermissionCapacity,
     fields.firmwareReconnectTimeout,
     fields.firmwareType0Url,
     fields.firmwareType0Md5,
@@ -1730,6 +1732,7 @@ function buildRequest(caseId) {
         username: fields.username.value.trim(),
         password: fields.password.value,
       },
+      advancedGroup: preset.advancedGroup || "",
     };
   }
   const cmd = preset.cmd || caseId;
@@ -1784,6 +1787,8 @@ function buildRequest(caseId) {
       username: fields.username.value.trim(),
       password: fields.password.value,
     },
+    advancedGroup: preset.advancedGroup || "",
+    permissionCapacity: Number(fields.mqttPermissionCapacity.value || 0),
   };
 }
 
@@ -1971,6 +1976,18 @@ async function executeCaseWithClosure(caseId, item, context, sharedPhysicalBatch
   }
   const buildUrl = state.protocol === "ble" ? "/api/ble/build" : "/api/build";
   const runUrl = state.protocol === "ble" ? "/api/ble/run" : "/api/run";
+  if (request.advancedGroup) {
+    const result = await postJson("/api/advanced/run-case", {
+      ...request,
+      modelId: deviceProfileManager.selectedMqttProfile()?.modelId || "",
+      bleSessionId: state.bleSessionId,
+      mqttSessionId: state.mqttSessionId,
+      eventTimeout: Number(fields.robotEventTimeout.value || 10),
+    }, { abortable: true });
+    context.result = result;
+    context.built = { ok: true, topic: result.published?.topic, payload: result.published?.payload };
+    return { request, built: context.built, result };
+  }
   if (request.customWorkflow) {
     return runCustomMqttWorkflowCase(request, item, context, buildUrl, runUrl);
   }
@@ -3738,13 +3755,20 @@ function addRecord(item, request, built, result) {
   const protocolVerdict = physicalOwnsPrimary
     ? null
     : judgeResult(result, primarySent.payload, request.expectedCode);
-  const verdict = selectCaseBaseVerdict(
+  const integratedVerdict = request.advancedGroup
+    ? {
+        passed: result.advancedOk === true,
+        code: result.advancedOk ? (state.protocol === "ble" ? "0x00" : "000000") : (state.protocol === "ble" ? "0x01" : "200000"),
+        message: result.advancedError || `子项成功 ${result.advancedSummary?.passed || 0}，失败 ${result.advancedSummary?.failed || 0}`,
+      }
+    : null;
+  const verdict = integratedVerdict || selectCaseBaseVerdict(
     executionVerdict,
     preparationVerdict,
     protocolVerdict,
     physicalOwnsPrimary,
   );
-  const dataVerdict = !physicalOwnsPrimary && verdict.passed
+  const dataVerdict = !request.advancedGroup && !physicalOwnsPrimary && verdict.passed
     && (isSuccessExpectedCode(request.expectedCode) || (request.customCommand && request.customExpectedDataConfigured))
     ? judgeCaseData(item, request, result)
     : verdict;
@@ -3784,6 +3808,7 @@ function addRecord(item, request, built, result) {
     replyTopic: result.replyTopic || expectedReplyTopic(request),
     received: mergedReceived,
     timeline,
+    advancedRecords: result.advancedRecords || [],
     error: result.physical?.error || result.error || "",
     profileEvidence: result.profileEvidence || result.eligibility || deviceProfileManager.evaluateCase(item),
   };

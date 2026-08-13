@@ -40,7 +40,6 @@ def test_frontend_loads_pure_rule_modules():
     assert "function buildBleRestorationRequests" not in app
     assert "function readMqttCaseCatalog" not in app
     assert "function resolveCaseExecutionPlan" not in app
-    assert (ROOT / "web" / "advanced-automation.mjs").is_file()
     assert (ROOT / "web" / "ble-plain-format.mjs").is_file()
     assert (ROOT / "automation" / "advanced_runtime.py").is_file()
 
@@ -54,11 +53,13 @@ def test_large_runtime_files_keep_extracted_boundaries():
     assert "class RobotHttpClient" not in physical_runtime
 
 
-def test_advanced_automation_stays_out_of_main_web_runtime():
+def test_advanced_automation_uses_existing_protocol_pages():
     app = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
-    advanced = (ROOT / "web" / "advanced-automation.mjs").read_text(encoding="utf-8")
-    assert "/api/advanced/start" not in app
-    assert "/api/advanced/start" in advanced
+    index = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+    assert 'id="advancedTab"' not in index
+    assert 'id="advancedWorkspace"' not in index
+    assert "/api/advanced/run-case" in app
+    assert not (ROOT / "web" / "advanced-automation.mjs").exists()
     assert len(app.splitlines()) < 5850
 
 
