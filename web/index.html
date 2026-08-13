@@ -330,7 +330,12 @@
               <label>搜索 SN/名称<input id="bleSearchSn" placeholder="输入 SN 后可搜索连接" autocomplete="off" /></label>
               <label>扫描到的设备<select id="bleDeviceSelect"><option value="">未扫描</option></select></label>
               <label>广播自动识别型号<output id="bleDetectedProfile">未识别</output></label>
-              <label>认证秘钥<input id="bleAuthKey" value="" placeholder="16字节 HEX 或 16 位文本" autocomplete="off" /></label>
+              <label class="ble-auth-key-field">认证秘钥
+                <div class="ble-auth-key-control">
+                  <input id="bleAuthKey" value="" placeholder="16字节 HEX 或 16 位文本" autocomplete="off" />
+                  <div id="bleAuthKeyHistory" class="ble-auth-key-history hidden" aria-label="曾用认证秘钥"></div>
+                </div>
+              </label>
               <label>等待回复秒数<input id="bleTimeout" type="number" min="1" max="60" value="5" /></label>
             </div>
           </div>
@@ -750,6 +755,7 @@
       </main>
     </div>
     <script type="module" src="/app.js"></script>
+    <script type="module" src="/ble-auth-key-history.mjs"></script>
     <script type="module" src="/performance.mjs"></script>
   </body>
 </html>

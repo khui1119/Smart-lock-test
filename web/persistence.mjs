@@ -1,4 +1,6 @@
 const PAGE_CONFIG_STORAGE_KEY = "protocolAutomationPageConfigV1";
+const BLE_AUTH_KEY_HISTORY_STORAGE_KEY = "protocolAutomationBleAuthKeyHistoryV1";
+const BLE_AUTH_KEY_HISTORY_LIMIT = 12;
 const BLE_RESOURCE_DB_NAME = "protocolAutomationBleResources";
 const BLE_RESOURCE_STORE_NAME = "resources";
 const BLE_RESOURCE_DB_VERSION = 1;
@@ -48,6 +50,31 @@ export function restorePersistentFields(fields) {
   } catch (error) {
     console.warn("恢复页面配置失败", error);
   }
+}
+
+
+export function readBleAuthKeyHistory(storage = window.localStorage) {
+  try {
+    const values = JSON.parse(storage.getItem(BLE_AUTH_KEY_HISTORY_STORAGE_KEY) || "[]");
+    if (!Array.isArray(values)) return [];
+    return [...new Set(values.map((item) => String(item || "").trim()).filter(Boolean))]
+      .slice(0, BLE_AUTH_KEY_HISTORY_LIMIT);
+  } catch (error) {
+    console.warn("读取 BLE 认证秘钥历史失败", error);
+    return [];
+  }
+}
+
+
+export function writeBleAuthKeyHistory(values, storage = window.localStorage) {
+  const normalized = [...new Set((values || []).map((item) => String(item || "").trim()).filter(Boolean))]
+    .slice(0, BLE_AUTH_KEY_HISTORY_LIMIT);
+  try {
+    storage.setItem(BLE_AUTH_KEY_HISTORY_STORAGE_KEY, JSON.stringify(normalized));
+  } catch (error) {
+    console.warn("保存 BLE 认证秘钥历史失败", error);
+  }
+  return normalized;
 }
 
 

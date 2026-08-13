@@ -1139,6 +1139,76 @@ span {
   gap: 10px;
 }
 
+.ble-auth-key-control {
+  position: relative;
+}
+
+.ble-auth-key-control input {
+  width: 100%;
+}
+
+.ble-auth-key-history {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  max-height: 210px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 8px 20px rgba(17, 44, 77, 0.14);
+}
+
+.ble-auth-key-history-item {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border-bottom: 1px solid #eef1f5;
+}
+
+.ble-auth-key-history-item:last-child {
+  border-bottom: 0;
+}
+
+.ble-auth-key-history-select,
+.ble-auth-key-history-remove {
+  border: 0;
+  background: transparent;
+}
+
+.ble-auth-key-history-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 8px 10px;
+  overflow: hidden;
+  color: var(--text);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ble-auth-key-history-select:hover,
+.ble-auth-key-history-select:focus-visible {
+  background: #edf5ff;
+}
+
+.ble-auth-key-history-remove {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 32px;
+  color: var(--muted);
+  font-size: 20px;
+  line-height: 1;
+}
+
+.ble-auth-key-history-remove:hover,
+.ble-auth-key-history-remove:focus-visible {
+  color: var(--bad);
+  background: #fff3f2;
+}
+
 .ble-network-section + .ble-network-section {
   margin-top: 14px;
   border-top: 1px solid #cfe6ee;

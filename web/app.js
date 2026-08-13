@@ -200,6 +200,7 @@ const fields = {
   bleSearchSn: el("bleSearchSn"),
   bleDeviceSelect: el("bleDeviceSelect"),
   bleAuthKey: el("bleAuthKey"),
+  bleAuthKeyHistory: el("bleAuthKeyHistory"),
   bleTimeout: el("bleTimeout"),
   bleResourcePanel: el("bleResourcePanel"),
   bleResourceType0FileField: el("bleResourceType0FileField"),
@@ -237,10 +238,7 @@ const fields = {
   status: el("status"),
 };
 
-const deviceProfileManager = createDeviceProfileManager({
-  state, appendResultRecord, connectedBleDevice, maskBroker, renderCases, setStatus, updateAutomationModeUi,
-});
-
+const deviceProfileManager = createDeviceProfileManager({ state, appendResultRecord, connectedBleDevice, maskBroker, renderCases, setStatus, updateAutomationModeUi });
 init();
 
 async function init() {
