@@ -63,14 +63,15 @@ def test_advanced_automation_uses_existing_protocol_pages():
     assert len(app.splitlines()) < 5850
 
 
-def test_consistency_page_uses_dedicated_responsive_layout():
+def test_consistency_page_reuses_protocol_automation_layout():
     index = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
     styles = (ROOT / "web" / "styles.css").read_text(encoding="utf-8")
     assert 'class="performance-form-grid consistency-form-grid"' in index
-    assert 'class="performance-actions consistency-actions"' in index
-    assert "grid-template-columns: repeat(5, minmax(0, 1fr))" in styles
-    assert '.consistency-items input[type="checkbox"] { flex: 0 0 16px; width: 16px; height: 16px;' in styles
-    assert ".consistency-results:empty" in styles
+    assert 'class="consistency-layout"' in index
+    assert 'id="consistencyCaseList" class="case-list"' in index
+    assert 'id="consistencyResults" class="result-list"' in index
+    assert 'id="consistencyLog" class="event-log"' in index
+    assert "grid-template-columns: minmax(300px, .9fr) minmax(0, 2fr)" in styles
 
 
 def test_device_profile_is_the_only_runtime_capability_source():

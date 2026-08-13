@@ -72,7 +72,7 @@ from automation.performance_runtime import (
     start_wifi_performance,
     stop_wifi_performance,
 )
-from automation.consistency_runtime import poll_consistency_session, start_consistency_session
+from automation.consistency_runtime import list_consistency_cases, poll_consistency_session, start_consistency_session
 from automation.advanced_runtime import run_integrated_advanced_case
 from automation.serial_support import list_serial_ports
 from automation.reporting import (
@@ -355,6 +355,9 @@ class Handler(BaseHTTPRequestHandler):
                 "cases": list_ble_cases(),
                 "firmwareProfiles": ble_firmware_profiles_payload(),
             })
+            return
+        if parsed.path == "/api/consistency/cases":
+            self.write_json({"ok": True, "cases": list_consistency_cases()})
             return
         if parsed.path.startswith("/reports/"):
             self.serve_file(REPORT_ROOT, parsed.path.removeprefix("/reports/"))

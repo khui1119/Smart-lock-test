@@ -11,3 +11,50 @@ def test_consistency_mqtt_reader_extracts_door_configuration():
     result = {"received": [{"payload": {"data": {"doorInfo": {"sound": 1}}}}]}
 
     assert consistency_runtime._mqtt_value(result, "doorInfo", "sound") == 1
+
+
+def test_consistency_tlv_reader_supports_little_endian_multi_byte_values():
+    result = {"received": [{"payload": {"tlv": [{"tag": "0x15", "valueHex": "1400"}]}}]}
+
+    assert consistency_runtime._ble_tlv_value(result, "0x15") == 20
+
+
+def test_consistency_catalog_only_contains_positive_bidirectional_cases():
+    cases = consistency_runtime.list_consistency_cases()
+
+    assert {item["id"] for item in cases} >= {"config.openTimeout20", "config.soundOff", "config.soundOn"}
+    assert all(item["category"] == "配置设置" and item["defaultSelected"] for item in cases)
+
+
+def test_consistency_case_runs_ble_and_mqtt_write_directions(monkeypatch):
+    session = consistency_runtime.ConsistencySession("test", {"bleSessionId": "ble", "uuid": "device", "timeout": 1})
+    calls = []
+
+    def fake_ble(case_id):
+        calls.append(("ble", case_id))
+        value = "1400" if case_id == "config.queryOpenTimeout" else ""
+        return {"ok": True, "received": [{"payload": {"status": "0x00", "tlv": [{"tag": "0x15", "valueHex": value}]}}]}
+
+    def fake_mqtt(session_id, cmd, data, case_id):
+        calls.append(("mqtt", cmd, data, case_id))
+        payload = {"code": "000000"}
+        if cmd == "getConfig":
+            payload["data"] = {"doorInfo": {"openTimeout": 20}}
+        return {"ok": True, "received": [{"payload": payload}]}
+
+    monkeypatch.setattr(session, "_run_ble", fake_ble)
+    monkeypatch.setattr(session, "_run_mqtt", fake_mqtt)
+    case = next(item for item in consistency_runtime.CONSISTENCY_CASES if item.id == "config.openTimeout20")
+
+    result = session._run_case(case, "mqtt")
+
+    assert result["passed"] is True
+    assert [item["name"] for item in result["directions"]] == ["BLE 写入", "MQTT 写入"]
+    assert calls == [
+        ("ble", "config.openTimeout20s"),
+        ("ble", "config.queryOpenTimeout"),
+        ("mqtt", "getConfig", "doorInfo", "getConfig.doorInfo"),
+        ("mqtt", "setConfig", {"doorInfo": {"openTimeout": 20}}, "setConfig.openTimeout"),
+        ("mqtt", "getConfig", "doorInfo", "getConfig.doorInfo"),
+        ("ble", "config.queryOpenTimeout"),
+    ]

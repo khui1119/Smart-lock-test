@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import threading
-import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
@@ -11,8 +10,39 @@ from automation.ble_runtime import run_ble_visual_case_with_profile
 from automation.mqtt_runtime import start_mqtt_batch_session, stop_mqtt_batch_session
 
 
+@dataclass(frozen=True)
+class ConsistencyCase:
+    id: str
+    title: str
+    category: str
+    ble_write_case: str | None
+    ble_query_case: str
+    mqtt_section: str
+    mqtt_field: str
+    expected: int | None
+    ble_tag: str
+    mqtt_write_case: str
+    mqtt_case_id: str = "getConfig.doorInfo"
+
+
+CONSISTENCY_CASES: tuple[ConsistencyCase, ...] = (
+    ConsistencyCase("config.openTimeout20", "设置开门超时 20 秒", "配置设置", "config.openTimeout20s", "config.queryOpenTimeout", "doorInfo", "openTimeout", 20, "0x15", "setConfig.openTimeout"),
+    ConsistencyCase("config.soundOff", "关闭锁声音", "配置设置", "config.soundOff", "config.querySound", "doorInfo", "sound", 0, "0x02", "setConfig.soundOff"),
+    ConsistencyCase("config.soundOn", "开启锁声音", "配置设置", "config.soundOn", "config.querySound", "doorInfo", "sound", 1, "0x02", "setConfig.sound"),
+    ConsistencyCase("config.autoUnlockOff", "关闭自动开锁", "配置设置", "config.autoUnlockOff", "config.queryAutoUnlock", "doorInfo", "unlock", 0, "0x03", "setConfig.unlockOff"),
+    ConsistencyCase("config.autoUnlockOn", "开启自动开锁", "配置设置", "config.autoUnlockOn", "config.queryAutoUnlock", "doorInfo", "unlock", 1, "0x03", "setConfig.unlock"),
+    ConsistencyCase("config.autoLockOff", "关闭自动落锁", "配置设置", "config.autoLockOff", "config.queryAutoLock", "doorInfo", "lock", 0, "0x04", "setConfig.lockOff"),
+    ConsistencyCase("config.autoLockOn", "开启自动落锁", "配置设置", "config.autoLockOn", "config.queryAutoLock", "doorInfo", "lock", 1, "0x04", "setConfig.lock"),
+    ConsistencyCase("config.keyboardOff", "禁用键盘", "配置设置", "config.keyboardOff", "config.queryKeyboard", "doorInfo", "keyboard", 0, "0x05", "setConfig.keyboardOff"),
+    ConsistencyCase("config.keyboardOn", "启用键盘", "配置设置", "config.keyboardOn", "config.queryKeyboard", "doorInfo", "keyboard", 1, "0x05", "setConfig.keyboard"),
+)
+
 _SESSIONS: dict[str, "ConsistencySession"] = {}
 _LOCK = threading.Lock()
+
+
+def list_consistency_cases() -> list[dict[str, Any]]:
+    return [{"id": item.id, "title": item.title, "category": item.category, "defaultSelected": True} for item in CONSISTENCY_CASES]
 
 
 def _reply_ok(result: dict[str, Any]) -> bool:
@@ -38,16 +68,22 @@ def _mqtt_value(result: dict[str, Any], section: str, field: str) -> Any:
     return None
 
 
-def _ble_switch_value(result: dict[str, Any], tag: str) -> int | None:
+def _ble_tlv_value(result: dict[str, Any], tag: str) -> int | None:
     for item in result.get("received") or []:
         payload = item.get("payload") if isinstance(item, dict) else None
         for tlv in (payload or {}).get("tlv") or []:
             if str(tlv.get("tag") or "").upper() != tag.upper():
                 continue
             raw = str(tlv.get("valueHex") or "").replace(" ", "")
-            if len(raw) == 2:
-                return int(raw, 16)
+            try:
+                return int.from_bytes(bytes.fromhex(raw), "little") if raw else None
+            except ValueError:
+                return None
     return None
+
+
+def _ble_switch_value(result: dict[str, Any], tag: str) -> int | None:
+    return _ble_tlv_value(result, tag)
 
 
 @dataclass
@@ -63,6 +99,10 @@ class ConsistencySession:
     def start(self) -> None:
         threading.Thread(target=self._run, name=f"consistency-{self.session_id}", daemon=True).start()
 
+    def _line(self, message: str) -> None:
+        with self.lock:
+            self.lines.append(message)
+
     def _run(self) -> None:
         broker = self.body.get("broker") or {}
         mqtt_session_id = ""
@@ -72,42 +112,59 @@ class ConsistencySession:
             mqtt = importlib.import_module("paho.mqtt.client")
             started = start_mqtt_batch_session({"broker": broker, "timeout": self.body.get("timeout", 8)}, mqtt)
             mqtt_session_id = str(started["sessionId"])
-            cases = [
-                ("设备状态", "devInfo.queryStatus", "getConfig", "doorInfo", None, None),
-                ("锁声音开启", "config.soundOn", "getConfig", "doorInfo", "config.querySound", ("sound", "0x02", 1)),
-                ("锁声音关闭", "config.soundOff", "getConfig", "doorInfo", "config.querySound", ("sound", "0x02", 0)),
-                ("自动开锁开启", "config.autoUnlockOn", "getConfig", "doorInfo", "config.queryAutoUnlock", ("unlock", "0x03", 1)),
-                ("自动落锁开启", "config.autoLockOn", "getConfig", "doorInfo", "config.queryAutoLock", ("lock", "0x04", 1)),
-                ("键盘启用", "config.keyboardOn", "getConfig", "doorInfo", "config.queryKeyboard", ("keyboard", "0x05", 1)),
-            ]
-            for title, write_case, mqtt_cmd, mqtt_data, query_case, mapping in cases:
-                if not self.body.get("items", {}).get(write_case, True):
+            selected = set(self.body.get("caseIds") or [])
+            for case in CONSISTENCY_CASES:
+                if selected and case.id not in selected:
                     continue
-                request = {"caseId": write_case, "sessionId": self.body["bleSessionId"], "timeout": self.body.get("timeout", 8), "ble": {"headerMode": "none"}}
-                ble_write = run_ble_visual_case_with_profile(request)
-                mqtt_result = self._run_mqtt(mqtt_session_id, mqtt_cmd, mqtt_data)
-                ble_query = run_ble_visual_case_with_profile({**request, "caseId": query_case}) if query_case else ble_write
-                expected = mapping[2] if mapping else None
-                ble_value = _ble_switch_value(ble_query, mapping[1]) if mapping else None
-                mqtt_value = _mqtt_value(mqtt_result, "doorInfo", mapping[0]) if mapping else None
-                passed = _ble_ok(ble_write) and _ble_ok(ble_query) and _reply_ok(mqtt_result)
-                if mapping:
-                    passed = passed and ble_value == expected and mqtt_value == expected
-                record = {"title": title, "passed": passed, "bleWrite": ble_write, "bleQuery": ble_query, "mqtt": mqtt_result, "expected": expected, "bleValue": ble_value, "mqttValue": mqtt_value}
+                self._line(f"开始：{case.title}")
+                try:
+                    record = self._run_case(case, mqtt_session_id)
+                except Exception as exc:
+                    record = {"id": case.id, "title": case.title, "category": case.category, "passed": False, "error": str(exc), "expected": case.expected, "directions": []}
                 with self.lock:
                     self.records.append(record)
-                    self.lines.append(f"{'通过' if passed else '失败'}：{title} | BLE={ble_value if mapping else '已回复'} MQTT={mqtt_value if mapping else '已回复'}")
-            self.state = "completed"
+                    self.lines.append(f"{'通过' if record['passed'] else '失败'}：{case.title}{' | ' + record.get('error', '') if record.get('error') else ''}")
+            self.state = "completed" if self.records else "failed"
+            if not self.records:
+                self.error = "未选择一致性验证项目"
         except Exception as exc:
             self.error = str(exc)
             self.state = "failed"
         finally:
             if mqtt_session_id:
-                stop_mqtt_batch_session({"mqttSessionId": mqtt_session_id})
+                stop_mqtt_batch_session({"sessionId": mqtt_session_id})
 
-    def _run_mqtt(self, session_id: str, cmd: str, data: Any) -> dict[str, Any]:
+    def _run_case(self, case: ConsistencyCase, mqtt_session_id: str) -> dict[str, Any]:
+        if case.expected is None or not case.ble_write_case:
+            raise protocol.ProtocolError("该一致性项目缺少可回查写入定义")
+        mqtt_data = {case.mqtt_section: {case.mqtt_field: case.expected}}
+
+        ble_write = self._run_ble(case.ble_write_case)
+        ble_after_ble = self._run_ble(case.ble_query_case)
+        mqtt_after_ble = self._run_mqtt(mqtt_session_id, "getConfig", case.mqtt_section, case.mqtt_case_id)
+        ble_direction = self._direction_result("BLE 写入", case, ble_write, ble_after_ble, mqtt_after_ble)
+
+        mqtt_write = self._run_mqtt(mqtt_session_id, "setConfig", mqtt_data, case.mqtt_write_case)
+        mqtt_after_mqtt = self._run_mqtt(mqtt_session_id, "getConfig", case.mqtt_section, case.mqtt_case_id)
+        ble_after_mqtt = self._run_ble(case.ble_query_case)
+        mqtt_direction = self._direction_result("MQTT 写入", case, mqtt_write, ble_after_mqtt, mqtt_after_mqtt, write_is_ble=False)
+
+        passed = ble_direction["passed"] and mqtt_direction["passed"]
+        return {"id": case.id, "title": case.title, "category": case.category, "passed": passed, "expected": case.expected, "directions": [ble_direction, mqtt_direction]}
+
+    def _direction_result(self, name: str, case: ConsistencyCase, write: dict[str, Any], ble_query: dict[str, Any], mqtt_query: dict[str, Any], *, write_is_ble: bool = True) -> dict[str, Any]:
+        ble_value = _ble_tlv_value(ble_query, case.ble_tag)
+        mqtt_value = _mqtt_value(mqtt_query, case.mqtt_section, case.mqtt_field)
+        write_ok = _ble_ok(write) if write_is_ble else _reply_ok(write)
+        passed = write_ok and _ble_ok(ble_query) and _reply_ok(mqtt_query) and ble_value == case.expected and mqtt_value == case.expected
+        return {"name": name, "passed": passed, "write": write, "bleQuery": ble_query, "mqttQuery": mqtt_query, "bleValue": ble_value, "mqttValue": mqtt_value}
+
+    def _run_ble(self, case_id: str) -> dict[str, Any]:
+        return run_ble_visual_case_with_profile({"caseId": case_id, "sessionId": self.body["bleSessionId"], "timeout": self.body.get("timeout", 8), "ble": {"headerMode": "none"}})
+
+    def _run_mqtt(self, session_id: str, cmd: str, data: Any, case_id: str) -> dict[str, Any]:
         from mqtt_visual_runner import run_mqtt_case_with_profile
-        request = {"uuid": self.body["uuid"], "cmd": cmd, "data": data, "timeout": self.body.get("timeout", 8), "mqttSessionId": session_id, "caseId": "getConfig.doorInfo"}
+        request = {"uuid": self.body["uuid"], "cmd": cmd, "data": data, "timeout": self.body.get("timeout", 8), "mqttSessionId": session_id, "caseId": case_id, "modelId": self.body.get("modelId")}
         return run_mqtt_case_with_profile(request)
 
     def payload(self) -> dict[str, Any]:
@@ -119,7 +176,7 @@ def start_consistency_session(body: dict[str, Any]) -> dict[str, Any]:
     if not str(body.get("bleSessionId") or "").strip():
         from automation.ble_runtime import BLE_SESSIONS, BLE_SESSIONS_LOCK
         with BLE_SESSIONS_LOCK:
-            sessions = list(BLE_SESSIONS)
+            sessions = [key for key, value in BLE_SESSIONS.items() if value.status().get("connected") and value.status().get("authenticated")]
         if len(sessions) != 1:
             raise protocol.ProtocolError("请先在 BLE 自动化页面连接并认证唯一的门锁")
         body = dict(body, bleSessionId=sessions[0])
@@ -127,6 +184,8 @@ def start_consistency_session(body: dict[str, Any]) -> dict[str, Any]:
         raise protocol.ProtocolError("请填写设备 UUID")
     if not str((body.get("broker") or {}).get("host") or "").strip():
         raise protocol.ProtocolError("请填写 MQTT 地址")
+    if not body.get("caseIds"):
+        raise protocol.ProtocolError("请至少选择一个一致性验证项目")
     session = ConsistencySession(uuid.uuid4().hex[:8], body)
     with _LOCK:
         _SESSIONS[session.session_id] = session

@@ -81,14 +81,13 @@ body {
 
 .consistency-workspace {
   width: 100%;
-  max-width: 1120px;
+  max-width: 1480px;
   margin: 0 auto;
-  padding: 20px 24px 40px;
+  padding: 12px 14px 30px;
 }
 
-.consistency-panel {
-  padding: 24px;
-  overflow: hidden;
+.consistency-connection {
+  padding: 18px;
 }
 
 .consistency-panel-head {
@@ -110,32 +109,21 @@ body {
   gap: 14px 16px;
 }
 
-.consistency-password-field {
-  grid-column: span 2;
-}
-
-.consistency-items {
+.consistency-layout {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 10px;
-  margin: 20px 0 0;
-  padding: 16px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: #f8fafc;
+  grid-template-columns: minmax(300px, .9fr) minmax(0, 2fr);
+  gap: 12px;
+  align-items: start;
+  margin-top: 12px;
 }
 
-.consistency-items legend { padding: 0 6px; font-weight: 700; color: var(--text); }
-.consistency-items label { display: flex; min-width: 0; gap: 9px; align-items: center; padding: 9px 10px; border: 1px solid transparent; border-radius: 8px; background: #fff; color: var(--text); cursor: pointer; }
-.consistency-items label:hover { border-color: #b7d8e5; background: var(--accent-soft); }
-.consistency-items label span { min-width: 0; line-height: 1.35; overflow-wrap: anywhere; }
-.consistency-items input[type="checkbox"] { flex: 0 0 16px; width: 16px; height: 16px; margin: 0; padding: 0; }
-.consistency-actions { align-items: center; margin-top: 16px; }
-.consistency-actions .performance-action-message { max-width: none; }
-.consistency-results { display: grid; gap: 8px; margin-top: 18px; }
-.consistency-results:empty { display: none; }
-.consistency-result { display: grid; grid-template-columns: 56px minmax(150px, .8fr) minmax(260px, 1.4fr); gap: 12px; align-items: center; padding: 11px 14px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
-.consistency-result.ok { border-color: rgba(18, 132, 74, .35); }.consistency-result.bad { border-color: rgba(189, 44, 34, .35); }.consistency-result strong { color: var(--ok); }.consistency-result.bad strong { color: var(--bad); }.consistency-result small { color: var(--muted); }
+.consistency-case-panel,
+.consistency-result-panel {
+  min-width: 0;
+}
+
+.consistency-case-panel .case-list { max-height: calc(100vh - 330px); }
+.consistency-result-row { grid-template-columns: minmax(0, 1fr) auto; }
 
 .performance-workspace {
   display: grid;
@@ -1877,8 +1865,8 @@ pre {
     grid-column: auto;
   }
 
-  .consistency-items {
-    grid-template-columns: repeat(3, minmax(140px, 1fr));
+  .consistency-layout {
+    grid-template-columns: minmax(280px, .8fr) minmax(0, 1.5fr);
   }
 
   .ble-config-body,
@@ -2063,7 +2051,7 @@ pre {
     padding: 12px;
   }
 
-  .consistency-panel {
+  .consistency-connection {
     padding: 16px;
   }
 
@@ -2071,17 +2059,12 @@ pre {
     align-items: flex-start;
   }
 
-  .consistency-form-grid,
-  .consistency-items {
+  .consistency-form-grid {
     grid-template-columns: 1fr;
   }
 
-  .consistency-result {
-    grid-template-columns: 52px 1fr;
-  }
-
-  .consistency-result small {
-    grid-column: 1 / -1;
+  .consistency-layout {
+    grid-template-columns: 1fr;
   }
 
   .application-frame {

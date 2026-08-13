@@ -107,6 +107,7 @@ BLE_PRESETS: dict[str, dict[str, Any]] = {
     ),
     "config.queryOpenTimeout": {"command": 0x07, "tlv": [{"tag": 0x15, "valueHex": ""}], "category": "设备配置", "title": "查询开门超时时长"},
     "config.openTimeout15s": {"command": 0x07, "tlv": [{"tag": 0x15, "valueHex": "0F00"}], "category": "设备配置", "title": "配置开门超时 15 秒", "dangerous": True},
+    "config.openTimeout20s": {"command": 0x07, "tlv": [{"tag": 0x15, "valueHex": "1400"}], "category": "设备配置", "title": "配置开门超时 20 秒", "internal": True},
     "config.autoLockDelay30s": {"command": 0x07, "tlv": [{"tag": 0x04, "valueHex": "0130750000"}], "category": "设备配置", "title": "配置自动落锁 30 秒", "dangerous": True},
     "rssi.query": {"command": 0x08, "dataHex": "", "category": "蓝牙信号", "title": "获取蓝牙 RSSI"},
     "whitelist.addPassword": {"command": 0x10, "dataHex": ble_whitelist_record("123456", 0x00, 0x00, "Test"), "category": "白名单", "title": "添加密码白名单", "dangerous": True},
