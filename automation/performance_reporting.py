@@ -80,8 +80,12 @@ def evaluate_wifi_result(test_type: str, summary: dict[str, Any], thresholds: di
     if test_type == "wifi-stability":
         checks.extend(evaluate_wifi_result("ping", summary.get("ping") or {}, t)["checks"])
         mqtt = summary.get("mqtt") or {}
+        business = mqtt.get("business") or {}
+        business_total = sum(float((item or {}).get("succeeded", 0) or 0) + float((item or {}).get("failed", 0) or 0) for item in business.values())
+        business_failed = sum(float((item or {}).get("failed", 0) or 0) for item in business.values())
+        business_failure_rate = business_failed * 100 / business_total if business_total else 0
         checks.extend([_check("MQTT 平均 RTT", mqtt.get("averageRttMs"), "<=", t.get("maxMqttRttMs", 1000)),
-                       _check("MQTT 丢失率", mqtt.get("lossPercent"), "<=", t.get("maxMqttLossPercent", 1)),
+                       _check("随机业务失败率", business_failure_rate, "<=", t.get("maxBusinessFailureRate", 1)),
                         _check("锁与 Broker 断开次数", mqtt.get("deviceDisconnectReports"), "<=", t.get("maxDeviceDisconnects", 0))])
     return _result(checks)
 
@@ -713,12 +717,16 @@ def _wifi_sections_html(records: list[dict[str, Any]]) -> str:
 def _wifi_stability_rows(record: dict[str, Any]) -> tuple[list[str], list[list[str]]]:
     summary = record.get("summary") or {}
     ping, mqtt = summary.get("ping") or {}, summary.get("mqtt") or {}
-    return ["Ping 发送/接收（个）", "Ping 丢包率（%）", "Ping 平均/P95 时延（ms）", "MQTT 发送/应答（次）", "MQTT 丢失率（%）", "MQTT 平均/P95 RTT（ms）", "锁与 Broker 断开/重连（次）"], [[
+    business = mqtt.get("business") or {}
+    config, unlock, lock = business.get("config") or {}, business.get("unlock") or {}, business.get("lock") or {}
+    return ["Ping 发送/接收（个）", "Ping 丢包率（%）", "Ping 平均/P95 时延（ms）", "随机业务发送/应答（次）", "配置查询 成功/失败/平均/峰值RTT(ms)", "开锁 成功/失败/平均/峰值RTT(ms)", "落锁 成功/失败/平均/峰值RTT(ms)", "MQTT 平均/P95 RTT（ms）", "锁与 Broker 断开/重连（次）"], [[
         f"{_report_scalar(ping.get('sent'))} / {_report_scalar(ping.get('received'))}",
         f"{_report_scalar(ping.get('lossPercent'))}%",
         f"{_report_ms(ping.get('averageMs'))} / {_report_ms(ping.get('p95Ms'))}",
         f"{_report_scalar(mqtt.get('sent'))} / {_report_scalar(mqtt.get('received'))}",
-        f"{_report_scalar(mqtt.get('lossPercent'))}%",
+        f"{_report_scalar(config.get('succeeded'))} / {_report_scalar(config.get('failed'))} / {_report_ms(config.get('averageRttMs'))} / {_report_ms(config.get('maxRttMs'))}",
+        f"{_report_scalar(unlock.get('succeeded'))} / {_report_scalar(unlock.get('failed'))} / {_report_ms(unlock.get('averageRttMs'))} / {_report_ms(unlock.get('maxRttMs'))}",
+        f"{_report_scalar(lock.get('succeeded'))} / {_report_scalar(lock.get('failed'))} / {_report_ms(lock.get('averageRttMs'))} / {_report_ms(lock.get('maxRttMs'))}",
         f"{_report_ms(mqtt.get('averageRttMs'))} / {_report_ms(mqtt.get('p95RttMs'))}",
         f"{_report_scalar(mqtt.get('deviceDisconnectReports'))} / {_report_scalar(mqtt.get('deviceReconnectReports'))}",
     ]]

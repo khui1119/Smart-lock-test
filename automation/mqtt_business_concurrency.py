@@ -41,6 +41,10 @@ def percentile(values: list[float], ratio: float) -> float | None:
     return round(sorted(values)[max(0, math.ceil(len(values) * ratio) - 1)], 3)
 
 
+def matching_pending_serial(pending: dict[str, Any], reply_serial: Any) -> str | None:
+    return next((serial for serial in pending if protocol.serial_matches(serial, reply_serial)), None)
+
+
 def operation_for(sequence: int, client_index: int) -> dict[str, Any]:
     name, command, data = BUSINESS_SEQUENCE[sequence % len(BUSINESS_SEQUENCE)]
     code = f"8{client_index:02d}{(sequence // len(BUSINESS_SEQUENCE)) % 1000:03d}"
@@ -140,12 +144,17 @@ class MqttBusinessConcurrencyRunner:
         pending: dict[str, dict[str, Any]] = {}
         completed: set[str] = set()
         condition = threading.Condition()
-        ready = threading.Event()
+        connected = threading.Event()
+        subscribed = threading.Event()
         client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=client_id)
         if self.config.get("username"): client.username_pw_set(self.config["username"], self.config.get("password") or None)
         def on_connect(c, _u, _f, reason, _p=None):
             if int(getattr(reason, "value", reason)) == 0:
-                c.subscribe(protocol.CMD_REPLY_TOPIC, qos=1); ready.set()
+                connected.set()
+                c.subscribe(protocol.CMD_REPLY_TOPIC, qos=1)
+        def on_subscribe(_c, _u, _mid, reason_codes, _p=None):
+            if not reason_codes or all(int(getattr(code, "value", code)) < 128 for code in reason_codes):
+                subscribed.set()
         def on_message(_c, _u, message):
             try: payload = json.loads(message.payload.decode("utf-8"))
             except Exception:
@@ -156,7 +165,8 @@ class MqttBusinessConcurrencyRunner:
                     for item in reversed(self.requests):
                         if item.get("serialNo") == serial: item["duplicates"] = int(item.get("duplicates") or 0) + 1; break
                     self.emit(f"[{client_id}] ← 重复回复 serialNo={serial}"); return
-                item = pending.get(serial)
+                request_serial = matching_pending_serial(pending, serial)
+                item = pending.get(request_serial) if request_serial else None
                 if item is None:
                     with self.serial_lock:
                         known_other_client = serial in self.serial_owners
@@ -170,14 +180,17 @@ class MqttBusinessConcurrencyRunner:
                 item["code"] = payload.get("code")
                 item["rttMs"] = round((time.monotonic() - item["sentAtMono"]) * 1000, 3)
                 item["status"] = "success" if payload.get("code") == protocol.SUCCESS_CODE else "abnormal"
-                pending.pop(serial, None); completed.add(serial); condition.notify_all()
+                pending.pop(request_serial, None); completed.add(request_serial); condition.notify_all()
                 stats["received"] += 1
                 self.emit(f"[{client_id}] ← {item['name']} serialNo={serial} code={payload.get('code')} RTT={item['rttMs']} ms")
-        client.on_connect, client.on_message = on_connect, on_message
+        client.on_connect, client.on_subscribe, client.on_message = on_connect, on_subscribe, on_message
         try:
             client.connect(self.config["host"], self.config["port"], keepalive=self.config["keepalive"]); client.loop_start()
-            if not ready.wait(min(10, self.config["timeoutMs"] / 1000 + 2)):
-                self.emit(f"[{client_id}] 连接或订阅超时"); return
+            setup_timeout = min(10, self.config["timeoutMs"] / 1000 + 2)
+            if not connected.wait(setup_timeout):
+                self.emit(f"[{client_id}] 连接 Broker 超时"); return
+            if not subscribed.wait(setup_timeout):
+                self.emit(f"[{client_id}] 等待应答主题订阅确认超时"); return
             ready_event.set()
             if not start_gate.wait(min(12, self.config["timeoutMs"] / 1000 + 4)):
                 self.emit(f"[{client_id}] 等待并发统一起跑超时"); return

@@ -5,7 +5,7 @@ import pytest
 
 import mqtt_protocol as protocol
 from automation import ble_concurrency_runtime, ble_performance_runtime, performance_reporting, performance_runtime, serial_support
-from automation.mqtt_business_concurrency import BUSINESS_SEQUENCE, operation_for, parse_stages, summarize_stage
+from automation.mqtt_business_concurrency import BUSINESS_SEQUENCE, matching_pending_serial, operation_for, parse_stages, summarize_stage
 
 
 def test_build_ping_command_uses_validated_argument_list():
@@ -98,6 +98,11 @@ def test_mqtt_business_sequence_keeps_permission_code_for_add_delete_query_cycle
     add, delete, query = operation_for(2, 1), operation_for(3, 1), operation_for(4, 1)
     assert add["data"]["code"] == delete["data"]["code"] == query["data"]["code"]
     assert parse_stages("1→2→4") == [1, 2, 4]
+
+
+def test_mqtt_concurrency_matches_device_truncated_reply_serial():
+    assert matching_pending_serial({"f49b7978e2104bb4": {}}, "f49b7978e2") == "f49b7978e2104bb4"
+    assert matching_pending_serial({"f49b7978e2104bb4": {}}, "deadbeef") is None
 
 
 def test_ble_concurrency_config_uses_selected_ports_and_public_rssi_interval():
@@ -197,8 +202,8 @@ def test_wifi_stability_report_does_not_duplicate_primary_ping_command(tmp_path:
 def test_wifi_stability_evaluation_has_configured_thresholds():
     result = performance_reporting.evaluate_wifi_result(
         "wifi-stability",
-        {"ping": {"averageMs": 2, "p95Ms": 3, "lossPercent": 0}, "mqtt": {"averageRttMs": 10, "lossPercent": 0, "deviceDisconnectReports": 0}},
-        {"maxAverageMs": 100, "maxP95Ms": 200, "maxLossPercent": 1, "maxMqttRttMs": 1000, "maxMqttLossPercent": 1, "maxDeviceDisconnects": 0},
+        {"ping": {"averageMs": 2, "p95Ms": 3, "lossPercent": 0}, "mqtt": {"averageRttMs": 10, "deviceDisconnectReports": 0, "business": {"config": {"succeeded": 1, "failed": 0}}}},
+        {"maxAverageMs": 100, "maxP95Ms": 200, "maxLossPercent": 1, "maxMqttRttMs": 1000, "maxBusinessFailureRate": 1, "maxDeviceDisconnects": 0},
     )
 
     assert result["passed"] is True
@@ -207,7 +212,7 @@ def test_wifi_stability_evaluation_has_configured_thresholds():
 
 def test_wifi_stability_uses_only_device_disconnect_reports_for_verdict():
     thresholds = {"maxAverageMs": 100, "maxP95Ms": 200, "maxLossPercent": 1, "maxMqttRttMs": 1000, "maxMqttLossPercent": 1, "maxDeviceDisconnects": 0}
-    summary = {"ping": {"averageMs": 2, "p95Ms": 3, "lossPercent": 0}, "mqtt": {"averageRttMs": 10, "lossPercent": 0, "clientDisconnects": 9, "deviceDisconnectReports": 0}}
+    summary = {"ping": {"averageMs": 2, "p95Ms": 3, "lossPercent": 0}, "mqtt": {"averageRttMs": 10, "clientDisconnects": 9, "deviceDisconnectReports": 0, "business": {"config": {"succeeded": 1, "failed": 0}}}}
 
     result = performance_reporting.evaluate_wifi_result("wifi-stability", summary, thresholds)
 
@@ -229,7 +234,7 @@ def test_wifi_stability_runtime_stops_ping_when_initial_mqtt_connection_fails():
     source = Path(performance_runtime.__file__).read_text(encoding="utf-8")
 
     assert "MQTT 初始连接失败" in source
-    assert "未发送 getConfig，测试已停止" in source
+    assert "未发送随机业务，测试已停止" in source
     assert "process.terminate()" in source
 
 
@@ -243,15 +248,33 @@ def test_mqtt_reason_code_supports_paho_v2_reason_code_objects():
 
 def test_wifi_stability_uses_random_client_id_and_shared_serial_matching():
     command, config = performance_runtime.build_wifi_command({
-        "testType": "wifi-stability", "host": "192.168.1.1", "duration": 10, "pingSize": 32,
-        "mqttProbeIntervalMs": 100, "mqttProbeTimeoutMs": 100, "mqtt": {"host": "192.168.1.5", "port": 1883, "uuid": "1167EA"}, "lockWifiSsid": "test-ap",
+        "testType": "wifi-stability", "host": "192.168.1.1", "duration": 60, "pingSize": 32,
+        "businessMinIntervalMinutes": 30, "businessMaxIntervalMinutes": 90, "mqttProbeTimeoutMs": 100, "mqtt": {"host": "192.168.1.5", "port": 1883, "uuid": "1167EA"}, "lockWifiSsid": "test-ap",
     })
     source = Path(performance_runtime.__file__).read_text(encoding="utf-8")
 
     assert command[:2] == ["ping", "192.168.1.1"]
     assert config["mqtt"]["clientId"].startswith("wifi-stability-")
     assert config["mqtt"]["clientId"] != config["mqtt"]["uuid"]
+    assert config["mqtt"]["businessMinIntervalMinutes"] == 30
+    assert config["mqtt"]["businessMaxIntervalMinutes"] == 90
     assert "protocol.serial_matches(serial, reply_serial)" in source
+
+
+def test_wifi_stability_rejects_reversed_random_business_interval():
+    with pytest.raises(protocol.ProtocolError, match="最大间隔不能小于最小间隔"):
+        performance_runtime.build_wifi_command({
+            "testType": "wifi-stability", "host": "192.168.1.1", "duration": 60, "pingSize": 32,
+            "businessMinIntervalMinutes": 90, "businessMaxIntervalMinutes": 30, "mqttProbeTimeoutMs": 100,
+            "mqtt": {"host": "192.168.1.5", "port": 1883, "uuid": "1167EA"}, "lockWifiSsid": "test-ap",
+        })
+
+
+def test_mqtt_concurrency_waits_for_suback_and_accepts_truncated_serial():
+    source = Path(performance_runtime.__file__).with_name("mqtt_business_concurrency.py").read_text(encoding="utf-8")
+    assert "client.on_connect, client.on_subscribe, client.on_message" in source
+    assert "subscribed.wait(setup_timeout)" in source
+    assert "matching_pending_serial(pending, serial)" in source
 
 
 def test_wifi_stability_report_includes_metrics_and_threshold_table(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
