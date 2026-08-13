@@ -170,10 +170,30 @@ def summarize_ble_performance_events(test_type: str, firmware_summary: dict[str,
             summary[f"{prefix}Failed"] = sum(item.get("success") is not True for item in action_rows)
     rssi = [_number(item.get("value")) for item in events if item.get("type") == "rssi"]
     rssi.extend(_number(item.get("scanRssi")) for item in events if item.get("type") in {"sample", "query-result", "progress"})
-    rssi.extend(_number(firmware_summary.get(key)) for key in ("scanRssi", "rssiAverage", "rssiMin", "rssiMax"))
     rssi = [value for value in rssi if value is not None]
-    if rssi:
+    firmware_rssi_samples = int(firmware_summary.get("rssiSamples") or 0)
+    firmware_rssi_sum = _number(firmware_summary.get("rssiSum"))
+    if firmware_rssi_samples > len(rssi) and firmware_rssi_sum is not None:
+        summary.update({
+            "rssiSamples": firmware_rssi_samples,
+            "rssiMin": _number(firmware_summary.get("rssiMin")),
+            "rssiAverage": round(firmware_rssi_sum / firmware_rssi_samples, 2),
+            "rssiMax": _number(firmware_summary.get("rssiMax")),
+        })
+    elif rssi:
         summary.update({"rssiSamples": len(rssi), "rssiMin": min(rssi), "rssiAverage": round(sum(rssi) / len(rssi), 2), "rssiMax": max(rssi)})
+    elif _number(firmware_summary.get("rssiAverage")) is not None:
+        # Final firmware summary is the reliable fallback when high-volume
+        # UART progress events are dropped before reaching the host.
+        summary.update({
+            "rssiSamples": int(firmware_summary.get("rssiSamples") or 1),
+            "rssiMin": _number(firmware_summary.get("rssiMin")),
+            "rssiAverage": round(_number(firmware_summary.get("rssiAverage")), 2),
+            "rssiMax": _number(firmware_summary.get("rssiMax")),
+        })
+    elif _number(firmware_summary.get("scanRssi")) is not None:
+        scan_rssi = _number(firmware_summary.get("scanRssi"))
+        summary.update({"rssiSamples": 1, "rssiMin": scan_rssi, "rssiAverage": scan_rssi, "rssiMax": scan_rssi})
     if test_type in {"stress", "parametersweep"}:
         summary["disconnects"] = len(disconnects) if disconnects else int(summary.get("disconnects") or 0)
         summary["disconnectReasons"] = [{"code": item.get("reason"), "category": item.get("category", "unknown")} for item in disconnects]

@@ -764,6 +764,27 @@ def test_host_summarizes_raw_stress_events_without_firmware_calculation():
     assert summary["averageReconnectMs"] == 320.0
 
 
+def test_ble_rssi_uses_final_firmware_summary_when_uart_samples_are_missing():
+    summary = performance_reporting.summarize_ble_performance_events("timing", {
+        "requested": 2, "succeeded": 2, "failed": 0,
+        "rssiSamples": 4, "rssiSum": -253, "rssiMin": -68, "rssiAverage": -63.25, "rssiMax": -59,
+    }, [{"type": "result", "status": "completed"}])
+
+    assert summary["rssiSamples"] == 4
+    assert summary["rssiMin"] == -68
+    assert summary["rssiAverage"] == -63.25
+    assert summary["rssiMax"] == -59
+
+
+def test_ble_rssi_uses_complete_firmware_counters_when_some_uart_samples_are_missing():
+    summary = performance_reporting.summarize_ble_performance_events("stability", {
+        "rssiSamples": 4, "rssiSum": -250, "rssiMin": -66, "rssiMax": -59,
+    }, [{"type": "rssi", "value": -66}, {"type": "rssi", "value": -64}])
+
+    assert summary["rssiSamples"] == 4
+    assert summary["rssiAverage"] == -62.5
+
+
 def test_stress_report_has_ladder_disconnect_and_parameter_sweep_tables(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(performance_reporting, "REPORT_ROOT", tmp_path)
     result = performance_reporting.save_performance_report({"record": {
