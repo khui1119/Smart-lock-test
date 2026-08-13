@@ -105,11 +105,21 @@ class MqttBusinessConcurrencyRunner:
         for stage in self.config["stages"]:
             if self.stop_event.is_set():
                 break
-            stage_started = time.monotonic()
             stage_requests: list[dict[str, Any]] = []
             self.emit(f"[阶梯] 开始并发档位 {stage}，持续 {self.config['stageDurationSeconds']} 秒")
-            workers = [threading.Thread(target=self._client_worker, args=(mqtt, stage, index + 1, stage_started, stage_requests), daemon=True) for index in range(stage)]
+            start_gate = threading.Event()
+            ready_events = [threading.Event() for _ in range(stage)]
+            stage_clock = {"started": 0.0}
+            workers = [threading.Thread(target=self._client_worker, args=(mqtt, stage, index + 1, ready_events[index], start_gate, stage_clock, stage_requests), daemon=True) for index in range(stage)]
             for worker in workers: worker.start()
+            connection_deadline = time.monotonic() + min(10, self.config["timeoutMs"] / 1000 + 2)
+            while not all(event.is_set() for event in ready_events) and time.monotonic() < connection_deadline and not self.stop_event.wait(.02):
+                pass
+            ready_count = sum(event.is_set() for event in ready_events)
+            stage_started = time.monotonic()
+            stage_clock["started"] = stage_started
+            self.emit(f"[阶梯] {ready_count}/{stage} 个客户端已连接订阅，统一放行发送")
+            start_gate.set()
             deadline = stage_started + self.config["stageDurationSeconds"]
             while time.monotonic() < deadline and not self.stop_event.wait(.05): pass
             for worker in workers: worker.join(timeout=self.config["timeoutMs"] / 1000 + 2)
@@ -134,7 +144,7 @@ class MqttBusinessConcurrencyRunner:
             "stages": stage_results, "clients": [{"clientId": key, **value} for key, value in self.client_summaries.items()],
         }
 
-    def _client_worker(self, mqtt: Any, stage: int, client_index: int, stage_started: float, stage_requests: list[dict[str, Any]]) -> None:
+    def _client_worker(self, mqtt: Any, stage: int, client_index: int, ready_event: threading.Event, start_gate: threading.Event, stage_clock: dict[str, float], stage_requests: list[dict[str, Any]]) -> None:
         client_id = f"load-{secrets.token_hex(5)}"
         stats = self.client_summaries.setdefault(client_id, {"sent": 0, "received": 0, "timedOut": 0})
         pending: dict[str, dict[str, Any]] = {}
@@ -179,7 +189,10 @@ class MqttBusinessConcurrencyRunner:
             client.connect(self.config["host"], self.config["port"], keepalive=self.config["keepalive"]); client.loop_start()
             if not ready.wait(min(10, self.config["timeoutMs"] / 1000 + 2)):
                 self.emit(f"[{client_id}] 连接或订阅超时"); return
-            sequence = 0; deadline = stage_started + self.config["stageDurationSeconds"]
+            ready_event.set()
+            if not start_gate.wait(min(12, self.config["timeoutMs"] / 1000 + 4)):
+                self.emit(f"[{client_id}] 等待并发统一起跑超时"); return
+            sequence = 0; deadline = stage_clock["started"] + self.config["stageDurationSeconds"]
             while time.monotonic() < deadline and not self.stop_event.is_set():
                 with condition:
                     condition.wait_for(lambda: len(pending) < self.config["maxInflight"] or self.stop_event.is_set(), timeout=.1)

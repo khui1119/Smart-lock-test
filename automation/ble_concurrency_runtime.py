@@ -27,8 +27,8 @@ def _integer(body: dict[str, Any], key: str, minimum: int, maximum: int, default
 
 def build_config(body: dict[str, Any]) -> dict[str, Any]:
     ports = [str(item).strip().upper() for item in body.get("ports") or [] if str(item).strip()]
-    if not 1 <= len(ports) <= 4 or len(set(ports)) != len(ports):
-        raise protocol.ProtocolError("请选择 1~4 个不重复 ESP32 串口")
+    if not 1 <= len(ports) <= 3 or len(set(ports)) != len(ports):
+        raise protocol.ProtocolError("请选择 1~3 个不重复 ESP32 串口")
     target = str(body.get("target") or "").strip()
     if not target: raise protocol.ProtocolError("请填写目标 SN/名称")
     key = parse_auth_key(str(body.get("authKey") or ""))
@@ -170,14 +170,14 @@ class BleConcurrencySession:
 def start_ble_concurrency(body: dict[str, Any]) -> dict[str, Any]:
     config = build_config(body); session_id = secrets.token_hex(3).upper()
     with LOCK:
-        if any(session.state not in TERMINAL for session in SESSIONS.values()): raise protocol.ProtocolError("已有 BLE 四客户端并发测试正在运行")
+        if any(session.state not in TERMINAL for session in SESSIONS.values()): raise protocol.ProtocolError("已有 BLE 三客户端并发测试正在运行")
         session = BleConcurrencySession(session_id, config); SESSIONS[session_id] = session
     session.start(); return {"ok": True, "sessionId": session_id, "config": {**config, "authKeyHex": "[REDACTED]"}}
 
 
 def _session(body: dict[str, Any]) -> BleConcurrencySession:
     session = SESSIONS.get(str(body.get("sessionId") or ""))
-    if not session: raise protocol.ProtocolError("BLE 四客户端并发测试会话不存在")
+    if not session: raise protocol.ProtocolError("BLE 三客户端并发测试会话不存在")
     return session
 
 

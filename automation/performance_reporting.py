@@ -261,7 +261,7 @@ _REPORT_TEST_TYPES = {
     "timing": "连接时长",
     "stability": "连接稳定性",
     "cycle": "循环连接断开",
-    "ble-concurrency": "BLE 四客户端并发压力测试",
+    "ble-concurrency": "BLE 三客户端并发压力测试",
 }
 
 
@@ -668,7 +668,7 @@ def _performance_report_title(record: dict[str, Any]) -> str:
     }
     ble_titles = {
         "timing": "蓝牙连接时长测试报告", "stability": "蓝牙连接稳定性测试报告",
-        "cycle": "蓝牙循环连接断开测试报告", "stress": "蓝牙压力测试报告", "ble-concurrency": "BLE 四客户端并发压力测试报告",
+        "cycle": "蓝牙循环连接断开测试报告", "stress": "蓝牙压力测试报告", "ble-concurrency": "BLE 三客户端并发压力测试报告",
         "parametersweep": "BLE 链路参数组合压力测试报告",
     }
     return (ble_titles if record.get("kind") == "ble-performance" else wifi_titles).get(

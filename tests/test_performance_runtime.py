@@ -103,11 +103,19 @@ def test_mqtt_business_sequence_keeps_permission_code_for_add_delete_query_cycle
 
 def test_ble_concurrency_config_uses_selected_ports_and_public_rssi_interval():
     config = ble_concurrency_runtime.build_config({
-        "ports": ["COM3", "COM4", "COM5", "COM6"], "target": "LOCK001",
+        "ports": ["COM3", "COM4", "COM5"], "target": "LOCK001",
         "authKey": "01234567890123456789012345678901", "rssiIntervalMs": 7000,
     })
-    assert config["stages"] == [1, 2, 3, 4]
+    assert config["stages"] == [1, 2, 3]
     assert config["rssiIntervalMs"] == 7000
+
+
+def test_ble_concurrency_rejects_more_than_three_esp32_clients():
+    with pytest.raises(protocol.ProtocolError, match="1~3"):
+        ble_concurrency_runtime.build_config({
+            "ports": ["COM3", "COM4", "COM5", "COM6"], "target": "LOCK001",
+            "authKey": "01234567890123456789012345678901",
+        })
 
 
 def test_mqtt_concurrency_report_contains_stage_comparison():

@@ -1292,3 +1292,24 @@ def test_custom_mqtt_workflow_stops_main_flow_but_always_runs_cleanup_and_report
     assert "buildCustomMqttWorkflowTimeline" in app
     assert "customWorkflowExecutions: executions" in app
     assert "按每步 serialNo 匹配" in app
+
+
+def test_wifi_performance_keeps_mqtt_blocking_and_concurrency_as_separate_panels():
+    root = Path(__file__).resolve().parents[1]
+    index = (root / "web" / "index.html").read_text(encoding="utf-8")
+    performance = (root / "web" / "performance.mjs").read_text(encoding="utf-8")
+
+    assert 'id="wifiMqttBlockingPanel"' in index
+    assert 'data-performance-run="mqtt-blocking"' in index
+    assert 'id="wifiMqttConcurrencyPanel"' in index
+    assert 'data-performance-run="mqtt-concurrency"' in index
+    assert '"mqtt-blocking": mqttBlockingConfig' in performance
+    assert '"mqtt-concurrency": mqttConcurrencyConfig' in performance
+
+
+def test_ble_concurrency_page_exposes_only_three_esp32_ports():
+    root = Path(__file__).resolve().parents[1]
+    index = (root / "web" / "index.html").read_text(encoding="utf-8")
+
+    assert index.count("data-ble-concurrency-port") == 3
+    assert "BLE 三客户端并发压力测试" in index

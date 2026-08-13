@@ -568,7 +568,8 @@
           <button type="button" data-performance-panel="wifiTcpPanel">TCP</button>
           <button type="button" data-performance-panel="wifiUdpPanel">UDP</button>
           <button type="button" data-performance-panel="wifiStressPanel">WiFi压测</button>
-          <button type="button" data-performance-panel="wifiMqttBlockingPanel">MQTT业务并发</button>
+          <button type="button" data-performance-panel="wifiMqttBlockingPanel">MQTT消息堵塞</button>
+          <button type="button" data-performance-panel="wifiMqttConcurrencyPanel">MQTT业务并发</button>
           <button type="button" data-performance-panel="wifiStabilityPanel">WiFi稳定性</button>
         </div>
 
@@ -669,6 +670,31 @@
         </article>
 
         <article class="panel performance-panel hidden" id="wifiMqttBlockingPanel" data-performance-page>
+          <header class="performance-panel-head"><div><span class="section-kicker">MQTT BLOCKING</span><h2>MQTT 消息堵塞压测</h2></div><output class="performance-state" data-performance-state>未运行</output></header>
+          <div class="performance-form-grid">
+            <label>目标IP<input id="wifiBlockingHost" value="192.168.0.10" autocomplete="off" /></label>
+            <label>iperf端口<input id="wifiBlockingPort" type="number" min="1" max="65535" value="5001" /></label>
+            <label>持续时长（秒）<input id="wifiBlockingDuration" type="number" min="1" value="60" /></label>
+            <label>TCP并行连接数<input id="wifiBlockingParallel" type="number" min="1" max="32" value="4" /></label>
+            <label>统计间隔（秒）<input id="wifiBlockingInterval" type="number" min="1" value="1" /></label>
+            <label>MQTT地址<input id="wifiBlockingBroker" placeholder="broker.example.com" /></label>
+            <label>MQTT端口<input id="wifiBlockingBrokerPort" type="number" min="1" max="65535" value="1883" /></label>
+            <label>MQTT用户名<input id="wifiBlockingUsername" autocomplete="off" /></label>
+            <label>MQTT密码<input id="wifiBlockingPassword" type="password" autocomplete="off" /></label>
+            <label>设备UUID<input id="wifiBlockingUuid" /></label>
+            <label>消息数量<input id="wifiBlockingCount" type="number" min="1" value="100" /></label>
+            <label>消息间隔（毫秒）<input id="wifiBlockingIntervalMs" type="number" min="0" value="100" /></label>
+            <label>单条超时（毫秒）<input id="wifiBlockingTimeoutMs" type="number" min="100" value="3000" /></label>
+            <label>最大在途请求数<input id="wifiBlockingInflight" type="number" min="1" max="256" value="1" /></label>
+          </div>
+          <div class="performance-thresholds"><h3>结果判定阈值</h3><label>最大 MQTT 平均 RTT（毫秒）<input id="wifiBlockingMaxRtt" type="number" min="0" value="1000" /></label><label>最大 MQTT 丢失率（%）<input id="wifiBlockingMaxLoss" type="number" min="0" max="100" step="0.1" value="1" /></label><label>Ping 最大平均时延（毫秒）<input id="wifiBlockingPingMaxAverage" type="number" min="0" value="100" /></label><label>Ping 最大丢包率（%）<input id="wifiBlockingPingMaxLoss" type="number" min="0" max="100" step="0.1" value="1" /></label><label>TCP 最低平均吞吐（Mbps）<input id="wifiBlockingMinThroughput" type="number" min="0" step="0.1" value="1" /></label></div>
+          <p class="performance-hint">同时运行 TCP 满载、Ping 与 MQTT 业务指令轮询，观察网络拥塞时的 MQTT 延迟、丢失和业务回复完整性。</p>
+          <label class="performance-scenario">测试场景<textarea id="wifiBlockingScenario" rows="5" placeholder="填写网络负载、消息频率、距离和通过标准"></textarea></label>
+          <pre class="command-preview" id="wifiBlockingCommand">iperf + ping + MQTT 业务轮询</pre>
+          <div class="performance-actions"><button type="button" class="primary" data-performance-run="mqtt-blocking">开始堵塞压测</button><button type="button" class="danger" data-performance-stop disabled>停止</button><button type="button" data-performance-export disabled>导出报告</button></div>
+        </article>
+
+        <article class="panel performance-panel hidden" id="wifiMqttConcurrencyPanel" data-performance-page>
           <header class="performance-panel-head"><div><span class="section-kicker">MQTT CONCURRENCY</span><h2>MQTT 业务并发压力测试</h2></div><output class="performance-state" data-performance-state>未运行</output></header>
           <div class="performance-form-grid">
             <label>MQTT地址<input id="wifiMqttBroker" placeholder="broker.example.com" /></label>
@@ -717,11 +743,11 @@
         </section>
         <div class="performance-tabs" role="tablist" aria-label="蓝牙性能测试项">
           <button type="button" class="active" data-performance-panel="bleTimingPanel">连接建立时长测试</button>
-          <button type="button" data-performance-panel="bleStabilityPanel">连接稳定性</button>
+          <button type="button" data-performance-panel="bleStabilityPanel">长时间连接稳定性</button>
           <button type="button" data-performance-panel="bleCyclePanel">反复连接稳定性测试</button>
-          <button type="button" data-performance-panel="bleStressPanel">蓝牙压测</button>
-          <button type="button" data-performance-panel="bleParameterSweepPanel">BLE 链路参数组合压力测试</button>
-          <button type="button" data-performance-panel="bleConcurrencyPanel">BLE 四客户端并发</button>
+          <button type="button" data-performance-panel="bleStressPanel">压力测试</button>
+          <button type="button" data-performance-panel="bleParameterSweepPanel">组合压力测试</button>
+          <button type="button" data-performance-panel="bleConcurrencyPanel">客户端并发测试</button>
         </div>
 
         <article class="panel performance-panel" id="bleTimingPanel" data-performance-page>
@@ -743,12 +769,11 @@
         </article>
 
         <article class="panel performance-panel hidden" id="bleConcurrencyPanel" data-performance-page>
-          <header class="performance-panel-head"><div><span class="section-kicker">MULTI ESP32</span><h2>BLE 四客户端并发压力测试</h2></div><output class="performance-state" data-ble-concurrency-state>未运行</output></header>
+          <header class="performance-panel-head"><div><span class="section-kicker">MULTI ESP32</span><h2>BLE 三客户端并发压力测试</h2></div><output class="performance-state" data-ble-concurrency-state>未运行</output></header>
           <div class="performance-form-grid">
             <label>ESP32 串口 1<select id="bleConcurrencyPort1" data-ble-concurrency-port><option value="">请选择串口</option></select></label>
             <label>ESP32 串口 2<select id="bleConcurrencyPort2" data-ble-concurrency-port><option value="">可选</option></select></label>
             <label>ESP32 串口 3<select id="bleConcurrencyPort3" data-ble-concurrency-port><option value="">可选</option></select></label>
-            <label>ESP32 串口 4<select id="bleConcurrencyPort4" data-ble-concurrency-port><option value="">可选</option></select></label>
             <label>每档持续时长（秒）<input id="bleConcurrencyDuration" type="number" min="1" value="60" /></label>
             <label>查询间隔（毫秒）<input id="bleConcurrencyQueryInterval" type="number" min="100" value="1000" /></label>
           </div>
