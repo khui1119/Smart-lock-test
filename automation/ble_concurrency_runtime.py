@@ -120,6 +120,7 @@ class BleConcurrencySession:
                        "authKeyHex": self.config["authKeyHex"], "durationSeconds": self.config["stageDurationSeconds"],
                        "queryIntervalMs": self.config["queryIntervalMs"], "rssiIntervalMs": self.config["rssiIntervalMs"],
                        "autoReconnect": True, "scanTimeoutMs": self.config["scanTimeoutMs"], "stageTimeoutMs": self.config["stageTimeoutMs"],
+                       "businessTrafficEnabled": False,
                        "txPowerDbm": self.config["txPowerDbm"]}
             connection.write((json.dumps(command, separators=(",", ":")) + "\n").encode()); connection.flush()
             self.emit({"type": "client-send", "port": port, "concurrency": stage, "command": {key: value for key, value in command.items() if key != "authKeyHex"}})

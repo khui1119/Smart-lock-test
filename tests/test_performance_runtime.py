@@ -563,6 +563,9 @@ def test_build_stability_command_forwards_heartbeat_interval_fields():
             "durationSeconds": 600,
             "queryIntervalMs": 3000,
             "rssiIntervalMs": 2000,
+            "businessMinIntervalMs": 30000,
+            "businessMaxIntervalMs": 90000,
+            "businessTrafficEnabled": True,
             "autoReconnect": False,
         }
     )
@@ -570,7 +573,46 @@ def test_build_stability_command_forwards_heartbeat_interval_fields():
     assert command["durationSeconds"] == 600
     assert command["queryIntervalMs"] == 3000  # now heartbeat interval
     assert command["rssiIntervalMs"] == 2000
+    assert command["businessMinIntervalMs"] == 30000
+    assert command["businessMaxIntervalMs"] == 90000
+    assert command["businessTrafficEnabled"] is True
+    assert config["businessMinIntervalMs"] == 30000
+    assert config["businessMaxIntervalMs"] == 90000
     assert command["autoReconnect"] is False
+
+
+def test_build_stability_command_rejects_reversed_business_interval_range():
+    with pytest.raises(protocol.ProtocolError, match="最大间隔不能小于最小间隔"):
+        ble_performance_runtime.build_ble_performance_command(
+            {
+                "testType": "stability",
+                "port": "COM3",
+                "target": "AABBCC",
+                "authKey": "00112233445566778899AABBCCDDEEFF",
+                "businessMinIntervalMs": 90000,
+                "businessMaxIntervalMs": 30000,
+            }
+        )
+
+
+def test_stability_evaluation_includes_random_business_failure_rate():
+    result = performance_reporting.evaluate_ble_result(
+        "stability",
+        {
+            "querySucceeded": 10,
+            "queryFailed": 0,
+            "disconnects": 0,
+            "business": {
+                "config": {"succeeded": 2, "failed": 0},
+                "unlock": {"succeeded": 1, "failed": 1},
+                "lock": {"succeeded": 2, "failed": 0},
+            },
+        },
+        {"maxFailureRate": 1, "maxBusinessFailureRate": 10, "maxDisconnects": 0},
+    )
+    business_check = next(item for item in result["checks"] if "随机业务" in item["name"])
+    assert business_check["actual"] == pytest.approx(100 / 6)
+    assert business_check["passed"] is False
 
 
 def test_build_stress_command_forwards_ladder_fields():

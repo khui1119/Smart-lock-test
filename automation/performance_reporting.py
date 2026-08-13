@@ -102,8 +102,13 @@ def evaluate_ble_result(test_type: str, summary: dict[str, Any], thresholds: dic
     elif test_type == "stability":
         total = float(summary.get("querySucceeded", 0) or 0) + float(summary.get("queryFailed", 0) or 0)
         failure_rate = float(summary.get("failureRate", (summary.get("queryFailed", 0) or 0) * 100 / total if total else 100))
+        business = summary.get("business") or {}
+        business_total = sum(float((item or {}).get("succeeded", 0) or 0) + float((item or {}).get("failed", 0) or 0) for item in business.values())
+        business_failed = sum(float((item or {}).get("failed", 0) or 0) for item in business.values())
+        business_failure_rate = business_failed * 100 / business_total if business_total else 0
         checks.extend([
             _check("心跳失败率", failure_rate, "<=", t.get("maxFailureRate", 1)),
+            _check("随机业务失败率", business_failure_rate, "<=", t.get("maxBusinessFailureRate", 1)),
             _check("断线次数", summary.get("disconnects"), "<=", t.get("maxDisconnects", 0)),
         ])
     elif test_type == "cycle":
@@ -315,7 +320,15 @@ def _base_rows(summary: dict[str, Any], test_type: str) -> list[tuple[str, Any]]
         return [("请求轮数", summary.get("requested")), ("成功轮数", summary.get("succeeded")),
                 ("失败轮数", summary.get("failed")), ("平均总连接时长（s）", _report_time_ms(metrics.get("totalMs")))]
     if test_type == "stability":
+        business = summary.get("business") or {}
+        config, unlock, lock = (business.get("config") or {}), (business.get("unlock") or {}), (business.get("lock") or {})
         return [("心跳成功", summary.get("querySucceeded")), ("心跳失败", summary.get("queryFailed")),
+                ("配置查询 成功/失败", f"{config.get('succeeded', 0)} / {config.get('failed', 0)}"),
+                ("配置查询 平均/峰值 RTT（ms）", f"{config.get('averageRttMs', '-')} / {config.get('maxRttMs', '-') }"),
+                ("开锁 成功/失败", f"{unlock.get('succeeded', 0)} / {unlock.get('failed', 0)}"),
+                ("开锁 平均/峰值 RTT（ms）", f"{unlock.get('averageRttMs', '-')} / {unlock.get('maxRttMs', '-') }"),
+                ("落锁 成功/失败", f"{lock.get('succeeded', 0)} / {lock.get('failed', 0)}"),
+                ("落锁 平均/峰值 RTT（ms）", f"{lock.get('averageRttMs', '-')} / {lock.get('maxRttMs', '-') }"),
                 ("断线次数", summary.get("disconnects")), ("重连次数", summary.get("reconnects")),
                 ("RSSI 最小", summary.get("rssiMin")), ("RSSI 平均", summary.get("rssiAverage")),
                 ("RSSI 最大", summary.get("rssiMax")), ("失败率（%）", _report_number(summary.get("failureRate")))]

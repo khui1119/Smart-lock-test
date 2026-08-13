@@ -26,7 +26,7 @@ def _actual_tx_power_dbm(requested_dbm: int) -> int:
     return requested_dbm
 _PROGRESS_EVENT_TYPES = {
     "progress", "sample", "rssi", "load-step", "query-result",
-    "reconnect", "sweep-result", "error",
+    "reconnect", "sweep-result", "stability-business", "actuator-result", "error",
 }
 
 
@@ -127,8 +127,13 @@ def build_ble_performance_command(body: dict[str, Any]) -> tuple[dict[str, Any],
     elif test_type == "stability":
         command["durationSeconds"] = _integer(body, "durationSeconds", 1, 604_800, 3_600)
         command["queryIntervalMs"] = _integer(body, "queryIntervalMs", 100, 3_600_000, 5_000)
+        command["businessMinIntervalMs"] = _integer(body, "businessMinIntervalMs", 10_000, 3_600_000, 30_000)
+        command["businessMaxIntervalMs"] = _integer(body, "businessMaxIntervalMs", 10_000, 3_600_000, 90_000)
+        if command["businessMaxIntervalMs"] < command["businessMinIntervalMs"]:
+            raise protocol.ProtocolError("随机业务最大间隔不能小于最小间隔")
         command["autoReconnect"] = bool(body.get("autoReconnect", True))
-        public_config.update({key: command[key] for key in ("durationSeconds", "queryIntervalMs", "rssiIntervalMs", "autoReconnect")})
+        command["businessTrafficEnabled"] = bool(body.get("businessTrafficEnabled", True))
+        public_config.update({key: command[key] for key in ("durationSeconds", "queryIntervalMs", "rssiIntervalMs", "businessMinIntervalMs", "businessMaxIntervalMs", "businessTrafficEnabled", "autoReconnect")})
     elif test_type == "cycle":
         command["cycles"] = _integer(body, "cycles", 1, 100_000, 100)
         command["cooldownMs"] = _integer(body, "cooldownMs", 0, 3_600_000, 1_000)
