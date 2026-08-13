@@ -563,8 +563,8 @@ def test_build_stability_command_forwards_heartbeat_interval_fields():
             "durationSeconds": 600,
             "queryIntervalMs": 3000,
             "rssiIntervalMs": 2000,
-            "businessMinIntervalMs": 30000,
-            "businessMaxIntervalMs": 90000,
+            "businessMinIntervalMinutes": 30,
+            "businessMaxIntervalMinutes": 90,
             "businessTrafficEnabled": True,
             "autoReconnect": False,
         }
@@ -573,11 +573,11 @@ def test_build_stability_command_forwards_heartbeat_interval_fields():
     assert command["durationSeconds"] == 600
     assert command["queryIntervalMs"] == 3000  # now heartbeat interval
     assert command["rssiIntervalMs"] == 2000
-    assert command["businessMinIntervalMs"] == 30000
-    assert command["businessMaxIntervalMs"] == 90000
+    assert command["businessMinIntervalMs"] == 1800000
+    assert command["businessMaxIntervalMs"] == 5400000
     assert command["businessTrafficEnabled"] is True
-    assert config["businessMinIntervalMs"] == 30000
-    assert config["businessMaxIntervalMs"] == 90000
+    assert config["businessMinIntervalMinutes"] == 30
+    assert config["businessMaxIntervalMinutes"] == 90
     assert command["autoReconnect"] is False
 
 
@@ -589,8 +589,8 @@ def test_build_stability_command_rejects_reversed_business_interval_range():
                 "port": "COM3",
                 "target": "AABBCC",
                 "authKey": "00112233445566778899AABBCCDDEEFF",
-                "businessMinIntervalMs": 90000,
-                "businessMaxIntervalMs": 30000,
+                "businessMinIntervalMinutes": 90,
+                "businessMaxIntervalMinutes": 30,
             }
         )
 
