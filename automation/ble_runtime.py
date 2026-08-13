@@ -31,6 +31,11 @@ def ble_preset_for_request(case_id: str, request: dict[str, Any]) -> dict[str, A
     if not preset:
         return None
     preset = dict(preset)
+    if case_id == "config.openTimeout20s" and request.get("openTimeoutSeconds") is not None:
+        seconds = int(request["openTimeoutSeconds"])
+        if not 1 <= seconds <= 65535:
+            raise ble_protocol.ProtocolError("开门超时时间必须为 1~65535 秒")
+        preset["tlv"] = [{"tag": 0x15, "valueHex": seconds.to_bytes(2, "little").hex().upper()}]
     if case_id == "net.configWifiMqtt":
         preset["tlv"] = build_ble_net_mqtt_tlv(request.get("netMqtt") or {})
     if preset.get("requiresDeviceSn"):

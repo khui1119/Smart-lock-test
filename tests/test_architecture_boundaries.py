@@ -72,6 +72,9 @@ def test_consistency_page_reuses_protocol_automation_layout():
     assert 'id="consistencyResults" class="result-list"' in index
     assert 'id="consistencyLog" class="event-log"' in index
     assert "grid-template-columns: minmax(300px, .9fr) minmax(0, 2fr)" in styles
+    assert 'id="consistencyOpenTimeoutSeconds"' in index
+    assert index.count('data-shared-ble-connection') == 2
+    assert 'src="/shared-ble-connection.mjs"' in index
 
 
 def test_device_profile_is_the_only_runtime_capability_source():

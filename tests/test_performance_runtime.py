@@ -575,6 +575,17 @@ def test_lock_wifi_rssi_summary_uses_lock_scan_values_only():
     }
 
 
+def test_wifi_command_keeps_selected_ble_session(monkeypatch):
+    monkeypatch.setattr(performance_runtime, "_iperf_executable", lambda _body: "iperf")
+
+    _command, built = performance_runtime.build_wifi_command({
+        "testType": "ping", "host": "192.168.1.1", "size": 32, "count": 3,
+        "lockWifiSsid": "test-ap", "bleSessionId": "ble-session-1",
+    })
+
+    assert built["bleSessionId"] == "ble-session-1"
+
+
 def test_performance_report_titles_and_rssi_are_specific(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(performance_reporting, "REPORT_ROOT", tmp_path)
     ping = {"kind": "wifi-performance", "testType": "ping", "command": "ping 192.168.1.1 -n 1",

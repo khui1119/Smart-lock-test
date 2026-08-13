@@ -90,6 +90,18 @@ body {
   padding: 18px;
 }
 
+.shared-ble-connection {
+  margin-top: 16px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.shared-ble-connection .ble-connection-fields {
+  margin-top: 12px;
+}
+
 .consistency-panel-head {
   padding-bottom: 18px;
   border-bottom: 1px solid var(--line);

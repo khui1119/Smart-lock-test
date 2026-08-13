@@ -208,6 +208,7 @@ def build_wifi_command(body: dict[str, Any]) -> tuple[list[str], dict[str, Any]]
     config["thresholds"] = thresholds if isinstance(thresholds, dict) else {}
     config["scenario"] = scenario
     config["lockWifiSsid"] = lock_wifi_ssid
+    config["bleSessionId"] = str(body.get("bleSessionId") or "").strip()
     return command, {"testType": test_type, **config}
 
 
@@ -229,13 +230,17 @@ def _percentile(values: list[float], percentile: float) -> float | None:
     return round(ordered[index], 3)
 
 
-def _lock_wifi_rssi_snapshot(ssid: str) -> dict[str, Any]:
+def _lock_wifi_rssi_snapshot(ssid: str, session_id: str = "") -> dict[str, Any]:
     """Read target AP RSSI from lock-side WiFi scan through active BLE."""
     from automation.ble_runtime import BLE_SESSIONS, BLE_SESSIONS_LOCK, run_ble_visual_case
     with BLE_SESSIONS_LOCK:
-        sessions = list(BLE_SESSIONS.values())
+        if session_id:
+            session = BLE_SESSIONS.get(session_id)
+            sessions = [session] if session and session.status().get("connected") and session.status().get("authenticated") else []
+        else:
+            sessions = [item for item in BLE_SESSIONS.values() if item.status().get("connected") and item.status().get("authenticated")]
     if len(sessions) != 1:
-        return {"source": "lock-ble-wifi-scan", "available": False, "error": "需要且只能有一个已连接的 BLE 门锁会话"}
+        return {"source": "lock-ble-wifi-scan", "available": False, "error": "请先在 WiFi 性能页面连接并认证 BLE 门锁"}
     session_id = sessions[0].session_id
     try:
         run_ble_visual_case({"caseId": "wifi.scanOn", "sessionId": session_id, "ble": {"headerMode": "none"}, "timeout": 8})
@@ -465,7 +470,7 @@ class WifiPerformanceSession:
                     self.lines.append(f"[{label}] {line}" if label else line)
 
     def _sample_lock_wifi_rssi(self, stage: str) -> None:
-        sample = _lock_wifi_rssi_snapshot(str(self.config.get("lockWifiSsid") or ""))
+        sample = _lock_wifi_rssi_snapshot(str(self.config.get("lockWifiSsid") or ""), str(self.config.get("bleSessionId") or ""))
         sample["elapsedSeconds"] = round(time.time() - self.created_at, 3)
         sample["stage"] = stage
         with self.lock:

@@ -528,7 +528,11 @@
         <section class="panel consistency-connection">
           <header class="consistency-panel-head"><div><span class="section-kicker">BLE + MQTT CONSISTENCY</span><h2 id="consistencyTitle">设备与 BLE/MQTT 连接</h2><p>复用 BLE 自动化页面当前已认证连接；MQTT 与 BLE 分别写入，再由两个协议同时回查最终值。</p></div><output id="consistencyState" class="performance-state">未运行</output></header>
           <div class="performance-form-grid consistency-form-grid">
-            <label>设备 UUID<input id="consistencyUuid" autocomplete="off" /></label><label>MQTT 地址<input id="consistencyBroker" autocomplete="off" /></label><label>MQTT 端口<input id="consistencyBrokerPort" type="number" min="1" max="65535" value="1883" /></label><label>MQTT 用户名<input id="consistencyUsername" autocomplete="off" /></label><label>MQTT 密码<input id="consistencyPassword" type="password" autocomplete="off" /></label><label>已发布型号<select id="consistencyDeviceProfile"><option value="">请选择型号</option></select></label><label>单条超时（秒）<input id="consistencyTimeout" type="number" min="1" max="30" value="8" /></label>
+            <label>设备 UUID<input id="consistencyUuid" autocomplete="off" /></label><label>MQTT 地址<input id="consistencyBroker" autocomplete="off" /></label><label>MQTT 端口<input id="consistencyBrokerPort" type="number" min="1" max="65535" value="1883" /></label><label>MQTT 用户名<input id="consistencyUsername" autocomplete="off" /></label><label>MQTT 密码<input id="consistencyPassword" type="password" autocomplete="off" /></label><label>已发布型号<select id="consistencyDeviceProfile"><option value="">请选择型号</option></select></label><label>单条超时（秒）<input id="consistencyTimeout" type="number" min="1" max="30" value="8" /></label><label>开门超时时间（秒）<input id="consistencyOpenTimeoutSeconds" type="number" min="1" max="65535" value="20" /></label>
+          </div>
+          <div class="shared-ble-connection" data-shared-ble-connection>
+            <div class="subsection-title ble-connection-title"><div><h3>BLE 门锁连接 <span class="ble-connection-status" data-shared-ble-status>未连接</span></h3><p>扫描并认证门锁后，BLE/MQTT 一致性测试直接复用此连接。</p></div><div class="ble-actions"><button type="button" data-shared-ble-scan>扫描设备</button><button type="button" class="primary" data-shared-ble-connect>连接选中</button><button type="button" class="danger" data-shared-ble-disconnect disabled>断开连接</button></div></div>
+            <div class="ble-connection-fields"><label>搜索 SN/名称<input data-shared-ble-keyword autocomplete="off" /></label><label>扫描到的设备<select data-shared-ble-device><option value="">未扫描</option></select></label><label>认证秘钥<input data-shared-ble-auth type="password" placeholder="16字节 HEX 或 16 位文本" autocomplete="off" /></label><label>等待回复秒数<input data-shared-ble-timeout type="number" min="1" max="60" value="8" /></label></div>
           </div>
         </section>
         <section class="consistency-layout">
@@ -550,6 +554,10 @@
           </div>
           <div class="performance-form-grid">
             <label>iperf2路径<input id="wifiIperfPath" value="D:\T\iperf2\iperf.exe" autocomplete="off" /></label>
+          </div>
+          <div class="shared-ble-connection" data-shared-ble-connection>
+            <div class="subsection-title ble-connection-title"><div><h3>BLE 门锁连接 <span class="ble-connection-status" data-shared-ble-status>未连接</span></h3><p>用于让门锁扫描目标 WiFi，并读取锁端看到的 WiFi RSSI。</p></div><div class="ble-actions"><button type="button" data-shared-ble-scan>扫描设备</button><button type="button" class="primary" data-shared-ble-connect>连接选中</button><button type="button" class="danger" data-shared-ble-disconnect disabled>断开连接</button></div></div>
+            <div class="ble-connection-fields"><label>搜索 SN/名称<input data-shared-ble-keyword autocomplete="off" /></label><label>扫描到的设备<select data-shared-ble-device><option value="">未扫描</option></select></label><label>认证秘钥<input data-shared-ble-auth type="password" placeholder="16字节 HEX 或 16 位文本" autocomplete="off" /></label><label>等待回复秒数<input data-shared-ble-timeout type="number" min="1" max="60" value="8" /></label></div>
           </div>
           <div class="wifi-iperf-instructions" aria-label="DA16200 iperf服务启动步骤">
             <p>设备端执行 <code>dpm off</code> 关闭低功耗后进入 <code>NET</code> 目录，按需启动下面的 TCP 或 UDP 服务。</p>
@@ -779,6 +787,7 @@
       </main>
     </div>
     <script type="module" src="/app.js"></script>
+    <script type="module" src="/shared-ble-connection.mjs"></script>
     <script type="module" src="/consistency.mjs"></script>
     <script type="module" src="/ble-auth-key-history.mjs"></script>
     <script type="module" src="/performance.mjs"></script>

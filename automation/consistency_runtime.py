@@ -26,7 +26,7 @@ class ConsistencyCase:
 
 
 CONSISTENCY_CASES: tuple[ConsistencyCase, ...] = (
-    ConsistencyCase("config.openTimeout20", "设置开门超时 20 秒", "配置设置", "config.openTimeout20s", "config.queryOpenTimeout", "doorInfo", "openTimeout", 20, "0x15", "setConfig.openTimeout"),
+    ConsistencyCase("config.openTimeout20", "配置开门超时时间", "配置设置", "config.openTimeout20s", "config.queryOpenTimeout", "doorInfo", "openTimeout", 20, "0x15", "setConfig.openTimeout"),
     ConsistencyCase("config.soundOff", "关闭锁声音", "配置设置", "config.soundOff", "config.querySound", "doorInfo", "sound", 0, "0x02", "setConfig.soundOff"),
     ConsistencyCase("config.soundOn", "开启锁声音", "配置设置", "config.soundOn", "config.querySound", "doorInfo", "sound", 1, "0x02", "setConfig.sound"),
     ConsistencyCase("config.autoUnlockOff", "关闭自动开锁", "配置设置", "config.autoUnlockOff", "config.queryAutoUnlock", "doorInfo", "unlock", 0, "0x03", "setConfig.unlockOff"),
@@ -135,32 +135,41 @@ class ConsistencySession:
                 stop_mqtt_batch_session({"sessionId": mqtt_session_id})
 
     def _run_case(self, case: ConsistencyCase, mqtt_session_id: str) -> dict[str, Any]:
-        if case.expected is None or not case.ble_write_case:
+        expected = case.expected
+        if case.id == "config.openTimeout20":
+            expected = int(self.body.get("openTimeoutSeconds") or 20)
+            if not 1 <= expected <= 65535:
+                raise protocol.ProtocolError("开门超时时间必须为 1~65535 秒")
+        if expected is None or not case.ble_write_case:
             raise protocol.ProtocolError("该一致性项目缺少可回查写入定义")
-        mqtt_data = {case.mqtt_section: {case.mqtt_field: case.expected}}
+        mqtt_data = {case.mqtt_section: {case.mqtt_field: expected}}
 
-        ble_write = self._run_ble(case.ble_write_case)
+        ble_write = self._run_ble(case.ble_write_case, open_timeout_seconds=expected if case.id == "config.openTimeout20" else None)
         ble_after_ble = self._run_ble(case.ble_query_case)
         mqtt_after_ble = self._run_mqtt(mqtt_session_id, "getConfig", case.mqtt_section, case.mqtt_case_id)
-        ble_direction = self._direction_result("BLE 写入", case, ble_write, ble_after_ble, mqtt_after_ble)
+        ble_direction = self._direction_result("BLE 写入", case, expected, ble_write, ble_after_ble, mqtt_after_ble)
 
         mqtt_write = self._run_mqtt(mqtt_session_id, "setConfig", mqtt_data, case.mqtt_write_case)
         mqtt_after_mqtt = self._run_mqtt(mqtt_session_id, "getConfig", case.mqtt_section, case.mqtt_case_id)
         ble_after_mqtt = self._run_ble(case.ble_query_case)
-        mqtt_direction = self._direction_result("MQTT 写入", case, mqtt_write, ble_after_mqtt, mqtt_after_mqtt, write_is_ble=False)
+        mqtt_direction = self._direction_result("MQTT 写入", case, expected, mqtt_write, ble_after_mqtt, mqtt_after_mqtt, write_is_ble=False)
 
         passed = ble_direction["passed"] and mqtt_direction["passed"]
-        return {"id": case.id, "title": case.title, "category": case.category, "passed": passed, "expected": case.expected, "directions": [ble_direction, mqtt_direction]}
+        title = f"配置开门超时时间（{expected} 秒）" if case.id == "config.openTimeout20" else case.title
+        return {"id": case.id, "title": title, "category": case.category, "passed": passed, "expected": expected, "directions": [ble_direction, mqtt_direction]}
 
-    def _direction_result(self, name: str, case: ConsistencyCase, write: dict[str, Any], ble_query: dict[str, Any], mqtt_query: dict[str, Any], *, write_is_ble: bool = True) -> dict[str, Any]:
+    def _direction_result(self, name: str, case: ConsistencyCase, expected: int, write: dict[str, Any], ble_query: dict[str, Any], mqtt_query: dict[str, Any], *, write_is_ble: bool = True) -> dict[str, Any]:
         ble_value = _ble_tlv_value(ble_query, case.ble_tag)
         mqtt_value = _mqtt_value(mqtt_query, case.mqtt_section, case.mqtt_field)
         write_ok = _ble_ok(write) if write_is_ble else _reply_ok(write)
-        passed = write_ok and _ble_ok(ble_query) and _reply_ok(mqtt_query) and ble_value == case.expected and mqtt_value == case.expected
+        passed = write_ok and _ble_ok(ble_query) and _reply_ok(mqtt_query) and ble_value == expected and mqtt_value == expected
         return {"name": name, "passed": passed, "write": write, "bleQuery": ble_query, "mqttQuery": mqtt_query, "bleValue": ble_value, "mqttValue": mqtt_value}
 
-    def _run_ble(self, case_id: str) -> dict[str, Any]:
-        return run_ble_visual_case_with_profile({"caseId": case_id, "sessionId": self.body["bleSessionId"], "timeout": self.body.get("timeout", 8), "ble": {"headerMode": "none"}})
+    def _run_ble(self, case_id: str, *, open_timeout_seconds: int | None = None) -> dict[str, Any]:
+        request = {"caseId": case_id, "sessionId": self.body["bleSessionId"], "timeout": self.body.get("timeout", 8), "ble": {"headerMode": "none"}}
+        if open_timeout_seconds is not None:
+            request["openTimeoutSeconds"] = open_timeout_seconds
+        return run_ble_visual_case_with_profile(request)
 
     def _run_mqtt(self, session_id: str, cmd: str, data: Any, case_id: str) -> dict[str, Any]:
         from mqtt_visual_runner import run_mqtt_case_with_profile

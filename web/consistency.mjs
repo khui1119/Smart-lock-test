@@ -28,6 +28,8 @@ function config() {
   return {
     uuid: byId("consistencyUuid").value.trim(),
     timeout: Number(byId("consistencyTimeout").value) || 8,
+    bleSessionId: window.sharedBleSessionId || "",
+    openTimeoutSeconds: Number(byId("consistencyOpenTimeoutSeconds").value) || 20,
     caseIds: selectedCaseIds(),
     modelId: byId("consistencyDeviceProfile").value,
     broker: {
