@@ -197,12 +197,12 @@ def _rows(summary: dict[str, Any], test_type: str) -> list[tuple[str, Any, str, 
         return [("平均吞吐", summary.get("averageRate") or summary.get("lastRate"), "峰值吞吐", summary.get("peakRate")), ("抖动(ms)", summary.get("jitterMs"), "丢包率(%)", summary.get("lossPercent"))]
     if test_type == "timing":
         metrics = summary.get("metrics") or {}
-        return [("成功样本", summary.get("succeeded"), "失败样本", summary.get("failed")), ("扫描(ms)", metrics.get("scanMs"), "建立连接(ms)", metrics.get("connectMs")), ("服务发现(ms)", metrics.get("serviceMs"), "订阅通知(ms)", metrics.get("notifyMs")), ("认证(ms)", metrics.get("authMs"), "状态查询RTT(ms)", metrics.get("queryRttMs")), ("总连接时长(ms)", metrics.get("totalMs"), "扫描RSSI", summary.get("scanRssi"))]
+        return [("成功样本", summary.get("succeeded"), "失败样本", summary.get("failed")), ("扫描(ms)", metrics.get("scanMs"), "建立连接(ms)", metrics.get("connectMs")), ("服务发现(ms)", metrics.get("serviceMs"), "订阅通知(ms)", metrics.get("notifyMs")), ("认证(ms)", metrics.get("authMs"), "连接准备总时长(ms)", metrics.get("totalMs")), ("扫描RSSI", summary.get("scanRssi"), "", "")]
     if test_type == "stability":
         return [("心跳成功", summary.get("querySucceeded"), "心跳失败", summary.get("queryFailed")), ("断线次数", summary.get("disconnects"), "重连次数", summary.get("reconnects")), ("RSSI最小", summary.get("rssiMin"), "RSSI平均", summary.get("rssiAverage")), ("RSSI最大", summary.get("rssiMax"), "失败率(%)", summary.get("failureRate"))]
     if test_type == "cycle":
         metrics = summary.get("averageMetrics") or {}
-        return [("请求轮数", summary.get("requested"), "成功轮数", summary.get("succeeded")), ("失败轮数", summary.get("failed"), "平均总时长(ms)", metrics.get("totalMs")), ("平均服务发现(ms)", metrics.get("serviceMs"), "平均状态查询RTT(ms)", metrics.get("queryRttMs"))]
+        return [("请求轮数", summary.get("requested"), "成功轮数", summary.get("succeeded")), ("失败轮数", summary.get("failed"), "平均连接准备总时长(ms)", metrics.get("totalMs")), ("平均服务发现(ms)", metrics.get("serviceMs"), "平均认证(ms)", metrics.get("authMs"))]
     if test_type == "stress":
         return [("查询成功", summary.get("querySucceeded"), "查询失败", summary.get("queryFailed")), ("失败率(%)", summary.get("lossPercent"), "最大RTT(ms)", summary.get("maxRttMs")), ("最终间隔(ms)", summary.get("finalIntervalMs"), "连接丢失", summary.get("connectionLost"))]
     if test_type == "mqtt-blocking":
@@ -293,9 +293,9 @@ def _base_rows(summary: dict[str, Any], test_type: str) -> list[tuple[str, Any]]
         metrics = summary.get("metrics") or {}
         return [("成功样本", summary.get("succeeded")), ("失败样本", summary.get("failed")),
                 ("平均扫描发现（s）", _report_time_ms(metrics.get("scanMs"))), ("平均建立连接（s）", _report_time_ms(metrics.get("connectMs"))),
-                ("平均扫描到连接成功（s）", _report_time_ms(metrics.get("scanToConnectedMs"))), ("平均服务发现（s）", _report_time_ms(metrics.get("serviceMs"))),
+                ("平均服务发现（s）", _report_time_ms(metrics.get("serviceMs"))),
                 ("平均订阅通知（s）", _report_time_ms(metrics.get("notifyMs"))), ("平均认证（s）", _report_time_ms(metrics.get("authMs"))),
-                ("平均状态查询 RTT（s）", _report_time_ms(metrics.get("queryRttMs"))), ("平均总连接时长（s）", _report_time_ms(metrics.get("totalMs")))]
+                ("平均连接准备总时长（s）", _report_time_ms(metrics.get("totalMs")))]
     if test_type == "cycle":
         metrics = summary.get("averageMetrics") or {}
         return [("请求轮数", summary.get("requested")), ("成功轮数", summary.get("succeeded")),
@@ -702,15 +702,13 @@ def _threshold_sections(record: dict[str, Any]) -> tuple[str, list[str]]:
 _TIMING_DETAIL_FIELDS = (
     ("扫描发现（s）", "scanMs"),
     ("建立连接（s）", "connectMs"),
-    ("扫描到连接成功（s）", "scanToConnectedMs"),
     ("服务发现（s）", "serviceMs"),
     ("订阅通知（s）", "notifyMs"),
     ("认证（s）", "authMs"),
-    ("状态查询 RTT（s）", "queryRttMs"),
-    ("总连接时长（s）", "totalMs"),
+    ("连接准备总时长（s）", "totalMs"),
 )
 
-_CYCLE_DETAIL_FIELDS = (("总连接时长（s）", "totalMs"),)
+_CYCLE_DETAIL_FIELDS = (("连接准备总时长（s）", "totalMs"),)
 
 
 def _ble_detail_fields(record: dict[str, Any]) -> tuple[tuple[str, str], ...]:

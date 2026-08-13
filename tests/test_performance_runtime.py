@@ -303,8 +303,8 @@ def test_wifi_report_includes_client_server_and_ping_summary(tmp_path: Path, mon
 
 def test_ble_timing_report_includes_each_sample_and_average(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(performance_reporting, "REPORT_ROOT", tmp_path)
-    metrics_a = {"scanMs": 130, "connectMs": 270, "scanToConnectedMs": 400, "serviceMs": 750, "notifyMs": 100, "authMs": 300, "queryRttMs": 100, "totalMs": 1750}
-    metrics_b = {"scanMs": 590, "connectMs": 1250, "scanToConnectedMs": 1840, "serviceMs": 690, "notifyMs": 100, "authMs": 300, "queryRttMs": 200, "totalMs": 3250}
+    metrics_a = {"scanMs": 130, "connectMs": 270, "serviceMs": 750, "notifyMs": 100, "authMs": 300, "totalMs": 1550}
+    metrics_b = {"scanMs": 590, "connectMs": 1250, "serviceMs": 690, "notifyMs": 100, "authMs": 300, "totalMs": 2930}
     result = performance_reporting.save_performance_report(
         {
             "record": {
@@ -322,8 +322,12 @@ def test_ble_timing_report_includes_each_sample_and_average(tmp_path: Path, monk
     assert "每轮详细数据" in html
     assert "0.13 s" in html and "0.59 s" in html
     assert "平均扫描发现（s）" in html
+    assert "平均连接准备总时长（s）" in html
+    assert "状态查询 RTT" not in html
+    assert "扫描到连接成功" not in html
     assert "每轮详细数据" in markdown
     assert "| 1 | 0.13 s" in markdown
+    assert "状态查询 RTT" not in markdown
 
 
 def test_performance_report_exports_html_markdown_and_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

@@ -732,7 +732,7 @@
           </div>
           <label class="performance-scenario">测试场景<textarea id="bleTimingScenario" rows="5" placeholder="填写连接计时场景"></textarea></label>
           <div class="ble-stage-grid">
-            <div><span>扫描发现</span><output data-ble-metric="scanMs">—</output></div><div><span>建立连接</span><output data-ble-metric="connectMs">—</output></div><div><span>扫描到连接成功</span><output data-ble-metric="scanToConnectedMs">—</output></div><div><span>服务发现</span><output data-ble-metric="serviceMs">—</output></div><div><span>订阅通知</span><output data-ble-metric="notifyMs">—</output></div><div><span>获取随机数并完成认证</span><output data-ble-metric="authMs">—</output></div><div><span>状态查询RTT</span><output data-ble-metric="queryRttMs">—</output></div><div><span>业务可用总时长</span><output data-ble-metric="totalMs">—</output></div>
+            <div><span>扫描发现</span><output data-ble-metric="scanMs">—</output></div><div><span>建立连接</span><output data-ble-metric="connectMs">—</output></div><div><span>服务发现</span><output data-ble-metric="serviceMs">—</output></div><div><span>订阅通知</span><output data-ble-metric="notifyMs">—</output></div><div><span>获取随机数并完成认证</span><output data-ble-metric="authMs">—</output></div><div><span>连接准备总时长</span><output data-ble-metric="totalMs">—</output></div>
           </div>
           <div class="performance-actions"><button type="button" class="primary" data-ble-run="timing">开始测试</button><button type="button" class="danger" data-ble-stop disabled>停止</button><button type="button" data-ble-export disabled>导出报告</button></div>
         </article>
@@ -748,7 +748,7 @@
         <article class="panel performance-panel hidden" id="bleCyclePanel" data-performance-page>
           <header class="performance-panel-head"><div><span class="section-kicker">BLE CYCLE</span><h2>循环连接与断开</h2></div><output class="performance-state" data-ble-state>未运行</output></header>
           <div class="performance-form-grid"><label>循环次数<input id="bleCycleCount" type="number" min="1" max="100000" value="100" /></label><label>每轮冷却（毫秒）<input id="bleCycleCooldown" type="number" min="0" step="100" value="1000" /></label><label>失败后重试次数<input id="bleCycleRetries" type="number" min="0" value="0" /></label></div>
-          <p class="performance-hint">每轮固定执行：扫描 → 连接 → 服务发现 → 订阅通知 → 获取随机数并完成认证 → 状态查询 → 主动断开 → 冷却。</p>
+          <p class="performance-hint">每轮固定执行：扫描 → 连接与参数协商 → 服务发现 → 订阅通知 → 获取随机数并完成认证 → 主动断开 → 冷却。</p>
           <label class="performance-scenario">测试场景<textarea id="bleCycleScenario" rows="6" placeholder="填写循环次数、位置、冷却时间和通过标准"></textarea></label>
           <div class="performance-thresholds"><h3>结果判定阈值</h3><label>最大循环失败率（%）<input id="bleCycleMaxFailure" type="number" min="0" max="100" step="0.1" value="1" /></label><label>最大平均连接时长（毫秒）<input id="bleCycleMaxAverage" type="number" min="0" step="1" value="10000" /></label></div>
           <div class="performance-actions"><button type="button" class="primary" data-ble-run="cycle">开始循环测试</button><button type="button" class="danger" data-ble-stop disabled>停止</button><button type="button" data-ble-export disabled>导出报告</button></div>
