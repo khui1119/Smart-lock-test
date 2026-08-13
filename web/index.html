@@ -526,12 +526,18 @@
 
       <section id="consistencyWorkspace" class="consistency-workspace hidden" aria-labelledby="consistencyTitle">
         <article class="panel consistency-panel">
-          <header class="performance-panel-head"><div><span class="section-kicker">BLE + MQTT CONSISTENCY</span><h2 id="consistencyTitle">BLE/MQTT 正向一致性验证</h2><p>同一门锁先通过 BLE 执行正向操作与回查，再通过 MQTT 查询最终状态。只验证正常路径。</p></div><output id="consistencyState" class="performance-state">未运行</output></header>
-          <div class="performance-form-grid">
-            <label>设备 UUID<input id="consistencyUuid" autocomplete="off" /></label><label>MQTT 地址<input id="consistencyBroker" autocomplete="off" /></label><label>MQTT 端口<input id="consistencyBrokerPort" type="number" min="1" max="65535" value="1883" /></label><label>MQTT 用户名<input id="consistencyUsername" autocomplete="off" /></label><label>MQTT 密码<input id="consistencyPassword" type="password" autocomplete="off" /></label><label>单条超时（秒）<input id="consistencyTimeout" type="number" min="1" max="30" value="8" /></label>
+          <header class="performance-panel-head consistency-panel-head"><div><span class="section-kicker">BLE + MQTT CONSISTENCY</span><h2 id="consistencyTitle">BLE/MQTT 正向一致性验证</h2><p>先通过 BLE 执行正向操作与回查，再通过 MQTT 查询最终状态，仅验证正常路径。</p></div><output id="consistencyState" class="performance-state">未运行</output></header>
+          <div class="performance-form-grid consistency-form-grid">
+            <label class="consistency-uuid-field">设备 UUID<input id="consistencyUuid" autocomplete="off" /></label>
+            <label class="consistency-host-field">MQTT 地址<input id="consistencyBroker" autocomplete="off" /></label>
+            <label>MQTT 端口<input id="consistencyBrokerPort" type="number" min="1" max="65535" value="1883" /></label>
+            <label>MQTT 用户名<input id="consistencyUsername" autocomplete="off" /></label>
+            <label class="consistency-password-field">MQTT 密码<input id="consistencyPassword" type="password" autocomplete="off" /></label>
+            <label>单条超时（秒）<input id="consistencyTimeout" type="number" min="1" max="30" value="8" /></label>
           </div>
-          <fieldset class="consistency-items"><legend>验证项目</legend><label><input type="checkbox" data-consistency-item="devInfo.queryStatus" checked /> 设备状态读取</label><label><input type="checkbox" data-consistency-item="config.soundOn" checked /> 锁声音开/关</label><label><input type="checkbox" data-consistency-item="config.autoUnlockOn" checked /> 自动开锁开启</label><label><input type="checkbox" data-consistency-item="config.autoLockOn" checked /> 自动落锁开启</label><label><input type="checkbox" data-consistency-item="config.keyboardOn" checked /> 键盘启用</label></fieldset>
-          <div class="performance-actions"><output id="consistencyMessage" class="performance-action-message"></output><button type="button" id="consistencyRun" class="primary">开始一致性验证</button></div><div id="consistencyResults" class="consistency-results" aria-live="polite"></div>
+          <fieldset class="consistency-items"><legend>验证项目</legend><label><input type="checkbox" data-consistency-item="devInfo.queryStatus" checked /><span>设备状态读取</span></label><label><input type="checkbox" data-consistency-item="config.soundOn" checked /><span>锁声音开/关</span></label><label><input type="checkbox" data-consistency-item="config.autoUnlockOn" checked /><span>自动开锁开启</span></label><label><input type="checkbox" data-consistency-item="config.autoLockOn" checked /><span>自动落锁开启</span></label><label><input type="checkbox" data-consistency-item="config.keyboardOn" checked /><span>键盘启用</span></label></fieldset>
+          <div class="performance-actions consistency-actions"><button type="button" id="consistencyRun" class="primary">开始一致性验证</button><output id="consistencyMessage" class="performance-action-message"></output></div>
+          <div id="consistencyResults" class="consistency-results" aria-live="polite"></div>
         </article>
       </section>
 

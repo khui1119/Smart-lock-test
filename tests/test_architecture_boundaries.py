@@ -63,6 +63,15 @@ def test_advanced_automation_uses_existing_protocol_pages():
     assert len(app.splitlines()) < 5850
 
 
+def test_consistency_page_uses_dedicated_responsive_layout():
+    index = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+    styles = (ROOT / "web" / "styles.css").read_text(encoding="utf-8")
+    assert 'class="performance-form-grid consistency-form-grid"' in index
+    assert 'class="performance-actions consistency-actions"' in index
+    assert "grid-template-columns: repeat(5, minmax(130px, 1fr))" in styles
+    assert ".consistency-results:empty" in styles
+
+
 def test_device_profile_is_the_only_runtime_capability_source():
     app = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
 
