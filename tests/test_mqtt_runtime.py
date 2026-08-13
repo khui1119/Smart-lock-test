@@ -316,4 +316,35 @@ def test_concurrent_queries_match_reversed_replies_without_crossing():
     assert result["summary"] == {"requested": 2, "received": 2, "missing": 0, "duplicate": 0, "unrelated": 0, "crossed": 0}
     assert [item["cmd"] for item in result["results"]] == ["getConfig", "getPermission"]
     assert all(item["ok"] for item in result["results"])
+    assert all(item["sent"]["payload"]["serialNo"] == item["serialNo"] for item in result["results"])
+    assert all(item["reply"] and not item["failureReason"] for item in result["results"])
+    mqtt_runtime.stop_mqtt_batch_session({"sessionId": session_id})
+
+
+def test_concurrent_queries_ignore_other_devices_and_do_not_recount_messages():
+    FakeClient.instances.clear()
+    started = mqtt_runtime.start_mqtt_batch_session(request_payload(), FAKE_MQTT)
+    session_id = started["sessionId"]
+    client = FakeClient.instances[0]
+    published = []
+
+    def emit_noise_only(client, _topic, message):
+        published.append(message)
+        if len(published) == 2:
+            client.emit(protocol.CMD_REPLY_TOPIC, {"serialNo": "other-request", "uuid": "114C27", "cmd": "getConfig", "code": "000000"})
+            client.emit(protocol.CMD_REPLY_TOPIC, {"serialNo": "other-device", "uuid": "OTHER", "cmd": "getConfig", "code": "000000"})
+
+    client.publish_hook = emit_noise_only
+    request = request_payload(mqttSessionId=session_id, timeout=0.12)
+    messages = [
+        protocol.cmd_request("getConfig", request["uuid"], "doorInfo"),
+        protocol.cmd_request("getPermission", request["uuid"], {"page": 0, "size": 5}),
+    ]
+
+    result = mqtt_runtime.run_mqtt_concurrent_queries(request, messages, FAKE_MQTT)
+
+    assert result["summary"] == {"requested": 2, "received": 0, "missing": 2, "duplicate": 0, "unrelated": 0, "crossed": 0}
+    assert len(result["ignoredReplies"]) == 1
+    assert len(result["failureReasons"]) == 2
+    assert all(item["sent"] and item["expectedReply"] and item["failureReason"] for item in result["results"])
     mqtt_runtime.stop_mqtt_batch_session({"sessionId": session_id})

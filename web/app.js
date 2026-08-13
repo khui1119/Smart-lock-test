@@ -47,7 +47,6 @@ import {
   writeMqttCaseCatalog,
 } from "./mqtt-case-catalog.mjs";
 import { createDeviceProfileManager } from "./device-profile-manager.mjs";
-import { runMqttConcurrentQuery } from "./mqtt-concurrent-query.mjs";
 import * as automationJudgement from "./automation-judgement.mjs";
 import { blePlainText, bleTagName, formatBleStructuredPlain, hexToBytes } from "./ble-plain-format.mjs";
 
@@ -185,8 +184,6 @@ const fields = {
   bleMqttTls: el("bleMqttTls"),
   timeout: el("timeout"),
   mqttPermissionCapacity: el("mqttPermissionCapacity"),
-  mqttConcurrentQuery: el("mqttConcurrentQuery"),
-  mqttConcurrentQueryMessage: el("mqttConcurrentQueryMessage"),
   firmwareReconnectTimeout: el("firmwareReconnectTimeout"),
   firmwareType0Url: el("firmwareType0Url"),
   firmwareType0Md5: el("firmwareType0Md5"),
@@ -278,7 +275,6 @@ function bindActions() {
   fields.selectAllReports.addEventListener("click", () => setReportCaseSelection(() => true));
   fields.selectNoReports.addEventListener("click", () => setReportCaseSelection(() => false));
   fields.runSelected.addEventListener("click", runSelectedCases);
-  fields.mqttConcurrentQuery.addEventListener("click", () => runMqttConcurrentQuery({ fields, requireProfile: () => deviceProfileManager.requireExecutionProfile(), modelId: () => deviceProfileManager.selectedMqttProfile()?.modelId, runtimeNumber, postJson, appendExecutionLog, setStatus }));
   fields.startLiveListen.addEventListener("click", startLiveListen);
   fields.stopLiveListen.addEventListener("click", stopLiveListen);
   fields.stopRun.addEventListener("click", stopRun);

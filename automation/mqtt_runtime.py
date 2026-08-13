@@ -426,24 +426,35 @@ class MqttBatchSession:
             matched: dict[str, dict[str, Any]] = {}
             duplicates: list[dict[str, Any]] = []
             unrelated: list[dict[str, Any]] = []
+            ignored: list[dict[str, Any]] = []
+            examined_sequences: set[int] = set()
             expected = {str(message.payload["serialNo"]): message for message in messages}
             with self._condition:
                 while not self._stopped and len(matched) < len(expected):
                     for item in self._messages:
                         if item["sequence"] <= start_sequence:
                             continue
+                        sequence = int(item["sequence"])
+                        if sequence in examined_sequences:
+                            continue
+                        examined_sequences.add(sequence)
                         payload = item.get("payload")
+                        if (
+                            item.get("topic") != protocol.CMD_REPLY_TOPIC
+                            or not isinstance(payload, dict)
+                            or not _uuid_matches(request["uuid"], payload.get("uuid"))
+                        ):
+                            continue
                         serial = str(payload.get("serialNo") or "") if isinstance(payload, dict) else ""
                         message = expected.get(serial)
                         if message is None:
-                            if item.get("topic") == protocol.CMD_REPLY_TOPIC:
-                                unrelated.append(item)
+                            ignored.append({**item, "diagnostic": "当前设备其他请求的回复，serialNo 不属于本次并发查询，已忽略"})
                             continue
                         if not _reply_matches(item, protocol.CMD_REPLY_TOPIC, serial, request["uuid"], message.payload.get("cmd")):
-                            unrelated.append(item)
+                            unrelated.append({**item, "diagnostic": "serialNo 命中，但 UUID、cmd 或 code 不符合预期"})
                             continue
                         if serial in matched:
-                            duplicates.append(item)
+                            duplicates.append({**item, "diagnostic": "同一 serialNo 收到重复回复"})
                         else:
                             matched[serial] = item
                     if len(matched) == len(expected):
@@ -454,20 +465,39 @@ class MqttBatchSession:
                     self._condition.wait(min(0.1, remaining))
 
             result_items = []
-            for message in messages:
+            elapsed_ms = int((time.time() - started) * 1000)
+            for index, message in enumerate(messages, start=1):
                 serial = str(message.payload["serialNo"])
                 reply = matched.get(serial)
+                reply_code = str((reply or {}).get("payload", {}).get("code") or "")
+                failure_reason = ""
+                if reply is None:
+                    failure_reason = f"等待 {timeout:g} 秒后，未收到 serialNo={serial}、cmd={message.payload.get('cmd')} 的匹配回复"
+                elif reply_code != protocol.SUCCESS_CODE:
+                    failure_reason = f"设备回复 code={reply_code or '缺失'}，期望 {protocol.SUCCESS_CODE}"
                 result_items.append({
+                    "index": index,
                     "serialNo": serial,
                     "cmd": message.payload.get("cmd"),
                     "data": message.payload.get("data"),
-                    "ok": bool(reply and reply.get("payload", {}).get("code") == protocol.SUCCESS_CODE),
+                    "sent": {"topic": message.topic, "payload": message.payload},
+                    "expectedReply": {"topic": protocol.CMD_REPLY_TOPIC, "uuid": request["uuid"], "serialNo": serial, "cmd": message.payload.get("cmd"), "code": protocol.SUCCESS_CODE},
+                    "ok": bool(reply and reply_code == protocol.SUCCESS_CODE),
+                    "replyCode": reply_code,
                     "reply": _public_message(reply) if reply else None,
+                    "elapsedMs": elapsed_ms,
+                    "failureReason": failure_reason,
                 })
             missing = [item["serialNo"] for item in result_items if item["reply"] is None]
+            failed_results = [item for item in result_items if not item["ok"]]
+            failure_reasons = [item["failureReason"] for item in failed_results if item["failureReason"]]
+            if duplicates:
+                failure_reasons.append(f"收到 {len(duplicates)} 条重复回复")
+            if unrelated:
+                failure_reasons.append(f"收到 {len(unrelated)} 条当前设备的未匹配回复；详见异常应答明细")
             return {
-                "ok": not missing and not duplicates and not unrelated,
-                "elapsedMs": int((time.time() - started) * 1000),
+                "ok": not failed_results and not duplicates and not unrelated,
+                "elapsedMs": elapsed_ms,
                 "mqttSessionId": self.session_id,
                 "published": [{"topic": message.topic, "payload": message.payload} for message in messages],
                 "results": result_items,
@@ -476,8 +506,10 @@ class MqttBatchSession:
                     "duplicate": len(duplicates), "unrelated": len(unrelated), "crossed": 0,
                 },
                 "missingSerialNos": missing,
+                "failureReasons": failure_reasons,
                 "duplicateReplies": [_public_message(item) for item in duplicates],
                 "unrelatedReplies": [_public_message(item) for item in unrelated],
+                "ignoredReplies": [_public_message(item) for item in ignored],
             }
 
     def _last_sequence(self) -> int:

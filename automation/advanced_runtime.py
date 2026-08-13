@@ -13,7 +13,7 @@ from typing import Any, Callable
 import ble_protocol
 import mqtt_protocol as protocol
 from automation.ble_runtime import BLE_SESSIONS, BLE_SESSIONS_LOCK, BleConnectionSession, ble_command_response_received, require_ble_session, run_ble_visual_case_with_profile
-from automation.mqtt_runtime import start_mqtt_batch_session, stop_mqtt_batch_session
+from automation.mqtt_runtime import run_mqtt_concurrent_queries, start_mqtt_batch_session, stop_mqtt_batch_session
 from automation.runtime_paths import data_path
 
 
@@ -145,6 +145,27 @@ class AdvancedAutomationSession:
             "timeout": self.body.get("timeout", 8), "mqttSessionId": self.mqtt_session_id,
             **extra,
         })
+
+    def _concurrent_query(self) -> None:
+        messages = [
+            protocol.cmd_request("getConfig", self.body["uuid"], "doorInfo"),
+            protocol.cmd_request("getPermission", self.body["uuid"], {"page": 0, "size": 5}),
+        ]
+        import paho.mqtt.client as mqtt
+        result = run_mqtt_concurrent_queries({
+            "uuid": self.body["uuid"], "timeout": self.body.get("timeout", 8),
+            "mqttSessionId": self.mqtt_session_id,
+        }, messages, mqtt)
+        summary = result.get("summary") or {}
+        failures = result.get("failureReasons") or []
+        message = (
+            f"收到 {summary.get('received', 0)}/{summary.get('requested', 2)}，"
+            f"丢失 {summary.get('missing', 0)}，重复 {summary.get('duplicate', 0)}，"
+            f"异常应答 {summary.get('unrelated', 0)}，已忽略其他请求回复 {len(result.get('ignoredReplies') or [])}"
+        )
+        if failures:
+            message = f"{message}；{'；'.join(failures)}"
+        self.add("并发查询", "并发查询 getConfig / getPermission", bool(result.get("ok")), message, result, result.get("elapsedMs", 0))
 
     def ble(self, case_id: str) -> dict[str, Any]:
         return run_ble_visual_case_with_profile({
@@ -475,13 +496,14 @@ def run_integrated_advanced_case(
         "config": "_config_boundaries",
         "report": "_report_validation",
         "idempotency": "_idempotency",
+        "concurrentQuery": "_concurrent_query",
         "bleSession": "_ble_session_robustness",
         "bleResource": "_ble_resource_errors",
     }
     method_name = methods.get(group)
     if not method_name:
         raise protocol.ProtocolError("未知的集成自动化测试项")
-    needs_mqtt = group in {"permission", "config", "report", "idempotency"}
+    needs_mqtt = group in {"permission", "config", "report", "idempotency", "concurrentQuery"}
     if needs_mqtt:
         if not str(body.get("uuid") or "").strip():
             raise protocol.ProtocolError("请填写设备 UUID")
@@ -515,6 +537,31 @@ def run_integrated_advanced_case(
     ok = not session.error and bool(session.records) and failed == 0
     serial = protocol.serial_no()
     protocol_name = "mqtt" if needs_mqtt else "ble"
+    concurrent_details = session.records[0].get("details") if group == "concurrentQuery" and session.records else None
+    published = (
+        {"topic": "并发发送 2 条 MQTT 命令", "payload": {"requests": concurrent_details.get("published") or []}}
+        if isinstance(concurrent_details, dict)
+        else {"topic": "集成自动化流程", "payload": {"serialNo": serial, "cmd": f"advanced.{group}", "group": group}}
+    )
+    received = (
+        [{"topic": "并发查询逐条结果", "payload": {
+            "summary": concurrent_details.get("summary") or {},
+            "results": concurrent_details.get("results") or [],
+            "failureReasons": concurrent_details.get("failureReasons") or [],
+            "duplicateReplies": concurrent_details.get("duplicateReplies") or [],
+            "unrelatedReplies": concurrent_details.get("unrelatedReplies") or [],
+            "ignoredReplies": concurrent_details.get("ignoredReplies") or [],
+        }}]
+        if isinstance(concurrent_details, dict)
+        else [{
+            "topic": "集成自动化结果",
+            "payload": (
+                {"serialNo": serial, "cmd": f"advanced.{group}", "code": "000000" if ok else "200000"}
+                if protocol_name == "mqtt"
+                else {"command": "*", "status": "0x00" if ok else "0x01", "businessLines": [session.error] if session.error else []}
+            ),
+        }]
+    )
     return {
         "ok": True,
         "advancedOk": ok,
@@ -522,19 +569,9 @@ def run_integrated_advanced_case(
         "advancedRecords": session.records,
         "advancedSummary": {"total": len(session.records), "passed": passed, "failed": failed},
         "elapsedMs": int((time.time() - started) * 1000),
-        "published": {
-            "topic": "集成自动化流程",
-            "payload": {"serialNo": serial, "cmd": f"advanced.{group}", "group": group},
-        },
+        "published": published,
         "replyTopic": "集成自动化结果",
-        "received": [{
-            "topic": "集成自动化结果",
-            "payload": (
-                {"serialNo": serial, "cmd": f"advanced.{group}", "code": "000000" if ok else "200000"}
-                if protocol_name == "mqtt"
-                else {"command": "*", "status": "0x00" if ok else "0x01", "businessLines": [session.error] if session.error else []}
-            ),
-        }, *[
+        "received": [*received, *[
             {"topic": "集成自动化子项", "payload": record}
             for record in session.records
         ]],

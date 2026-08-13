@@ -59,6 +59,27 @@ def test_integrated_mqtt_group_uses_existing_batch_session(monkeypatch):
     assert result["advancedSummary"] == {"total": 1, "passed": 1, "failed": 0}
 
 
+def test_integrated_concurrent_query_preserves_exchange_details(monkeypatch):
+    monkeypatch.setattr(advanced_runtime, "run_mqtt_concurrent_queries", lambda request, messages, mqtt: {
+        "ok": False, "elapsedMs": 125,
+        "summary": {"requested": 2, "received": 1, "missing": 1, "duplicate": 0, "unrelated": 0},
+        "failureReasons": ["getPermission 超时"], "ignoredReplies": [],
+        "published": [{"topic": message.topic, "payload": message.payload} for message in messages],
+        "results": [{"cmd": "getConfig", "ok": True}, {"cmd": "getPermission", "ok": False, "failureReason": "getPermission 超时"}],
+    })
+
+    result = advanced_runtime.run_integrated_advanced_case({
+        "advancedGroup": "concurrentQuery", "uuid": "LOCK001", "broker": {"host": "broker"},
+        "mqttSessionId": "existing", "timeout": 1,
+    }, lambda request: {})
+
+    assert result["advancedOk"] is False
+    detail = result["advancedRecords"][0]["details"]
+    assert detail["results"][1]["failureReason"] == "getPermission 超时"
+    assert result["published"]["payload"]["requests"]
+    assert result["received"][0]["payload"]["results"][1]["failureReason"] == "getPermission 超时"
+
+
 def test_integrated_ble_group_requires_existing_session(monkeypatch):
     monkeypatch.setattr(advanced_runtime, "require_ble_session", lambda session_id: object() if session_id == "ble1" else None)
     monkeypatch.setattr(advanced_runtime.AdvancedAutomationSession, "_ble_resource_errors", lambda self: self.add("BLE", "资源异常", True, "通过"))

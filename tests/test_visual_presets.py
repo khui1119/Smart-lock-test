@@ -40,6 +40,8 @@ def test_integrated_automation_cases_are_in_existing_protocol_catalogs():
     assert mqtt["advanced.config"]["category"] == "配置设置"
     assert mqtt["advanced.report"]["category"] == "事件上报"
     assert mqtt["advanced.idempotency"]["category"] == "远程控制"
+    assert mqtt["advanced.concurrentQuery"]["category"] == "并发查询"
+    assert mqtt["advanced.concurrentQuery"]["allowInvalid"] is True
     assert ble["advanced.bleSession"]["category"] == "会话健壮性"
     assert ble["advanced.bleResource"]["category"] == "资源传输异常"
 
