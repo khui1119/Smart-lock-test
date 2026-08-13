@@ -45,6 +45,12 @@ def matching_pending_serial(pending: dict[str, Any], reply_serial: Any) -> str |
     return next((serial for serial in pending if protocol.serial_matches(serial, reply_serial)), None)
 
 
+def matching_owned_serial(serial_owners: dict[str, str], reply_serial: Any) -> tuple[str | None, str | None]:
+    """Resolve a reply owner while accepting a lock-truncated serialNo."""
+    serial = next((value for value in serial_owners if protocol.serial_matches(value, reply_serial)), None)
+    return (serial, serial_owners.get(serial)) if serial else (None, None)
+
+
 def operation_for(sequence: int, client_index: int) -> dict[str, Any]:
     name, command, data = BUSINESS_SEQUENCE[sequence % len(BUSINESS_SEQUENCE)]
     code = f"8{client_index:02d}{(sequence // len(BUSINESS_SEQUENCE)) % 1000:03d}"
@@ -162,22 +168,36 @@ class MqttBusinessConcurrencyRunner:
                 self.emit(f"[{client_id}] ← 异常回复：非 JSON"); return
             serial = str(payload.get("serialNo") or "") if isinstance(payload, dict) else ""
             with condition:
-                if serial in completed:
+                completed_serial = next((value for value in completed if protocol.serial_matches(value, serial)), None)
+                if completed_serial:
                     for item in reversed(self.requests):
-                        if item.get("serialNo") == serial: item["duplicates"] = int(item.get("duplicates") or 0) + 1; break
-                    self.emit(f"[{client_id}] ← 重复回复 serialNo={serial}"); return
+                        if item.get("serialNo") == completed_serial:
+                            if item.get("status") == "timeout":
+                                item["lateReplyTopic"] = message.topic
+                                item["lateReplyPayload"] = payload
+                                self.emit(f"[{client_id}] ← 迟到回复（已超时，不计成功） cmd={payload.get('cmd')} serialNo={serial}")
+                            else:
+                                item["duplicates"] = int(item.get("duplicates") or 0) + 1
+                                self.emit(f"[{client_id}] ← 重复回复 cmd={payload.get('cmd')} serialNo={serial}")
+                            break
+                    return
                 request_serial = matching_pending_serial(pending, serial)
                 item = pending.get(request_serial) if request_serial else None
                 if item is None:
                     with self.serial_lock:
-                        known_other_client = serial in self.serial_owners
-                    if known_other_client:
+                        owned_serial, owner_client = matching_owned_serial(self.serial_owners, serial)
+                    if owned_serial and owner_client != client_id:
                         return
                     if str(payload.get("uuid") or "") == self.config["uuid"]:
-                        self.emit(f"[{client_id}] ← 串包/未知回复 cmd={payload.get('cmd')} serialNo={serial}")
+                        self.emit(f"[{client_id}] ← 未知回复（无对应请求） cmd={payload.get('cmd')} serialNo={serial or '-'}")
                     return
                 if str(payload.get("uuid") or "") != self.config["uuid"] or payload.get("cmd") != item["cmd"]:
-                    item["crossed"] = True; return
+                    item["crossed"] = True
+                    self.emit(
+                        f"[{client_id}] ← 串包：serialNo 匹配，但 uuid/cmd 不匹配 "
+                        f"expected={item['cmd']} actual={payload.get('cmd')} serialNo={serial}"
+                    )
+                    return
                 item["code"] = payload.get("code")
                 item["rttMs"] = round((time.monotonic() - item["sentAtMono"]) * 1000, 3)
                 item["status"] = "success" if payload.get("code") == protocol.SUCCESS_CODE else "abnormal"

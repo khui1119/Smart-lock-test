@@ -5,7 +5,7 @@ import pytest
 
 import mqtt_protocol as protocol
 from automation import ble_concurrency_runtime, ble_performance_runtime, performance_reporting, performance_runtime, serial_support
-from automation.mqtt_business_concurrency import BUSINESS_SEQUENCE, matching_pending_serial, operation_for, parse_stages, summarize_stage
+from automation.mqtt_business_concurrency import BUSINESS_SEQUENCE, matching_owned_serial, matching_pending_serial, operation_for, parse_stages, summarize_stage
 
 
 def test_build_ping_command_uses_validated_argument_list():
@@ -103,6 +103,23 @@ def test_mqtt_business_sequence_keeps_permission_code_for_add_delete_query_cycle
 def test_mqtt_concurrency_matches_device_truncated_reply_serial():
     assert matching_pending_serial({"f49b7978e2104bb4": {}}, "f49b7978e2") == "f49b7978e2104bb4"
     assert matching_pending_serial({"f49b7978e2104bb4": {}}, "deadbeef") is None
+
+
+def test_mqtt_concurrency_resolves_truncated_reply_to_other_virtual_client():
+    owners = {"f49b7978e2104bb4": "load-owner", "aabbccddeeff0011": "load-other"}
+
+    assert matching_owned_serial(owners, "f49b7978e2") == ("f49b7978e2104bb4", "load-owner")
+    assert matching_owned_serial(owners, "deadbeef") == (None, None)
+
+
+def test_mqtt_concurrency_logs_distinguish_late_crossed_and_unknown_replies():
+    source = (Path(__file__).resolve().parents[1] / "automation" / "mqtt_business_concurrency.py").read_text(encoding="utf-8")
+
+    assert "迟到回复（已超时，不计成功）" in source
+    assert "未知回复（无对应请求）" in source
+    assert "串包：serialNo 匹配，但 uuid/cmd 不匹配" in source
+    assert "串包/未知回复" not in source
+    assert "owner_client != client_id" in source
 
 
 def test_ble_concurrency_config_uses_selected_ports_and_public_rssi_interval():
