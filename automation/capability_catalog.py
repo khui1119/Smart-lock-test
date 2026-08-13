@@ -227,7 +227,6 @@ def _mqtt_capabilities(case_id: str) -> list[str]:
         "advanced.config": ["configuration.read", "configuration.door.read"],
         "advanced.report": ["remote_control.unlock", "remote_control.lock", "event.lock_state"],
         "advanced.idempotency": ["remote_control.unlock", "remote_control.lock", "configuration.sound"],
-        "advanced.concurrentQuery": ["configuration.door.read", "credential.password.query"],
     }
     if case_id in advanced:
         return advanced[case_id]

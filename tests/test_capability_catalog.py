@@ -49,7 +49,7 @@ def test_every_current_mqtt_and_ble_case_has_valid_capability_bindings():
             assert required, case_id
             assert set(required) <= set(CAPABILITIES), case_id
 
-    assert len(COMMAND_PRESETS) == 155
+    assert len(COMMAND_PRESETS) == 154
     assert len(BLE_PRESETS) == 123
     assert len(BLE_EVENT_PRESETS) == 3
 

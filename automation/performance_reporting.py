@@ -45,6 +45,13 @@ def _result(checks: list[dict[str, Any]]) -> dict[str, Any]:
 def evaluate_wifi_result(test_type: str, summary: dict[str, Any], thresholds: dict[str, Any] | None = None) -> dict[str, Any]:
     t = thresholds or {}
     checks: list[dict[str, Any]] = []
+    if test_type == "mqtt-concurrency":
+        mqtt = summary.get("mqtt") or {}
+        return _result([
+            _check("MQTT P95 RTT", mqtt.get("p95RttMs"), "<=", t.get("maxMqttP95RttMs", 1500)),
+            _check("MQTT 丢包率", mqtt.get("lossPercent"), "<=", t.get("maxMqttLossPercent", 1)),
+            _check("串包数量", mqtt.get("crossedReplies"), "<=", t.get("maxCrossedReplies", 0)),
+        ])
     if test_type == "ping":
         checks.extend([
             _check("平均时延", summary.get("averageMs"), "<=", t.get("maxAverageMs", 100)),
@@ -83,6 +90,11 @@ def evaluate_ble_result(test_type: str, summary: dict[str, Any], thresholds: dic
     t = thresholds or {}
     metrics = summary.get("metrics") or {}
     checks: list[dict[str, Any]] = []
+    if test_type == "ble-concurrency":
+        return _result([
+            _check("客户端失败数", summary.get("clientsFailed"), "<=", t.get("maxClientFailures", 0)),
+            _check("查询丢包率", summary.get("lossPercent"), "<=", t.get("maxFailureRate", 1)),
+        ])
     if test_type == "timing":
         checks.extend([
             _check("总连接时长", metrics.get("totalMs"), "<=", t.get("maxTotalMs", 10000)),
@@ -239,10 +251,12 @@ _REPORT_TEST_TYPES = {
     "udp": "UDP 吞吐、抖动与丢包",
     "stress": "WiFi 压测" ,
     "mqtt-blocking": "MQTT 消息堵塞",
+    "mqtt-concurrency": "MQTT 业务并发压力测试",
     "wifi-stability": "WiFi 稳定性与 MQTT 长连接",
     "timing": "连接时长",
     "stability": "连接稳定性",
     "cycle": "循环连接断开",
+    "ble-concurrency": "BLE 四客户端并发压力测试",
 }
 
 
@@ -323,14 +337,28 @@ def _base_rows(summary: dict[str, Any], test_type: str) -> list[tuple[str, Any]]
                 ("MQTT 发送次数（次）", mqtt.get("sent")), ("MQTT 回复次数（次）", mqtt.get("received")),
                 ("MQTT 丢失率（%）", _report_number(mqtt.get("lossPercent"))), ("MQTT 平均 RTT（ms）", _report_number(mqtt.get("averageRttMs"))),
                 ("MQTT P95 RTT（ms）", _report_number(mqtt.get("p95RttMs"))), ("MQTT 最大 RTT（ms）", _report_number(mqtt.get("maxRttMs")))]
+    if test_type == "mqtt-concurrency":
+        mqtt = summary.get("mqtt") or {}
+        return [("总请求量（条）", mqtt.get("totalRequests")), ("成功量（条）", mqtt.get("succeeded")),
+                ("超时量（条）", mqtt.get("timedOut")), ("TPS（次/秒）", mqtt.get("tps")),
+                ("平均/P95/最大 RTT（ms）", f"{mqtt.get('averageRttMs', '-')} / {mqtt.get('p95RttMs', '-')} / {mqtt.get('maxRttMs', '-')}"),
+                ("丢包率（%）", mqtt.get("lossPercent")),
+                ("串包/重复/异常回复（条）", f"{mqtt.get('crossedReplies', 0)} / {mqtt.get('duplicateReplies', 0)} / {mqtt.get('abnormalReplies', 0)}"),
+                ("错误码分布", json.dumps(mqtt.get("errorCodes") or {}, ensure_ascii=False))]
     return _legacy_rows(summary, test_type)
 
 
 def _rows(summary: dict[str, Any], test_type: str) -> list[tuple[str, Any]]:
+    if test_type == "ble-concurrency":
+        rows = [("完成阶梯（档）", summary.get("stagesCompleted")), ("客户端成功/失败（次）", f"{summary.get('clientsSucceeded', 0)} / {summary.get('clientsFailed', 0)}"),
+                ("查询成功/失败（条）", f"{summary.get('querySucceeded', 0)} / {summary.get('queryFailed', 0)}"),
+                ("丢包率（%）", summary.get("lossPercent")),
+                ("BLE RSSI 最小/平均/最大（dBm）", f"{summary.get('rssiMin', '-')} / {summary.get('rssiAverage', '-')} / {summary.get('rssiMax', '-')}")]
+        return rows
     rows = _base_rows(summary, test_type)
     if "wifiRssi" in summary:
         rows.extend(_wifi_rssi_rows(summary))
-    if test_type in {"timing", "cycle", "stability", "stress", "parametersweep"}:
+    if test_type in {"timing", "cycle", "stability", "stress", "parametersweep", "ble-concurrency"}:
         rows.append(("ESP32 发射功率 请求/实际（dBm）", f"{summary.get('requestedTxPowerDbm', summary.get('txPowerDbm', '-'))} / {summary.get('txPowerDbm', '-')}"))
         rows.append(("BLE RSSI 最小/平均/最大（dBm）", f"{summary.get('rssiMin', '-')} / {summary.get('rssiAverage', '-')} / {summary.get('rssiMax', '-')}"))
     return rows
@@ -623,11 +651,11 @@ def _performance_report_title(record: dict[str, Any]) -> str:
     wifi_titles = {
         "ping": "Ping 测试报告", "tcp": "TCP 吞吐测试报告",
         "udp": "UDP 吞吐、抖动与丢包测试报告", "stress": "WiFi 压力测试报告",
-        "mqtt-blocking": "MQTT 消息堵塞压测报告", "wifi-stability": "WiFi 稳定性与 MQTT 长连接测试报告",
+        "mqtt-blocking": "MQTT 消息堵塞压测报告", "mqtt-concurrency": "MQTT 业务并发压力测试报告", "wifi-stability": "WiFi 稳定性与 MQTT 长连接测试报告",
     }
     ble_titles = {
         "timing": "蓝牙连接时长测试报告", "stability": "蓝牙连接稳定性测试报告",
-        "cycle": "蓝牙循环连接断开测试报告", "stress": "蓝牙压力测试报告",
+        "cycle": "蓝牙循环连接断开测试报告", "stress": "蓝牙压力测试报告", "ble-concurrency": "BLE 四客户端并发压力测试报告",
         "parametersweep": "BLE 链路参数组合压力测试报告",
     }
     return (ble_titles if record.get("kind") == "ble-performance" else wifi_titles).get(
@@ -797,6 +825,33 @@ def _ble_stress_details_markdown(record: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _concurrency_details_markdown(record: dict[str, Any]) -> list[str]:
+    stages = (record.get("summary") or {}).get("stages") or []
+    if not stages: return []
+    if record.get("testType") == "mqtt-concurrency":
+        headers = ["并发档位", "请求", "成功", "超时", "TPS", "平均/P95/最大 RTT(ms)", "丢包率(%)", "串包/重复/异常"]
+        rows = [[stage.get("concurrency"), stage.get("totalRequests"), stage.get("succeeded"), stage.get("timedOut"), stage.get("tps"), f"{stage.get('averageRttMs', '-')} / {stage.get('p95RttMs', '-')} / {stage.get('maxRttMs', '-')}", stage.get("lossPercent"), f"{stage.get('crossedReplies', 0)} / {stage.get('duplicateReplies', 0)} / {stage.get('abnormalReplies', 0)}"] for stage in stages]
+    else:
+        headers = ["BLE 客户端数", "客户端成功/失败", "查询成功/失败", "丢包率(%)", "RSSI 最小/平均/最大(dBm)"]
+        rows = [[stage.get("concurrency"), f"{stage.get('clientsSucceeded', 0)} / {stage.get('clientsFailed', 0)}", f"{stage.get('querySucceeded', 0)} / {stage.get('queryFailed', 0)}", stage.get("lossPercent"), f"{stage.get('rssiMin', '-')} / {stage.get('rssiAverage', '-')} / {stage.get('rssiMax', '-')}"] for stage in stages]
+    lines = ["", "## 阶梯对比表", "", "| " + " | ".join(headers) + " |", "|" + "|".join("---" for _ in headers) + "|"]
+    lines.extend("| " + " | ".join(str(value) for value in row) + " |" for row in rows)
+    return lines
+
+
+def _concurrency_details_html(record: dict[str, Any]) -> str:
+    lines = _concurrency_details_markdown(record)
+    if not lines: return ""
+    stages = (record.get("summary") or {}).get("stages") or []
+    if record.get("testType") == "mqtt-concurrency":
+        headers = ["并发档位", "请求", "成功", "超时", "TPS", "平均/P95/最大 RTT(ms)", "丢包率(%)", "串包/重复/异常"]
+        rows = [[stage.get("concurrency"), stage.get("totalRequests"), stage.get("succeeded"), stage.get("timedOut"), stage.get("tps"), f"{stage.get('averageRttMs', '-')} / {stage.get('p95RttMs', '-')} / {stage.get('maxRttMs', '-')}", stage.get("lossPercent"), f"{stage.get('crossedReplies', 0)} / {stage.get('duplicateReplies', 0)} / {stage.get('abnormalReplies', 0)}"] for stage in stages]
+    else:
+        headers = ["BLE 客户端数", "客户端成功/失败", "查询成功/失败", "丢包率(%)", "RSSI 最小/平均/最大(dBm)"]
+        rows = [[stage.get("concurrency"), f"{stage.get('clientsSucceeded', 0)} / {stage.get('clientsFailed', 0)}", f"{stage.get('querySucceeded', 0)} / {stage.get('queryFailed', 0)}", stage.get("lossPercent"), f"{stage.get('rssiMin', '-')} / {stage.get('rssiAverage', '-')} / {stage.get('rssiMax', '-')}"] for stage in stages]
+    return _wifi_table_html("阶梯对比表", headers, [[str(value) for value in row] for row in rows])
+
+
 def _ble_stress_details_html(record: dict[str, Any]) -> str:
     events = record.get("events") or []
     samples = [event for event in events if event.get("type") == "query-result"]
@@ -845,6 +900,8 @@ def _markdown(payload: dict[str, Any]) -> str:
         lines.extend(_ble_timing_details_markdown(record))
     if record.get("kind") == "ble-performance" and record.get("testType") in {"stress", "parametersweep"}:
         lines.extend(_ble_stress_details_markdown(record))
+    if record.get("testType") in {"mqtt-concurrency", "ble-concurrency"}:
+        lines.extend(_concurrency_details_markdown(record))
     _threshold_html, threshold_markdown = _threshold_sections(record)
     lines.extend(threshold_markdown)
     lines.extend(["", f"判定：{evaluation.get('message', '失败')}"])
@@ -866,7 +923,7 @@ def _html(payload: dict[str, Any]) -> str:
         title = _performance_report_title(record)
         scenario = str(config.get("scenario") or "-")
         test_type = _REPORT_TEST_TYPES.get(record.get("testType"), str(record.get("testType") or "-"))
-        if record.get("kind") == "wifi-performance":
+        if record.get("kind") == "wifi-performance" and record.get("testType") in {"ping", "tcp", "udp", "wifi-stability"}:
             sections = _wifi_sections_html([record])
         else:
             rows = "".join(f"<tr><td>{html.escape(str(a))}</td><td>{html.escape(str(b if b is not None else '-'))}</td></tr>" for a, b in _rows(summary, record.get("testType", "")))
@@ -875,6 +932,8 @@ def _html(payload: dict[str, Any]) -> str:
                 sections += _ble_timing_details_html(record)
             if record.get("testType") in {"stress", "parametersweep"}:
                 sections += _ble_stress_details_html(record)
+            if record.get("testType") in {"mqtt-concurrency", "ble-concurrency"}:
+                sections += _concurrency_details_html(record)
         threshold_html, _threshold_markdown = _threshold_sections(record)
         sections += threshold_html
         verdict = str(evaluation.get("message", "失败"))

@@ -94,11 +94,31 @@ def _iperf_executable(body: dict[str, Any]) -> str:
 
 def build_wifi_command(body: dict[str, Any]) -> tuple[list[str], dict[str, Any]]:
     test_type = str(body.get("testType") or "").strip().lower()
-    host = _ipv4(body)
     scenario = str(body.get("scenario") or "").strip()
+    if test_type != "mqtt-concurrency":
+        host = _ipv4(body)
     lock_wifi_ssid = str(body.get("lockWifiSsid") or "").strip()
     if not lock_wifi_ssid:
         raise protocol.ProtocolError("请填写锁端 WiFi SSID，用于 BLE 扫描采集 RSSI")
+    if test_type == "mqtt-concurrency":
+        from automation.mqtt_business_concurrency import parse_stages, parse_weights
+        broker = body.get("mqtt") or {}
+        broker_host = str(broker.get("host") or "").strip()
+        device_uuid = str(broker.get("uuid") or "").strip()
+        if not broker_host or not device_uuid:
+            raise protocol.ProtocolError("MQTT 业务并发压力测试需要填写 Broker 地址和设备 UUID")
+        command = []
+        config = {
+            "mqtt": {"host": broker_host, "port": _integer({"port": broker.get("port", 1883)}, "port", 1, 65535),
+                     "username": str(broker.get("username") or ""), "password": str(broker.get("password") or ""),
+                     "uuid": device_uuid, "keepalive": _integer({"keepalive": broker.get("keepalive", 30)}, "keepalive", 5, 65535)},
+            "stages": parse_stages(body.get("concurrencyStages")),
+            "stageDurationSeconds": _integer(body, "stageDurationSeconds", 1, 86_400),
+            "clientIntervalMs": _integer(body, "clientIntervalMs", 0, 60_000),
+            "maxInflight": _integer(body, "maxInflight", 1, 256),
+            "requestTimeoutMs": _integer(body, "requestTimeoutMs", 100, 60_000),
+            "commandWeights": parse_weights(body.get("commandWeights")),
+        }
     if test_type == "ping":
         size = _integer(body, "size", 0, 65500)
         count = _integer(body, "count", 1, 100000)
@@ -202,7 +222,7 @@ def build_wifi_command(body: dict[str, Any]) -> tuple[list[str], dict[str, Any]]
                 raise protocol.ProtocolError("MQTT堵塞压测需要填写设备 UUID")
             mqtt_config["password"] = str(broker.get("password") or "")
             config["mqtt"] = mqtt_config
-    else:
+    elif test_type != "mqtt-concurrency":
         raise protocol.ProtocolError("仅支持 ping、tcp、udp、stress、mqtt-blocking、wifi-stability")
     thresholds = body.get("thresholds") or {}
     config["thresholds"] = thresholds if isinstance(thresholds, dict) else {}
@@ -411,6 +431,26 @@ class WifiPerformanceSession:
         creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         try:
             test_type = self.config["testType"]
+            if test_type == "mqtt-concurrency":
+                with self.lock:
+                    self.state = "running"
+                self._sample_lock_wifi_rssi("开始")
+                from automation.mqtt_business_concurrency import MqttBusinessConcurrencyRunner
+                mqtt_config = self.config["mqtt"]
+                runner_config = {
+                    **mqtt_config, "stages": self.config["stages"],
+                    "stageDurationSeconds": self.config["stageDurationSeconds"],
+                    "intervalMs": self.config["clientIntervalMs"], "maxInflight": self.config["maxInflight"],
+                    "timeoutMs": self.config["requestTimeoutMs"], "weights": self.config["commandWeights"],
+                }
+                runner = MqttBusinessConcurrencyRunner(runner_config, self._append_line, self.mqtt_stop)
+                self.mqtt_summary = runner.run()
+                self.config["mqttSummary"] = self.mqtt_summary
+                self._sample_lock_wifi_rssi("结束")
+                with self.lock:
+                    self.exit_code = 0
+                    self.state = "stopped" if self.stop_requested else "completed"
+                return
             self.process = subprocess.Popen(
                 self.command,
                 stdout=subprocess.PIPE,
@@ -460,6 +500,10 @@ class WifiPerformanceSession:
                 self.state = "failed"
         finally:
             self.finished_at = time.time()
+
+    def _append_line(self, line: str) -> None:
+        with self.lock:
+            self.lines.append(line)
 
     def _capture(self, process: subprocess.Popen[bytes], label: str) -> None:
         assert process.stdout is not None
@@ -743,7 +787,8 @@ class WifiPerformanceSession:
 
     def record(self) -> dict[str, Any]:
         elapsed = (self.finished_at or time.time()) - self.created_at
-        summary = summarize_wifi_result(self.config["testType"], self.config, list(self.lines), self.exit_code or 0)
+        summary = ({"mqtt": self.mqtt_summary} if self.config["testType"] == "mqtt-concurrency"
+                   else summarize_wifi_result(self.config["testType"], self.config, list(self.lines), self.exit_code or 0))
         summary["wifiRssi"] = _summarize_lock_wifi_rssi(list(self.lock_wifi_rssi_samples))
         from automation.performance_reporting import evaluate_wifi_result
         return {
@@ -759,6 +804,7 @@ class WifiPerformanceSession:
             "summary": summary,
             "evaluation": evaluate_wifi_result(self.config["testType"], summary, self.config.get("thresholds")),
             "error": self.error,
+            "events": list(self.mqtt_summary.get("stages") or []) if self.config["testType"] == "mqtt-concurrency" else [],
         }
 
 

@@ -1,5 +1,8 @@
 from pathlib import Path
 
+import pytest
+
+import mqtt_protocol as protocol
 from automation import advanced_runtime
 
 
@@ -14,22 +17,14 @@ def test_mqtt_reply_matching_ignores_other_serials():
 
 
 def test_lock_state_event_requires_uuid_alarm_type_and_value():
-    item = {
-        "topic": "access_device/v1/event",
-        "receivedAt": 1.25,
-        "payload": {"uuid": "LOCK001", "cmd": "alarm", "data": {"type": "1", "value": 1}},
-    }
+    item = {"topic": "access_device/v1/event", "receivedAt": 1.25, "payload": {"uuid": "LOCK001", "cmd": "alarm", "data": {"type": "1", "value": 1}}}
     assert advanced_runtime._lock_state_event_matches(item, "lock001", "1")
     assert not advanced_runtime._lock_state_event_matches(item, "OTHER", "1")
     assert not advanced_runtime._lock_state_event_matches(item, "LOCK001", "0")
 
 
 def test_event_items_excludes_retained_and_other_devices():
-    result = {"received": [
-        {"payload": {"uuid": "LOCK001", "cmd": "alarm"}},
-        {"payload": {"uuid": "OTHER", "cmd": "alarm"}},
-        {"retain": True, "payload": {"uuid": "LOCK001", "cmd": "alarm"}},
-    ]}
+    result = {"received": [{"payload": {"uuid": "LOCK001", "cmd": "alarm"}}, {"payload": {"uuid": "OTHER", "cmd": "alarm"}}, {"retain": True, "payload": {"uuid": "LOCK001", "cmd": "alarm"}}]}
     assert len(advanced_runtime._event_items(result, "alarm", "LOCK001")) == 1
 
 
@@ -51,33 +46,14 @@ def test_start_without_ble_when_ble_groups_unselected(monkeypatch):
 def test_integrated_mqtt_group_uses_existing_batch_session(monkeypatch):
     seen = []
     monkeypatch.setattr(advanced_runtime.AdvancedAutomationSession, "_config_boundaries", lambda self: self.add("配置", "异常值", True, "通过"))
-    result = advanced_runtime.run_integrated_advanced_case({
-        "advancedGroup": "config", "uuid": "LOCK001", "broker": {"host": "broker"},
-        "mqttSessionId": "existing", "timeout": 1,
-    }, lambda request: seen.append(request) or {})
+    result = advanced_runtime.run_integrated_advanced_case({"advancedGroup": "config", "uuid": "LOCK001", "broker": {"host": "broker"}, "mqttSessionId": "existing", "timeout": 1}, lambda request: seen.append(request) or {})
     assert result["advancedOk"] is True
     assert result["advancedSummary"] == {"total": 1, "passed": 1, "failed": 0}
 
 
-def test_integrated_concurrent_query_preserves_exchange_details(monkeypatch):
-    monkeypatch.setattr(advanced_runtime, "run_mqtt_concurrent_queries", lambda request, messages, mqtt: {
-        "ok": False, "elapsedMs": 125,
-        "summary": {"requested": 2, "received": 1, "missing": 1, "duplicate": 0, "unrelated": 0},
-        "failureReasons": ["getPermission 超时"], "ignoredReplies": [],
-        "published": [{"topic": message.topic, "payload": message.payload} for message in messages],
-        "results": [{"cmd": "getConfig", "ok": True}, {"cmd": "getPermission", "ok": False, "failureReason": "getPermission 超时"}],
-    })
-
-    result = advanced_runtime.run_integrated_advanced_case({
-        "advancedGroup": "concurrentQuery", "uuid": "LOCK001", "broker": {"host": "broker"},
-        "mqttSessionId": "existing", "timeout": 1,
-    }, lambda request: {})
-
-    assert result["advancedOk"] is False
-    detail = result["advancedRecords"][0]["details"]
-    assert detail["results"][1]["failureReason"] == "getPermission 超时"
-    assert result["published"]["payload"]["requests"]
-    assert result["received"][0]["payload"]["results"][1]["failureReason"] == "getPermission 超时"
+def test_integrated_concurrent_query_is_removed_from_protocol_automation():
+    with pytest.raises(protocol.ProtocolError, match="未知的集成自动化测试项"):
+        advanced_runtime.run_integrated_advanced_case({"advancedGroup": "concurrentQuery", "uuid": "LOCK001", "broker": {"host": "broker"}}, lambda request: {})
 
 
 def test_integrated_ble_group_requires_existing_session(monkeypatch):

@@ -1,0 +1,214 @@
+from __future__ import annotations
+
+import json
+import math
+import secrets
+import threading
+import time
+from collections import Counter
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+import mqtt_protocol as protocol
+
+
+BUSINESS_SEQUENCE = (
+    ("全配置", "getConfig", None),
+    ("设备信息", "getConfig", "sysInfo"),
+    ("白名单新增", "insertPermission", None),
+    ("白名单删除", "delPermission", None),
+    ("白名单查询", "getPermission", None),
+    ("开锁", "control", {"command": 1}),
+    ("设备信息", "getConfig", "sysInfo"),
+    ("落锁", "control", {"command": 2}),
+)
+
+
+def parse_stages(value: Any, maximum: int = 100) -> list[int]:
+    raw = value if isinstance(value, list) else str(value or "1,2,5,10,20").replace("→", ",").split(",")
+    try:
+        stages = [int(str(item).strip()) for item in raw if str(item).strip()]
+    except ValueError as exc:
+        raise protocol.ProtocolError("并发阶梯必须是正整数，例如 1,2,5,10,20") from exc
+    if not stages or any(item < 1 or item > maximum for item in stages):
+        raise protocol.ProtocolError(f"并发阶梯每档必须在 1~{maximum} 之间")
+    return list(dict.fromkeys(stages))
+
+
+def parse_weights(value: Any) -> list[int]:
+    raw = value if isinstance(value, list) else str(value or "1,1,1,1,1,1,1,1").split(",")
+    try:
+        weights = [int(str(item).strip()) for item in raw]
+    except ValueError as exc:
+        raise protocol.ProtocolError("指令比例必须是 8 个非负整数") from exc
+    if len(weights) != len(BUSINESS_SEQUENCE) or any(item < 0 for item in weights) or not any(weights):
+        raise protocol.ProtocolError("指令比例必须是 8 个非负整数，且至少一项大于 0")
+    return weights
+
+
+def percentile(values: list[float], ratio: float) -> float | None:
+    if not values:
+        return None
+    return round(sorted(values)[max(0, math.ceil(len(values) * ratio) - 1)], 3)
+
+
+def operation_for(sequence: int, client_index: int, weights: list[int]) -> dict[str, Any]:
+    expanded = [index for index, weight in enumerate(weights) for _ in range(weight)]
+    name, command, data = BUSINESS_SEQUENCE[expanded[sequence % len(expanded)]]
+    code = f"8{client_index:02d}{(sequence // len(BUSINESS_SEQUENCE)) % 1000:03d}"
+    if command == "insertPermission":
+        data = {"type": 0, "code": code, "repeat": 0}
+    elif command == "delPermission":
+        data = {"type": 0, "code": code}
+    elif command == "getPermission":
+        data = {"page": 0, "size": 5, "code": code}
+    return {"name": name, "cmd": command, "data": data}
+
+
+def summarize_stage(stage: int, started: float, finished: float, requests: list[dict[str, Any]]) -> dict[str, Any]:
+    total = len(requests)
+    successes = [item for item in requests if item.get("status") == "success"]
+    timeouts = sum(item.get("status") == "timeout" for item in requests)
+    rtts = [float(item["rttMs"]) for item in successes if item.get("rttMs") is not None]
+    duration = max(0.001, finished - started)
+    return {
+        "concurrency": stage, "durationSeconds": round(duration, 3), "totalRequests": total,
+        "succeeded": len(successes), "timedOut": timeouts,
+        "tps": round(len(successes) / duration, 3),
+        "averageRttMs": round(sum(rtts) / len(rtts), 3) if rtts else None,
+        "p95RttMs": percentile(rtts, .95), "maxRttMs": round(max(rtts), 3) if rtts else None,
+        "lossPercent": round(timeouts * 100 / total, 3) if total else 100.0,
+        "errorCodes": dict(Counter(str(item.get("code")) for item in requests if item.get("code") not in {None, protocol.SUCCESS_CODE})),
+        "crossedReplies": sum(bool(item.get("crossed")) for item in requests),
+        "duplicateReplies": sum(int(item.get("duplicates") or 0) for item in requests),
+        "abnormalReplies": sum(item.get("status") == "abnormal" for item in requests),
+    }
+
+
+@dataclass
+class MqttBusinessConcurrencyRunner:
+    config: dict[str, Any]
+    emit: Callable[[str], None]
+    stop_event: threading.Event
+    mqtt_module: Any | None = None
+    requests: list[dict[str, Any]] = field(default_factory=list)
+    client_summaries: dict[str, dict[str, int]] = field(default_factory=dict)
+    serial_owners: dict[str, str] = field(default_factory=dict)
+    serial_lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def run(self) -> dict[str, Any]:
+        mqtt = self.mqtt_module
+        if mqtt is None:
+            import paho.mqtt.client as mqtt
+        stage_results: list[dict[str, Any]] = []
+        overall_started = time.monotonic()
+        for stage in self.config["stages"]:
+            if self.stop_event.is_set():
+                break
+            stage_started = time.monotonic()
+            stage_requests: list[dict[str, Any]] = []
+            self.emit(f"[阶梯] 开始并发档位 {stage}，持续 {self.config['stageDurationSeconds']} 秒")
+            workers = [threading.Thread(target=self._client_worker, args=(mqtt, stage, index + 1, stage_started, stage_requests), daemon=True) for index in range(stage)]
+            for worker in workers: worker.start()
+            deadline = stage_started + self.config["stageDurationSeconds"]
+            while time.monotonic() < deadline and not self.stop_event.wait(.05): pass
+            for worker in workers: worker.join(timeout=self.config["timeoutMs"] / 1000 + 2)
+            result = summarize_stage(stage, stage_started, time.monotonic(), stage_requests)
+            stage_results.append(result)
+            self.emit(f"[阶梯] 并发 {stage} 完成：请求={result['totalRequests']} 成功={result['succeeded']} 超时={result['timedOut']} TPS={result['tps']}")
+        total = len(self.requests)
+        successes = [item for item in self.requests if item.get("status") == "success"]
+        timeouts = sum(item.get("status") == "timeout" for item in self.requests)
+        rtts = [float(item["rttMs"]) for item in successes if item.get("rttMs") is not None]
+        elapsed = max(.001, time.monotonic() - overall_started)
+        return {
+            "totalRequests": total, "succeeded": len(successes), "timedOut": timeouts,
+            "tps": round(len(successes) / elapsed, 3),
+            "averageRttMs": round(sum(rtts) / len(rtts), 3) if rtts else None,
+            "p95RttMs": percentile(rtts, .95), "maxRttMs": round(max(rtts), 3) if rtts else None,
+            "lossPercent": round(timeouts * 100 / total, 3) if total else 100.0,
+            "errorCodes": dict(Counter(str(item.get("code")) for item in self.requests if item.get("code") not in {None, protocol.SUCCESS_CODE})),
+            "crossedReplies": sum(bool(item.get("crossed")) for item in self.requests),
+            "duplicateReplies": sum(int(item.get("duplicates") or 0) for item in self.requests),
+            "abnormalReplies": sum(item.get("status") == "abnormal" for item in self.requests),
+            "stages": stage_results, "clients": [{"clientId": key, **value} for key, value in self.client_summaries.items()],
+        }
+
+    def _client_worker(self, mqtt: Any, stage: int, client_index: int, stage_started: float, stage_requests: list[dict[str, Any]]) -> None:
+        client_id = f"load-{secrets.token_hex(5)}"
+        stats = self.client_summaries.setdefault(client_id, {"sent": 0, "received": 0, "timedOut": 0})
+        pending: dict[str, dict[str, Any]] = {}
+        completed: set[str] = set()
+        condition = threading.Condition()
+        ready = threading.Event()
+        client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=client_id)
+        if hasattr(client, "max_inflight_messages_set"): client.max_inflight_messages_set(self.config["maxInflight"])
+        if self.config.get("username"): client.username_pw_set(self.config["username"], self.config.get("password") or None)
+        def on_connect(c, _u, _f, reason, _p=None):
+            if int(getattr(reason, "value", reason)) == 0:
+                c.subscribe(protocol.CMD_REPLY_TOPIC, qos=1); ready.set()
+        def on_message(_c, _u, message):
+            try: payload = json.loads(message.payload.decode("utf-8"))
+            except Exception:
+                self.emit(f"[{client_id}] ← 异常回复：非 JSON"); return
+            serial = str(payload.get("serialNo") or "") if isinstance(payload, dict) else ""
+            with condition:
+                if serial in completed:
+                    for item in reversed(self.requests):
+                        if item.get("serialNo") == serial: item["duplicates"] = int(item.get("duplicates") or 0) + 1; break
+                    self.emit(f"[{client_id}] ← 重复回复 serialNo={serial}"); return
+                item = pending.get(serial)
+                if item is None:
+                    with self.serial_lock:
+                        known_other_client = serial in self.serial_owners
+                    if known_other_client:
+                        return
+                    if str(payload.get("uuid") or "") == self.config["uuid"]:
+                        self.emit(f"[{client_id}] ← 串包/未知回复 cmd={payload.get('cmd')} serialNo={serial}")
+                    return
+                if str(payload.get("uuid") or "") != self.config["uuid"] or payload.get("cmd") != item["cmd"]:
+                    item["crossed"] = True; return
+                item["code"] = payload.get("code")
+                item["rttMs"] = round((time.monotonic() - item["sentAtMono"]) * 1000, 3)
+                item["status"] = "success" if payload.get("code") == protocol.SUCCESS_CODE else "abnormal"
+                pending.pop(serial, None); completed.add(serial); condition.notify_all()
+                stats["received"] += 1
+                self.emit(f"[{client_id}] ← {item['name']} serialNo={serial} code={payload.get('code')} RTT={item['rttMs']} ms")
+        client.on_connect, client.on_message = on_connect, on_message
+        try:
+            client.connect(self.config["host"], self.config["port"], keepalive=self.config["keepalive"]); client.loop_start()
+            if not ready.wait(min(10, self.config["timeoutMs"] / 1000 + 2)):
+                self.emit(f"[{client_id}] 连接或订阅超时"); return
+            sequence = 0; deadline = stage_started + self.config["stageDurationSeconds"]
+            while time.monotonic() < deadline and not self.stop_event.is_set():
+                with condition:
+                    condition.wait_for(lambda: len(pending) < self.config["maxInflight"] or self.stop_event.is_set(), timeout=.1)
+                if self.stop_event.is_set(): break
+                operation = operation_for(sequence, client_index, self.config["weights"]); sequence += 1
+                message = protocol.cmd_request(operation["cmd"], self.config["uuid"], operation["data"])
+                serial = str(message.payload["serialNo"])
+                item = {**operation, "clientId": client_id, "stage": stage, "serialNo": serial, "sentAtMono": time.monotonic(), "status": "pending", "duplicates": 0}
+                with condition: pending[serial] = item
+                with self.serial_lock: self.serial_owners[serial] = client_id
+                self.requests.append(item); stage_requests.append(item); stats["sent"] += 1
+                client.publish(message.topic, json.dumps(message.payload, ensure_ascii=False, separators=(",", ":")), qos=1)
+                self.emit(f"[{client_id}] → {operation['name']} cmd={operation['cmd']} serialNo={serial}")
+                self.stop_event.wait(self.config["intervalMs"] / 1000)
+                now = time.monotonic()
+                with condition:
+                    expired = [(serial_no, entry) for serial_no, entry in pending.items() if (now - entry["sentAtMono"]) * 1000 >= self.config["timeoutMs"]]
+                    for serial_no, entry in expired:
+                        entry["status"] = "timeout"; pending.pop(serial_no, None); completed.add(serial_no); stats["timedOut"] += 1
+                        self.emit(f"[{client_id}] × 超时 {entry['name']} serialNo={serial_no}")
+                    condition.notify_all()
+            end = time.monotonic() + self.config["timeoutMs"] / 1000
+            while pending and time.monotonic() < end and not self.stop_event.is_set():
+                with condition: condition.wait(.05)
+            with condition:
+                for serial, entry in list(pending.items()): entry["status"] = "timeout"; completed.add(serial); stats["timedOut"] += 1
+                pending.clear()
+        except Exception as exc:
+            self.emit(f"[{client_id}] 客户端失败：{exc}")
+        finally:
+            try: client.loop_stop(); client.disconnect()
+            except Exception: pass

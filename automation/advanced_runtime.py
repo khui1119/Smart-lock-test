@@ -496,14 +496,13 @@ def run_integrated_advanced_case(
         "config": "_config_boundaries",
         "report": "_report_validation",
         "idempotency": "_idempotency",
-        "concurrentQuery": "_concurrent_query",
         "bleSession": "_ble_session_robustness",
         "bleResource": "_ble_resource_errors",
     }
     method_name = methods.get(group)
     if not method_name:
         raise protocol.ProtocolError("未知的集成自动化测试项")
-    needs_mqtt = group in {"permission", "config", "report", "idempotency", "concurrentQuery"}
+    needs_mqtt = group in {"permission", "config", "report", "idempotency"}
     if needs_mqtt:
         if not str(body.get("uuid") or "").strip():
             raise protocol.ProtocolError("请填写设备 UUID")

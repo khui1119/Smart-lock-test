@@ -72,6 +72,7 @@ from automation.performance_runtime import (
     start_wifi_performance,
     stop_wifi_performance,
 )
+from automation.ble_concurrency_runtime import start_ble_concurrency, poll_ble_concurrency, stop_ble_concurrency
 from automation.consistency_runtime import list_consistency_cases, poll_consistency_session, start_consistency_session
 from automation.advanced_runtime import run_integrated_advanced_case
 from automation.serial_support import list_serial_ports
@@ -479,6 +480,15 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.path == "/api/performance/ble/start":
                 self.write_json(start_ble_performance(body))
+                return
+            if self.path == "/api/performance/ble-concurrency/start":
+                self.write_json(start_ble_concurrency(body))
+                return
+            if self.path == "/api/performance/ble-concurrency/poll":
+                self.write_json(poll_ble_concurrency(body))
+                return
+            if self.path == "/api/performance/ble-concurrency/stop":
+                self.write_json(stop_ble_concurrency(body))
                 return
             if self.path == "/api/performance/ble/connect":
                 self.write_json(connect_ble_performance(body))

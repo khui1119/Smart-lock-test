@@ -106,6 +106,7 @@ def build_ble_performance_command(body: dict[str, Any]) -> tuple[dict[str, Any],
         "stageTimeoutMs": stage_timeout_ms,
         "txPowerDbm": tx_power_dbm,
         "actualTxPowerDbm": actual_tx_power_dbm,
+        "rssiIntervalMs": _integer(body, "rssiIntervalMs", 100, 3_600_000, 5_000),
     }
     public_config: dict[str, Any] = {
         "testType": test_type,
@@ -117,6 +118,7 @@ def build_ble_performance_command(body: dict[str, Any]) -> tuple[dict[str, Any],
         "scenario": scenario,
         "txPowerDbm": tx_power_dbm,
         "actualTxPowerDbm": actual_tx_power_dbm,
+        "rssiIntervalMs": command["rssiIntervalMs"],
         "thresholds": body.get("thresholds") if isinstance(body.get("thresholds"), dict) else {},
     }
     if test_type == "timing":
@@ -125,7 +127,6 @@ def build_ble_performance_command(body: dict[str, Any]) -> tuple[dict[str, Any],
     elif test_type == "stability":
         command["durationSeconds"] = _integer(body, "durationSeconds", 1, 604_800, 3_600)
         command["queryIntervalMs"] = _integer(body, "queryIntervalMs", 100, 3_600_000, 5_000)
-        command["rssiIntervalMs"] = _integer(body, "rssiIntervalMs", 100, 3_600_000, 5_000)
         command["autoReconnect"] = bool(body.get("autoReconnect", True))
         public_config.update({key: command[key] for key in ("durationSeconds", "queryIntervalMs", "rssiIntervalMs", "autoReconnect")})
     elif test_type == "cycle":

@@ -4,7 +4,8 @@ from pathlib import Path
 import pytest
 
 import mqtt_protocol as protocol
-from automation import ble_performance_runtime, performance_reporting, performance_runtime, serial_support
+from automation import ble_concurrency_runtime, ble_performance_runtime, performance_reporting, performance_runtime, serial_support
+from automation.mqtt_business_concurrency import BUSINESS_SEQUENCE, operation_for, parse_stages, parse_weights, summarize_stage
 
 
 def test_build_ping_command_uses_validated_argument_list():
@@ -78,6 +79,35 @@ def test_mqtt_blocking_uses_generated_client_id(monkeypatch: pytest.MonkeyPatch)
         "getPermission", "delPermission", "control", "getConfig", "control",
     ]
     assert config["mqtt"]["operations"][-2]["data"] == "doorInfo"
+
+
+def test_mqtt_business_concurrency_config_and_stage_summary():
+    command, config = performance_runtime.build_wifi_command({
+        "testType": "mqtt-concurrency", "lockWifiSsid": "test-ap", "concurrencyStages": "1,2,5,10,20",
+        "stageDurationSeconds": 60, "clientIntervalMs": 100, "requestTimeoutMs": 3000, "maxInflight": 4,
+        "commandWeights": "1,1,1,1,1,1,1,1", "mqtt": {"host": "broker", "port": 1883, "uuid": "LOCK001"},
+    })
+    assert command == []
+    assert config["stages"] == [1, 2, 5, 10, 20]
+    assert len(config["commandWeights"]) == len(BUSINESS_SEQUENCE)
+    result = summarize_stage(2, 10, 11, [{"status": "success", "rttMs": 20, "code": "000000"}, {"status": "timeout"}])
+    assert result["totalRequests"] == 2 and result["succeeded"] == 1 and result["lossPercent"] == 50
+
+
+def test_mqtt_business_sequence_keeps_permission_code_for_add_delete_query_cycle():
+    weights = parse_weights("1,1,1,1,1,1,1,1")
+    add, delete, query = operation_for(2, 1, weights), operation_for(3, 1, weights), operation_for(4, 1, weights)
+    assert add["data"]["code"] == delete["data"]["code"] == query["data"]["code"]
+    assert parse_stages("1→2→4") == [1, 2, 4]
+
+
+def test_ble_concurrency_config_uses_selected_ports_and_public_rssi_interval():
+    config = ble_concurrency_runtime.build_config({
+        "ports": ["COM3", "COM4", "COM5", "COM6"], "target": "LOCK001",
+        "authKey": "01234567890123456789012345678901", "rssiIntervalMs": 7000,
+    })
+    assert config["stages"] == [1, 2, 3, 4]
+    assert config["rssiIntervalMs"] == 7000
 
 
 @pytest.mark.parametrize("host", ["", "192.168.1.1 & whoami", "example.com"])

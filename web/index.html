@@ -568,7 +568,7 @@
           <button type="button" data-performance-panel="wifiTcpPanel">TCP</button>
           <button type="button" data-performance-panel="wifiUdpPanel">UDP</button>
           <button type="button" data-performance-panel="wifiStressPanel">WiFi压测</button>
-          <button type="button" data-performance-panel="wifiMqttBlockingPanel">MQTT堵塞</button>
+          <button type="button" data-performance-panel="wifiMqttBlockingPanel">MQTT业务并发</button>
           <button type="button" data-performance-panel="wifiStabilityPanel">WiFi稳定性</button>
         </div>
 
@@ -669,32 +669,30 @@
         </article>
 
         <article class="panel performance-panel hidden" id="wifiMqttBlockingPanel" data-performance-page>
-          <header class="performance-panel-head"><div><span class="section-kicker">MQTT BLOCKING</span><h2>MQTT消息堵塞压测</h2></div><output class="performance-state" data-performance-state>未运行</output></header>
+          <header class="performance-panel-head"><div><span class="section-kicker">MQTT CONCURRENCY</span><h2>MQTT 业务并发压力测试</h2></div><output class="performance-state" data-performance-state>未运行</output></header>
           <div class="performance-form-grid">
-            <label>目标IP<input id="wifiMqttHost" value="192.168.0.10" autocomplete="off" /></label>
-            <label>iperf端口<input id="wifiMqttPort" type="number" min="1" max="65535" value="5001" /></label>
-            <label>持续时长（秒）<input id="wifiMqttDuration" type="number" min="1" value="60" /></label>
-            <label>TCP并行连接数<input id="wifiMqttParallel" type="number" min="1" max="32" value="4" /></label>
-            <label>统计间隔（秒）<input id="wifiMqttInterval" type="number" min="1" value="1" /></label>
             <label>MQTT地址<input id="wifiMqttBroker" placeholder="broker.example.com" /></label>
             <label>MQTT端口<input id="wifiMqttBrokerPort" type="number" min="1" max="65535" value="1883" /></label>
             <label>MQTT用户名<input id="wifiMqttUsername" autocomplete="off" /></label>
             <label>MQTT密码<input id="wifiMqttPassword" type="password" autocomplete="off" /></label>
             <label>设备UUID<input id="wifiMqttUuid" /></label>
-            <label>消息数量<input id="wifiMqttCount" type="number" min="1" value="100" /></label>
-            <label>消息间隔（毫秒）<input id="wifiMqttIntervalMs" type="number" min="0" value="100" /></label>
+            <label>并发阶梯<input id="wifiMqttStages" value="1,2,5,10,20" /></label>
+            <label>每档持续时长（秒）<input id="wifiMqttStageDuration" type="number" min="1" value="60" /></label>
+            <label>每客户端发送间隔（毫秒）<input id="wifiMqttIntervalMs" type="number" min="0" value="100" /></label>
             <label>单条超时（毫秒）<input id="wifiMqttTimeoutMs" type="number" min="100" value="3000" /></label>
-            <label>最大并发数<input id="wifiMqttInflight" type="number" min="1" max="256" value="1" /></label>
+            <label>每客户端最大在途请求数<input id="wifiMqttInflight" type="number" min="1" max="256" value="4" /></label>
+            <label>8项指令比例<input id="wifiMqttWeights" value="1,1,1,1,1,1,1,1" /></label>
           </div>
           <div class="performance-thresholds">
             <h3>结果判定阈值</h3>
-            <label>最大平均RTT（毫秒）<input id="wifiMqttMaxRtt" type="number" min="0" value="1000" /></label>
+            <label>最大 P95 RTT（毫秒）<input id="wifiMqttMaxRtt" type="number" min="0" value="1500" /></label>
             <label>最大丢失率（%）<input id="wifiMqttMaxLoss" type="number" min="0" max="100" step="0.1" value="1" /></label>
+            <label>最大串包数量<input id="wifiMqttMaxCrossed" type="number" min="0" value="0" /></label>
           </div>
-          <p class="performance-hint">每条应答后再发送下一条：全配置、系统/门锁配置、权限查询、测试密码增查删、开锁、门锁状态查询、落锁。仅用于安全测试锁环境。</p>
+          <p class="performance-hint">每个随机 Client ID 客户端持续执行：全配置 → 设备信息 → 白名单增/删/查 → 开锁 → 设备信息 → 落锁。每条请求独立 serialNo，严格匹配回复；仅用于专用测试锁。</p>
           <label class="performance-scenario">测试场景<textarea id="wifiMqttScenario" rows="5" placeholder="填写并发连接、消息频率、网络环境和通过标准"></textarea></label>
-          <pre class="command-preview" id="wifiMqttCommand">iperf + MQTT 业务轮询</pre>
-          <div class="performance-actions"><button type="button" class="primary" data-performance-run="mqtt-blocking">开始压测</button><button type="button" class="danger" data-performance-stop disabled>停止</button><button type="button" data-performance-export disabled>导出报告</button></div>
+          <pre class="command-preview" id="wifiMqttCommand">MQTT 虚拟客户端阶梯：1 → 2 → 5 → 10 → 20</pre>
+          <div class="performance-actions"><button type="button" class="primary" data-performance-run="mqtt-concurrency">开始压测</button><button type="button" class="danger" data-performance-stop disabled>停止</button><button type="button" data-performance-export disabled>导出报告</button></div>
         </article>
 
         <section class="panel performance-output">
@@ -713,15 +711,17 @@
             <label>认证秘钥<input id="blePerformanceAuthKey" type="text" value="01234567890123456789012345678901" autocomplete="off" /></label>
             <label>扫描超时（毫秒）<input id="blePerformanceScanTimeout" type="number" min="1000" max="120000" step="100" value="10000" /></label>
             <label>单阶段超时（毫秒）<input id="blePerformanceStageTimeout" type="number" min="1000" max="120000" step="100" value="10000" /></label>
+            <label>RSSI采样间隔（毫秒）<input id="blePerformanceRssiInterval" type="number" min="100" max="3600000" step="100" value="5000" /></label>
           </div>
           <p class="performance-hint" id="blePerformanceConnectionState">未连接ESP32；请先选择串口并点击连接。认证秘钥只发送到ESP32内存，不写入页面日志或测试报告。</p>
         </section>
         <div class="performance-tabs" role="tablist" aria-label="蓝牙性能测试项">
-          <button type="button" class="active" data-performance-panel="bleTimingPanel">连接时长</button>
+          <button type="button" class="active" data-performance-panel="bleTimingPanel">连接建立时长测试</button>
           <button type="button" data-performance-panel="bleStabilityPanel">连接稳定性</button>
-          <button type="button" data-performance-panel="bleCyclePanel">循环连接断开</button>
+          <button type="button" data-performance-panel="bleCyclePanel">反复连接稳定性测试</button>
           <button type="button" data-performance-panel="bleStressPanel">蓝牙压测</button>
           <button type="button" data-performance-panel="bleParameterSweepPanel">BLE 链路参数组合压力测试</button>
+          <button type="button" data-performance-panel="bleConcurrencyPanel">BLE 四客户端并发</button>
         </div>
 
         <article class="panel performance-panel" id="bleTimingPanel" data-performance-page>
@@ -742,9 +742,25 @@
           <div class="performance-actions"><button type="button" class="primary" data-ble-run="timing">开始测试</button><button type="button" class="danger" data-ble-stop disabled>停止</button><button type="button" data-ble-export disabled>导出报告</button></div>
         </article>
 
+        <article class="panel performance-panel hidden" id="bleConcurrencyPanel" data-performance-page>
+          <header class="performance-panel-head"><div><span class="section-kicker">MULTI ESP32</span><h2>BLE 四客户端并发压力测试</h2></div><output class="performance-state" data-ble-concurrency-state>未运行</output></header>
+          <div class="performance-form-grid">
+            <label>ESP32 串口 1<select id="bleConcurrencyPort1" data-ble-concurrency-port><option value="">请选择串口</option></select></label>
+            <label>ESP32 串口 2<select id="bleConcurrencyPort2" data-ble-concurrency-port><option value="">可选</option></select></label>
+            <label>ESP32 串口 3<select id="bleConcurrencyPort3" data-ble-concurrency-port><option value="">可选</option></select></label>
+            <label>ESP32 串口 4<select id="bleConcurrencyPort4" data-ble-concurrency-port><option value="">可选</option></select></label>
+            <label>每档持续时长（秒）<input id="bleConcurrencyDuration" type="number" min="1" value="60" /></label>
+            <label>查询间隔（毫秒）<input id="bleConcurrencyQueryInterval" type="number" min="100" value="1000" /></label>
+          </div>
+          <div class="performance-thresholds"><h3>结果判定阈值</h3><label>最大客户端失败数<input id="bleConcurrencyMaxFailures" type="number" min="0" value="0" /></label><label>最大查询丢包率（%）<input id="bleConcurrencyMaxLoss" type="number" min="0" max="100" value="1" /></label></div>
+          <p class="performance-hint">按已选择 ESP32 数量自动运行 1 → 2 → 3 → 4 客户端阶梯。每块 ESP32 独立连接同一把锁、认证、查询并采集 RSSI。</p>
+          <label class="performance-scenario">测试场景<textarea id="bleConcurrencyScenario" rows="5" placeholder="填写板卡、距离、并发档位和通过标准"></textarea></label>
+          <div class="performance-actions"><button type="button" class="primary" data-ble-concurrency-run>开始并发测试</button><button type="button" class="danger" data-ble-concurrency-stop disabled>停止</button><button type="button" data-ble-concurrency-export disabled>导出报告</button></div>
+        </article>
+
         <article class="panel performance-panel hidden" id="bleStabilityPanel" data-performance-page>
           <header class="performance-panel-head"><div><span class="section-kicker">BLE STABILITY</span><h2>连接稳定性</h2></div><output class="performance-state" data-ble-state>未运行</output></header>
-          <div class="performance-form-grid"><label>保持时长（分钟）<input id="bleStabilityDuration" type="number" min="1" value="60" /></label><label>心跳间隔（毫秒）<input id="bleStabilityQueryInterval" type="number" min="100" step="100" value="5000" /></label><label>RSSI采样间隔（毫秒）<input id="bleStabilityRssiInterval" type="number" min="100" step="100" value="5000" /></label><label>断线自动重连<select id="bleStabilityAutoReconnect"><option value="1">开启</option><option value="0">关闭</option></select></label></div>
+          <div class="performance-form-grid"><label>保持时长（分钟）<input id="bleStabilityDuration" type="number" min="1" value="60" /></label><label>心跳间隔（毫秒）<input id="bleStabilityQueryInterval" type="number" min="100" step="100" value="5000" /></label><label>断线自动重连<select id="bleStabilityAutoReconnect"><option value="1">开启</option><option value="0">关闭</option></select></label></div>
           <label class="performance-scenario">测试场景<textarea id="bleStabilityScenario" rows="6" placeholder="填写距离、遮挡、运动方式、时长和通过标准"></textarea></label>
           <div class="performance-thresholds"><h3>结果判定阈值</h3><label>最大心跳失败率（%）<input id="bleStabilityMaxFailure" type="number" min="0" max="100" step="0.1" value="1" /></label><label>最大断线次数<input id="bleStabilityMaxDisconnects" type="number" min="0" value="0" /></label><label>最大心跳RTT（毫秒）<input id="bleStabilityMaxRtt" type="number" min="0" step="1" value="1000" /></label></div>
           <div class="performance-actions"><button type="button" class="primary" data-ble-run="stability">开始稳定性测试</button><button type="button" class="danger" data-ble-stop disabled>停止</button><button type="button" data-ble-export disabled>导出报告</button></div>
