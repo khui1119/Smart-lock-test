@@ -136,6 +136,7 @@ class MqttBusinessConcurrencyRunner:
             "duplicateReplies": sum(int(item.get("duplicates") or 0) for item in self.requests),
             "abnormalReplies": sum(item.get("status") == "abnormal" for item in self.requests),
             "stages": stage_results, "clients": [{"clientId": key, **value} for key, value in self.client_summaries.items()],
+            "requests": [{key: value for key, value in item.items() if key != "sentAtMono"} for item in self.requests],
         }
 
     def _client_worker(self, mqtt: Any, stage: int, client_index: int, ready_event: threading.Event, start_gate: threading.Event, send_barrier: threading.Barrier, complete_barrier: threading.Barrier, stage_clock: dict[str, float], stage_requests: list[dict[str, Any]]) -> None:
@@ -180,6 +181,8 @@ class MqttBusinessConcurrencyRunner:
                 item["code"] = payload.get("code")
                 item["rttMs"] = round((time.monotonic() - item["sentAtMono"]) * 1000, 3)
                 item["status"] = "success" if payload.get("code") == protocol.SUCCESS_CODE else "abnormal"
+                item["replyTopic"] = message.topic
+                item["replyPayload"] = payload
                 pending.pop(request_serial, None); completed.add(request_serial); condition.notify_all()
                 stats["received"] += 1
                 self.emit(f"[{client_id}] ← {item['name']} serialNo={serial} code={payload.get('code')} RTT={item['rttMs']} ms")
@@ -205,7 +208,9 @@ class MqttBusinessConcurrencyRunner:
                 message = protocol.cmd_request(operation["cmd"], self.config["uuid"], operation["data"])
                 serial = str(message.payload["serialNo"])
                 round_number = sequence
-                item = {**operation, "clientId": client_id, "stage": stage, "round": round_number, "serialNo": serial, "sentAtMono": time.monotonic(), "status": "pending", "duplicates": 0}
+                item = {**operation, "clientId": client_id, "stage": stage, "round": round_number, "serialNo": serial,
+                        "sentTopic": message.topic, "sentPayload": message.payload, "replyTopic": None, "replyPayload": None,
+                        "sentAtMono": time.monotonic(), "status": "pending", "duplicates": 0}
                 with condition: pending[serial] = item
                 with self.serial_lock: self.serial_owners[serial] = client_id
                 self.requests.append(item); stage_requests.append(item); stats["sent"] += 1

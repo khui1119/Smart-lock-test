@@ -846,6 +846,10 @@ def _ble_stress_details_markdown(record: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _compact_json(value: Any) -> str:
+    return "-" if value is None else json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
 def _concurrency_details_markdown(record: dict[str, Any]) -> list[str]:
     summary = record.get("summary") or {}
     stages = ((summary.get("mqtt") or {}).get("stages") if record.get("testType") == "mqtt-concurrency" else summary.get("stages")) or []
@@ -858,6 +862,15 @@ def _concurrency_details_markdown(record: dict[str, Any]) -> list[str]:
         rows = [[stage.get("concurrency"), f"{stage.get('clientsSucceeded', 0)} / {stage.get('clientsFailed', 0)}", f"{stage.get('querySucceeded', 0)} / {stage.get('queryFailed', 0)}", stage.get("lossPercent"), f"{stage.get('rssiMin', '-')} / {stage.get('rssiAverage', '-')} / {stage.get('rssiMax', '-')}"] for stage in stages]
     lines = ["", "## 阶梯对比表", "", "| " + " | ".join(headers) + " |", "|" + "|".join("---" for _ in headers) + "|"]
     lines.extend("| " + " | ".join(str(value) for value in row) + " |" for row in rows)
+    if record.get("testType") == "mqtt-concurrency":
+        requests = ((summary.get("mqtt") or {}).get("requests") or [])
+        if requests:
+            lines.extend(["", "## MQTT 并发收发明细", "", "| 档位/轮次 | 客户端 | 指令 | serialNo | 发送 Topic / Payload | 返回 Topic / Payload | RTT(ms) | 结果 |", "|---|---|---|---|---|---|---:|---|"])
+            for item in requests:
+                sent = f"{item.get('sentTopic') or '-'} / {_compact_json(item.get('sentPayload'))}"
+                reply = f"{item.get('replyTopic') or '-'} / {_compact_json(item.get('replyPayload'))}"
+                values = [f"{item.get('stage', '-')} / {item.get('round', '-')}", item.get("clientId") or "-", item.get("name") or item.get("cmd") or "-", item.get("serialNo") or "-", sent, reply, _report_number(item.get("rttMs")), item.get("status") or "-"]
+                lines.append("| " + " | ".join(str(value).replace("|", "\\|").replace("\n", " ") for value in values) + " |")
     return lines
 
 
@@ -872,7 +885,14 @@ def _concurrency_details_html(record: dict[str, Any]) -> str:
     else:
         headers = ["BLE 客户端数", "客户端成功/失败", "查询成功/失败", "丢包率(%)", "RSSI 最小/平均/最大(dBm)"]
         rows = [[stage.get("concurrency"), f"{stage.get('clientsSucceeded', 0)} / {stage.get('clientsFailed', 0)}", f"{stage.get('querySucceeded', 0)} / {stage.get('queryFailed', 0)}", stage.get("lossPercent"), f"{stage.get('rssiMin', '-')} / {stage.get('rssiAverage', '-')} / {stage.get('rssiMax', '-')}"] for stage in stages]
-    return _wifi_table_html("阶梯对比表", headers, [[str(value) for value in row] for row in rows])
+    section = _wifi_table_html("阶梯对比表", headers, [[str(value) for value in row] for row in rows])
+    if record.get("testType") == "mqtt-concurrency":
+        requests = ((summary.get("mqtt") or {}).get("requests") or [])
+        if requests:
+            detail_headers = ["档位/轮次", "客户端", "指令", "serialNo", "发送 Topic / Payload", "返回 Topic / Payload", "RTT(ms)", "结果"]
+            detail_rows = [[f"{item.get('stage', '-')} / {item.get('round', '-')}", str(item.get("clientId") or "-"), str(item.get("name") or item.get("cmd") or "-"), str(item.get("serialNo") or "-"), f"{item.get('sentTopic') or '-'}\n{_compact_json(item.get('sentPayload'))}", f"{item.get('replyTopic') or '-'}\n{_compact_json(item.get('replyPayload'))}", _report_number(item.get("rttMs")), str(item.get("status") or "-")] for item in requests]
+            section += _wifi_table_html("MQTT 并发收发明细", detail_headers, detail_rows)
+    return section
 
 
 def _ble_stress_details_html(record: dict[str, Any]) -> str:

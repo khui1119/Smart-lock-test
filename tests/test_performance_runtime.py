@@ -127,9 +127,23 @@ def test_mqtt_concurrency_report_contains_stage_comparison():
               "summary": {"mqtt": {"totalRequests": 1, "succeeded": 1, "timedOut": 0, "lossPercent": 0,
                                     "p95RttMs": 10, "crossedReplies": 0, "stages": [{"concurrency": 1, "roundsCompleted": 1, "totalRequests": 1,
                                     "succeeded": 1, "timedOut": 0, "tps": 1, "averageRttMs": 10, "p95RttMs": 10,
-                                    "maxRttMs": 10, "lossPercent": 0}]}}}
+                                    "maxRttMs": 10, "lossPercent": 0}], "requests": [{"stage": 1, "round": 1, "clientId": "load-abc", "name": "全配置", "cmd": "getConfig", "serialNo": "abc123", "sentTopic": "access_device/v1/cmd/LOCK001", "sentPayload": {"serialNo": "abc123", "uuid": "LOCK001", "cmd": "getConfig"}, "replyTopic": "access_device/v1/cmd/reply", "replyPayload": {"serialNo": "abc123", "uuid": "LOCK001", "cmd": "getConfig", "code": "000000"}, "rttMs": 10, "status": "success"}]}}}
     markdown = performance_reporting._markdown({"generatedAt": "now", "record": record})
     assert "阶梯对比表" in markdown and "| 1 | 1 | 1 | 1 | 0 |" in markdown
+    assert "MQTT 并发收发明细" in markdown
+    assert "access_device/v1/cmd/LOCK001" in markdown and "access_device/v1/cmd/reply" in markdown
+
+
+def test_mqtt_concurrency_report_json_and_html_include_send_reply_details(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(performance_reporting, "REPORT_ROOT", tmp_path)
+    request = {"stage": 2, "round": 3, "clientId": "load-abc", "name": "设备信息", "cmd": "getConfig", "serialNo": "abc123", "sentTopic": "access_device/v1/cmd/LOCK001", "sentPayload": {"serialNo": "abc123", "uuid": "LOCK001", "cmd": "getConfig", "data": "sysInfo"}, "replyTopic": "access_device/v1/cmd/reply", "replyPayload": {"serialNo": "abc123", "uuid": "LOCK001", "cmd": "getConfig", "code": "000000"}, "rttMs": 12, "status": "success"}
+    record = {"kind": "wifi-performance", "testType": "mqtt-concurrency", "config": {"scenario": "lab", "mqtt": {"password": "secret"}, "thresholds": {}}, "summary": {"mqtt": {"totalRequests": 1, "succeeded": 1, "timedOut": 0, "lossPercent": 0, "p95RttMs": 12, "crossedReplies": 0, "stages": [{"concurrency": 2, "roundsCompleted": 1, "totalRequests": 1, "succeeded": 1, "timedOut": 0, "tps": 1, "lossPercent": 0}], "requests": [request]}}}
+    result = performance_reporting.save_performance_report({"record": record})
+    html = Path(result["html"]).read_text(encoding="utf-8")
+    payload = json.loads(Path(result["json"]).read_text(encoding="utf-8"))
+    assert "MQTT 并发收发明细" in html and "abc123" in html
+    assert payload["record"]["summary"]["mqtt"]["requests"][0]["replyPayload"]["code"] == "000000"
+    assert payload["record"]["config"]["mqtt"]["password"] == "[REDACTED]"
 
 
 @pytest.mark.parametrize("host", ["", "192.168.1.1 & whoami", "example.com"])

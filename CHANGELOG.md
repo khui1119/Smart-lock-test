@@ -1,5 +1,10 @@
 # 修改记录
 
+## 2026-08-13（MQTT 并发收发报告明细）
+
+- MQTT 业务并发记录每条请求的并发档位、轮次、客户端、指令、serialNo、发送 Topic/Payload、返回 Topic/Payload、RTT 和结果。
+- HTML 与 Markdown 报告新增 MQTT 并发收发明细表，JSON 保留结构化收发对象；超时请求明确显示无返回，Broker 密码继续脱敏。
+
 ## 2026-08-13（MQTT 并发超时与 WiFi 随机业务修复）
 
 - 修复 MQTT 并发使用完全相等 serialNo 匹配导致锁端截短 serialNo 回复全部被忽略的问题；同时等待 Broker SUBACK 后才允许客户端进入同步发送集合点。
