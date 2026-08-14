@@ -66,7 +66,49 @@ def _command_watchdog_seconds(config: dict[str, Any], initial_watchdog_seconds: 
         )
     if test_type in {"stability", "stress"}:
         return initial_watchdog_seconds + float(config.get("durationSeconds", 0))
-    return max(initial_watchdog_seconds, float(config.get("cooldownMs", 0)) / 1000.0 + 5.0)
+    if test_type == "cycle":
+        cycles = max(1, int(config.get("cycles", 1)))
+        attempts = max(1, int(config.get("retries", 0)) + 1)
+        cooldown_seconds = float(config.get("cooldownMs", 0)) / 1000.0
+        return cycles * (attempts * initial_watchdog_seconds + cooldown_seconds) + 5.0
+    if test_type == "timing":
+        # One warm-up connection plus every measured sample.  The firmware
+        # also waits 500 ms between samples.
+        samples = max(1, int(config.get("samples", 1)))
+        return (samples + 1) * initial_watchdog_seconds + samples * 0.5 + 5.0
+    return initial_watchdog_seconds
+
+
+def _activity_watchdog_seconds(config: dict[str, Any], initial_watchdog_seconds: float) -> float:
+    """Return the longest acceptable gap between firmware progress events.
+
+    Firmware 1.0.3 emits progress during long waits.  The cycle allowance is
+    retained for older firmware, whose configured cooldown was completely
+    silent and could otherwise be mistaken for a dead UART reader.
+    """
+    if config.get("testType") == "cycle":
+        return max(
+            initial_watchdog_seconds,
+            float(config.get("cooldownMs", 0)) / 1000.0 + 5.0,
+        )
+    return initial_watchdog_seconds
+
+
+def _watchdog_error_message(
+    config: dict[str, Any], *, last_event_type: str, last_stage: str,
+    silent_seconds: float, limit_seconds: float, command_expired: bool,
+) -> str:
+    mode = str(config.get("testType") or "unknown")
+    if command_expired:
+        return (
+            f"ESP32 BLE测试总执行时长超限：模式={mode}，"
+            f"最后事件={last_event_type}，最后阶段={last_stage}"
+        )
+    return (
+        f"ESP32在{limit_seconds:.0f}秒内没有返回BLE测试进度：模式={mode}，"
+        f"最后事件={last_event_type}，最后阶段={last_stage}，"
+        f"已静默{silent_seconds:.1f}秒"
+    )
 
 
 def _new_ble_session_id() -> str:
@@ -223,8 +265,13 @@ class BlePerformanceSession:
                 + 5.0,
             )
             command_watchdog_seconds = _command_watchdog_seconds(self.config, initial_watchdog_seconds)
-            command_deadline = time.monotonic() + command_watchdog_seconds
-            activity_deadline = time.monotonic() + initial_watchdog_seconds
+            activity_watchdog_seconds = _activity_watchdog_seconds(self.config, initial_watchdog_seconds)
+            now = time.monotonic()
+            command_deadline = now + command_watchdog_seconds
+            last_activity_at = now
+            activity_deadline = now + activity_watchdog_seconds
+            last_event_type = "none"
+            last_stage = "等待ESP32启动测试"
             while True:
                 raw = self.connection.readline()
                 if not raw:
@@ -232,10 +279,17 @@ class BlePerformanceSession:
                         with self.lock:
                             self.state = "stopped"
                         break
-                    if time.monotonic() >= command_deadline or time.monotonic() >= activity_deadline:
-                        raise protocol.ProtocolError(
-                            "ESP32在规定时间内没有返回BLE测试进度"
-                        )
+                    now = time.monotonic()
+                    command_expired = now >= command_deadline
+                    if command_expired or now >= activity_deadline:
+                        raise protocol.ProtocolError(_watchdog_error_message(
+                            self.config,
+                            last_event_type=last_event_type,
+                            last_stage=last_stage,
+                            silent_seconds=now - last_activity_at,
+                            limit_seconds=activity_watchdog_seconds,
+                            command_expired=command_expired,
+                        ))
                     continue
                 line = raw.decode("utf-8", errors="replace").strip()
                 if not line:
@@ -250,12 +304,16 @@ class BlePerformanceSession:
                     continue
                 if event.get("id") not in {None, self.session_id}:
                     continue
+                last_event_type = str(event.get("type") or "unknown")
+                if event.get("stage"):
+                    last_stage = str(event["stage"])
                 safe_event = dict(event)
                 safe_event.pop("authKeyHex", None)
                 with self.lock:
                     self.events.append(safe_event)
                 if event.get("type") in _PROGRESS_EVENT_TYPES:
-                    activity_deadline = time.monotonic() + initial_watchdog_seconds
+                    last_activity_at = time.monotonic()
+                    activity_deadline = last_activity_at + activity_watchdog_seconds
                 if event.get("type") == "progress":
                     progress_seen = True
                 if event.get("type") == "result":
@@ -286,7 +344,8 @@ class BlePerformanceSession:
                         self._quiesce_firmware()
                         self._write_json(wire_command)
                         command_deadline = time.monotonic() + command_watchdog_seconds
-                        activity_deadline = time.monotonic() + initial_watchdog_seconds
+                        last_activity_at = time.monotonic()
+                        activity_deadline = last_activity_at + activity_watchdog_seconds
                         continue
                     with self.lock:
                         self.error = str(event.get("message") or "ESP32 固件返回错误")

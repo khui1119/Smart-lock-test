@@ -822,6 +822,35 @@ def test_parameter_sweep_watchdog_reserves_all_twenty_groups():
     ) == 2300.0
 
 
+def test_cycle_watchdogs_cover_all_rounds_and_long_cooldown():
+    config = {"testType": "cycle", "cycles": 3, "retries": 1, "cooldownMs": 60_000}
+
+    assert ble_performance_runtime._command_watchdog_seconds(config, 55.0) == 515.0
+    assert ble_performance_runtime._activity_watchdog_seconds(config, 55.0) == 65.0
+
+
+def test_timing_watchdog_covers_warmup_and_every_sample():
+    assert ble_performance_runtime._command_watchdog_seconds(
+        {"testType": "timing", "samples": 3}, 55.0
+    ) == 226.5
+
+
+def test_ble_progress_timeout_message_contains_last_stage_and_wait_time():
+    message = ble_performance_runtime._watchdog_error_message(
+        {"testType": "cycle"},
+        last_event_type="progress",
+        last_stage="cycle-cooldown",
+        silent_seconds=65.2,
+        limit_seconds=65.0,
+        command_expired=False,
+    )
+
+    assert "模式=cycle" in message
+    assert "最后事件=progress" in message
+    assert "最后阶段=cycle-cooldown" in message
+    assert "已静默65.2秒" in message
+
+
 def test_host_summarizes_raw_stress_events_without_firmware_calculation():
     summary = performance_reporting.summarize_ble_performance_events("stress", {}, [
         {"type": "query-result", "sequence": 1, "success": True, "rttMs": 30, "elapsedMs": 1000, "requestBytes": 33, "responseBytes": 80},
