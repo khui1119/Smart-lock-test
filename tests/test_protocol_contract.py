@@ -7,10 +7,13 @@ from mqtt_protocol import (
     CMD_REPLY_TOPIC,
     EVENT_TOPIC,
     ProtocolError,
+    SERIAL_NO_LENGTH,
+    SERIAL_NO_MAX_LENGTH,
     cmd_reply,
     cmd_request,
     event_reply,
     event_report,
+    serial_no,
     serial_matches,
     validate_cmd_request,
     validate_event_report,
@@ -94,6 +97,13 @@ def test_serial_matching_accepts_device_truncated_reply_serial():
     assert not serial_matches(request_serial, "")
 
 
+def test_platform_serial_number_rule_is_fixed_to_16_hex_characters():
+    value = serial_no()
+
+    assert len(value) == SERIAL_NO_LENGTH == SERIAL_NO_MAX_LENGTH == 16
+    assert all(character in "0123456789abcdef" for character in value)
+
+
 def test_uuid_can_be_any_non_empty_length():
     one_char_uuid = "1"
     message = cmd_request("getConfig", one_char_uuid)
@@ -174,9 +184,9 @@ def test_invalid_event_payloads_are_rejected(cmd, data):
 
 
 def test_serial_number_limit_is_enforced():
-    payload = cmd_request("getConfig", DEVICE_UUID).payload | {"serialNo": "x" * 33}
+    payload = cmd_request("getConfig", DEVICE_UUID).payload | {"serialNo": "x" * (SERIAL_NO_MAX_LENGTH + 1)}
 
-    with pytest.raises(ProtocolError):
+    with pytest.raises(ProtocolError, match="不能超过 16 位"):
         validate_cmd_request(payload)
 
 

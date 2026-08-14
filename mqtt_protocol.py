@@ -14,6 +14,8 @@ EVENT_TOPIC = "access_device/v1/event"
 EVENT_REPLY_TOPIC = "access_device/v1/event/{uuid}/reply"
 
 SUCCESS_CODE = "000000"
+SERIAL_NO_LENGTH = 16
+SERIAL_NO_MAX_LENGTH = SERIAL_NO_LENGTH
 RESULT_CODES = {
     "000000",
     "100000",
@@ -67,7 +69,8 @@ def now() -> int:
 
 
 def serial_no() -> str:
-    return uuid_lib.uuid4().hex[:16]
+    """Return a platform request ID: exactly 16 lowercase hexadecimal characters."""
+    return uuid_lib.uuid4().hex[:SERIAL_NO_LENGTH]
 
 
 def serial_matches(request_serial: Any, reply_serial: Any) -> bool:
@@ -194,8 +197,8 @@ def validate_reply(payload: dict[str, Any]) -> None:
 
 def validate_common(payload: dict[str, Any]) -> None:
     require_fields(payload, {"serialNo", "uuid", "cmd"})
-    if not isinstance(payload["serialNo"], str) or not payload["serialNo"] or len(payload["serialNo"]) > 32:
-        raise ProtocolError("serialNo 必须是非空字符串，且不能超过 32 位")
+    if not isinstance(payload["serialNo"], str) or not payload["serialNo"] or len(payload["serialNo"]) > SERIAL_NO_MAX_LENGTH:
+        raise ProtocolError(f"serialNo 必须是非空字符串，且不能超过 {SERIAL_NO_MAX_LENGTH} 位")
     require_uuid(payload["uuid"])
     if not isinstance(payload["cmd"], str) or not payload["cmd"]:
         raise ProtocolError("cmd 必须是非空字符串")
