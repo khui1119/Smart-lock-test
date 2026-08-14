@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 from automation.embedded_mqtt_broker import EmbeddedBrokerConfig, EmbeddedBrokerManager, correlate_trace
 from automation import performance_reporting
@@ -50,6 +51,22 @@ def test_embedded_broker_config_rejects_partial_credentials():
         raise AssertionError("partial credentials must be rejected")
 
 
+def test_manager_detects_another_broker_intercepting_loopback(monkeypatch, tmp_path: Path):
+    manager = EmbeddedBrokerManager(tmp_path, tmp_path / "work")
+    manager.config = EmbeddedBrokerConfig(port=1883)
+    manager.process = SimpleNamespace(pid=222, poll=lambda: None)
+    netstat = "\n".join([
+        "TCP  127.0.0.1:1883  0.0.0.0:0  LISTENING  111",
+        "TCP  0.0.0.0:1883    0.0.0.0:0  LISTENING  222",
+    ])
+    monkeypatch.setattr(
+        "automation.embedded_mqtt_broker.subprocess.run",
+        lambda *args, **kwargs: SimpleNamespace(stdout=netstat),
+    )
+
+    assert manager.loopback_conflict_pids() == [111]
+
+
 def test_manager_generates_anonymous_config_with_native_plugin(tmp_path: Path):
     runtime = tmp_path / "mosquitto"
     (runtime / "plugins").mkdir(parents=True)
@@ -77,6 +94,11 @@ def test_broker_api_routes_ui_module_and_portable_build_are_wired():
     assert 'id="embeddedBrokerWorkspace"' in index
     assert 'src="/embedded-broker.mjs"' in index
     assert "applyAll" in module
+    for field_id in ("wifiBlockingBroker", "wifiMqttBroker", "wifiStabilityBroker"):
+        assert field_id in module
+    assert "platformHost = lan" in module
+    assert "loopbackConflict" in module
+    assert "Ping、TCP、UDP、WiFi 压测不连接 MQTT" in module
     assert "align-items: start" in styles
     assert ".embedded-broker-status-list dd" in styles
     assert "#embeddedBrokerMessage" in styles

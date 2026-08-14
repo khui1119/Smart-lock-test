@@ -186,6 +186,8 @@ class EmbeddedBrokerManager:
         self._lock = threading.RLock()
         self._output_thread: threading.Thread | None = None
         self._version_value: str | None = None
+        self._loopback_conflict_checked_at = 0.0
+        self._loopback_conflict_cache: list[int] = []
 
     @property
     def trace_path(self) -> Path:
@@ -234,16 +236,19 @@ class EmbeddedBrokerManager:
 
     def _wait_ready(self, port: int, timeout: float = 8.0) -> None:
         deadline = time.monotonic() + timeout
+        probe_hosts = self.lan_addresses() or ["127.0.0.1"]
         while time.monotonic() < deadline:
             process = self.process
             if process is None or process.poll() is not None:
                 details = self.output[-1] if self.output else "进程提前退出"
                 raise RuntimeError(f"内嵌 Broker 启动失败：{details}")
-            try:
-                with socket.create_connection(("127.0.0.1", port), timeout=0.2):
-                    return
-            except OSError:
-                time.sleep(0.05)
+            for host in probe_hosts:
+                try:
+                    with socket.create_connection((host, port), timeout=0.2):
+                        return
+                except OSError:
+                    continue
+            time.sleep(0.05)
         raise TimeoutError("内嵌 Broker 启动超时，请检查端口占用和防火墙")
 
     def start(self, body: dict[str, Any]) -> dict[str, Any]:
@@ -259,6 +264,8 @@ class EmbeddedBrokerManager:
             self.clients.clear()
             self._trace_offset = 0
             self._next_event_id = 1
+            self._loopback_conflict_checked_at = 0.0
+            self._loopback_conflict_cache = []
             if self.trace_path.exists():
                 self.trace_path.unlink()
             conf = self._write_config(config)
@@ -382,21 +389,58 @@ class EmbeddedBrokerManager:
             pass
         return sorted(addresses)
 
+    def loopback_conflict_pids(self) -> list[int]:
+        """Return other Windows processes that intercept loopback on this broker port."""
+        if os.name != "nt" or not self.is_running or self.process is None:
+            return []
+        now = time.monotonic()
+        if now - self._loopback_conflict_checked_at < 10:
+            return list(self._loopback_conflict_cache)
+        try:
+            result = subprocess.run(
+                ["netstat", "-ano", "-p", "tcp"], capture_output=True, text=True, timeout=3,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except Exception:
+            return []
+        managed_pid = self.process.pid
+        conflicts: set[int] = set()
+        suffix = f":{self.config.port}"
+        for line in result.stdout.splitlines():
+            parts = line.split()
+            if len(parts) < 4 or not parts[-1].isdigit():
+                continue
+            local = parts[1].lower()
+            remote = parts[2].lower()
+            pid = int(parts[-1])
+            is_loopback = local.startswith("127.") or local.startswith("[::1]") or local.startswith("::1")
+            is_listener = remote in {"0.0.0.0:0", "[::]:0", ":::0"}
+            if is_loopback and local.endswith(suffix) and is_listener and pid != managed_pid:
+                conflicts.add(pid)
+        self._loopback_conflict_checked_at = now
+        self._loopback_conflict_cache = sorted(conflicts)
+        return list(self._loopback_conflict_cache)
+
     def status(self) -> dict[str, Any]:
         with self._lock:
             self._read_trace()
             running = self.is_running
+            lan_addresses = self.lan_addresses()
+            loopback_conflicts = self.loopback_conflict_pids()
+            platform_host = lan_addresses[0] if loopback_conflicts and lan_addresses else "127.0.0.1"
             return {
                 "ok": True,
                 "running": running,
                 "pid": self.process.pid if running and self.process else None,
                 "version": self._version(),
                 "listenHost": "0.0.0.0",
-                "platformHost": "127.0.0.1",
+                "platformHost": platform_host,
                 "port": self.config.port,
                 "username": self.config.username,
                 "passwordConfigured": bool(self.config.password),
-                "lanAddresses": self.lan_addresses(),
+                "lanAddresses": lan_addresses,
+                "loopbackConflict": bool(loopback_conflicts),
+                "loopbackConflictPids": loopback_conflicts,
                 "startedAt": self.started_at,
                 "uptimeSeconds": round(time.time() - self.started_at, 3) if running and self.started_at else 0,
                 "lastError": self.last_error,

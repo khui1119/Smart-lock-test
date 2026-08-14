@@ -62,7 +62,6 @@ function renderStatus(payload) {
   setText("embeddedBrokerState", payload.running ? "运行中" : "已停止");
   setText("embeddedBrokerPid", payload.running ? `PID ${payload.pid}` : "-");
   setText("embeddedBrokerVersion", payload.version || "-");
-  setText("embeddedBrokerLocalAddress", `127.0.0.1:${payload.port || 1883}`);
   setText("embeddedBrokerOnlineClients", payload.onlineClients || 0);
   setText("embeddedBrokerEventCount", payload.eventCount || 0);
   setText("embeddedBrokerFirewallHint", payload.firewallHint || "");
@@ -76,6 +75,10 @@ function renderStatus(payload) {
   (payload.lanAddresses || []).forEach((address) => select.add(new Option(`${address}:${payload.port}`, address)));
   if (!select.options.length) select.add(new Option("未检测到局域网 IPv4", ""));
   if ([...select.options].some((option) => option.value === previous)) select.value = previous;
+  setText("embeddedBrokerLocalAddress", `${select.value || payload.platformHost || "127.0.0.1"}:${payload.port || 1883}`);
+  if (payload.loopbackConflict) {
+    setText("embeddedBrokerFirewallHint", `检测到其他 Mosquitto 占用 127.0.0.1:${payload.port}（PID ${payload.loopbackConflictPids.join(", ")}）。平台和锁必须统一使用下方局域网 IP，否则请求会进入不同 Broker。`);
+  }
   renderClients(payload.clients || []);
   if (payload.lastError) setText("embeddedBrokerMessage", payload.lastError);
 }
@@ -118,32 +121,35 @@ async function stopBroker() {
 
 function fill(id, value) {
   const input = byId(id);
-  if (!input) return;
+  if (!input) return false;
   input.value = String(value ?? "");
   input.dispatchEvent(new Event("input", { bubbles: true }));
   input.dispatchEvent(new Event("change", { bubbles: true }));
+  return true;
 }
 
 function applyAll() {
   const config = brokerConfig();
-  const local = "127.0.0.1";
   const lan = byId("embeddedBrokerLanAddress").value;
+  const platformHost = lan || "127.0.0.1";
   const platformGroups = [
-    ["host", "port", "username", "password"],
-    ["consistencyBroker", "consistencyBrokerPort", "consistencyUsername", "consistencyPassword"],
-    ["wifiBlockingBroker", "wifiBlockingBrokerPort", "wifiBlockingUsername", "wifiBlockingPassword"],
-    ["wifiMqttBroker", "wifiMqttBrokerPort", "wifiMqttUsername", "wifiMqttPassword"],
-    ["wifiStabilityBroker", "wifiStabilityBrokerPort", "wifiStabilityUsername", "wifiStabilityPassword"],
+    ["MQTT 协议自动化", "host", "port", "username", "password"],
+    ["BLE/MQTT 一致性", "consistencyBroker", "consistencyBrokerPort", "consistencyUsername", "consistencyPassword"],
+    ["MQTT 消息堵塞", "wifiBlockingBroker", "wifiBlockingBrokerPort", "wifiBlockingUsername", "wifiBlockingPassword"],
+    ["MQTT 业务并发", "wifiMqttBroker", "wifiMqttBrokerPort", "wifiMqttUsername", "wifiMqttPassword"],
+    ["WiFi 稳定性", "wifiStabilityBroker", "wifiStabilityBrokerPort", "wifiStabilityUsername", "wifiStabilityPassword"],
   ];
-  platformGroups.forEach(([host, port, username, password]) => {
-    fill(host, local); fill(port, config.port); fill(username, config.username); fill(password, config.password);
+  const applied = [];
+  platformGroups.forEach(([name, host, port, username, password]) => {
+    if (fill(host, platformHost)) {
+      fill(port, config.port); fill(username, config.username); fill(password, config.password); applied.push(name);
+    }
   });
   if (lan) {
     fill("bleMqttHost", lan); fill("bleMqttPort", config.port); fill("bleMqttUsername", config.username); fill("bleMqttPassword", config.password);
   }
-  setText("embeddedBrokerMessage", lan
-    ? `已应用：平台 MQTT 客户端使用 ${local}:${config.port}；BLE 配网中的锁端 Broker 使用 ${lan}:${config.port}。未自动向锁下发配置。`
-    : `已应用平台 MQTT 客户端地址 ${local}:${config.port}。未检测到局域网 IP，因此未改 BLE 配网中的锁端 Broker 地址。`);
+  setText("embeddedBrokerLocalAddress", `${platformHost}:${config.port}`);
+  setText("embeddedBrokerMessage", `已应用到：${applied.join("、")}。平台与锁端统一使用 ${platformHost}:${config.port}。Ping、TCP、UDP、WiFi 压测不连接 MQTT，因此不修改。未自动向锁下发配置。`);
 }
 
 async function clearTrace() {
@@ -156,7 +162,8 @@ async function clearTrace() {
 
 async function copyAddress(kind) {
   const port = Number(byId("embeddedBrokerPort").value) || 1883;
-  const host = kind === "local" ? "127.0.0.1" : byId("embeddedBrokerLanAddress").value;
+  const selectedLan = byId("embeddedBrokerLanAddress").value;
+  const host = kind === "local" ? (selectedLan || "127.0.0.1") : selectedLan;
   if (!host) { setText("embeddedBrokerMessage", "没有可复制的局域网 IP。"); return; }
   await navigator.clipboard.writeText(`${host}:${port}`);
   setText("embeddedBrokerMessage", `已复制 ${host}:${port}`);
@@ -165,6 +172,10 @@ async function copyAddress(kind) {
 byId("embeddedBrokerStart").addEventListener("click", startBroker);
 byId("embeddedBrokerStop").addEventListener("click", stopBroker);
 byId("embeddedBrokerApplyAll").addEventListener("click", applyAll);
+byId("embeddedBrokerLanAddress").addEventListener("change", () => {
+  const host = byId("embeddedBrokerLanAddress").value || "127.0.0.1";
+  setText("embeddedBrokerLocalAddress", `${host}:${Number(byId("embeddedBrokerPort").value) || 1883}`);
+});
 byId("embeddedBrokerClearTrace").addEventListener("click", clearTrace);
 document.querySelectorAll("[data-copy-broker]").forEach((button) => button.addEventListener("click", () => copyAddress(button.dataset.copyBroker)));
 
