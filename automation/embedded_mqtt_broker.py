@@ -80,15 +80,25 @@ def correlate_trace(
 ) -> dict[str, Any]:
     """Build T1-T4 timing from Mosquitto MESSAGE_IN/OUT events."""
     wanted = [str(item) for item in (serials or []) if str(item)]
+    cleaned = [
+        _redact_event(raw, include_payload=False)
+        for raw in events
+        if raw.get("event") in {"message_in", "message_out"}
+    ]
+    request_serials = wanted or list(dict.fromkeys(
+        str(event.get("serialNo") or "")
+        for event in cleaned
+        if event.get("event") == "message_in"
+        and event.get("messageType") == "request"
+        and event.get("serialNo")
+    ))
     groups: dict[str, list[dict[str, Any]]] = {}
-    for raw in events:
-        if raw.get("event") not in {"message_in", "message_out"}:
-            continue
-        event = _redact_event(raw, include_payload=False)
+    for event in cleaned:
         serial = event.get("serialNo") or ""
         if not serial:
             continue
-        canonical = next((item for item in wanted if protocol.serial_matches(item, serial)), serial)
+        matches = [item for item in request_serials if protocol.serial_matches(item, serial)]
+        canonical = next((item for item in matches if item == serial), matches[0] if matches else serial)
         if wanted and canonical not in wanted:
             continue
         groups.setdefault(canonical, []).append(event)
@@ -361,7 +371,6 @@ class EmbeddedBrokerManager:
     def clear_trace(self) -> dict[str, Any]:
         with self._lock:
             self.events.clear()
-            self.clients.clear()
             self._trace_offset = self.trace_path.stat().st_size if self.trace_path.exists() else 0
             self._next_event_id = 1
         return {"ok": True}

@@ -538,7 +538,6 @@
             <button type="button" class="primary" id="embeddedBrokerStart">启动 Broker</button>
             <button type="button" class="danger" id="embeddedBrokerStop" disabled>停止 Broker</button>
             <button type="button" id="embeddedBrokerApplyAll" disabled>应用到所有 MQTT 页面</button>
-            <button type="button" id="embeddedBrokerClearTrace">清空追踪</button>
           </div>
           <p id="embeddedBrokerMessage" class="status">Broker 默认手动启动。锁端必须连接电脑的局域网 IP，平台自身使用 127.0.0.1。</p>
         </section>
@@ -563,12 +562,12 @@
         </section>
 
         <section class="panel embedded-broker-card embedded-broker-data-card">
-          <header class="embedded-broker-section-head"><div><h2>实时 MQTT 事件</h2><p>仅记录 Topic、CMD、serialNo、UUID、方向和字节数；业务 Payload 与密码不会写入追踪文件。</p></div></header>
+          <header class="embedded-broker-section-head"><div><h2>实时 MQTT 事件</h2><p>仅记录 Topic、CMD、serialNo、UUID、方向和字节数；业务 Payload 与密码不会写入追踪文件。</p></div><button type="button" data-clear-broker-trace>清空事件与链路</button></header>
           <div class="broker-table-wrap"><table><thead><tr><th>时间</th><th>方向</th><th>Client ID</th><th>Topic</th><th>CMD</th><th>serialNo</th><th>大小</th></tr></thead><tbody id="embeddedBrokerEvents"><tr><td colspan="7">等待事件</td></tr></tbody></table></div>
         </section>
 
         <section class="panel embedded-broker-card embedded-broker-data-card">
-          <header class="embedded-broker-section-head"><div><h2>链路耗时</h2><p>T1 Broker 收到请求；T2 Broker 转发给锁；T3 Broker 收到锁回复；T4 Broker 转发回复给平台。</p></div></header>
+          <header class="embedded-broker-section-head"><div><h2>链路耗时</h2><p>T1 Broker 收到请求；T2 Broker 转发给锁；T3 Broker 收到锁回复；T4 Broker 转发回复给平台。</p></div><button type="button" data-clear-broker-trace>清空事件与链路</button></header>
           <div class="broker-table-wrap"><table><thead><tr><th>CMD / serialNo</th><th>Broker 下行转发 T2-T1</th><th>Broker→锁→处理→Broker T3-T2</th><th>Broker 上行转发 T4-T3</th><th>Broker 内部全程 T4-T1</th><th>完整</th></tr></thead><tbody id="embeddedBrokerLinks"><tr><td colspan="6">等待可关联的请求和回复</td></tr></tbody></table></div>
           <p class="performance-hint">链路顺序：平台→Broker→锁→锁端处理→Broker→平台。T3-T2 是 Broker→锁、锁端处理、锁→Broker 三段的合计；T2-T1 与 T4-T3 只表示 Broker 内部转发耗时。</p>
         </section>

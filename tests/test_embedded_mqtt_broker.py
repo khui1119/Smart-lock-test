@@ -42,6 +42,22 @@ def test_native_trace_correlates_t1_to_t4_and_accepts_truncated_serial():
     } == trace["links"][0]
 
 
+def test_live_trace_correlates_truncated_reply_without_requested_serial_filter():
+    request = '{"cmd":"getConfig","uuid":"lock-1","serialNo":"abcdef123456"}'
+    reply = '{"cmd":"getConfig","uuid":"lock-1","serialNo":"abcdef12","code":"000000"}'
+    trace = correlate_trace([
+        _message("message_in", "load-client", 1_000_000, request),
+        _message("message_out", "lock-client", 1_000_300, request),
+        _message("message_in", "lock-client", 1_050_300, reply),
+        _message("message_out", "load-client", 1_050_600, reply),
+    ])
+
+    assert trace["completeLinks"] == 1
+    assert trace["links"][0]["serialNo"] == "abcdef123456"
+    assert trace["links"][0]["lockAndNetworkMs"] == 50.0
+    assert trace["links"][0]["brokerUpstreamMs"] == 0.3
+
+
 def test_embedded_broker_config_rejects_partial_credentials():
     try:
         EmbeddedBrokerConfig.from_body({"port": 1883, "username": "tester"})
@@ -81,6 +97,16 @@ def test_manager_generates_anonymous_config_with_native_plugin(tmp_path: Path):
     assert "plugin_opt_trace_file" in text
 
 
+def test_clear_trace_preserves_connected_client_state(tmp_path: Path):
+    manager = EmbeddedBrokerManager(tmp_path, tmp_path / "work")
+    manager.events.append({"id": 1, "event": "message_in"})
+    manager.clients["lock-client"] = {"clientId": "lock-client", "online": True}
+
+    assert manager.clear_trace() == {"ok": True}
+    assert list(manager.events) == []
+    assert manager.clients["lock-client"]["online"] is True
+
+
 def test_broker_api_routes_ui_module_and_portable_build_are_wired():
     root = Path(__file__).resolve().parents[1]
     runner = (root / "mqtt_visual_runner.py").read_text(encoding="utf-8")
@@ -93,6 +119,8 @@ def test_broker_api_routes_ui_module_and_portable_build_are_wired():
     assert 'data-workspace="embedded-broker"' in index
     assert 'id="embeddedBrokerWorkspace"' in index
     assert 'src="/embedded-broker.mjs"' in index
+    assert index.count("data-clear-broker-trace") == 2
+    assert 'querySelectorAll("[data-clear-broker-trace]")' in module
     assert "applyAll" in module
     for field_id in ("wifiBlockingBroker", "wifiMqttBroker", "wifiStabilityBroker"):
         assert field_id in module

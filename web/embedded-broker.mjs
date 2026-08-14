@@ -156,7 +156,7 @@ async function clearTrace() {
   try {
     await postJson("/api/embedded-broker/trace/clear");
     state.cursor = 0; state.events = []; state.links = []; renderEvents(); renderLinks([]); await refreshStatus();
-    setText("embeddedBrokerMessage", "追踪视图已清空；Broker 继续运行。");
+    setText("embeddedBrokerMessage", "实时 MQTT 事件与链路耗时已清空；Broker 和客户端连接保持不变。");
   } catch (error) { setText("embeddedBrokerMessage", `清空失败：${error.message}`); }
 }
 
@@ -176,7 +176,7 @@ byId("embeddedBrokerLanAddress").addEventListener("change", () => {
   const host = byId("embeddedBrokerLanAddress").value || "127.0.0.1";
   setText("embeddedBrokerLocalAddress", `${host}:${Number(byId("embeddedBrokerPort").value) || 1883}`);
 });
-byId("embeddedBrokerClearTrace").addEventListener("click", clearTrace);
+document.querySelectorAll("[data-clear-broker-trace]").forEach((button) => button.addEventListener("click", clearTrace));
 document.querySelectorAll("[data-copy-broker]").forEach((button) => button.addEventListener("click", () => copyAddress(button.dataset.copyBroker)));
 
 await refreshStatus();
