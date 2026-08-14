@@ -39,6 +39,13 @@ _PING_RTT_PATTERN = re.compile(r"(?:time|时间)([=<])\s*(\d+(?:\.\d+)?)\s*ms", 
 _IPERF_RATE_PATTERN = re.compile(r"([0-9.]+)\s+([KMG]?bits/sec)", re.IGNORECASE)
 _IPERF_INTERVAL_PATTERN = re.compile(r"([0-9.]+)-([0-9.]+)\s+sec", re.IGNORECASE)
 _IPERF_TRANSFER_PATTERN = re.compile(r"([0-9.]+)\s+([KMG]?Bytes)", re.IGNORECASE)
+_IPERF_TCP_SAMPLE_PATTERN = re.compile(
+    r"^\s*\[\s*(?P<stream>SUM|\d+)\s*\]\s+"
+    r"(?P<start>[0-9.]+)\s*-\s*(?P<end>[0-9.]+)\s+sec\s+"
+    r"(?P<transfer>[0-9.]+)\s+(?P<transfer_unit>[KMG]?Bytes)\s+"
+    r"(?P<rate>[0-9.]+)\s+(?P<rate_unit>[KMG]?bits/sec)",
+    re.IGNORECASE,
+)
 _IPERF_UDP_PATTERN = re.compile(
     r"([0-9.]+)\s*ms\s+(\d+)\s*/\s*(\d+)\s*\(([0-9.]+)%\)",
     re.IGNORECASE,
@@ -358,6 +365,59 @@ def summarize_wifi_result(test_type: str, config: dict[str, Any], lines: list[st
         return {"exitCode": exit_code,
                 "ping": summarize_wifi_result("ping", {"count": config["pingCount"]}, ping_lines, exit_code),
                 "mqtt": config.get("mqttSummary") or _empty_mqtt_stability_summary()}
+    if test_type == "tcp":
+        samples = []
+        for index, line in enumerate(lines):
+            match = _IPERF_TCP_SAMPLE_PATTERN.search(line)
+            if not match:
+                continue
+            samples.append({
+                "index": index,
+                "connectionId": match.group("stream").upper(),
+                "startSec": float(match.group("start")),
+                "endSec": float(match.group("end")),
+                "transfer": {"value": float(match.group("transfer")), "unit": match.group("transfer_unit")},
+                "rate": {"value": float(match.group("rate")), "unit": match.group("rate_unit")},
+            })
+        connection_ids = sorted({item["connectionId"] for item in samples if item["connectionId"] != "SUM"}, key=int)
+        sum_samples = [item for item in samples if item["connectionId"] == "SUM"]
+        primary = sum_samples or (samples if len(connection_ids) <= 1 else [])
+        if primary:
+            final = max(primary, key=lambda item: (item["endSec"] - item["startSec"], item["endSec"], item["index"]))
+            interval_seconds = max(0.001, float(config.get("interval") or 1))
+            interval_samples = [item for item in primary if item["endSec"] - item["startSec"] <= interval_seconds * 1.25]
+            rate_samples = interval_samples or [final]
+            stream_details = []
+            for connection_id in connection_ids:
+                items = [item for item in samples if item["connectionId"] == connection_id]
+                stream_final = max(items, key=lambda item: (item["endSec"] - item["startSec"], item["endSec"], item["index"]))
+                stream_intervals = [item for item in items if item["endSec"] - item["startSec"] <= interval_seconds * 1.25]
+                stream_rates = stream_intervals or [stream_final]
+                stream_details.append({
+                    "connectionId": connection_id,
+                    "durationSeconds": stream_final["endSec"] - stream_final["startSec"],
+                    "transfer": stream_final["transfer"],
+                    "averageRate": stream_final["rate"],
+                    "peakRate": max(stream_rates, key=lambda item: item["rate"]["value"])["rate"],
+                    "minRate": min(stream_rates, key=lambda item: item["rate"]["value"])["rate"],
+                })
+            return {
+                "exitCode": exit_code,
+                "aggregateSource": "[SUM]" if sum_samples else "single-connection",
+                "parallelConnections": len(connection_ids),
+                "lastRate": final["rate"],
+                "intervals": [{
+                    "startSec": item["startSec"], "endSec": item["endSec"],
+                    "value": item["rate"]["value"], "unit": item["rate"]["unit"],
+                } for item in interval_samples],
+                "averageRate": final["rate"],
+                "peakRate": max(rate_samples, key=lambda item: item["rate"]["value"])["rate"],
+                "minRate": min(rate_samples, key=lambda item: item["rate"]["value"])["rate"],
+                "durationSeconds": final["endSec"] - final["startSec"],
+                "statisticsIntervalSeconds": interval_seconds,
+                "transfer": final["transfer"],
+                "tcpConnections": stream_details,
+            }
     rate_matches = [
         {"value": float(match.group(1)), "unit": match.group(2)}
         for line in lines

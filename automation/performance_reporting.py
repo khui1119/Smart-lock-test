@@ -591,10 +591,11 @@ def _wifi_ping_rows(record: dict[str, Any]) -> tuple[list[str], list[list[str]]]
 
 
 def _wifi_tcp_rows(record: dict[str, Any]) -> tuple[list[str], list[list[str]]]:
-    config, summary = record.get("config") or {}, record.get("summary") or {}
+    config, root_summary = record.get("config") or {}, record.get("summary") or {}
+    summary = (root_summary.get("tcp") or {}) if record.get("testType") in {"stress", "mqtt-blocking"} else root_summary
     duration = summary.get("durationSeconds") or config.get("duration")
     stats_duration = summary.get("statisticsIntervalSeconds") or duration
-    return ["PC测试时长（s）", "设备接收时长（s）", "客户端发送数据（Bytes）", "服务端接收数据（Bytes）", "平均吞吐量（Mbps，PC侧发送）", "平均吞吐量（Mbps，设备侧接收）", "峰值吞吐量（Mbps）", "最低吞吐量（Mbps）", "波动范围（Mbps）"], [[
+    return ["PC测试时长（s）", "设备接收时长（s）", "客户端发送数据（[SUM] 合计）", "服务端接收数据（Bytes）", "平均吞吐量（Mbps，[SUM]）", "设备接收吞吐（Mbps）", "峰值吞吐量（Mbps，[SUM]）", "最低吞吐量（Mbps，[SUM]）", "波动范围（Mbps）"], [[
         f"{_report_seconds(duration)}\n（统计区间 {_report_seconds(stats_duration)}）" if duration is not None else "-",
         _report_seconds(summary.get("deviceDurationSeconds")),
         _report_bytes(summary.get("transfer")),
@@ -605,6 +606,20 @@ def _wifi_tcp_rows(record: dict[str, Any]) -> tuple[list[str], list[list[str]]]:
         _report_rate(summary.get("minRate")),
         _report_rate_range(summary),
     ]]
+
+
+def _wifi_tcp_connection_rows(record: dict[str, Any]) -> tuple[list[str], list[list[str]]]:
+    root_summary = record.get("summary") or {}
+    summary = (root_summary.get("tcp") or {}) if record.get("testType") in {"stress", "mqtt-blocking"} else root_summary
+    rows = [[
+        f"连接 {item.get('connectionId', '-')}",
+        _report_seconds(item.get("durationSeconds")),
+        _report_bytes(item.get("transfer")),
+        _report_rate(item.get("averageRate")),
+        _report_rate(item.get("peakRate")),
+        _report_rate(item.get("minRate")),
+    ] for item in summary.get("tcpConnections") or []]
+    return ["TCP 连接", "持续时间（s）", "传输数据量", "平均吞吐量", "峰值吞吐量", "最低吞吐量"], rows
 
 
 def _wifi_udp_rows(record: dict[str, Any]) -> tuple[list[str], list[list[str]]]:
@@ -713,9 +728,11 @@ def _wifi_sections_html(records: list[dict[str, Any]]) -> str:
         if test_type == "ping":
             title, table = "Ping 测试数据", _wifi_ping_rows(record)
         elif test_type == "tcp":
-            title, table = "TCP 测试数据", _wifi_tcp_rows(record)
+            title, table = "TCP 主指标（并行测试取 [SUM] 合计）", _wifi_tcp_rows(record)
         elif test_type == "udp":
             title, table = "UDP 测试数据", _wifi_udp_rows(record)
+        elif test_type == "stress":
+            title, table = "WiFi 压测 TCP 主指标（[SUM] 合计）", _wifi_tcp_rows(record)
         elif test_type == "wifi-stability":
             title, table = "WiFi 稳定性与 MQTT 长连接数据", _wifi_stability_rows(record)
         else:
@@ -725,6 +742,15 @@ def _wifi_sections_html(records: list[dict[str, Any]]) -> str:
         scenario = html.escape(str((record.get("config") or {}).get("scenario") or "-"))
         output.append(f"<p><strong>执行指令：</strong><code>{commands}</code></p><p><strong>测试场景：</strong>{scenario}</p>")
         output.append(_wifi_table_html(title, headers, rows))
+        if test_type in {"tcp", "stress"}:
+            detail_headers, detail_rows = _wifi_tcp_connection_rows(record)
+            if detail_rows:
+                output.append(_wifi_table_html("各 TCP 连接明细", detail_headers, detail_rows))
+        if test_type == "stress":
+            root_summary, config = record.get("summary") or {}, record.get("config") or {}
+            ping_record = {"config": {"size": config.get("pingSize")}, "summary": root_summary.get("ping") or {}}
+            ping_headers, ping_rows = _wifi_ping_rows(ping_record)
+            output.append(_wifi_table_html("并行 Ping 数据", ping_headers, ping_rows))
         rssi = (record.get("summary") or {}).get("wifiRssi") or {}
         output.append(_wifi_table_html("锁端 WiFi RSSI（BLE 扫描）", ["采集状态", "最小（dBm）", "平均（dBm）", "最大（dBm）"], [[
             "已采集" if rssi.get("available") else f"未采集：{rssi.get('error') or '未知错误'}",
@@ -877,13 +903,38 @@ def _compact_json(value: Any) -> str:
     return "-" if value is None else json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
+def _mqtt_concurrency_tables(stages: list[dict[str, Any]]) -> tuple[tuple[list[str], list[list[Any]]], tuple[list[str], list[list[Any]]]]:
+    result_headers = ["并发", "完成轮次", "请求", "成功", "超时", "TPS", "丢包率(%)", "串包 / 重复 / 异常", "RTT（平均 / P95 / 最大）"]
+    result_rows = [[
+        stage.get("concurrency"), stage.get("roundsCompleted"), stage.get("totalRequests"),
+        stage.get("succeeded"), stage.get("timedOut"), stage.get("tps"), stage.get("lossPercent"),
+        f"{stage.get('crossedReplies', 0)} / {stage.get('duplicateReplies', 0)} / {stage.get('abnormalReplies', 0)}",
+        f"平均 {_report_time_ms(stage.get('averageRttMs'))}\nP95 {_report_time_ms(stage.get('p95RttMs'))}\n最大 {_report_time_ms(stage.get('maxRttMs'))}",
+    ] for stage in stages]
+    trace_headers = ["并发", "平台→Broker T1-T0（ms）", "Broker→锁 T2-T1（ms）", "锁处理及网络往返 T3-T2（ms）", "Broker→平台 T4-T3（ms）", "端到端 T4-T0（ms）"]
+    trace_rows = [[
+        stage.get("concurrency"),
+        _trace_stat_lines((stage.get("brokerTrace") or {}).get("platformToBroker")),
+        _trace_stat_lines((stage.get("brokerTrace") or {}).get("brokerDownstream")),
+        _trace_stat_lines((stage.get("brokerTrace") or {}).get("lockAndNetwork")),
+        _trace_stat_lines((stage.get("brokerTrace") or {}).get("brokerUpstream")),
+        _trace_stat_lines((stage.get("brokerTrace") or {}).get("endToEnd")),
+    ] for stage in stages]
+    return (result_headers, result_rows), (trace_headers, trace_rows)
+
+
 def _concurrency_details_markdown(record: dict[str, Any]) -> list[str]:
     summary = record.get("summary") or {}
     stages = ((summary.get("mqtt") or {}).get("stages") if record.get("testType") == "mqtt-concurrency" else summary.get("stages")) or []
     if not stages: return []
     if record.get("testType") == "mqtt-concurrency":
-        headers = ["并发档位", "完成轮次", "请求", "成功", "超时", "TPS", "平均/P95/最大 RTT(s)", "丢包率(%)", "串包/重复/异常", "平台到Broker 平均/P95/最大(ms)", "Broker下行 平均/P95/最大(ms)", "锁+网络 平均/P95/最大(ms)", "Broker上行 平均/P95/最大(ms)", "端到端 平均/P95/最大(ms)"]
-        rows = [[stage.get("concurrency"), stage.get("roundsCompleted"), stage.get("totalRequests"), stage.get("succeeded"), stage.get("timedOut"), stage.get("tps"), f"{_report_time_ms(stage.get('averageRttMs'))} / {_report_time_ms(stage.get('p95RttMs'))} / {_report_time_ms(stage.get('maxRttMs'))}", stage.get("lossPercent"), f"{stage.get('crossedReplies', 0)} / {stage.get('duplicateReplies', 0)} / {stage.get('abnormalReplies', 0)}", _trace_stat_text((stage.get('brokerTrace') or {}).get('platformToBroker')), _trace_stat_text((stage.get('brokerTrace') or {}).get('brokerDownstream')), _trace_stat_text((stage.get('brokerTrace') or {}).get('lockAndNetwork')), _trace_stat_text((stage.get('brokerTrace') or {}).get('brokerUpstream')), _trace_stat_text((stage.get('brokerTrace') or {}).get('endToEnd'))] for stage in stages]
+        (result_headers, result_rows), (trace_headers, trace_rows) = _mqtt_concurrency_tables(stages)
+        lines = ["", "## 阶梯结果对比", "", "| " + " | ".join(result_headers) + " |", "|" + "|".join("---" for _ in result_headers) + "|"]
+        lines.extend("| " + " | ".join(str(value).replace("\n", "<br>") for value in row) + " |" for row in result_rows)
+        lines.extend(["", "## 阶梯链路耗时", "", "| " + " | ".join(trace_headers) + " |", "|" + "|".join("---" for _ in trace_headers) + "|"])
+        lines.extend("| " + " | ".join(str(value).replace("\n", "<br>") for value in row) + " |" for row in trace_rows)
+        lines.extend(["", "> T3-T2 = Broker→锁传输 + 锁端业务处理 + 锁→Broker传输，不是纯锁处理时间。"])
+        return lines
     else:
         headers = ["BLE 客户端数", "客户端成功/失败", "查询成功/失败", "丢包率(%)", "RSSI 最小/平均/最大(dBm)"]
         rows = [[stage.get("concurrency"), f"{stage.get('clientsSucceeded', 0)} / {stage.get('clientsFailed', 0)}", f"{stage.get('querySucceeded', 0)} / {stage.get('queryFailed', 0)}", stage.get("lossPercent"), f"{stage.get('rssiMin', '-')} / {stage.get('rssiAverage', '-')} / {stage.get('rssiMax', '-')}"] for stage in stages]
@@ -897,8 +948,12 @@ def _concurrency_details_html(record: dict[str, Any]) -> str:
     stages = ((summary.get("mqtt") or {}).get("stages") if record.get("testType") == "mqtt-concurrency" else summary.get("stages")) or []
     if not stages: return ""
     if record.get("testType") == "mqtt-concurrency":
-        headers = ["并发档位", "完成轮次", "请求", "成功", "超时", "TPS", "平均/P95/最大 RTT(s)", "丢包率(%)", "串包/重复/异常", "平台到Broker 平均/P95/最大(ms)", "Broker下行 平均/P95/最大(ms)", "锁+网络 平均/P95/最大(ms)", "Broker上行 平均/P95/最大(ms)", "端到端 平均/P95/最大(ms)"]
-        rows = [[stage.get("concurrency"), stage.get("roundsCompleted"), stage.get("totalRequests"), stage.get("succeeded"), stage.get("timedOut"), stage.get("tps"), f"{_report_time_ms(stage.get('averageRttMs'))} / {_report_time_ms(stage.get('p95RttMs'))} / {_report_time_ms(stage.get('maxRttMs'))}", stage.get("lossPercent"), f"{stage.get('crossedReplies', 0)} / {stage.get('duplicateReplies', 0)} / {stage.get('abnormalReplies', 0)}", _trace_stat_text((stage.get('brokerTrace') or {}).get('platformToBroker')), _trace_stat_text((stage.get('brokerTrace') or {}).get('brokerDownstream')), _trace_stat_text((stage.get('brokerTrace') or {}).get('lockAndNetwork')), _trace_stat_text((stage.get('brokerTrace') or {}).get('brokerUpstream')), _trace_stat_text((stage.get('brokerTrace') or {}).get('endToEnd'))] for stage in stages]
+        (result_headers, result_rows), (trace_headers, trace_rows) = _mqtt_concurrency_tables(stages)
+        return (
+            _wifi_table_html("阶梯结果对比", result_headers, [[str(value) for value in row] for row in result_rows])
+            + _wifi_table_html("阶梯链路耗时", trace_headers, [[str(value) for value in row] for row in trace_rows])
+            + "<p class=\"metric-note\">T3-T2 = Broker→锁传输 + 锁端业务处理 + 锁→Broker传输，不是纯锁处理时间。</p>"
+        )
     else:
         headers = ["BLE 客户端数", "客户端成功/失败", "查询成功/失败", "丢包率(%)", "RSSI 最小/平均/最大(dBm)"]
         rows = [[stage.get("concurrency"), f"{stage.get('clientsSucceeded', 0)} / {stage.get('clientsFailed', 0)}", f"{stage.get('querySucceeded', 0)} / {stage.get('queryFailed', 0)}", stage.get("lossPercent"), f"{stage.get('rssiMin', '-')} / {stage.get('rssiAverage', '-')} / {stage.get('rssiMax', '-')}"] for stage in stages]
@@ -918,6 +973,13 @@ def _trace_stat_text(stat: dict[str, Any] | None) -> str:
     return f"{stat.get('averageMs')} / {stat.get('p95Ms')} / {stat.get('maxMs')}"
 
 
+def _trace_stat_lines(stat: dict[str, Any] | None) -> str:
+    stat = stat or {}
+    if not stat.get("count"):
+        return "-"
+    return f"平均 {stat.get('averageMs')}\nP95 {stat.get('p95Ms')}\n最大 {stat.get('maxMs')}"
+
+
 def _broker_trace_markdown(record: dict[str, Any]) -> list[str]:
     trace = _broker_trace(record)
     if not trace.get("available"):
@@ -932,7 +994,7 @@ def _broker_trace_markdown(record: dict[str, Any]) -> list[str]:
     ]
     lines = ["", "## 内嵌 Broker 链路耗时", "", f"完整链路：{trace.get('completeLinks', 0)} / {trace.get('requests', 0)}；缺失阶段：{trace.get('missingStages', 0)}", "", "| 阶段 | 样本 | 平均(ms) | P95(ms) | 最大(ms) |", "|---|---:|---:|---:|---:|"]
     lines.extend(f"| {name} | {(stat or {}).get('count', 0)} | {(stat or {}).get('averageMs', '-')} | {(stat or {}).get('p95Ms', '-')} | {(stat or {}).get('maxMs', '-')} |" for name, stat in metrics)
-    lines.extend(["", "> T3-T2 同时包含锁端业务处理和锁到电脑的网络往返，MQTT 层无法再无侵入拆分。"])
+    lines.extend(["", "> T3-T2 = Broker→锁传输 + 锁端业务处理 + 锁→Broker传输，不是纯锁处理时间；MQTT 层无法再无侵入拆分。"])
     return lines
 
 
@@ -949,7 +1011,7 @@ def _broker_trace_html(record: dict[str, Any]) -> str:
         ("平台端到端 T4-T0", trace.get("endToEnd")),
     ]
     rows = [[name, str((stat or {}).get("count", 0)), str((stat or {}).get("averageMs", "-")), str((stat or {}).get("p95Ms", "-")), str((stat or {}).get("maxMs", "-"))] for name, stat in metrics]
-    return f"<h2>内嵌 Broker 链路耗时</h2><p>完整链路：{trace.get('completeLinks', 0)} / {trace.get('requests', 0)}；缺失阶段：{trace.get('missingStages', 0)}</p>" + _wifi_table_html("链路阶段统计", ["阶段", "样本", "平均(ms)", "P95(ms)", "最大(ms)"], rows) + "<p>T3-T2 同时包含锁端业务处理和锁到电脑的网络往返，MQTT 层无法再无侵入拆分。</p>"
+    return f"<h2>内嵌 Broker 链路耗时</h2><p>完整链路：{trace.get('completeLinks', 0)} / {trace.get('requests', 0)}；缺失阶段：{trace.get('missingStages', 0)}</p>" + _wifi_table_html("链路阶段统计", ["阶段", "样本", "平均(ms)", "P95(ms)", "最大(ms)"], rows) + "<p class=\"metric-note\">T3-T2 = Broker→锁传输 + 锁端业务处理 + 锁→Broker传输，不是纯锁处理时间；MQTT 层无法再无侵入拆分。</p>"
 
 
 def _ble_stress_details_html(record: dict[str, Any]) -> str:
@@ -975,9 +1037,14 @@ def _markdown(payload: dict[str, Any]) -> str:
         for item in record.get("records") or []:
             test_type = _REPORT_TEST_TYPES.get(item.get("testType"), str(item.get("testType") or "-"))
             lines.extend([f"## {test_type}", f"执行指令：{'；'.join(_wifi_command_lines(item)) or '-'}", f"测试场景：{(item.get('config') or {}).get('scenario') or '-'}", ""])
-            headers, rows = (_wifi_ping_rows(item) if item.get("testType") == "ping" else _wifi_tcp_rows(item) if item.get("testType") == "tcp" else _wifi_udp_rows(item))
+            headers, rows = (_wifi_ping_rows(item) if item.get("testType") == "ping" else _wifi_tcp_rows(item) if item.get("testType") in {"tcp", "stress"} else _wifi_udp_rows(item))
             lines.extend(["| " + " | ".join(headers) + " |", "|" + "|".join("---" for _ in headers) + "|"])
             lines.extend("| " + " | ".join(value.replace("\n", " / ") for value in row) + " |" for row in rows)
+            if item.get("testType") in {"tcp", "stress"}:
+                detail_headers, detail_rows = _wifi_tcp_connection_rows(item)
+                if detail_rows:
+                    lines.extend(["", "### 各 TCP 连接明细", "", "| " + " | ".join(detail_headers) + " |", "|" + "|".join("---" for _ in detail_headers) + "|"])
+                    lines.extend("| " + " | ".join(value.replace("\n", " / ") for value in row) + " |" for row in detail_rows)
             lines.extend(["", "### 统计摘要", "", "```text", _wifi_summary_text(item), "```", ""])
         return "\n".join(lines) + "\n"
     record = _safe_report_record(record)
@@ -987,13 +1054,18 @@ def _markdown(payload: dict[str, Any]) -> str:
     lines = [f"# {title}", "", f"生成时间：{payload['generatedAt']}", f"测试类型：{test_type}", f"测试场景：{config.get('scenario') or '-'}"]
     if record.get("kind") == "wifi-performance":
         lines.extend([f"执行指令：{'；'.join(_wifi_command_lines(record)) or '-'}"])
-        if record.get("testType") in {"ping", "tcp", "udp", "wifi-stability"}:
+        if record.get("testType") in {"ping", "tcp", "udp", "stress", "wifi-stability"}:
             lines.extend(["", "## 统计信息"])
-            headers, rows = (_wifi_ping_rows(record) if record.get("testType") == "ping" else _wifi_tcp_rows(record) if record.get("testType") == "tcp" else _wifi_udp_rows(record) if record.get("testType") == "udp" else _wifi_stability_rows(record))
+            headers, rows = (_wifi_ping_rows(record) if record.get("testType") == "ping" else _wifi_tcp_rows(record) if record.get("testType") in {"tcp", "stress"} else _wifi_udp_rows(record) if record.get("testType") == "udp" else _wifi_stability_rows(record))
             lines.extend(["| " + " | ".join(headers) + " |", "|" + "|".join("---" for _ in headers) + "|"])
             lines.extend("| " + " | ".join(value.replace("\n", " / ") for value in row) + " |" for row in rows)
+            if record.get("testType") in {"tcp", "stress"}:
+                detail_headers, detail_rows = _wifi_tcp_connection_rows(record)
+                if detail_rows:
+                    lines.extend(["", "## 各 TCP 连接明细", "", "| " + " | ".join(detail_headers) + " |", "|" + "|".join("---" for _ in detail_headers) + "|"])
+                    lines.extend("| " + " | ".join(value.replace("\n", " / ") for value in row) + " |" for row in detail_rows)
             lines.extend(["", "## 统计摘要", "", "```text", _wifi_summary_text(record), _wifi_rssi_text(record), "```"])
-    if not (record.get("kind") == "wifi-performance" and record.get("testType") in {"ping", "tcp", "udp", "wifi-stability"}):
+    if not (record.get("kind") == "wifi-performance" and record.get("testType") in {"ping", "tcp", "udp", "stress", "wifi-stability"}):
         lines.extend(["", "## 统计信息", "", "| 指标 | 数值 | 指标 | 数值 |", "|---|---:|---|---:|"])
         lines.extend("| " + " | ".join(str(item if item is not None else "-") for item in row) + " |" for row in _rows(summary, record.get("testType", "")))
     if record.get("kind") == "ble-performance" and record.get("testType") in {"timing", "cycle"}:
@@ -1025,7 +1097,7 @@ def _html(payload: dict[str, Any]) -> str:
         title = _performance_report_title(record)
         scenario = str(config.get("scenario") or "-")
         test_type = _REPORT_TEST_TYPES.get(record.get("testType"), str(record.get("testType") or "-"))
-        if record.get("kind") == "wifi-performance" and record.get("testType") in {"ping", "tcp", "udp", "wifi-stability"}:
+        if record.get("kind") == "wifi-performance" and record.get("testType") in {"ping", "tcp", "udp", "stress", "wifi-stability"}:
             sections = _wifi_sections_html([record])
         else:
             rows = "".join(f"<tr><td>{html.escape(str(a))}</td><td>{html.escape(str(b if b is not None else '-'))}</td></tr>" for a, b in _rows(summary, record.get("testType", "")))
@@ -1042,7 +1114,7 @@ def _html(payload: dict[str, Any]) -> str:
         sections += threshold_html
         verdict = str(evaluation.get("message", "失败"))
     verdict_class = "pass" if verdict in {"通过", "已生成"} else "fail"
-    return f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{html.escape(title)}</title><style>body{{max-width:1160px;margin:32px auto;padding:0 20px;font-family:Segoe UI,Microsoft YaHei,sans-serif;color:#182230}}h1,h2{{color:#1f6fb2}}p{{line-height:1.6}}code{{display:block;padding:10px;background:#f5f7fa;border:1px solid #d8dee8;white-space:pre-wrap;word-break:break-word}}.table-wrap{{overflow-x:auto}}table{{width:100%;border-collapse:collapse;margin:12px 0 28px;min-width:760px}}th,td{{border:1px solid #cbd5e1;padding:12px 10px;text-align:center;vertical-align:middle;white-space:pre-line}}th{{background:#f1f4f8;font-weight:700}}.pass{{color:#16803c;font-weight:700}}.fail{{color:#c62828;font-weight:700}}@media(max-width:700px){{body{{margin:16px auto;padding:0 10px}}th,td{{padding:8px 6px;font-size:12px}}}}</style></head><body><h1>{html.escape(title)}</h1><p>生成时间：{html.escape(payload['generatedAt'])}</p><p><strong>测试类型：</strong>{html.escape(test_type)}</p><p><strong>测试场景：</strong>{html.escape(scenario)}</p>{sections}<h2>判定：<span class="{verdict_class}">{html.escape(verdict)}</span></h2></body></html>'''
+    return f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{html.escape(title)}</title><style>body{{max-width:1160px;margin:32px auto;padding:0 20px;font-family:Segoe UI,Microsoft YaHei,sans-serif;color:#182230}}h1,h2{{color:#1f6fb2}}h2{{margin-top:30px}}p{{line-height:1.6}}code{{display:block;padding:10px;background:#f5f7fa;border:1px solid #d8dee8;white-space:pre-wrap;word-break:break-word}}.table-wrap{{overflow-x:auto}}table{{width:100%;border-collapse:collapse;margin:12px 0 28px;min-width:760px}}th,td{{border:1px solid #cbd5e1;padding:12px 10px;text-align:center;vertical-align:middle;white-space:pre-line}}th{{background:#f1f4f8;font-weight:700;white-space:normal}}.metric-note{{margin:-12px 0 28px;padding:10px 14px;border-left:4px solid #1f6fb2;background:#f5f9fd;color:#40546a}}.pass{{color:#16803c;font-weight:700}}.fail{{color:#c62828;font-weight:700}}@media(max-width:700px){{body{{margin:16px auto;padding:0 10px}}th,td{{padding:8px 6px;font-size:12px}}}}</style></head><body><h1>{html.escape(title)}</h1><p>生成时间：{html.escape(payload['generatedAt'])}</p><p><strong>测试类型：</strong>{html.escape(test_type)}</p><p><strong>测试场景：</strong>{html.escape(scenario)}</p>{sections}<h2>判定：<span class="{verdict_class}">{html.escape(verdict)}</span></h2></body></html>'''
 
 
 def save_performance_report(body: dict[str, Any]) -> dict[str, Any]:

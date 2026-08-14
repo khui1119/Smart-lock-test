@@ -148,8 +148,13 @@ def test_mqtt_concurrency_report_contains_stage_comparison_without_send_reply_de
                                     "succeeded": 1, "timedOut": 0, "tps": 1, "averageRttMs": 10, "p95RttMs": 10,
                                     "maxRttMs": 10, "lossPercent": 0}], "requests": [{"stage": 1, "round": 1, "clientId": "load-abc", "name": "全配置", "cmd": "getConfig", "serialNo": "abc123", "sentTopic": "access_device/v1/cmd/LOCK001", "sentPayload": {"serialNo": "abc123", "uuid": "LOCK001", "cmd": "getConfig"}, "replyTopic": "access_device/v1/cmd/reply", "replyPayload": {"serialNo": "abc123", "uuid": "LOCK001", "cmd": "getConfig", "code": "000000"}, "rttMs": 10, "status": "success"}]}}}
     markdown = performance_reporting._markdown({"generatedAt": "now", "record": record})
-    assert "阶梯对比表" in markdown and "| 1 | 1 | 1 | 1 | 0 |" in markdown
-    assert "平均/P95/最大 RTT(s)" in markdown and "0.01 s / 0.01 s / 0.01 s" in markdown
+    report_html = performance_reporting._html({"generatedAt": "now", "record": record})
+    assert "阶梯结果对比" in markdown and "| 1 | 1 | 1 | 1 | 0 |" in markdown
+    assert "阶梯链路耗时" in markdown
+    assert "RTT（平均 / P95 / 最大）" in markdown and "平均 0.01 s<br>P95 0.01 s<br>最大 0.01 s" in markdown
+    assert "阶梯结果对比" in report_html and "阶梯链路耗时" in report_html
+    assert "平台到Broker 平均/P95/最大" not in report_html
+    assert "T3-T2 = Broker→锁传输 + 锁端业务处理 + 锁→Broker传输" in report_html
     assert "MQTT 并发收发明细" not in markdown
     assert "access_device/v1/cmd/LOCK001" not in markdown
 
@@ -351,6 +356,55 @@ def test_udp_summary_reads_last_iperf2_result():
     assert summary["jitterMs"] == 0.102
     assert summary["lostDatagrams"] == 2
     assert summary["lossPercent"] == 0.047
+
+
+def test_parallel_tcp_summary_uses_sum_and_keeps_each_connection():
+    summary = performance_runtime.summarize_wifi_result(
+        "tcp",
+        {"parallel": 2, "interval": 1, "duration": 10},
+        [
+            "[  1] 0.0- 1.0 sec 2.00 MBytes 16.0 Mbits/sec",
+            "[  2] 0.0- 1.0 sec 3.00 MBytes 24.0 Mbits/sec",
+            "[SUM] 0.0- 1.0 sec 5.00 MBytes 40.0 Mbits/sec",
+            "[  1] 0.0-10.0 sec 18.0 MBytes 14.4 Mbits/sec",
+            "[  2] 0.0-10.0 sec 22.0 MBytes 17.6 Mbits/sec",
+            "[SUM] 0.0-10.0 sec 40.0 MBytes 32.0 Mbits/sec",
+        ],
+        0,
+    )
+
+    assert summary["aggregateSource"] == "[SUM]"
+    assert summary["transfer"] == {"value": 40.0, "unit": "MBytes"}
+    assert summary["averageRate"] == {"value": 32.0, "unit": "Mbits/sec"}
+    assert summary["peakRate"] == {"value": 40.0, "unit": "Mbits/sec"}
+    assert [item["connectionId"] for item in summary["tcpConnections"]] == ["1", "2"]
+
+
+def test_wifi_stress_report_shows_sum_metrics_and_tcp_connection_details():
+    tcp = performance_runtime.summarize_wifi_result(
+        "tcp",
+        {"parallel": 2, "interval": 1, "duration": 10},
+        [
+            "[  1] 0.0-10.0 sec 18.0 MBytes 14.4 Mbits/sec",
+            "[  2] 0.0-10.0 sec 22.0 MBytes 17.6 Mbits/sec",
+            "[SUM] 0.0-10.0 sec 40.0 MBytes 32.0 Mbits/sec",
+        ],
+        0,
+    )
+    record = {
+        "kind": "wifi-performance", "testType": "stress",
+        "config": {"duration": 10, "parallel": 2, "interval": 1, "pingSize": 32, "scenario": "lab"},
+        "summary": {"tcp": tcp, "ping": {"sent": 1, "received": 1, "lost": 0, "lossPercent": 0}},
+        "evaluation": {"message": "通过"},
+    }
+
+    markdown = performance_reporting._markdown({"generatedAt": "now", "record": record})
+    report_html = performance_reporting._html({"generatedAt": "now", "record": record})
+
+    assert "客户端发送数据（[SUM] 合计）" in markdown
+    assert "各 TCP 连接明细" in markdown and "连接 1" in markdown and "连接 2" in markdown
+    assert "WiFi 压测 TCP 主指标（[SUM] 合计）" in report_html
+    assert "各 TCP 连接明细" in report_html and "连接 1" in report_html and "连接 2" in report_html
 
 
 def test_tcp_device_output_completes_server_summary():

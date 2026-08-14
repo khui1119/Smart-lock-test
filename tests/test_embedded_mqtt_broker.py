@@ -125,4 +125,6 @@ def test_mqtt_concurrency_report_contains_broker_stage_breakdown():
     for value in ("平台到 Broker T1-T0", "Broker 下行处理 T2-T1", "锁处理及网络往返 T3-T2", "Broker 上行处理 T4-T3", "平台端到端 T4-T0"):
         assert value in markdown
         assert value in html
-    assert "Broker下行 平均/P95/最大(ms)" in markdown
+    assert "阶梯结果对比" in markdown
+    assert "阶梯链路耗时" in markdown
+    assert "Broker→锁 T2-T1（ms）" in markdown

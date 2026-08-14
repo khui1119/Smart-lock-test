@@ -569,8 +569,8 @@
 
         <section class="panel embedded-broker-card embedded-broker-data-card">
           <header class="embedded-broker-section-head"><div><h2>链路耗时</h2><p>T1 Broker 收到请求；T2 Broker 转发给锁；T3 Broker 收到锁回复；T4 Broker 转发回复给平台。</p></div></header>
-          <div class="broker-table-wrap"><table><thead><tr><th>CMD / serialNo</th><th>Broker下行 T2-T1</th><th>锁+网络 T3-T2</th><th>Broker上行 T4-T3</th><th>Broker观测 T4-T1</th><th>完整</th></tr></thead><tbody id="embeddedBrokerLinks"><tr><td colspan="6">等待可关联的请求和回复</td></tr></tbody></table></div>
-          <p class="performance-hint">锁+网络阶段同时包含锁端业务处理和锁到电脑的网络往返，MQTT 层无法在不修改锁固件的情况下继续拆分。</p>
+          <div class="broker-table-wrap"><table><thead><tr><th>CMD / serialNo</th><th>Broker下行 T2-T1</th><th>锁处理+网络往返 T3-T2</th><th>Broker上行 T4-T3</th><th>Broker观测 T4-T1</th><th>完整</th></tr></thead><tbody id="embeddedBrokerLinks"><tr><td colspan="6">等待可关联的请求和回复</td></tr></tbody></table></div>
+          <p class="performance-hint">T3-T2 = Broker→锁传输 + 锁端业务处理 + 锁→Broker传输，不是纯锁处理时间；MQTT 层无法在不修改锁固件的情况下继续拆分。</p>
         </section>
       </section>
 
