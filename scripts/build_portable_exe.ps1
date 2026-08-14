@@ -28,6 +28,7 @@ New-Item -ItemType Directory -Force -Path $output, $buildRoot, $specRoot | Out-N
     --add-data "$projectRoot\config\default.json;config" `
     --add-data "$projectRoot\config\local.example.json;config" `
     --add-data "$projectRoot\profiles\device_profiles.json;profiles" `
+    --add-data "$projectRoot\runtime\mosquitto;runtime\mosquitto" `
     --collect-all bleak `
     --collect-all Crypto `
     --collect-all serial `

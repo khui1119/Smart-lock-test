@@ -231,7 +231,8 @@ class MqttBusinessConcurrencyRunner:
                 round_number = sequence
                 item = {**operation, "clientId": client_id, "stage": stage, "round": round_number, "serialNo": serial,
                         "sentTopic": message.topic, "sentPayload": message.payload, "replyTopic": None, "replyPayload": None,
-                        "sentAtMono": time.monotonic(), "status": "pending", "duplicates": 0}
+                        "sentAtMono": time.monotonic(), "sentAtUtcUs": time.time_ns() // 1000,
+                        "status": "pending", "duplicates": 0}
                 with condition: pending[serial] = item
                 with self.serial_lock: self.serial_owners[serial] = client_id
                 self.requests.append(item); stage_requests.append(item); stats["sent"] += 1

@@ -86,6 +86,14 @@ from automation.service_logging import (
     configure_service_logging,
 )
 from automation.runtime_paths import is_frozen, resource_path
+from automation.embedded_mqtt_broker import (
+    EMBEDDED_BROKER,
+    clear_embedded_broker_trace,
+    embedded_broker_status,
+    poll_embedded_broker_events,
+    start_embedded_broker,
+    stop_embedded_broker,
+)
 
 
 ROOT = resource_path()
@@ -411,6 +419,21 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/mqtt/concurrent-query":
                 self.write_json(run_mqtt_concurrent_query(body))
                 return
+            if self.path == "/api/embedded-broker/start":
+                self.write_json(start_embedded_broker(body))
+                return
+            if self.path == "/api/embedded-broker/stop":
+                self.write_json(stop_embedded_broker(body))
+                return
+            if self.path == "/api/embedded-broker/status":
+                self.write_json(embedded_broker_status(body))
+                return
+            if self.path == "/api/embedded-broker/events":
+                self.write_json(poll_embedded_broker_events(body))
+                return
+            if self.path == "/api/embedded-broker/trace/clear":
+                self.write_json(clear_embedded_broker_trace(body))
+                return
             if self.path == "/api/mqtt/session/start":
                 self.write_json(start_mqtt_batch_session(body, import_paho()))
                 return
@@ -617,6 +640,7 @@ def main() -> None:
         try:
             run_desktop_window(f"http://{args.host}:{args.port}")
         finally:
+            EMBEDDED_BROKER.stop()
             server.shutdown()
             server.server_close()
             SERVICE_LOGGER.info("桌面窗口关闭，服务停止")
@@ -626,6 +650,7 @@ def main() -> None:
     except KeyboardInterrupt:
         SERVICE_LOGGER.info("收到终止信号")
     finally:
+        EMBEDDED_BROKER.stop()
         SERVICE_LOGGER.info("服务停止")
         threading.Thread(target=server.shutdown, daemon=True).start()
 

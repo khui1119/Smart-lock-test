@@ -882,8 +882,8 @@ def _concurrency_details_markdown(record: dict[str, Any]) -> list[str]:
     stages = ((summary.get("mqtt") or {}).get("stages") if record.get("testType") == "mqtt-concurrency" else summary.get("stages")) or []
     if not stages: return []
     if record.get("testType") == "mqtt-concurrency":
-        headers = ["并发档位", "完成轮次", "请求", "成功", "超时", "TPS", "平均/P95/最大 RTT(s)", "丢包率(%)", "串包/重复/异常"]
-        rows = [[stage.get("concurrency"), stage.get("roundsCompleted"), stage.get("totalRequests"), stage.get("succeeded"), stage.get("timedOut"), stage.get("tps"), f"{_report_time_ms(stage.get('averageRttMs'))} / {_report_time_ms(stage.get('p95RttMs'))} / {_report_time_ms(stage.get('maxRttMs'))}", stage.get("lossPercent"), f"{stage.get('crossedReplies', 0)} / {stage.get('duplicateReplies', 0)} / {stage.get('abnormalReplies', 0)}"] for stage in stages]
+        headers = ["并发档位", "完成轮次", "请求", "成功", "超时", "TPS", "平均/P95/最大 RTT(s)", "丢包率(%)", "串包/重复/异常", "平台到Broker 平均/P95/最大(ms)", "Broker下行 平均/P95/最大(ms)", "锁+网络 平均/P95/最大(ms)", "Broker上行 平均/P95/最大(ms)", "端到端 平均/P95/最大(ms)"]
+        rows = [[stage.get("concurrency"), stage.get("roundsCompleted"), stage.get("totalRequests"), stage.get("succeeded"), stage.get("timedOut"), stage.get("tps"), f"{_report_time_ms(stage.get('averageRttMs'))} / {_report_time_ms(stage.get('p95RttMs'))} / {_report_time_ms(stage.get('maxRttMs'))}", stage.get("lossPercent"), f"{stage.get('crossedReplies', 0)} / {stage.get('duplicateReplies', 0)} / {stage.get('abnormalReplies', 0)}", _trace_stat_text((stage.get('brokerTrace') or {}).get('platformToBroker')), _trace_stat_text((stage.get('brokerTrace') or {}).get('brokerDownstream')), _trace_stat_text((stage.get('brokerTrace') or {}).get('lockAndNetwork')), _trace_stat_text((stage.get('brokerTrace') or {}).get('brokerUpstream')), _trace_stat_text((stage.get('brokerTrace') or {}).get('endToEnd'))] for stage in stages]
     else:
         headers = ["BLE 客户端数", "客户端成功/失败", "查询成功/失败", "丢包率(%)", "RSSI 最小/平均/最大(dBm)"]
         rows = [[stage.get("concurrency"), f"{stage.get('clientsSucceeded', 0)} / {stage.get('clientsFailed', 0)}", f"{stage.get('querySucceeded', 0)} / {stage.get('queryFailed', 0)}", stage.get("lossPercent"), f"{stage.get('rssiMin', '-')} / {stage.get('rssiAverage', '-')} / {stage.get('rssiMax', '-')}"] for stage in stages]
@@ -897,12 +897,59 @@ def _concurrency_details_html(record: dict[str, Any]) -> str:
     stages = ((summary.get("mqtt") or {}).get("stages") if record.get("testType") == "mqtt-concurrency" else summary.get("stages")) or []
     if not stages: return ""
     if record.get("testType") == "mqtt-concurrency":
-        headers = ["并发档位", "完成轮次", "请求", "成功", "超时", "TPS", "平均/P95/最大 RTT(s)", "丢包率(%)", "串包/重复/异常"]
-        rows = [[stage.get("concurrency"), stage.get("roundsCompleted"), stage.get("totalRequests"), stage.get("succeeded"), stage.get("timedOut"), stage.get("tps"), f"{_report_time_ms(stage.get('averageRttMs'))} / {_report_time_ms(stage.get('p95RttMs'))} / {_report_time_ms(stage.get('maxRttMs'))}", stage.get("lossPercent"), f"{stage.get('crossedReplies', 0)} / {stage.get('duplicateReplies', 0)} / {stage.get('abnormalReplies', 0)}"] for stage in stages]
+        headers = ["并发档位", "完成轮次", "请求", "成功", "超时", "TPS", "平均/P95/最大 RTT(s)", "丢包率(%)", "串包/重复/异常", "平台到Broker 平均/P95/最大(ms)", "Broker下行 平均/P95/最大(ms)", "锁+网络 平均/P95/最大(ms)", "Broker上行 平均/P95/最大(ms)", "端到端 平均/P95/最大(ms)"]
+        rows = [[stage.get("concurrency"), stage.get("roundsCompleted"), stage.get("totalRequests"), stage.get("succeeded"), stage.get("timedOut"), stage.get("tps"), f"{_report_time_ms(stage.get('averageRttMs'))} / {_report_time_ms(stage.get('p95RttMs'))} / {_report_time_ms(stage.get('maxRttMs'))}", stage.get("lossPercent"), f"{stage.get('crossedReplies', 0)} / {stage.get('duplicateReplies', 0)} / {stage.get('abnormalReplies', 0)}", _trace_stat_text((stage.get('brokerTrace') or {}).get('platformToBroker')), _trace_stat_text((stage.get('brokerTrace') or {}).get('brokerDownstream')), _trace_stat_text((stage.get('brokerTrace') or {}).get('lockAndNetwork')), _trace_stat_text((stage.get('brokerTrace') or {}).get('brokerUpstream')), _trace_stat_text((stage.get('brokerTrace') or {}).get('endToEnd'))] for stage in stages]
     else:
         headers = ["BLE 客户端数", "客户端成功/失败", "查询成功/失败", "丢包率(%)", "RSSI 最小/平均/最大(dBm)"]
         rows = [[stage.get("concurrency"), f"{stage.get('clientsSucceeded', 0)} / {stage.get('clientsFailed', 0)}", f"{stage.get('querySucceeded', 0)} / {stage.get('queryFailed', 0)}", stage.get("lossPercent"), f"{stage.get('rssiMin', '-')} / {stage.get('rssiAverage', '-')} / {stage.get('rssiMax', '-')}"] for stage in stages]
     return _wifi_table_html("阶梯对比表", headers, [[str(value) for value in row] for row in rows])
+
+
+def _broker_trace(record: dict[str, Any]) -> dict[str, Any]:
+    summary = record.get("summary") or {}
+    mqtt = summary.get("mqtt") or {}
+    return mqtt.get("brokerTrace") or {}
+
+
+def _trace_stat_text(stat: dict[str, Any] | None) -> str:
+    stat = stat or {}
+    if not stat.get("count"):
+        return "-"
+    return f"{stat.get('averageMs')} / {stat.get('p95Ms')} / {stat.get('maxMs')}"
+
+
+def _broker_trace_markdown(record: dict[str, Any]) -> list[str]:
+    trace = _broker_trace(record)
+    if not trace.get("available"):
+        return ["", "## 内嵌 Broker 链路耗时", "", f"未采集：{trace.get('reason') or '无可关联的内嵌 Broker 追踪数据'}"]
+    metrics = [
+        ("平台到 Broker T1-T0", trace.get("platformToBroker")),
+        ("Broker 下行处理 T2-T1", trace.get("brokerDownstream")),
+        ("锁处理及网络往返 T3-T2", trace.get("lockAndNetwork")),
+        ("Broker 上行处理 T4-T3", trace.get("brokerUpstream")),
+        ("Broker 观测总耗时 T4-T1", trace.get("brokerObservedRtt")),
+        ("平台端到端 T4-T0", trace.get("endToEnd")),
+    ]
+    lines = ["", "## 内嵌 Broker 链路耗时", "", f"完整链路：{trace.get('completeLinks', 0)} / {trace.get('requests', 0)}；缺失阶段：{trace.get('missingStages', 0)}", "", "| 阶段 | 样本 | 平均(ms) | P95(ms) | 最大(ms) |", "|---|---:|---:|---:|---:|"]
+    lines.extend(f"| {name} | {(stat or {}).get('count', 0)} | {(stat or {}).get('averageMs', '-')} | {(stat or {}).get('p95Ms', '-')} | {(stat or {}).get('maxMs', '-')} |" for name, stat in metrics)
+    lines.extend(["", "> T3-T2 同时包含锁端业务处理和锁到电脑的网络往返，MQTT 层无法再无侵入拆分。"])
+    return lines
+
+
+def _broker_trace_html(record: dict[str, Any]) -> str:
+    trace = _broker_trace(record)
+    if not trace.get("available"):
+        return f"<h2>内嵌 Broker 链路耗时</h2><p>未采集：{html.escape(str(trace.get('reason') or '无可关联的内嵌 Broker 追踪数据'))}</p>"
+    metrics = [
+        ("平台到 Broker T1-T0", trace.get("platformToBroker")),
+        ("Broker 下行处理 T2-T1", trace.get("brokerDownstream")),
+        ("锁处理及网络往返 T3-T2", trace.get("lockAndNetwork")),
+        ("Broker 上行处理 T4-T3", trace.get("brokerUpstream")),
+        ("Broker 观测总耗时 T4-T1", trace.get("brokerObservedRtt")),
+        ("平台端到端 T4-T0", trace.get("endToEnd")),
+    ]
+    rows = [[name, str((stat or {}).get("count", 0)), str((stat or {}).get("averageMs", "-")), str((stat or {}).get("p95Ms", "-")), str((stat or {}).get("maxMs", "-"))] for name, stat in metrics]
+    return f"<h2>内嵌 Broker 链路耗时</h2><p>完整链路：{trace.get('completeLinks', 0)} / {trace.get('requests', 0)}；缺失阶段：{trace.get('missingStages', 0)}</p>" + _wifi_table_html("链路阶段统计", ["阶段", "样本", "平均(ms)", "P95(ms)", "最大(ms)"], rows) + "<p>T3-T2 同时包含锁端业务处理和锁到电脑的网络往返，MQTT 层无法再无侵入拆分。</p>"
 
 
 def _ble_stress_details_html(record: dict[str, Any]) -> str:
@@ -955,6 +1002,8 @@ def _markdown(payload: dict[str, Any]) -> str:
         lines.extend(_ble_stress_details_markdown(record))
     if record.get("testType") in {"mqtt-concurrency", "ble-concurrency"}:
         lines.extend(_concurrency_details_markdown(record))
+    if record.get("testType") in {"mqtt-blocking", "mqtt-concurrency"}:
+        lines.extend(_broker_trace_markdown(record))
     _threshold_html, threshold_markdown = _threshold_sections(record)
     lines.extend(threshold_markdown)
     lines.extend(["", f"判定：{evaluation.get('message', '失败')}"])
@@ -987,6 +1036,8 @@ def _html(payload: dict[str, Any]) -> str:
                 sections += _ble_stress_details_html(record)
             if record.get("testType") in {"mqtt-concurrency", "ble-concurrency"}:
                 sections += _concurrency_details_html(record)
+            if record.get("testType") in {"mqtt-blocking", "mqtt-concurrency"}:
+                sections += _broker_trace_html(record)
         threshold_html, _threshold_markdown = _threshold_sections(record)
         sections += threshold_html
         verdict = str(evaluation.get("message", "失败"))

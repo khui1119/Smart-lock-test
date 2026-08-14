@@ -19,6 +19,7 @@
           <button type="button" id="consistencyTab" data-workspace="consistency">BLE/MQTT 一致性</button>
           <button type="button" id="wifiPerformanceTab" data-workspace="wifi-performance">WiFi 性能</button>
           <button type="button" id="blePerformanceTab" data-workspace="ble-performance">蓝牙性能</button>
+          <button type="button" id="embeddedBrokerTab" data-workspace="embedded-broker">内嵌 MQTT Broker</button>
         </nav>
       </aside>
       <main class="shell">
@@ -521,6 +522,58 @@
       </section>
       </div>
 
+      <section id="embeddedBrokerWorkspace" class="embedded-broker-workspace hidden" aria-labelledby="embeddedBrokerTitle">
+        <section class="panel embedded-broker-control">
+          <header class="embedded-broker-head">
+            <div><span class="section-kicker">LOCAL MOSQUITTO + NATIVE TRACE</span><h2 id="embeddedBrokerTitle">内嵌 MQTT Broker</h2><p>平台内置 Mosquitto。原生插件直接记录 Broker 收包与转发时刻，不增加代理链路。</p></div>
+            <output id="embeddedBrokerState" class="performance-state">已停止</output>
+          </header>
+          <div class="performance-form-grid">
+            <label>监听地址<input value="0.0.0.0" disabled /></label>
+            <label>监听端口<input id="embeddedBrokerPort" type="number" min="1" max="65535" value="1883" /></label>
+            <label>用户名（可留空）<input id="embeddedBrokerUsername" autocomplete="off" /></label>
+            <label>密码（可留空）<input id="embeddedBrokerPassword" type="password" autocomplete="new-password" /></label>
+          </div>
+          <div class="embedded-broker-actions">
+            <button type="button" class="primary" id="embeddedBrokerStart">启动 Broker</button>
+            <button type="button" class="danger" id="embeddedBrokerStop" disabled>停止 Broker</button>
+            <button type="button" id="embeddedBrokerApplyAll" disabled>应用到所有 MQTT 页面</button>
+            <button type="button" id="embeddedBrokerClearTrace">清空追踪</button>
+          </div>
+          <p id="embeddedBrokerMessage" class="status">Broker 默认手动启动。锁端必须连接电脑的局域网 IP，平台自身使用 127.0.0.1。</p>
+        </section>
+
+        <section class="embedded-broker-grid">
+          <article class="panel">
+            <h2>运行状态</h2>
+            <dl class="embedded-broker-status-list">
+              <div><dt>进程</dt><dd id="embeddedBrokerPid">-</dd></div>
+              <div><dt>版本</dt><dd id="embeddedBrokerVersion">-</dd></div>
+              <div><dt>平台连接地址</dt><dd><code id="embeddedBrokerLocalAddress">127.0.0.1:1883</code> <button type="button" data-copy-broker="local">复制</button></dd></div>
+              <div><dt>锁端连接地址</dt><dd><select id="embeddedBrokerLanAddress"><option value="">未检测到局域网 IPv4</option></select> <button type="button" data-copy-broker="lan">复制</button></dd></div>
+              <div><dt>在线客户端</dt><dd id="embeddedBrokerOnlineClients">0</dd></div>
+              <div><dt>追踪事件</dt><dd id="embeddedBrokerEventCount">0</dd></div>
+            </dl>
+            <p id="embeddedBrokerFirewallHint" class="performance-hint"></p>
+          </article>
+          <article class="panel">
+            <h2>客户端状态</h2>
+            <div class="broker-table-wrap"><table><thead><tr><th>Client ID</th><th>状态</th><th>最后事件</th><th>断开码</th></tr></thead><tbody id="embeddedBrokerClients"><tr><td colspan="4">暂无客户端</td></tr></tbody></table></div>
+          </article>
+        </section>
+
+        <section class="panel">
+          <header class="embedded-broker-section-head"><div><h2>实时 MQTT 事件</h2><p>仅记录 Topic、CMD、serialNo、UUID、方向和字节数；业务 Payload 与密码不会写入追踪文件。</p></div></header>
+          <div class="broker-table-wrap"><table><thead><tr><th>时间</th><th>方向</th><th>Client ID</th><th>Topic</th><th>CMD</th><th>serialNo</th><th>大小</th></tr></thead><tbody id="embeddedBrokerEvents"><tr><td colspan="7">等待事件</td></tr></tbody></table></div>
+        </section>
+
+        <section class="panel">
+          <header class="embedded-broker-section-head"><div><h2>链路耗时</h2><p>T1 Broker 收到请求；T2 Broker 转发给锁；T3 Broker 收到锁回复；T4 Broker 转发回复给平台。</p></div></header>
+          <div class="broker-table-wrap"><table><thead><tr><th>CMD / serialNo</th><th>Broker下行 T2-T1</th><th>锁+网络 T3-T2</th><th>Broker上行 T4-T3</th><th>Broker观测 T4-T1</th><th>完整</th></tr></thead><tbody id="embeddedBrokerLinks"><tr><td colspan="6">等待可关联的请求和回复</td></tr></tbody></table></div>
+          <p class="performance-hint">锁+网络阶段同时包含锁端业务处理和锁到电脑的网络往返，MQTT 层无法在不修改锁固件的情况下继续拆分。</p>
+        </section>
+      </section>
+
       <section id="consistencyWorkspace" class="consistency-workspace hidden" aria-labelledby="consistencyTitle">
         <section class="panel consistency-connection">
           <header class="consistency-panel-head"><div><span class="section-kicker">BLE + MQTT CONSISTENCY</span><h2 id="consistencyTitle">设备与 BLE/MQTT 连接</h2><p>复用 BLE 自动化页面当前已认证连接；MQTT 与 BLE 分别写入，再由两个协议同时回查最终值。</p></div><output id="consistencyState" class="performance-state">未运行</output></header>
@@ -828,5 +881,6 @@
     <script type="module" src="/consistency.mjs"></script>
     <script type="module" src="/ble-auth-key-history.mjs"></script>
     <script type="module" src="/performance.mjs"></script>
+    <script type="module" src="/embedded-broker.mjs"></script>
   </body>
 </html>

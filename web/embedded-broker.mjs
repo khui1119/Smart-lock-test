@@ -1,0 +1,172 @@
+const byId = (id) => document.getElementById(id);
+const state = { running: false, cursor: 0, events: [], links: [] };
+
+async function postJson(path, body = {}) {
+  const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const payload = await response.json();
+  if (!response.ok || payload.ok === false) throw new Error(payload.error || `HTTP ${response.status}`);
+  return payload;
+}
+
+function setText(id, value) { const node = byId(id); if (node) node.textContent = value ?? "-"; }
+function timeText(utcUs) { return utcUs ? new Date(Number(utcUs) / 1000).toLocaleTimeString("zh-CN", { hour12: false, fractionalSecondDigits: 3 }) : "-"; }
+function ms(value) { return value == null ? "-" : `${Number(value).toFixed(3)} ms`; }
+
+function brokerConfig() {
+  return {
+    port: Number(byId("embeddedBrokerPort").value) || 1883,
+    username: byId("embeddedBrokerUsername").value.trim(),
+    password: byId("embeddedBrokerPassword").value,
+  };
+}
+
+function renderClients(clients) {
+  const body = byId("embeddedBrokerClients");
+  body.replaceChildren();
+  if (!clients.length) {
+    const row = body.insertRow(); const cell = row.insertCell(); cell.colSpan = 4; cell.textContent = "暂无客户端"; return;
+  }
+  clients.forEach((client) => {
+    const row = body.insertRow();
+    [client.clientId, client.online ? "在线" : "离线", client.lastEvent || "-", client.disconnectReason ?? "-"].forEach((value) => row.insertCell().textContent = String(value));
+    row.classList.toggle("broker-client-online", Boolean(client.online));
+  });
+}
+
+function renderEvents() {
+  const body = byId("embeddedBrokerEvents");
+  body.replaceChildren();
+  const events = state.events.filter((item) => ["message_in", "message_out"].includes(item.event)).slice(-300).reverse();
+  if (!events.length) { const row = body.insertRow(); const cell = row.insertCell(); cell.colSpan = 7; cell.textContent = "等待事件"; return; }
+  events.forEach((event) => {
+    const row = body.insertRow();
+    const direction = event.event === "message_in" ? "→ Broker 收到" : "← Broker 转发";
+    [timeText(event.utcUs), direction, event.clientId || "-", event.topic || "-", event.cmd || "-", event.serialNo || "-", `${event.payloadBytes || 0} B`].forEach((value) => row.insertCell().textContent = String(value));
+  });
+}
+
+function renderLinks(links) {
+  state.links = links || [];
+  const body = byId("embeddedBrokerLinks");
+  body.replaceChildren();
+  const recent = state.links.slice(-300).reverse();
+  if (!recent.length) { const row = body.insertRow(); const cell = row.insertCell(); cell.colSpan = 6; cell.textContent = "等待可关联的请求和回复"; return; }
+  recent.forEach((link) => {
+    const row = body.insertRow();
+    [`${link.cmd || "-"}\n${link.serialNo}`, ms(link.brokerDownstreamMs), ms(link.lockAndNetworkMs), ms(link.brokerUpstreamMs), ms(link.brokerObservedRttMs), link.complete ? "是" : "否"].forEach((value) => row.insertCell().textContent = String(value));
+  });
+}
+
+function renderStatus(payload) {
+  state.running = Boolean(payload.running);
+  setText("embeddedBrokerState", payload.running ? "运行中" : "已停止");
+  setText("embeddedBrokerPid", payload.running ? `PID ${payload.pid}` : "-");
+  setText("embeddedBrokerVersion", payload.version || "-");
+  setText("embeddedBrokerLocalAddress", `127.0.0.1:${payload.port || 1883}`);
+  setText("embeddedBrokerOnlineClients", payload.onlineClients || 0);
+  setText("embeddedBrokerEventCount", payload.eventCount || 0);
+  setText("embeddedBrokerFirewallHint", payload.firewallHint || "");
+  byId("embeddedBrokerStart").disabled = payload.running;
+  byId("embeddedBrokerStop").disabled = !payload.running;
+  byId("embeddedBrokerApplyAll").disabled = !payload.running;
+  ["embeddedBrokerPort", "embeddedBrokerUsername", "embeddedBrokerPassword"].forEach((id) => { byId(id).disabled = payload.running; });
+  const select = byId("embeddedBrokerLanAddress");
+  const previous = select.value;
+  select.replaceChildren();
+  (payload.lanAddresses || []).forEach((address) => select.add(new Option(`${address}:${payload.port}`, address)));
+  if (!select.options.length) select.add(new Option("未检测到局域网 IPv4", ""));
+  if ([...select.options].some((option) => option.value === previous)) select.value = previous;
+  renderClients(payload.clients || []);
+  if (payload.lastError) setText("embeddedBrokerMessage", payload.lastError);
+}
+
+async function refreshStatus() {
+  try { renderStatus(await postJson("/api/embedded-broker/status")); }
+  catch (error) { setText("embeddedBrokerMessage", `状态读取失败：${error.message}`); }
+}
+
+async function pollEvents() {
+  if (!state.running) return;
+  try {
+    const payload = await postJson("/api/embedded-broker/events", { cursor: state.cursor, limit: 1000 });
+    state.cursor = payload.cursor;
+    state.events.push(...(payload.events || []));
+    if (state.events.length > 2000) state.events.splice(0, state.events.length - 2000);
+    renderEvents(); renderLinks(payload.trace?.links || []);
+  } catch (error) { setText("embeddedBrokerMessage", `追踪读取失败：${error.message}`); }
+}
+
+async function startBroker() {
+  byId("embeddedBrokerStart").disabled = true;
+  setText("embeddedBrokerMessage", "正在启动 Mosquitto…");
+  try {
+    const payload = await postJson("/api/embedded-broker/start", brokerConfig());
+    state.cursor = 0; state.events = []; state.links = [];
+    renderStatus(payload);
+    setText("embeddedBrokerMessage", "Broker 已启动。平台连接用 127.0.0.1；锁端连接用下方局域网 IP。");
+  } catch (error) {
+    setText("embeddedBrokerMessage", `启动失败：${error.message}`);
+    await refreshStatus();
+  }
+}
+
+async function stopBroker() {
+  byId("embeddedBrokerStop").disabled = true;
+  try { renderStatus(await postJson("/api/embedded-broker/stop")); setText("embeddedBrokerMessage", "Broker 已停止。"); }
+  catch (error) { setText("embeddedBrokerMessage", `停止失败：${error.message}`); }
+}
+
+function fill(id, value) {
+  const input = byId(id);
+  if (!input) return;
+  input.value = String(value ?? "");
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+function applyAll() {
+  const config = brokerConfig();
+  const local = "127.0.0.1";
+  const lan = byId("embeddedBrokerLanAddress").value;
+  const platformGroups = [
+    ["host", "port", "username", "password"],
+    ["consistencyBroker", "consistencyBrokerPort", "consistencyUsername", "consistencyPassword"],
+    ["wifiBlockingBroker", "wifiBlockingBrokerPort", "wifiBlockingUsername", "wifiBlockingPassword"],
+    ["wifiMqttBroker", "wifiMqttBrokerPort", "wifiMqttUsername", "wifiMqttPassword"],
+    ["wifiStabilityBroker", "wifiStabilityBrokerPort", "wifiStabilityUsername", "wifiStabilityPassword"],
+  ];
+  platformGroups.forEach(([host, port, username, password]) => {
+    fill(host, local); fill(port, config.port); fill(username, config.username); fill(password, config.password);
+  });
+  if (lan) {
+    fill("bleMqttHost", lan); fill("bleMqttPort", config.port); fill("bleMqttUsername", config.username); fill("bleMqttPassword", config.password);
+  }
+  setText("embeddedBrokerMessage", lan
+    ? `已应用：平台 MQTT 客户端使用 ${local}:${config.port}；BLE 配网中的锁端 Broker 使用 ${lan}:${config.port}。未自动向锁下发配置。`
+    : `已应用平台 MQTT 客户端地址 ${local}:${config.port}。未检测到局域网 IP，因此未改 BLE 配网中的锁端 Broker 地址。`);
+}
+
+async function clearTrace() {
+  try {
+    await postJson("/api/embedded-broker/trace/clear");
+    state.cursor = 0; state.events = []; state.links = []; renderEvents(); renderLinks([]); await refreshStatus();
+    setText("embeddedBrokerMessage", "追踪视图已清空；Broker 继续运行。");
+  } catch (error) { setText("embeddedBrokerMessage", `清空失败：${error.message}`); }
+}
+
+async function copyAddress(kind) {
+  const port = Number(byId("embeddedBrokerPort").value) || 1883;
+  const host = kind === "local" ? "127.0.0.1" : byId("embeddedBrokerLanAddress").value;
+  if (!host) { setText("embeddedBrokerMessage", "没有可复制的局域网 IP。"); return; }
+  await navigator.clipboard.writeText(`${host}:${port}`);
+  setText("embeddedBrokerMessage", `已复制 ${host}:${port}`);
+}
+
+byId("embeddedBrokerStart").addEventListener("click", startBroker);
+byId("embeddedBrokerStop").addEventListener("click", stopBroker);
+byId("embeddedBrokerApplyAll").addEventListener("click", applyAll);
+byId("embeddedBrokerClearTrace").addEventListener("click", clearTrace);
+document.querySelectorAll("[data-copy-broker]").forEach((button) => button.addEventListener("click", () => copyAddress(button.dataset.copyBroker)));
+
+await refreshStatus();
+setInterval(async () => { await refreshStatus(); await pollEvents(); }, 1500);

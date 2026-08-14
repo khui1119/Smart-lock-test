@@ -1,0 +1,101 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from automation.embedded_mqtt_broker import EmbeddedBrokerConfig, EmbeddedBrokerManager, correlate_trace
+from automation import performance_reporting
+
+
+def _message(event: str, client: str, utc_us: int, payload: str) -> dict:
+    return {
+        "event": event,
+        "clientId": client,
+        "utcUs": utc_us,
+        "topic": "smart/lock/topic",
+        "payload": payload,
+        "payloadBytes": len(payload),
+        "truncated": False,
+    }
+
+
+def test_native_trace_correlates_t1_to_t4_and_accepts_truncated_serial():
+    request = '{"cmd":"getConfig","uuid":"lock-1","serialNo":"abcdef123456"}'
+    reply = '{"cmd":"getConfig","uuid":"lock-1","serialNo":"abcdef12","code":"000000"}'
+    trace = correlate_trace([
+        _message("message_in", "load-client", 1_000_000, request),
+        _message("message_out", "lock-client", 1_000_300, request),
+        _message("message_in", "lock-client", 1_050_300, reply),
+        _message("message_out", "load-client", 1_050_600, reply),
+    ], ["abcdef123456"], {"abcdef123456": 999_800})
+    assert trace["available"] is True
+    assert trace["completeLinks"] == 1
+    assert trace["missingStages"] == 0
+    assert trace["links"][0] | {
+        "brokerDownstreamMs": 0.3,
+        "lockAndNetworkMs": 50.0,
+        "brokerUpstreamMs": 0.3,
+        "brokerObservedRttMs": 50.6,
+        "platformToBrokerMs": 0.2,
+        "endToEndMs": 50.8,
+        "complete": True,
+    } == trace["links"][0]
+
+
+def test_embedded_broker_config_rejects_partial_credentials():
+    try:
+        EmbeddedBrokerConfig.from_body({"port": 1883, "username": "tester"})
+    except ValueError as exc:
+        assert "同时填写" in str(exc)
+    else:
+        raise AssertionError("partial credentials must be rejected")
+
+
+def test_manager_generates_anonymous_config_with_native_plugin(tmp_path: Path):
+    runtime = tmp_path / "mosquitto"
+    (runtime / "plugins").mkdir(parents=True)
+    (runtime / "mosquitto.exe").write_bytes(b"")
+    (runtime / "plugins" / "smartlock_trace.dll").write_bytes(b"")
+    manager = EmbeddedBrokerManager(runtime, tmp_path / "work")
+    path = manager._write_config(EmbeddedBrokerConfig(port=18884))
+    text = path.read_text(encoding="utf-8")
+    assert "listener 18884 0.0.0.0" in text
+    assert "allow_anonymous true" in text
+    assert "smartlock_trace.dll" in text
+    assert "plugin_opt_trace_file" in text
+
+
+def test_broker_api_routes_ui_module_and_portable_build_are_wired():
+    root = Path(__file__).resolve().parents[1]
+    runner = (root / "mqtt_visual_runner.py").read_text(encoding="utf-8")
+    index = (root / "web" / "index.html").read_text(encoding="utf-8")
+    module = (root / "web" / "embedded-broker.mjs").read_text(encoding="utf-8")
+    build = (root / "scripts" / "build_portable_exe.ps1").read_text(encoding="utf-8")
+    for route in ("/api/embedded-broker/start", "/api/embedded-broker/stop", "/api/embedded-broker/status", "/api/embedded-broker/events", "/api/embedded-broker/trace/clear"):
+        assert route in runner
+    assert 'data-workspace="embedded-broker"' in index
+    assert 'id="embeddedBrokerWorkspace"' in index
+    assert 'src="/embedded-broker.mjs"' in index
+    assert "applyAll" in module
+    assert "runtime\\mosquitto;runtime\\mosquitto" in build
+
+
+def test_mqtt_concurrency_report_contains_broker_stage_breakdown():
+    trace = {
+        "available": True, "requests": 1, "completeLinks": 1, "missingStages": 0,
+        "brokerDownstream": {"count": 1, "averageMs": 0.2, "p95Ms": 0.2, "maxMs": 0.2},
+        "lockAndNetwork": {"count": 1, "averageMs": 25.0, "p95Ms": 25.0, "maxMs": 25.0},
+        "brokerUpstream": {"count": 1, "averageMs": 0.3, "p95Ms": 0.3, "maxMs": 0.3},
+        "brokerObservedRtt": {"count": 1, "averageMs": 25.5, "p95Ms": 25.5, "maxMs": 25.5},
+        "platformToBroker": {"count": 1, "averageMs": 0.1, "p95Ms": 0.1, "maxMs": 0.1},
+        "endToEnd": {"count": 1, "averageMs": 25.6, "p95Ms": 25.6, "maxMs": 25.6},
+    }
+    record = {
+        "kind": "wifi-performance", "testType": "mqtt-concurrency", "config": {}, "evaluation": {"message": "通过"},
+        "summary": {"mqtt": {"brokerTrace": trace, "stages": [{"concurrency": 1, "roundsCompleted": 1, "totalRequests": 1, "succeeded": 1, "timedOut": 0, "tps": 1, "averageRttMs": 25.5, "p95RttMs": 25.5, "maxRttMs": 25.5, "lossPercent": 0, "brokerTrace": trace}]}},
+    }
+    markdown = performance_reporting._markdown({"generatedAt": "now", "record": record})
+    html = performance_reporting._html({"generatedAt": "now", "record": record})
+    for value in ("平台到 Broker T1-T0", "Broker 下行处理 T2-T1", "锁处理及网络往返 T3-T2", "Broker 上行处理 T4-T3", "平台端到端 T4-T0"):
+        assert value in markdown
+        assert value in html
+    assert "Broker下行 平均/P95/最大(ms)" in markdown

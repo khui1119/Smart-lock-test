@@ -448,6 +448,15 @@ class WifiPerformanceSession:
                 }
                 runner = MqttBusinessConcurrencyRunner(runner_config, self._append_line, self.mqtt_stop)
                 self.mqtt_summary = runner.run()
+                from automation.embedded_mqtt_broker import EMBEDDED_BROKER
+                requests = list(self.mqtt_summary.get("requests") or [])
+                sent_times = {str(item.get("serialNo")): int(item["sentAtUtcUs"]) for item in requests if item.get("serialNo") and item.get("sentAtUtcUs")}
+                self.mqtt_summary["brokerTrace"] = EMBEDDED_BROKER.trace_for_mqtt(
+                    mqtt_config, [item.get("serialNo") for item in requests], sent_times
+                )
+                for stage in self.mqtt_summary.get("stages") or []:
+                    stage_serials = [item.get("serialNo") for item in requests if item.get("stage") == stage.get("concurrency")]
+                    stage["brokerTrace"] = EMBEDDED_BROKER.trace_for_mqtt(mqtt_config, stage_serials, sent_times)
                 self.config["mqttSummary"] = self.mqtt_summary
                 self._sample_lock_wifi_rssi("结束")
                 with self.lock:
@@ -735,6 +744,8 @@ class WifiPerformanceSession:
         cfg = self.config.get("mqtt") or {}
         result = {"sent": 0, "received": 0, "timedOut": 0, "lossPercent": 0.0, "minRttMs": None, "averageRttMs": None, "maxRttMs": None, "p95RttMs": None}
         rtts: list[float] = []
+        trace_serials: list[str] = []
+        trace_sent_times: dict[str, int] = {}
         try:
             import importlib
             mqtt = importlib.import_module("paho.mqtt.client")
@@ -769,6 +780,8 @@ class WifiPerformanceSession:
                 operation = operations[index % len(operations)]
                 message = protocol.cmd_request(operation["cmd"], cfg["uuid"], operation.get("data"))
                 serial_no = str(message.payload["serialNo"])
+                trace_serials.append(serial_no)
+                trace_sent_times[serial_no] = time.time_ns() // 1000
                 with lock:
                     pending[serial_no] = time.monotonic()
                 client.publish(protocol.command_topic(cfg["uuid"]), json.dumps(message.payload, ensure_ascii=False, separators=(",", ":")), qos=0)
@@ -794,6 +807,10 @@ class WifiPerformanceSession:
         except Exception as exc:
             result["error"] = str(exc)
         with self.lock:
+            from automation.embedded_mqtt_broker import EMBEDDED_BROKER
+            result["brokerTrace"] = EMBEDDED_BROKER.trace_for_mqtt(
+                cfg, trace_serials, trace_sent_times
+            )
             self.mqtt_summary = result
             self.config["mqttSummary"] = result
 

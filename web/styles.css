@@ -1891,7 +1891,63 @@ pre {
   line-height: 1.45;
 }
 
+.embedded-broker-workspace {
+  display: grid;
+  gap: 18px;
+  padding: 20px;
+}
+
+.embedded-broker-workspace.hidden { display: none; }
+
+.embedded-broker-head,
+.embedded-broker-section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+}
+
+.embedded-broker-head h2,
+.embedded-broker-section-head h2 { margin: 4px 0; }
+
+.embedded-broker-head p,
+.embedded-broker-section-head p { margin: 4px 0 16px; color: var(--muted); }
+
+.embedded-broker-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 16px 0 12px;
+}
+
+.embedded-broker-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  gap: 18px;
+}
+
+.embedded-broker-status-list { margin: 0; }
+.embedded-broker-status-list > div {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+.embedded-broker-status-list dt { color: var(--muted); }
+.embedded-broker-status-list dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.embedded-broker-status-list select { max-width: 260px; }
+
+.broker-table-wrap { overflow: auto; max-height: 430px; }
+.broker-table-wrap table { width: 100%; border-collapse: collapse; min-width: 720px; }
+.broker-table-wrap th,
+.broker-table-wrap td { padding: 9px 10px; border: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.broker-table-wrap th { position: sticky; top: 0; background: var(--surface, #fff); z-index: 1; }
+.broker-client-online td:nth-child(2) { color: #16803c; font-weight: 700; }
+
 @media (max-width: 1100px) {
+  .embedded-broker-grid { grid-template-columns: 1fr; }
   .consistency-form-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

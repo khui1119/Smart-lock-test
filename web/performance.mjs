@@ -4,6 +4,7 @@ const protocolWorkspace = byId("protocolWorkspace");
 const consistencyWorkspace = byId("consistencyWorkspace");
 const wifiWorkspace = byId("wifiPerformanceWorkspace");
 const bleWorkspace = byId("blePerformanceWorkspace");
+const embeddedBrokerWorkspace = byId("embeddedBrokerWorkspace");
 const pageTitle = byId("pageTitle");
 const subtitle = byId("subtitle");
 const wifiOutput = byId("wifiPerformanceOutput");
@@ -48,10 +49,12 @@ function setWorkspace(workspace) {
   consistencyWorkspace.classList.toggle("hidden", workspace !== "consistency");
   wifiWorkspace.classList.toggle("hidden", workspace !== "wifi-performance");
   bleWorkspace.classList.toggle("hidden", workspace !== "ble-performance");
+  embeddedBrokerWorkspace.classList.toggle("hidden", workspace !== "embedded-broker");
   navButtons.forEach((button) => button.classList.toggle("active", button.dataset.workspace === workspace));
   if (workspace === "wifi-performance") { pageTitle.textContent = "WiFi 性能测试"; subtitle.textContent = "Ping、iperf2 TCP/UDP、WiFi压测、MQTT消息堵塞和业务并发"; }
   if (workspace === "ble-performance") { pageTitle.textContent = "蓝牙性能测试"; subtitle.textContent = "ESP32执行连接计时、稳定性、循环连接和压测"; }
   if (workspace === "consistency") { pageTitle.textContent = "BLE/MQTT 一致性验证"; subtitle.textContent = "仅执行可自动回查的正向一致性项目"; }
+  if (workspace === "embedded-broker") { pageTitle.textContent = "内嵌 MQTT Broker"; subtitle.textContent = "Mosquitto 运行管理、客户端状态与原生链路耗时追踪"; }
 }
 navButtons.forEach((button) => button.addEventListener("click", () => setWorkspace(button.dataset.workspace)));
 function bindPerformanceTabs(workspace) {
