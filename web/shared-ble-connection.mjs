@@ -1,6 +1,23 @@
+import { bindBleAuthKeyHistory } from "./ble-auth-key-history.mjs";
+import { readSharedBleConnection, writeSharedBleConnection } from "./persistence.mjs";
+
 const cards = [...document.querySelectorAll("[data-shared-ble-connection]")];
+const SHARED_BLE_SESSION_STORAGE_KEY = "protocolAutomationSharedBleSessionV1";
 let devices = [];
 window.sharedBleSessionId = window.sharedBleSessionId || "";
+
+function rememberSession(sessionId) {
+  window.sharedBleSessionId = String(sessionId || "");
+  try {
+    if (window.sharedBleSessionId) sessionStorage.setItem(SHARED_BLE_SESSION_STORAGE_KEY, window.sharedBleSessionId);
+    else sessionStorage.removeItem(SHARED_BLE_SESSION_STORAGE_KEY);
+  } catch (_) { /* Ignore unavailable browser storage. */ }
+}
+
+function storedSessionId() {
+  try { return sessionStorage.getItem(SHARED_BLE_SESSION_STORAGE_KEY) || ""; }
+  catch (_) { return ""; }
+}
 
 async function postJson(path, body = {}) {
   const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -23,7 +40,9 @@ function syncInputs(source) {
     field(card, "keyword").value = values.keyword;
     field(card, "auth").value = values.authKey;
     field(card, "timeout").value = values.timeout;
+    field(card, "device").value = values.address;
   });
+  writeSharedBleConnection(values);
 }
 function renderDevices(selected = "") {
   cards.forEach((card) => {
@@ -60,15 +79,15 @@ async function connect(card) {
   cards.forEach((item) => { field(item, "connect").disabled = true; field(item, "scan").disabled = true; });
   try {
     const result = await postJson("/api/ble/connect", { ble: { address: values.address, scanSn: values.address ? "" : values.keyword, authKey: values.authKey, timeout: values.timeout, scanTimeout: values.timeout, headerMode: "none", writeWithResponse: true } });
-    window.sharedBleSessionId = result.sessionId;
+    rememberSession(result.sessionId);
     if (result.matchedDevice?.address) {
       const index = devices.findIndex((item) => item.address === result.matchedDevice.address);
       if (index >= 0) devices[index] = result.matchedDevice;
       else devices.unshift(result.matchedDevice);
     }
     const address = result.address || result.matchedDevice?.address || values.address;
-    renderDevices(address); setConnected(true, { address, matchedDevice: result.matchedDevice || null, profile: result.profile || null }); setStatus(`已连接：${address}`, "ok");
-  } catch (error) { window.sharedBleSessionId = ""; setConnected(false); setStatus(error.message, "bad"); }
+    renderDevices(address); syncInputs(card); setConnected(true, { address, matchedDevice: result.matchedDevice || null, profile: result.profile || null }); setStatus(`已连接：${address}`, "ok");
+  } catch (error) { rememberSession(""); setConnected(false); setStatus(error.message, "bad"); }
 }
 
 async function disconnect() {
@@ -77,18 +96,22 @@ async function disconnect() {
   setStatus("正在断开", "warn");
   try { await postJson("/api/ble/disconnect", { sessionId }); setStatus("已断开"); }
   catch (error) { setStatus(`断开失败：${error.message}`, "bad"); }
-  finally { window.sharedBleSessionId = ""; setConnected(false); }
+  finally { rememberSession(""); setConnected(false); }
 }
 
 cards.forEach((card) => {
+  bindBleAuthKeyHistory({ input: field(card, "auth"), history: field(card, "auth-history"), toggle: field(card, "auth-history-toggle") }).render();
   field(card, "scan").addEventListener("click", () => scan(card));
   field(card, "connect").addEventListener("click", () => connect(card));
   field(card, "disconnect").addEventListener("click", disconnect);
-  ["keyword", "auth", "timeout"].forEach((name) => field(card, name).addEventListener("change", () => syncInputs(card)));
+  ["keyword", "device", "auth", "timeout"].forEach((name) => {
+    field(card, name).addEventListener("input", () => syncInputs(card));
+    field(card, name).addEventListener("change", () => syncInputs(card));
+  });
 });
 window.addEventListener("ble-automation-connection-change", (event) => {
   const detail = event.detail || {};
-  window.sharedBleSessionId = detail.sessionId || "";
+  rememberSession(detail.sessionId || "");
   if (detail.matchedDevice?.address) {
     const index = devices.findIndex((item) => item.address === detail.matchedDevice.address);
     if (index >= 0) devices[index] = detail.matchedDevice;
@@ -98,4 +121,38 @@ window.addEventListener("ble-automation-connection-change", (event) => {
   setConnected(Boolean(detail.connected));
   setStatus(detail.connected ? `已连接：${detail.address || detail.matchedDevice?.address || "已认证设备"}` : "未连接", detail.connected ? "ok" : "");
 });
-setConnected(Boolean(window.sharedBleSessionId));
+const restored = readSharedBleConnection();
+if (restored.address) devices = [{ address: restored.address, name: "上次选择的设备" }];
+renderDevices(restored.address || "");
+cards.forEach((card) => {
+  field(card, "keyword").value = restored.keyword || "";
+  field(card, "auth").value = restored.authKey || "";
+  field(card, "timeout").value = restored.timeout || 8;
+  field(card, "device").value = restored.address || "";
+});
+
+async function restoreSession() {
+  const sessionId = storedSessionId();
+  if (!sessionId) { setConnected(false); return; }
+  try {
+    const status = await postJson("/api/ble/status", { sessionId });
+    if (!status.connected || !status.authenticated) throw new Error("BLE 会话已失效");
+    rememberSession(sessionId);
+    if (status.address) {
+      const index = devices.findIndex((item) => item.address === status.address);
+      const restoredDevice = { address: status.address, name: "已连接设备" };
+      if (index >= 0) devices[index] = { ...devices[index], ...restoredDevice };
+      else devices.unshift(restoredDevice);
+      renderDevices(status.address);
+      writeSharedBleConnection({ ...readSharedBleConnection(), address: status.address });
+    }
+    setConnected(true, { address: status.address || "" });
+    setStatus(`已连接：${status.address || "已认证设备"}`, "ok");
+  } catch (_) {
+    rememberSession("");
+    setConnected(false);
+    setStatus("未连接");
+  }
+}
+
+restoreSession();

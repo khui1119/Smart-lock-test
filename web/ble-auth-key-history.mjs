@@ -55,26 +55,30 @@ export function createBleAuthKeyHistory({ input, history, toggle }) {
     const value = String(button.dataset.authKey || "");
     if (button.classList.contains("ble-auth-key-history-remove")) {
       writeBleAuthKeyHistory(readBleAuthKeyHistory().filter((item) => item !== value));
-      if (input.value.trim() === value) input.value = "";
+      if (input.value.trim() === value) {
+        input.value = "";
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      }
       render();
       if (history.childElementCount === 0) hide();
       return;
     }
     input.value = value;
-    remember();
+    input.dispatchEvent(new Event("change", { bubbles: true }));
     hide();
   }
 
   return { hide, remember, render, selectOrRemove, show, toggleHistory };
 }
 
-function bindBleAuthKeyHistory(fields) {
+export function bindBleAuthKeyHistory(fields) {
   const controller = createBleAuthKeyHistory(fields);
   fields.input.addEventListener("change", controller.remember);
   fields.toggle.addEventListener("click", controller.toggleHistory);
   fields.history.addEventListener("click", controller.selectOrRemove);
+  const control = fields.history.closest(".ble-auth-key-control");
   document.addEventListener("click", (event) => {
-    if (!event.target.closest(".ble-auth-key-control")) controller.hide();
+    if (!control?.contains(event.target)) controller.hide();
   });
   return controller;
 }

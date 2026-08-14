@@ -1,5 +1,6 @@
 const PAGE_CONFIG_STORAGE_KEY = "protocolAutomationPageConfigV1";
 const BLE_AUTH_KEY_HISTORY_STORAGE_KEY = "protocolAutomationBleAuthKeyHistoryV1";
+const SHARED_BLE_CONNECTION_STORAGE_KEY = "protocolAutomationSharedBleConnectionV1";
 const BLE_AUTH_KEY_HISTORY_LIMIT = 12;
 const BLE_RESOURCE_DB_NAME = "protocolAutomationBleResources";
 const BLE_RESOURCE_STORE_NAME = "resources";
@@ -73,6 +74,39 @@ export function writeBleAuthKeyHistory(values, storage = window.localStorage) {
     storage.setItem(BLE_AUTH_KEY_HISTORY_STORAGE_KEY, JSON.stringify(normalized));
   } catch (error) {
     console.warn("保存 BLE 认证秘钥历史失败", error);
+  }
+  return normalized;
+}
+
+
+export function readSharedBleConnection(storage = window.localStorage) {
+  try {
+    const value = JSON.parse(storage.getItem(SHARED_BLE_CONNECTION_STORAGE_KEY) || "{}");
+    if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+    return {
+      keyword: String(value.keyword || ""),
+      address: String(value.address || ""),
+      authKey: String(value.authKey || ""),
+      timeout: Number(value.timeout) || 8,
+    };
+  } catch (error) {
+    console.warn("读取共享 BLE 门锁连接配置失败", error);
+    return {};
+  }
+}
+
+
+export function writeSharedBleConnection(value, storage = window.localStorage) {
+  const normalized = {
+    keyword: String(value?.keyword || "").trim(),
+    address: String(value?.address || ""),
+    authKey: String(value?.authKey || "").trim(),
+    timeout: Number(value?.timeout) || 8,
+  };
+  try {
+    storage.setItem(SHARED_BLE_CONNECTION_STORAGE_KEY, JSON.stringify(normalized));
+  } catch (error) {
+    console.warn("保存共享 BLE 门锁连接配置失败", error);
   }
   return normalized;
 }
