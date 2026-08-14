@@ -154,7 +154,8 @@ def test_mqtt_concurrency_report_contains_stage_comparison_without_send_reply_de
     assert "RTT（平均 / P95 / 最大）" in markdown and "平均 0.01 s<br>P95 0.01 s<br>最大 0.01 s" in markdown
     assert "阶梯结果对比" in report_html and "阶梯链路耗时" in report_html
     assert "平台到Broker 平均/P95/最大" not in report_html
-    assert "T3-T2 = Broker→锁传输 + 锁端业务处理 + 锁→Broker传输" in report_html
+    assert "链路顺序：平台→Broker→锁→锁端处理→Broker→平台" in report_html
+    assert "T3-T2 是 Broker→锁、锁端处理、锁→Broker 三段的合计" in report_html
     assert "MQTT 并发收发明细" not in markdown
     assert "access_device/v1/cmd/LOCK001" not in markdown
 

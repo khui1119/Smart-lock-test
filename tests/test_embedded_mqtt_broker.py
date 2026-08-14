@@ -122,9 +122,9 @@ def test_mqtt_concurrency_report_contains_broker_stage_breakdown():
     }
     markdown = performance_reporting._markdown({"generatedAt": "now", "record": record})
     html = performance_reporting._html({"generatedAt": "now", "record": record})
-    for value in ("平台到 Broker T1-T0", "Broker 下行处理 T2-T1", "锁处理及网络往返 T3-T2", "Broker 上行处理 T4-T3", "平台端到端 T4-T0"):
+    for value in ("平台→Broker T1-T0", "Broker 下行转发 T2-T1", "Broker→锁→锁端处理→Broker T3-T2", "Broker 上行转发 T4-T3", "全链路 T4-T0"):
         assert value in markdown
         assert value in html
     assert "阶梯结果对比" in markdown
     assert "阶梯链路耗时" in markdown
-    assert "Broker→锁 T2-T1（ms）" in markdown
+    assert "Broker 下行转发 T2-T1（ms）" in markdown

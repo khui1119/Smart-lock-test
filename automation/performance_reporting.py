@@ -911,7 +911,7 @@ def _mqtt_concurrency_tables(stages: list[dict[str, Any]]) -> tuple[tuple[list[s
         f"{stage.get('crossedReplies', 0)} / {stage.get('duplicateReplies', 0)} / {stage.get('abnormalReplies', 0)}",
         f"平均 {_report_time_ms(stage.get('averageRttMs'))}\nP95 {_report_time_ms(stage.get('p95RttMs'))}\n最大 {_report_time_ms(stage.get('maxRttMs'))}",
     ] for stage in stages]
-    trace_headers = ["并发", "平台→Broker T1-T0（ms）", "Broker→锁 T2-T1（ms）", "锁处理及网络往返 T3-T2（ms）", "Broker→平台 T4-T3（ms）", "端到端 T4-T0（ms）"]
+    trace_headers = ["并发", "平台→Broker T1-T0（ms）", "Broker 下行转发 T2-T1（ms）", "Broker→锁→处理→Broker T3-T2（ms）", "Broker 上行转发 T4-T3（ms）", "全链路 T4-T0（ms）"]
     trace_rows = [[
         stage.get("concurrency"),
         _trace_stat_lines((stage.get("brokerTrace") or {}).get("platformToBroker")),
@@ -933,7 +933,7 @@ def _concurrency_details_markdown(record: dict[str, Any]) -> list[str]:
         lines.extend("| " + " | ".join(str(value).replace("\n", "<br>") for value in row) + " |" for row in result_rows)
         lines.extend(["", "## 阶梯链路耗时", "", "| " + " | ".join(trace_headers) + " |", "|" + "|".join("---" for _ in trace_headers) + "|"])
         lines.extend("| " + " | ".join(str(value).replace("\n", "<br>") for value in row) + " |" for row in trace_rows)
-        lines.extend(["", "> T3-T2 = Broker→锁传输 + 锁端业务处理 + 锁→Broker传输，不是纯锁处理时间。"])
+        lines.extend(["", "> 链路顺序：平台→Broker→锁→锁端处理→Broker→平台。T3-T2 是 Broker→锁、锁端处理、锁→Broker 三段的合计；T2-T1 与 T4-T3 只表示 Broker 内部转发耗时。"])
         return lines
     else:
         headers = ["BLE 客户端数", "客户端成功/失败", "查询成功/失败", "丢包率(%)", "RSSI 最小/平均/最大(dBm)"]
@@ -952,7 +952,7 @@ def _concurrency_details_html(record: dict[str, Any]) -> str:
         return (
             _wifi_table_html("阶梯结果对比", result_headers, [[str(value) for value in row] for row in result_rows])
             + _wifi_table_html("阶梯链路耗时", trace_headers, [[str(value) for value in row] for row in trace_rows])
-            + "<p class=\"metric-note\">T3-T2 = Broker→锁传输 + 锁端业务处理 + 锁→Broker传输，不是纯锁处理时间。</p>"
+            + "<p class=\"metric-note\">链路顺序：平台→Broker→锁→锁端处理→Broker→平台。T3-T2 是 Broker→锁、锁端处理、锁→Broker 三段的合计；T2-T1 与 T4-T3 只表示 Broker 内部转发耗时。</p>"
         )
     else:
         headers = ["BLE 客户端数", "客户端成功/失败", "查询成功/失败", "丢包率(%)", "RSSI 最小/平均/最大(dBm)"]
@@ -985,16 +985,16 @@ def _broker_trace_markdown(record: dict[str, Any]) -> list[str]:
     if not trace.get("available"):
         return ["", "## 内嵌 Broker 链路耗时", "", f"未采集：{trace.get('reason') or '无可关联的内嵌 Broker 追踪数据'}"]
     metrics = [
-        ("平台到 Broker T1-T0", trace.get("platformToBroker")),
-        ("Broker 下行处理 T2-T1", trace.get("brokerDownstream")),
-        ("锁处理及网络往返 T3-T2", trace.get("lockAndNetwork")),
-        ("Broker 上行处理 T4-T3", trace.get("brokerUpstream")),
-        ("Broker 观测总耗时 T4-T1", trace.get("brokerObservedRtt")),
-        ("平台端到端 T4-T0", trace.get("endToEnd")),
+        ("平台→Broker T1-T0", trace.get("platformToBroker")),
+        ("Broker 下行转发 T2-T1", trace.get("brokerDownstream")),
+        ("Broker→锁→锁端处理→Broker T3-T2", trace.get("lockAndNetwork")),
+        ("Broker 上行转发 T4-T3", trace.get("brokerUpstream")),
+        ("Broker 内部全程 T4-T1", trace.get("brokerObservedRtt")),
+        ("全链路 T4-T0", trace.get("endToEnd")),
     ]
     lines = ["", "## 内嵌 Broker 链路耗时", "", f"完整链路：{trace.get('completeLinks', 0)} / {trace.get('requests', 0)}；缺失阶段：{trace.get('missingStages', 0)}", "", "| 阶段 | 样本 | 平均(ms) | P95(ms) | 最大(ms) |", "|---|---:|---:|---:|---:|"]
     lines.extend(f"| {name} | {(stat or {}).get('count', 0)} | {(stat or {}).get('averageMs', '-')} | {(stat or {}).get('p95Ms', '-')} | {(stat or {}).get('maxMs', '-')} |" for name, stat in metrics)
-    lines.extend(["", "> T3-T2 = Broker→锁传输 + 锁端业务处理 + 锁→Broker传输，不是纯锁处理时间；MQTT 层无法再无侵入拆分。"])
+    lines.extend(["", "> 链路顺序：平台→Broker→锁→锁端处理→Broker→平台。T3-T2 是 Broker→锁、锁端处理、锁→Broker 三段的合计；T2-T1 与 T4-T3 只表示 Broker 内部转发耗时。锁端没有时间戳，无法继续拆分。"])
     return lines
 
 
@@ -1003,15 +1003,15 @@ def _broker_trace_html(record: dict[str, Any]) -> str:
     if not trace.get("available"):
         return f"<h2>内嵌 Broker 链路耗时</h2><p>未采集：{html.escape(str(trace.get('reason') or '无可关联的内嵌 Broker 追踪数据'))}</p>"
     metrics = [
-        ("平台到 Broker T1-T0", trace.get("platformToBroker")),
-        ("Broker 下行处理 T2-T1", trace.get("brokerDownstream")),
-        ("锁处理及网络往返 T3-T2", trace.get("lockAndNetwork")),
-        ("Broker 上行处理 T4-T3", trace.get("brokerUpstream")),
-        ("Broker 观测总耗时 T4-T1", trace.get("brokerObservedRtt")),
-        ("平台端到端 T4-T0", trace.get("endToEnd")),
+        ("平台→Broker T1-T0", trace.get("platformToBroker")),
+        ("Broker 下行转发 T2-T1", trace.get("brokerDownstream")),
+        ("Broker→锁→锁端处理→Broker T3-T2", trace.get("lockAndNetwork")),
+        ("Broker 上行转发 T4-T3", trace.get("brokerUpstream")),
+        ("Broker 内部全程 T4-T1", trace.get("brokerObservedRtt")),
+        ("全链路 T4-T0", trace.get("endToEnd")),
     ]
     rows = [[name, str((stat or {}).get("count", 0)), str((stat or {}).get("averageMs", "-")), str((stat or {}).get("p95Ms", "-")), str((stat or {}).get("maxMs", "-"))] for name, stat in metrics]
-    return f"<h2>内嵌 Broker 链路耗时</h2><p>完整链路：{trace.get('completeLinks', 0)} / {trace.get('requests', 0)}；缺失阶段：{trace.get('missingStages', 0)}</p>" + _wifi_table_html("链路阶段统计", ["阶段", "样本", "平均(ms)", "P95(ms)", "最大(ms)"], rows) + "<p class=\"metric-note\">T3-T2 = Broker→锁传输 + 锁端业务处理 + 锁→Broker传输，不是纯锁处理时间；MQTT 层无法再无侵入拆分。</p>"
+    return f"<h2>内嵌 Broker 链路耗时</h2><p>完整链路：{trace.get('completeLinks', 0)} / {trace.get('requests', 0)}；缺失阶段：{trace.get('missingStages', 0)}</p>" + _wifi_table_html("链路阶段统计", ["阶段", "样本", "平均(ms)", "P95(ms)", "最大(ms)"], rows) + "<p class=\"metric-note\">链路顺序：平台→Broker→锁→锁端处理→Broker→平台。T3-T2 是 Broker→锁、锁端处理、锁→Broker 三段的合计；T2-T1 与 T4-T3 只表示 Broker 内部转发耗时。锁端没有时间戳，无法继续拆分。</p>"
 
 
 def _ble_stress_details_html(record: dict[str, Any]) -> str:
