@@ -63,17 +63,7 @@ def operation_for(sequence: int, client_index: int) -> dict[str, Any]:
     return {"name": name, "cmd": command, "data": data}
 
 
-def average_response_time_ms(requests: list[dict[str, Any]], timeout_ms: int) -> float | None:
-    """Average terminal wait: actual reply RTT, or the configured wait for a timeout."""
-    durations = [
-        float(item["rttMs"]) if item.get("rttMs") is not None else float(timeout_ms)
-        for item in requests
-        if item.get("rttMs") is not None or item.get("status") == "timeout"
-    ]
-    return round(sum(durations) / len(durations), 3) if durations else None
-
-
-def summarize_stage(stage: int, started: float, finished: float, requests: list[dict[str, Any]], timeout_ms: int = 0) -> dict[str, Any]:
+def summarize_stage(stage: int, started: float, finished: float, requests: list[dict[str, Any]]) -> dict[str, Any]:
     total = len(requests)
     successes = [item for item in requests if item.get("status") == "success"]
     timeouts = sum(item.get("status") == "timeout" for item in requests)
@@ -85,7 +75,6 @@ def summarize_stage(stage: int, started: float, finished: float, requests: list[
         "tps": round(len(successes) / duration, 3),
         "averageRttMs": round(sum(rtts) / len(rtts), 3) if rtts else None,
         "p95RttMs": percentile(rtts, .95), "maxRttMs": round(max(rtts), 3) if rtts else None,
-        "averageResponseTimeMs": average_response_time_ms(requests, timeout_ms),
         "lossPercent": round(timeouts * 100 / total, 3) if total else 100.0,
         "errorCodes": dict(Counter(str(item.get("code")) for item in requests if item.get("code") not in {None, protocol.SUCCESS_CODE})),
         "crossedReplies": sum(bool(item.get("crossed")) for item in requests),
@@ -134,7 +123,7 @@ class MqttBusinessConcurrencyRunner:
             stage_join_deadline = time.monotonic() + self.config["stageRounds"] * ((self.config["timeoutMs"] + self.config["intervalMs"]) / 1000 + 1) + 15
             for worker in workers:
                 worker.join(timeout=max(0, stage_join_deadline - time.monotonic()))
-            result = summarize_stage(stage, stage_started, time.monotonic(), stage_requests, self.config["timeoutMs"])
+            result = summarize_stage(stage, stage_started, time.monotonic(), stage_requests)
             stage_results.append(result)
             self.emit(f"[阶梯] 并发 {stage} 完成：请求={result['totalRequests']} 成功={result['succeeded']} 超时={result['timedOut']} TPS={result['tps']}")
         total = len(self.requests)
@@ -147,7 +136,6 @@ class MqttBusinessConcurrencyRunner:
             "tps": round(len(successes) / elapsed, 3),
             "averageRttMs": round(sum(rtts) / len(rtts), 3) if rtts else None,
             "p95RttMs": percentile(rtts, .95), "maxRttMs": round(max(rtts), 3) if rtts else None,
-            "averageResponseTimeMs": average_response_time_ms(self.requests, self.config["timeoutMs"]),
             "lossPercent": round(timeouts * 100 / total, 3) if total else 100.0,
             "errorCodes": dict(Counter(str(item.get("code")) for item in self.requests if item.get("code") not in {None, protocol.SUCCESS_CODE})),
             "crossedReplies": sum(bool(item.get("crossed")) for item in self.requests),

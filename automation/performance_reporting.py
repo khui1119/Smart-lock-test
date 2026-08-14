@@ -378,7 +378,6 @@ def _base_rows(summary: dict[str, Any], test_type: str) -> list[tuple[str, Any]]
         mqtt = summary.get("mqtt") or {}
         return [("总请求量（条）", mqtt.get("totalRequests")), ("成功量（条）", mqtt.get("succeeded")),
                 ("超时量（条）", mqtt.get("timedOut")), ("TPS（次/秒）", mqtt.get("tps")),
-                ("平均回复时间（s，超时按超时阈值计）", _report_time_ms(mqtt.get("averageResponseTimeMs"))),
                 ("平均/P95/最大 RTT（s）", f"{_report_time_ms(mqtt.get('averageRttMs'))} / {_report_time_ms(mqtt.get('p95RttMs'))} / {_report_time_ms(mqtt.get('maxRttMs'))}"),
                 ("丢包率（%）", mqtt.get("lossPercent")),
                 ("串包/重复/异常回复（条）", f"{mqtt.get('crossedReplies', 0)} / {mqtt.get('duplicateReplies', 0)} / {mqtt.get('abnormalReplies', 0)}"),
@@ -883,8 +882,8 @@ def _concurrency_details_markdown(record: dict[str, Any]) -> list[str]:
     stages = ((summary.get("mqtt") or {}).get("stages") if record.get("testType") == "mqtt-concurrency" else summary.get("stages")) or []
     if not stages: return []
     if record.get("testType") == "mqtt-concurrency":
-        headers = ["并发档位", "完成轮次", "请求", "成功", "超时", "TPS", "平均回复时间(s)", "平均/P95/最大 RTT(s)", "丢包率(%)", "串包/重复/异常"]
-        rows = [[stage.get("concurrency"), stage.get("roundsCompleted"), stage.get("totalRequests"), stage.get("succeeded"), stage.get("timedOut"), stage.get("tps"), _report_time_ms(stage.get("averageResponseTimeMs")), f"{_report_time_ms(stage.get('averageRttMs'))} / {_report_time_ms(stage.get('p95RttMs'))} / {_report_time_ms(stage.get('maxRttMs'))}", stage.get("lossPercent"), f"{stage.get('crossedReplies', 0)} / {stage.get('duplicateReplies', 0)} / {stage.get('abnormalReplies', 0)}"] for stage in stages]
+        headers = ["并发档位", "完成轮次", "请求", "成功", "超时", "TPS", "平均/P95/最大 RTT(s)", "丢包率(%)", "串包/重复/异常"]
+        rows = [[stage.get("concurrency"), stage.get("roundsCompleted"), stage.get("totalRequests"), stage.get("succeeded"), stage.get("timedOut"), stage.get("tps"), f"{_report_time_ms(stage.get('averageRttMs'))} / {_report_time_ms(stage.get('p95RttMs'))} / {_report_time_ms(stage.get('maxRttMs'))}", stage.get("lossPercent"), f"{stage.get('crossedReplies', 0)} / {stage.get('duplicateReplies', 0)} / {stage.get('abnormalReplies', 0)}"] for stage in stages]
     else:
         headers = ["BLE 客户端数", "客户端成功/失败", "查询成功/失败", "丢包率(%)", "RSSI 最小/平均/最大(dBm)"]
         rows = [[stage.get("concurrency"), f"{stage.get('clientsSucceeded', 0)} / {stage.get('clientsFailed', 0)}", f"{stage.get('querySucceeded', 0)} / {stage.get('queryFailed', 0)}", stage.get("lossPercent"), f"{stage.get('rssiMin', '-')} / {stage.get('rssiAverage', '-')} / {stage.get('rssiMax', '-')}"] for stage in stages]
@@ -898,8 +897,8 @@ def _concurrency_details_html(record: dict[str, Any]) -> str:
     stages = ((summary.get("mqtt") or {}).get("stages") if record.get("testType") == "mqtt-concurrency" else summary.get("stages")) or []
     if not stages: return ""
     if record.get("testType") == "mqtt-concurrency":
-        headers = ["并发档位", "完成轮次", "请求", "成功", "超时", "TPS", "平均回复时间(s)", "平均/P95/最大 RTT(s)", "丢包率(%)", "串包/重复/异常"]
-        rows = [[stage.get("concurrency"), stage.get("roundsCompleted"), stage.get("totalRequests"), stage.get("succeeded"), stage.get("timedOut"), stage.get("tps"), _report_time_ms(stage.get("averageResponseTimeMs")), f"{_report_time_ms(stage.get('averageRttMs'))} / {_report_time_ms(stage.get('p95RttMs'))} / {_report_time_ms(stage.get('maxRttMs'))}", stage.get("lossPercent"), f"{stage.get('crossedReplies', 0)} / {stage.get('duplicateReplies', 0)} / {stage.get('abnormalReplies', 0)}"] for stage in stages]
+        headers = ["并发档位", "完成轮次", "请求", "成功", "超时", "TPS", "平均/P95/最大 RTT(s)", "丢包率(%)", "串包/重复/异常"]
+        rows = [[stage.get("concurrency"), stage.get("roundsCompleted"), stage.get("totalRequests"), stage.get("succeeded"), stage.get("timedOut"), stage.get("tps"), f"{_report_time_ms(stage.get('averageRttMs'))} / {_report_time_ms(stage.get('p95RttMs'))} / {_report_time_ms(stage.get('maxRttMs'))}", stage.get("lossPercent"), f"{stage.get('crossedReplies', 0)} / {stage.get('duplicateReplies', 0)} / {stage.get('abnormalReplies', 0)}"] for stage in stages]
     else:
         headers = ["BLE 客户端数", "客户端成功/失败", "查询成功/失败", "丢包率(%)", "RSSI 最小/平均/最大(dBm)"]
         rows = [[stage.get("concurrency"), f"{stage.get('clientsSucceeded', 0)} / {stage.get('clientsFailed', 0)}", f"{stage.get('querySucceeded', 0)} / {stage.get('queryFailed', 0)}", stage.get("lossPercent"), f"{stage.get('rssiMin', '-')} / {stage.get('rssiAverage', '-')} / {stage.get('rssiMax', '-')}"] for stage in stages]
