@@ -126,6 +126,9 @@ def test_broker_api_routes_ui_module_and_portable_build_are_wired():
         assert field_id in module
     assert "platformHost = lan" in module
     assert "loopbackConflict" in module
+    assert 'payload.running ? "Broker 已启动" : "Broker 已停止"' in module
+    assert "await refreshStatus({ announce: true })" in module
+    assert "payload.running" in module and "Broker 已启动。平台连接用 127.0.0.1" in module
     assert "Ping、TCP、UDP、WiFi 压测不连接 MQTT" in module
     assert "align-items: start" in styles
     assert ".embedded-broker-status-list dd" in styles

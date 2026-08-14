@@ -57,9 +57,9 @@ function renderLinks(links) {
   });
 }
 
-function renderStatus(payload) {
+function renderStatus(payload, { announce = false } = {}) {
   state.running = Boolean(payload.running);
-  setText("embeddedBrokerState", payload.running ? "运行中" : "已停止");
+  setText("embeddedBrokerState", payload.running ? "Broker 已启动" : "Broker 已停止");
   setText("embeddedBrokerPid", payload.running ? `PID ${payload.pid}` : "-");
   setText("embeddedBrokerVersion", payload.version || "-");
   setText("embeddedBrokerOnlineClients", payload.onlineClients || 0);
@@ -81,10 +81,18 @@ function renderStatus(payload) {
   }
   renderClients(payload.clients || []);
   if (payload.lastError) setText("embeddedBrokerMessage", payload.lastError);
+  else if (announce) {
+    setText(
+      "embeddedBrokerMessage",
+      payload.running
+        ? "Broker 已启动。平台连接用 127.0.0.1；锁端连接用下方局域网 IP。"
+        : "Broker 已停止，请点击“启动 Broker”。",
+    );
+  }
 }
 
-async function refreshStatus() {
-  try { renderStatus(await postJson("/api/embedded-broker/status")); }
+async function refreshStatus({ announce = false } = {}) {
+  try { renderStatus(await postJson("/api/embedded-broker/status"), { announce }); }
   catch (error) { setText("embeddedBrokerMessage", `状态读取失败：${error.message}`); }
 }
 
@@ -179,5 +187,5 @@ byId("embeddedBrokerLanAddress").addEventListener("change", () => {
 document.querySelectorAll("[data-clear-broker-trace]").forEach((button) => button.addEventListener("click", clearTrace));
 document.querySelectorAll("[data-copy-broker]").forEach((button) => button.addEventListener("click", () => copyAddress(button.dataset.copyBroker)));
 
-await refreshStatus();
+await refreshStatus({ announce: true });
 setInterval(async () => { await refreshStatus(); await pollEvents(); }, 1500);
