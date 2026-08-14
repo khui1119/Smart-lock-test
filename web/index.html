@@ -704,7 +704,7 @@
             <label>MQTT密码<input id="wifiMqttPassword" type="password" autocomplete="off" /></label>
             <label>设备UUID<input id="wifiMqttUuid" /></label>
             <label>并发阶梯<input id="wifiMqttStages" value="1,2,5,10,20" /></label>
-            <label>每档持续时长（秒）<input id="wifiMqttStageDuration" type="number" min="1" value="60" /></label>
+            <label>每档并发轮数<input id="wifiMqttStageRounds" type="number" min="1" max="10000" value="10" /></label>
             <label>并发轮次间隔（毫秒）<input id="wifiMqttIntervalMs" type="number" min="0" value="100" /></label>
             <label>单条超时（毫秒）<input id="wifiMqttTimeoutMs" type="number" min="100" value="3000" /></label>
           </div>

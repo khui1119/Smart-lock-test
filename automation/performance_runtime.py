@@ -114,7 +114,7 @@ def build_wifi_command(body: dict[str, Any]) -> tuple[list[str], dict[str, Any]]
                      "username": str(broker.get("username") or ""), "password": str(broker.get("password") or ""),
                      "uuid": device_uuid, "keepalive": _integer({"keepalive": broker.get("keepalive", 30)}, "keepalive", 5, 65535)},
             "stages": parse_stages(body.get("concurrencyStages")),
-            "stageDurationSeconds": _integer(body, "stageDurationSeconds", 1, 86_400),
+            "stageRounds": _integer(body, "stageRounds", 1, 10_000),
             "clientIntervalMs": _integer(body, "clientIntervalMs", 0, 60_000),
             "requestTimeoutMs": _integer(body, "requestTimeoutMs", 100, 60_000),
         }
@@ -442,7 +442,7 @@ class WifiPerformanceSession:
                 mqtt_config = self.config["mqtt"]
                 runner_config = {
                     **mqtt_config, "stages": self.config["stages"],
-                    "stageDurationSeconds": self.config["stageDurationSeconds"],
+                    "stageRounds": self.config["stageRounds"],
                     "intervalMs": self.config["clientIntervalMs"],
                     "timeoutMs": self.config["requestTimeoutMs"],
                 }

@@ -1305,6 +1305,9 @@ def test_wifi_performance_keeps_mqtt_blocking_and_concurrency_as_separate_panels
     assert 'data-performance-run="mqtt-concurrency"' in index
     assert '"mqtt-blocking": mqttBlockingConfig' in performance
     assert '"mqtt-concurrency": mqttConcurrencyConfig' in performance
+    assert 'id="wifiMqttStageRounds"' in index
+    assert "stageRounds: Number(byId(\"wifiMqttStageRounds\").value)" in performance
+    assert "wifiMqttStageDuration" not in index
 
 
 def test_ble_concurrency_page_exposes_only_three_esp32_ports():

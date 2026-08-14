@@ -115,7 +115,7 @@ class MqttBusinessConcurrencyRunner:
             if self.stop_event.is_set():
                 break
             stage_requests: list[dict[str, Any]] = []
-            self.emit(f"[阶梯] 开始并发档位 {stage}，持续 {self.config['stageDurationSeconds']} 秒")
+            self.emit(f"[阶梯] 开始并发档位 {stage}，共 {self.config['stageRounds']} 轮")
             start_gate = threading.Event()
             ready_events = [threading.Event() for _ in range(stage)]
             stage_clock = {"started": 0.0}
@@ -131,9 +131,9 @@ class MqttBusinessConcurrencyRunner:
             stage_clock["started"] = stage_started
             self.emit(f"[阶梯] {ready_count}/{stage} 个客户端已连接订阅，统一放行发送")
             start_gate.set()
-            deadline = stage_started + self.config["stageDurationSeconds"]
-            while time.monotonic() < deadline and not self.stop_event.wait(.05): pass
-            for worker in workers: worker.join(timeout=self.config["timeoutMs"] / 1000 + 2)
+            stage_join_deadline = time.monotonic() + self.config["stageRounds"] * ((self.config["timeoutMs"] + self.config["intervalMs"]) / 1000 + 1) + 15
+            for worker in workers:
+                worker.join(timeout=max(0, stage_join_deadline - time.monotonic()))
             result = summarize_stage(stage, stage_started, time.monotonic(), stage_requests, self.config["timeoutMs"])
             stage_results.append(result)
             self.emit(f"[阶梯] 并发 {stage} 完成：请求={result['totalRequests']} 成功={result['succeeded']} 超时={result['timedOut']} TPS={result['tps']}")
@@ -229,13 +229,14 @@ class MqttBusinessConcurrencyRunner:
             ready_event.set()
             if not start_gate.wait(min(12, self.config["timeoutMs"] / 1000 + 4)):
                 self.emit(f"[{client_id}] 等待并发统一起跑超时"); return
-            sequence = 0; deadline = stage_clock["started"] + self.config["stageDurationSeconds"]
-            while time.monotonic() < deadline and not self.stop_event.is_set():
+            sequence = 0
+            for _ in range(self.config["stageRounds"]):
+                if self.stop_event.is_set(): break
                 try:
                     send_barrier.wait(timeout=self.config["timeoutMs"] / 1000 + 5)
                 except threading.BrokenBarrierError:
                     break
-                if self.stop_event.is_set() or time.monotonic() >= deadline: break
+                if self.stop_event.is_set(): break
                 operation = operation_for(sequence, client_index); sequence += 1
                 message = protocol.cmd_request(operation["cmd"], self.config["uuid"], operation["data"])
                 serial = str(message.payload["serialNo"])

@@ -84,11 +84,13 @@ def test_mqtt_blocking_uses_generated_client_id(monkeypatch: pytest.MonkeyPatch)
 def test_mqtt_business_concurrency_config_and_stage_summary():
     command, config = performance_runtime.build_wifi_command({
         "testType": "mqtt-concurrency", "lockWifiSsid": "test-ap", "concurrencyStages": "1,2,5,10,20",
-        "stageDurationSeconds": 60, "clientIntervalMs": 100, "requestTimeoutMs": 3000,
+        "stageRounds": 10, "clientIntervalMs": 100, "requestTimeoutMs": 3000,
         "mqtt": {"host": "broker", "port": 1883, "uuid": "LOCK001"},
     })
     assert command == []
     assert config["stages"] == [1, 2, 5, 10, 20]
+    assert config["stageRounds"] == 10
+    assert "stageDurationSeconds" not in config
     assert "maxInflight" not in config and "commandWeights" not in config
     result = summarize_stage(2, 10, 11, [{"status": "success", "rttMs": 20, "code": "000000"}, {"status": "timeout"}], 3000)
     assert result["totalRequests"] == 2 and result["succeeded"] == 1 and result["lossPercent"] == 50
