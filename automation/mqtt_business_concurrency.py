@@ -51,6 +51,25 @@ def matching_owned_serial(serial_owners: dict[str, str], reply_serial: Any) -> t
     return (serial, serial_owners.get(serial)) if serial else (None, None)
 
 
+def summarize_error_codes(requests: list[dict[str, Any]]) -> tuple[dict[str, int], list[dict[str, Any]]]:
+    """Aggregate device errors without losing the originating operation."""
+    failed = [item for item in requests if item.get("code") not in {None, protocol.SUCCESS_CODE}]
+    code_counts = Counter(str(item["code"]) for item in failed)
+    detail_counts = Counter(
+        (
+            str(item.get("name") or item.get("cmd") or "未知指令"),
+            str(item.get("cmd") or "-"),
+            str(item["code"]),
+        )
+        for item in failed
+    )
+    details = [
+        {"name": name, "cmd": command, "code": code, "count": count}
+        for (name, command, code), count in detail_counts.items()
+    ]
+    return dict(code_counts), details
+
+
 def operation_for(sequence: int, client_index: int) -> dict[str, Any]:
     name, command, data = BUSINESS_SEQUENCE[sequence % len(BUSINESS_SEQUENCE)]
     code = f"8{client_index:02d}{(sequence // len(BUSINESS_SEQUENCE)) % 1000:03d}"
@@ -69,6 +88,7 @@ def summarize_stage(stage: int, started: float, finished: float, requests: list[
     timeouts = sum(item.get("status") == "timeout" for item in requests)
     rtts = [float(item["rttMs"]) for item in successes if item.get("rttMs") is not None]
     duration = max(0.001, finished - started)
+    error_codes, error_code_details = summarize_error_codes(requests)
     return {
         "concurrency": stage, "durationSeconds": round(duration, 3), "roundsCompleted": len({item.get("round") for item in requests if item.get("round") is not None}), "totalRequests": total,
         "succeeded": len(successes), "timedOut": timeouts,
@@ -76,7 +96,8 @@ def summarize_stage(stage: int, started: float, finished: float, requests: list[
         "averageRttMs": round(sum(rtts) / len(rtts), 3) if rtts else None,
         "p95RttMs": percentile(rtts, .95), "maxRttMs": round(max(rtts), 3) if rtts else None,
         "lossPercent": round(timeouts * 100 / total, 3) if total else 100.0,
-        "errorCodes": dict(Counter(str(item.get("code")) for item in requests if item.get("code") not in {None, protocol.SUCCESS_CODE})),
+        "errorCodes": error_codes,
+        "errorCodeDetails": error_code_details,
         "crossedReplies": sum(bool(item.get("crossed")) for item in requests),
         "duplicateReplies": sum(int(item.get("duplicates") or 0) for item in requests),
         "abnormalReplies": sum(item.get("status") == "abnormal" for item in requests),
@@ -131,13 +152,15 @@ class MqttBusinessConcurrencyRunner:
         timeouts = sum(item.get("status") == "timeout" for item in self.requests)
         rtts = [float(item["rttMs"]) for item in successes if item.get("rttMs") is not None]
         elapsed = max(.001, time.monotonic() - overall_started)
+        error_codes, error_code_details = summarize_error_codes(self.requests)
         return {
             "totalRequests": total, "succeeded": len(successes), "timedOut": timeouts,
             "tps": round(len(successes) / elapsed, 3),
             "averageRttMs": round(sum(rtts) / len(rtts), 3) if rtts else None,
             "p95RttMs": percentile(rtts, .95), "maxRttMs": round(max(rtts), 3) if rtts else None,
             "lossPercent": round(timeouts * 100 / total, 3) if total else 100.0,
-            "errorCodes": dict(Counter(str(item.get("code")) for item in self.requests if item.get("code") not in {None, protocol.SUCCESS_CODE})),
+            "errorCodes": error_codes,
+            "errorCodeDetails": error_code_details,
             "crossedReplies": sum(bool(item.get("crossed")) for item in self.requests),
             "duplicateReplies": sum(int(item.get("duplicates") or 0) for item in self.requests),
             "abnormalReplies": sum(item.get("status") == "abnormal" for item in self.requests),

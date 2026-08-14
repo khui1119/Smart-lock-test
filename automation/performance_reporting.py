@@ -301,6 +301,20 @@ def _report_time_ms(value: Any) -> str:
     return "-" if number is None else f"{number / 1000:.2f} s"
 
 
+def _mqtt_error_code_text(mqtt: dict[str, Any]) -> str:
+    details = mqtt.get("errorCodeDetails") or []
+    if details:
+        return "；".join(
+            f"{item.get('name') or '未知指令'}（{item.get('cmd') or '-'}）："
+            f"{item.get('code')} × {item.get('count', 0)}"
+            for item in details
+        )
+    error_codes = mqtt.get("errorCodes") or {}
+    if not error_codes:
+        return "无"
+    return "；".join(f"未知指令：{code} × {count}" for code, count in error_codes.items())
+
+
 def _report_rate(value: Any) -> str:
     if isinstance(value, dict):
         number = _number(value.get("value"))
@@ -381,7 +395,7 @@ def _base_rows(summary: dict[str, Any], test_type: str) -> list[tuple[str, Any]]
                 ("平均/P95/最大 RTT（s）", f"{_report_time_ms(mqtt.get('averageRttMs'))} / {_report_time_ms(mqtt.get('p95RttMs'))} / {_report_time_ms(mqtt.get('maxRttMs'))}"),
                 ("丢包率（%）", mqtt.get("lossPercent")),
                 ("串包/重复/异常回复（条）", f"{mqtt.get('crossedReplies', 0)} / {mqtt.get('duplicateReplies', 0)} / {mqtt.get('abnormalReplies', 0)}"),
-                ("错误码分布", json.dumps(mqtt.get("errorCodes") or {}, ensure_ascii=False))]
+                ("错误指令与错误码分布", _mqtt_error_code_text(mqtt))]
     return _legacy_rows(summary, test_type)
 
 

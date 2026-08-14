@@ -5,7 +5,7 @@ import pytest
 
 import mqtt_protocol as protocol
 from automation import ble_concurrency_runtime, ble_performance_runtime, performance_reporting, performance_runtime, serial_support
-from automation.mqtt_business_concurrency import BUSINESS_SEQUENCE, matching_owned_serial, matching_pending_serial, operation_for, parse_stages, summarize_stage
+from automation.mqtt_business_concurrency import BUSINESS_SEQUENCE, matching_owned_serial, matching_pending_serial, operation_for, parse_stages, summarize_error_codes, summarize_stage
 
 
 def test_build_ping_command_uses_validated_argument_list():
@@ -96,6 +96,23 @@ def test_mqtt_business_concurrency_config_and_stage_summary():
     assert result["totalRequests"] == 2 and result["succeeded"] == 1 and result["lossPercent"] == 50
 
 
+def test_mqtt_error_codes_retain_originating_operation_and_command():
+    requests = [
+        {"name": "开锁", "cmd": "control", "code": "300012", "status": "abnormal"},
+        {"name": "开锁", "cmd": "control", "code": "300012", "status": "abnormal"},
+        {"name": "白名单新增", "cmd": "insertPermission", "code": "300012", "status": "abnormal"},
+        {"name": "设备信息", "cmd": "getConfig", "code": "000000", "status": "success"},
+    ]
+
+    codes, details = summarize_error_codes(requests)
+
+    assert codes == {"300012": 3}
+    assert details == [
+        {"name": "开锁", "cmd": "control", "code": "300012", "count": 2},
+        {"name": "白名单新增", "cmd": "insertPermission", "code": "300012", "count": 1},
+    ]
+
+
 def test_mqtt_business_sequence_keeps_permission_code_for_add_delete_query_cycle():
     add, delete, query = operation_for(2, 1), operation_for(3, 1), operation_for(4, 1)
     assert add["data"]["code"] == delete["data"]["code"] == query["data"]["code"]
@@ -144,7 +161,9 @@ def test_ble_concurrency_rejects_more_than_three_esp32_clients():
 def test_mqtt_concurrency_report_contains_stage_comparison_without_send_reply_details():
     record = {"kind": "wifi-performance", "testType": "mqtt-concurrency", "config": {"scenario": "lab", "thresholds": {}},
               "summary": {"mqtt": {"totalRequests": 1, "succeeded": 1, "timedOut": 0, "lossPercent": 0,
-                                    "p95RttMs": 10, "crossedReplies": 0, "stages": [{"concurrency": 1, "roundsCompleted": 1, "totalRequests": 1,
+                                    "p95RttMs": 10, "crossedReplies": 0, "errorCodes": {"300012": 2},
+                                    "errorCodeDetails": [{"name": "开锁", "cmd": "control", "code": "300012", "count": 2}],
+                                    "stages": [{"concurrency": 1, "roundsCompleted": 1, "totalRequests": 1,
                                     "succeeded": 1, "timedOut": 0, "tps": 1, "averageRttMs": 10, "p95RttMs": 10,
                                     "maxRttMs": 10, "lossPercent": 0}], "requests": [{"stage": 1, "round": 1, "clientId": "load-abc", "name": "全配置", "cmd": "getConfig", "serialNo": "abc123", "sentTopic": "access_device/v1/cmd/LOCK001", "sentPayload": {"serialNo": "abc123", "uuid": "LOCK001", "cmd": "getConfig"}, "replyTopic": "access_device/v1/cmd/reply", "replyPayload": {"serialNo": "abc123", "uuid": "LOCK001", "cmd": "getConfig", "code": "000000"}, "rttMs": 10, "status": "success"}]}}}
     markdown = performance_reporting._markdown({"generatedAt": "now", "record": record})
@@ -156,6 +175,9 @@ def test_mqtt_concurrency_report_contains_stage_comparison_without_send_reply_de
     assert "平台到Broker 平均/P95/最大" not in report_html
     assert "链路顺序：平台→Broker→锁→锁端处理→Broker→平台" in report_html
     assert "T3-T2 是 Broker→锁、锁端处理、锁→Broker 三段的合计" in report_html
+    assert "错误指令与错误码分布" in markdown
+    assert "开锁（control）：300012 × 2" in markdown
+    assert "开锁（control）：300012 × 2" in report_html
     assert "MQTT 并发收发明细" not in markdown
     assert "access_device/v1/cmd/LOCK001" not in markdown
 
