@@ -1894,7 +1894,8 @@ pre {
 .embedded-broker-workspace {
   display: grid;
   gap: 18px;
-  padding: 20px;
+  padding: 20px 26px 32px;
+  align-content: start;
 }
 
 .embedded-broker-workspace.hidden { display: none; }
@@ -1905,6 +1906,15 @@ pre {
   align-items: flex-start;
   justify-content: space-between;
   gap: 18px;
+}
+
+.embedded-broker-control,
+.embedded-broker-card {
+  padding: 20px 22px;
+}
+
+.embedded-broker-control > .performance-form-grid {
+  margin-top: 14px;
 }
 
 .embedded-broker-head h2,
@@ -1920,31 +1930,78 @@ pre {
   margin: 16px 0 12px;
 }
 
+#embeddedBrokerMessage {
+  display: block;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  box-sizing: border-box;
+}
+
 .embedded-broker-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
   gap: 18px;
+  align-items: start;
 }
 
+.embedded-broker-card > h2 { margin: 0 0 14px; }
 .embedded-broker-status-list { margin: 0; }
 .embedded-broker-status-list > div {
   display: grid;
   grid-template-columns: 130px minmax(0, 1fr);
   align-items: center;
   gap: 12px;
-  padding: 9px 0;
+  min-height: 42px;
+  padding: 8px 0;
   border-bottom: 1px solid var(--line);
 }
 .embedded-broker-status-list dt { color: var(--muted); }
-.embedded-broker-status-list dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-.embedded-broker-status-list select { max-width: 260px; }
+.embedded-broker-status-list dd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.embedded-broker-status-list code,
+.embedded-broker-status-list select {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 320px;
+}
+.embedded-broker-status-list code {
+  display: block;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface, #fff);
+}
+.embedded-broker-status-list button { flex: 0 0 auto; }
+.embedded-broker-status-list + .performance-hint { margin: 14px 0 0; }
 
-.broker-table-wrap { overflow: auto; max-height: 430px; }
+.broker-table-wrap { overflow: auto; max-height: 430px; border: 1px solid var(--line); border-radius: 10px; }
 .broker-table-wrap table { width: 100%; border-collapse: collapse; min-width: 720px; }
 .broker-table-wrap th,
-.broker-table-wrap td { padding: 9px 10px; border: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.broker-table-wrap td { padding: 10px 12px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
 .broker-table-wrap th { position: sticky; top: 0; background: var(--surface, #fff); z-index: 1; }
 .broker-client-online td:nth-child(2) { color: #16803c; font-weight: 700; }
+.broker-table-wrap tr:last-child td { border-bottom: 0; }
+.broker-table-wrap th:last-child,
+.broker-table-wrap td:last-child { border-right: 0; }
+.embedded-broker-client-card .broker-table-wrap { max-height: 300px; }
+.embedded-broker-client-card .broker-table-wrap table { min-width: 560px; table-layout: fixed; }
+.embedded-broker-client-card th:nth-child(1) { width: 40%; }
+.embedded-broker-client-card th:nth-child(2) { width: 16%; }
+.embedded-broker-client-card th:nth-child(3) { width: 26%; }
+.embedded-broker-client-card th:nth-child(4) { width: 18%; }
+.embedded-broker-data-card .embedded-broker-section-head p { margin-bottom: 0; }
+.embedded-broker-data-card .broker-table-wrap { margin-top: 14px; }
+
+@media (max-width: 1400px) {
+  .embedded-broker-grid { grid-template-columns: 1fr; }
+}
 
 @media (max-width: 1100px) {
   .embedded-broker-grid { grid-template-columns: 1fr; }
@@ -2002,6 +2059,16 @@ pre {
     border-top: 1px solid var(--line);
     border-left: 0;
   }
+}
+
+@media (max-width: 760px) {
+  .embedded-broker-workspace { padding: 12px; gap: 12px; }
+  .embedded-broker-control,
+  .embedded-broker-card { padding: 16px; }
+  .embedded-broker-head { align-items: flex-start; }
+  .embedded-broker-status-list > div { grid-template-columns: 1fr; gap: 4px; }
+  .embedded-broker-status-list code,
+  .embedded-broker-status-list select { max-width: none; }
 }
 
 @media (max-width: 620px) {

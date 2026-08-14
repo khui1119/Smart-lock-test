@@ -69,6 +69,7 @@ def test_broker_api_routes_ui_module_and_portable_build_are_wired():
     runner = (root / "mqtt_visual_runner.py").read_text(encoding="utf-8")
     index = (root / "web" / "index.html").read_text(encoding="utf-8")
     module = (root / "web" / "embedded-broker.mjs").read_text(encoding="utf-8")
+    styles = (root / "web" / "styles.css").read_text(encoding="utf-8")
     build = (root / "scripts" / "build_portable_exe.ps1").read_text(encoding="utf-8")
     for route in ("/api/embedded-broker/start", "/api/embedded-broker/stop", "/api/embedded-broker/status", "/api/embedded-broker/events", "/api/embedded-broker/trace/clear"):
         assert route in runner
@@ -76,6 +77,10 @@ def test_broker_api_routes_ui_module_and_portable_build_are_wired():
     assert 'id="embeddedBrokerWorkspace"' in index
     assert 'src="/embedded-broker.mjs"' in index
     assert "applyAll" in module
+    assert "align-items: start" in styles
+    assert ".embedded-broker-status-list dd" in styles
+    assert "#embeddedBrokerMessage" in styles
+    assert "@media (max-width: 1400px)" in styles
     assert "runtime\\mosquitto;runtime\\mosquitto" in build
 
 
