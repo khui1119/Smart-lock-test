@@ -652,9 +652,39 @@
 
         <article class="panel performance-panel hidden" id="wifiStabilityPanel" data-performance-page>
           <header class="performance-panel-head"><div><span class="section-kicker">WIFI + MQTT STABILITY</span><h2>WiFi 稳定性与 MQTT 长连接</h2></div><output class="performance-state" data-performance-state>未运行</output></header>
-          <div class="performance-form-grid"><label>目标IP<input id="wifiStabilityHost" value="192.168.1.1" /></label><label>持续时长（分钟）<input id="wifiStabilityDuration" type="number" min="1" max="10080" value="60" /></label><label>Ping 包大小<input id="wifiStabilityPingSize" type="number" min="0" value="32" /></label><label>MQTT 地址<input id="wifiStabilityBroker" /></label><label>MQTT 端口<input id="wifiStabilityBrokerPort" type="number" value="1883" /></label><label>MQTT 用户名<input id="wifiStabilityUsername" /></label><label>MQTT 密码<input id="wifiStabilityPassword" type="password" /></label><label>设备 UUID<input id="wifiStabilityUuid" /></label><label>随机业务最小间隔（分钟）<input id="wifiStabilityBusinessMinInterval" type="number" min="1" max="10080" value="30" /></label><label>随机业务最大间隔（分钟）<input id="wifiStabilityBusinessMaxInterval" type="number" min="1" max="10080" value="90" /></label><label>应答超时（ms）<input id="wifiStabilityProbeTimeoutMs" type="number" min="100" value="3000" /></label></div>
-          <div class="performance-thresholds"><h3>结果判定阈值</h3><label>最大 Ping 平均时延（ms）<input id="wifiStabilityMaxAverage" type="number" min="0" value="100" /></label><label>最大 Ping P95 时延（ms）<input id="wifiStabilityMaxP95" type="number" min="0" value="200" /></label><label>最大 Ping 丢包率（%）<input id="wifiStabilityMaxLoss" type="number" min="0" max="100" step="0.1" value="1" /></label><label>最大随机业务失败率（%）<input id="wifiStabilityMaxBusinessFailure" type="number" min="0" max="100" step="0.1" value="1" /></label><label>最大 MQTT 平均 RTT（ms）<input id="wifiStabilityMaxMqttRtt" type="number" min="0" value="1000" /></label><label>最大锁与 Broker 断开次数<input id="wifiStabilityMaxDeviceDisconnects" type="number" min="0" value="0" /></label></div>
-          <p class="performance-hint">持续 Ping 并保持电脑与 Broker 长连接；默认每隔随机 30～90 分钟向锁发送一次全部配置查询、开锁或落锁，统计锁端业务回复及锁与 Broker 断开上报。</p><label class="performance-scenario">测试场景<textarea id="wifiStabilityScenario" rows="4"></textarea></label>
+          <div class="performance-config-groups">
+            <fieldset class="performance-config-group"><legend>测试周期与 Ping 监测</legend><div class="performance-form-grid">
+              <label>目标 IP<input id="wifiStabilityHost" value="192.168.1.1" /></label>
+              <label>持续时长（分钟）<input id="wifiStabilityDuration" type="number" min="1" max="10080" value="60" /></label>
+              <label>Ping 数据长度（字节）<input id="wifiStabilityPingSize" type="number" min="0" value="32" /></label>
+            </div></fieldset>
+            <fieldset class="performance-config-group"><legend>MQTT 连接参数</legend><div class="performance-form-grid">
+              <label>Broker 地址<input id="wifiStabilityBroker" /></label>
+              <label>Broker 端口<input id="wifiStabilityBrokerPort" type="number" value="1883" /></label>
+              <label>用户名<input id="wifiStabilityUsername" /></label>
+              <label>密码<input id="wifiStabilityPassword" type="password" /></label>
+              <label>设备 UUID<input id="wifiStabilityUuid" /></label>
+            </div></fieldset>
+            <fieldset class="performance-config-group"><legend>随机业务参数</legend><div class="performance-form-grid">
+              <label>最小间隔（分钟）<input id="wifiStabilityBusinessMinInterval" type="number" min="1" max="10080" value="30" /></label>
+              <label>最大间隔（分钟）<input id="wifiStabilityBusinessMaxInterval" type="number" min="1" max="10080" value="90" /></label>
+              <label>单条应答超时（毫秒）<input id="wifiStabilityProbeTimeoutMs" type="number" min="100" value="3000" /></label>
+            </div></fieldset>
+            <fieldset class="performance-config-group performance-config-thresholds"><legend>Ping 结果判定阈值</legend><div class="performance-form-grid">
+              <label>最大平均时延（毫秒）<input id="wifiStabilityMaxAverage" type="number" min="0" value="100" /></label>
+              <label>最大 P95 时延（毫秒）<input id="wifiStabilityMaxP95" type="number" min="0" value="200" /></label>
+              <label>最大丢包率（%）<input id="wifiStabilityMaxLoss" type="number" min="0" max="100" step="0.1" value="1" /></label>
+            </div></fieldset>
+            <fieldset class="performance-config-group performance-config-thresholds"><legend>MQTT 结果判定阈值</legend><div class="performance-form-grid">
+              <label>最大随机业务失败率（%）<input id="wifiStabilityMaxBusinessFailure" type="number" min="0" max="100" step="0.1" value="1" /></label>
+              <label>最大平均 RTT（毫秒）<input id="wifiStabilityMaxMqttRtt" type="number" min="0" value="1000" /></label>
+              <label>最大锁与 Broker 断开次数<input id="wifiStabilityMaxDeviceDisconnects" type="number" min="0" value="0" /></label>
+            </div></fieldset>
+          </div>
+          <p class="performance-hint">持续 Ping 并保持电脑与 Broker 长连接；默认每隔随机 30～90 分钟向锁发送一次全部配置查询、开锁或落锁，统计锁端业务回复及锁与 Broker 断开上报。</p>
+          <fieldset class="performance-config-group performance-config-records"><legend>测试记录</legend><div class="performance-form-grid">
+            <label class="performance-scenario">测试场景<textarea id="wifiStabilityScenario" rows="4" placeholder="填写网络环境、持续时长和通过标准"></textarea></label>
+          </div></fieldset>
           <div class="performance-actions"><button type="button" class="primary" data-performance-run="wifi-stability">开始稳定性测试</button><button type="button" class="danger" data-performance-stop disabled>停止</button><button type="button" data-performance-export disabled>导出报告</button></div>
         </article>
 
@@ -701,75 +731,105 @@
 
         <article class="panel performance-panel hidden" id="wifiStressPanel" data-performance-page>
           <header class="performance-panel-head"><div><span class="section-kicker">WIFI STRESS</span><h2>TCP满载 + 并行Ping</h2></div><output class="performance-state" data-performance-state>未运行</output></header>
-          <div class="performance-form-grid">
-            <label>目标IP<input id="wifiStressHost" value="192.168.0.10" autocomplete="off" /></label>
-            <label>端口<input id="wifiStressPort" type="number" min="1" max="65535" value="5001" /></label>
-            <label>持续时长（秒）<input id="wifiStressDuration" type="number" min="1" value="1800" /></label>
-            <label>TCP并行连接数<input id="wifiStressParallel" type="number" min="1" max="32" value="4" /></label>
-            <label>统计间隔（秒）<input id="wifiStressInterval" type="number" min="1" value="1" /></label>
-            <label>Ping数据长度（字节）<input id="wifiStressPingSize" type="number" min="0" max="65500" value="1024" /></label>
-            <label>Ping次数<input id="wifiStressPingCount" type="number" min="1" value="1800" /></label>
-          </div>
-          <div class="performance-thresholds">
-            <h3>结果判定阈值</h3>
-            <label>Ping最大平均时延（毫秒）<input id="wifiStressPingMaxAverage" type="number" min="0" value="100" /></label>
-            <label>Ping最大丢包率（%）<input id="wifiStressPingMaxLoss" type="number" min="0" max="100" step="0.1" value="1" /></label>
-            <label>TCP最低平均吞吐（Mbps）<input id="wifiStressMinThroughput" type="number" min="0" step="0.1" value="1" /></label>
+          <div class="performance-config-groups">
+            <fieldset class="performance-config-group"><legend>测试目标与周期</legend><div class="performance-form-grid">
+              <label>目标 IP<input id="wifiStressHost" value="192.168.0.10" autocomplete="off" /></label>
+              <label>持续时长（秒）<input id="wifiStressDuration" type="number" min="1" value="1800" /></label>
+            </div></fieldset>
+            <fieldset class="performance-config-group"><legend>TCP 满载参数</legend><div class="performance-form-grid">
+              <label>iperf 端口<input id="wifiStressPort" type="number" min="1" max="65535" value="5001" /></label>
+              <label>TCP 并行连接数<input id="wifiStressParallel" type="number" min="1" max="32" value="4" /></label>
+              <label>统计间隔（秒）<input id="wifiStressInterval" type="number" min="1" value="1" /></label>
+            </div></fieldset>
+            <fieldset class="performance-config-group"><legend>Ping 探测参数</legend><div class="performance-form-grid">
+              <label>数据长度（字节）<input id="wifiStressPingSize" type="number" min="0" max="65500" value="1024" /></label>
+              <label>发送次数<input id="wifiStressPingCount" type="number" min="1" value="1800" /></label>
+            </div></fieldset>
+            <fieldset class="performance-config-group performance-config-thresholds"><legend>结果判定阈值</legend><div class="performance-form-grid">
+              <label>TCP 最低平均吞吐（Mbps）<input id="wifiStressMinThroughput" type="number" min="0" step="0.1" value="1" /></label>
+              <label>Ping 最大平均时延（毫秒）<input id="wifiStressPingMaxAverage" type="number" min="0" value="100" /></label>
+              <label>Ping 最大丢包率（%）<input id="wifiStressPingMaxLoss" type="number" min="0" max="100" step="0.1" value="1" /></label>
+            </div></fieldset>
           </div>
           <p class="performance-hint">安全压测仅叠加TCP吞吐和Ping，不发送任何开锁、落锁、重启或配置命令。</p>
-          <label class="performance-scenario">测试场景<textarea id="wifiStressScenario" rows="6" placeholder="填写距离、隔墙、AP、干扰源、持续时间和通过标准"></textarea></label>
-          <label class="performance-scenario">设备端 TCP 结果<textarea id="wifiStressDeviceOutput" rows="4" placeholder="请粘贴设备端输出"></textarea></label>
+          <fieldset class="performance-config-group performance-config-records"><legend>测试记录</legend><div class="performance-form-grid">
+            <label class="performance-scenario">测试场景<textarea id="wifiStressScenario" rows="6" placeholder="填写距离、隔墙、AP、干扰源、持续时间和通过标准"></textarea></label>
+            <label class="performance-scenario">设备端 TCP 结果<textarea id="wifiStressDeviceOutput" rows="6" placeholder="请粘贴设备端输出"></textarea></label>
+          </div></fieldset>
           <pre class="command-preview" id="wifiStressCommand">iperf + ping</pre>
           <div class="performance-actions"><button type="button" class="primary" data-performance-run="stress">开始压测</button><button type="button" class="danger" data-performance-stop disabled>停止</button><button type="button" data-performance-export disabled>导出报告</button></div>
         </article>
 
         <article class="panel performance-panel hidden" id="wifiMqttBlockingPanel" data-performance-page>
           <header class="performance-panel-head"><div><span class="section-kicker">MQTT BLOCKING</span><h2>MQTT 消息堵塞压测</h2></div><output class="performance-state" data-performance-state>未运行</output></header>
-          <div class="performance-form-grid">
-            <label>目标IP<input id="wifiBlockingHost" value="192.168.0.10" autocomplete="off" /></label>
-            <label>iperf端口<input id="wifiBlockingPort" type="number" min="1" max="65535" value="5001" /></label>
-            <label>持续时长（秒）<input id="wifiBlockingDuration" type="number" min="1" value="60" /></label>
-            <label>TCP并行连接数<input id="wifiBlockingParallel" type="number" min="1" max="32" value="4" /></label>
-            <label>统计间隔（秒）<input id="wifiBlockingInterval" type="number" min="1" value="1" /></label>
-            <label>MQTT地址<input id="wifiBlockingBroker" placeholder="broker.example.com" /></label>
-            <label>MQTT端口<input id="wifiBlockingBrokerPort" type="number" min="1" max="65535" value="1883" /></label>
-            <label>MQTT用户名<input id="wifiBlockingUsername" autocomplete="off" /></label>
-            <label>MQTT密码<input id="wifiBlockingPassword" type="password" autocomplete="off" /></label>
-            <label>设备UUID<input id="wifiBlockingUuid" /></label>
-            <label>Ping 数据长度（字节）<input id="wifiBlockingPingSize" type="number" min="0" max="65500" value="1024" /></label>
-            <label>Ping 发送次数<input id="wifiBlockingPingCount" type="number" min="1" max="100000" value="60" /></label>
-            <label>消息间隔（毫秒）<input id="wifiBlockingIntervalMs" type="number" min="1" value="100" /></label>
-            <label>单条超时（毫秒）<input id="wifiBlockingTimeoutMs" type="number" min="100" value="3000" /></label>
+          <div class="performance-config-groups">
+            <fieldset class="performance-config-group"><legend>测试目标与周期</legend><div class="performance-form-grid">
+              <label>目标 IP<input id="wifiBlockingHost" value="192.168.0.10" autocomplete="off" /></label>
+              <label>持续时长（秒）<input id="wifiBlockingDuration" type="number" min="1" value="60" /></label>
+            </div></fieldset>
+            <fieldset class="performance-config-group"><legend>TCP 满载参数</legend><div class="performance-form-grid">
+              <label>iperf 端口<input id="wifiBlockingPort" type="number" min="1" max="65535" value="5001" /></label>
+              <label>TCP 并行连接数<input id="wifiBlockingParallel" type="number" min="1" max="32" value="4" /></label>
+              <label>统计间隔（秒）<input id="wifiBlockingInterval" type="number" min="1" value="1" /></label>
+            </div></fieldset>
+            <fieldset class="performance-config-group"><legend>Ping 探测参数</legend><div class="performance-form-grid">
+              <label>数据长度（字节）<input id="wifiBlockingPingSize" type="number" min="0" max="65500" value="1024" /></label>
+              <label>发送次数<input id="wifiBlockingPingCount" type="number" min="1" max="100000" value="60" /></label>
+            </div></fieldset>
+            <fieldset class="performance-config-group"><legend>MQTT 连接参数</legend><div class="performance-form-grid">
+              <label>Broker 地址<input id="wifiBlockingBroker" placeholder="broker.example.com" /></label>
+              <label>Broker 端口<input id="wifiBlockingBrokerPort" type="number" min="1" max="65535" value="1883" /></label>
+              <label>用户名<input id="wifiBlockingUsername" autocomplete="off" /></label>
+              <label>密码<input id="wifiBlockingPassword" type="password" autocomplete="off" /></label>
+              <label>设备 UUID<input id="wifiBlockingUuid" /></label>
+            </div></fieldset>
+            <fieldset class="performance-config-group"><legend>MQTT 灌入参数</legend><div class="performance-form-grid">
+              <label>消息间隔（毫秒）<input id="wifiBlockingIntervalMs" type="number" min="1" value="100" /></label>
+              <label>单条应答超时（毫秒）<input id="wifiBlockingTimeoutMs" type="number" min="100" value="3000" /></label>
+            </div></fieldset>
+            <fieldset class="performance-config-group performance-config-thresholds"><legend>结果判定阈值</legend><div class="performance-form-grid">
+              <label>TCP 最低平均吞吐（Mbps）<input id="wifiBlockingMinThroughput" type="number" min="0" step="0.1" value="1" /></label>
+              <label>Ping 最大平均时延（毫秒）<input id="wifiBlockingPingMaxAverage" type="number" min="0" value="100" /></label>
+              <label>Ping 最大丢包率（%）<input id="wifiBlockingPingMaxLoss" type="number" min="0" max="100" step="0.1" value="1" /></label>
+              <label>MQTT 最大平均 RTT（毫秒）<input id="wifiBlockingMaxRtt" type="number" min="0" value="1000" /></label>
+              <label>MQTT 最大丢失率（%）<input id="wifiBlockingMaxLoss" type="number" min="0" max="100" step="0.1" value="1" /></label>
+            </div></fieldset>
           </div>
-          <div class="performance-thresholds"><h3>结果判定阈值</h3><label>最大 MQTT 平均 RTT（毫秒）<input id="wifiBlockingMaxRtt" type="number" min="0" value="1000" /></label><label>最大 MQTT 丢失率（%）<input id="wifiBlockingMaxLoss" type="number" min="0" max="100" step="0.1" value="1" /></label><label>Ping 最大平均时延（毫秒）<input id="wifiBlockingPingMaxAverage" type="number" min="0" value="100" /></label><label>Ping 最大丢包率（%）<input id="wifiBlockingPingMaxLoss" type="number" min="0" max="100" step="0.1" value="1" /></label><label>TCP 最低平均吞吐（Mbps）<input id="wifiBlockingMinThroughput" type="number" min="0" step="0.1" value="1" /></label></div>
           <p class="performance-hint">同时运行 TCP 满载、Ping 与单客户端 MQTT 异步持续灌入；MQTT 在整个持续时长内按消息间隔发送，不等待上一条回复。每条请求使用独立 serialNo、独立超时。</p>
-          <label class="performance-scenario">测试场景<textarea id="wifiBlockingScenario" rows="5" placeholder="填写网络负载、消息频率、距离和通过标准"></textarea></label>
-          <label class="performance-scenario">设备端 TCP 结果<textarea id="wifiBlockingDeviceOutput" rows="4" placeholder="请粘贴设备端输出"></textarea></label>
+          <fieldset class="performance-config-group performance-config-records"><legend>测试记录</legend><div class="performance-form-grid">
+            <label class="performance-scenario">测试场景<textarea id="wifiBlockingScenario" rows="5" placeholder="填写网络负载、消息频率、距离和通过标准"></textarea></label>
+            <label class="performance-scenario">设备端 TCP 结果<textarea id="wifiBlockingDeviceOutput" rows="5" placeholder="请粘贴设备端输出"></textarea></label>
+          </div></fieldset>
           <pre class="command-preview" id="wifiBlockingCommand">iperf + ping + MQTT 业务轮询</pre>
           <div class="performance-actions"><button type="button" class="primary" data-performance-run="mqtt-blocking">开始堵塞压测</button><button type="button" class="danger" data-performance-stop disabled>停止</button><button type="button" data-performance-export disabled>导出报告</button></div>
         </article>
 
         <article class="panel performance-panel hidden" id="wifiMqttConcurrencyPanel" data-performance-page>
           <header class="performance-panel-head"><div><span class="section-kicker">MQTT CONCURRENCY</span><h2>MQTT 业务并发压力测试</h2></div><output class="performance-state" data-performance-state>未运行</output></header>
-          <div class="performance-form-grid">
-            <label>MQTT地址<input id="wifiMqttBroker" placeholder="broker.example.com" /></label>
-            <label>MQTT端口<input id="wifiMqttBrokerPort" type="number" min="1" max="65535" value="1883" /></label>
-            <label>MQTT用户名<input id="wifiMqttUsername" autocomplete="off" /></label>
-            <label>MQTT密码<input id="wifiMqttPassword" type="password" autocomplete="off" /></label>
-            <label>设备UUID<input id="wifiMqttUuid" /></label>
-            <label>并发阶梯<input id="wifiMqttStages" value="1,2,5,10,20" /></label>
-            <label>每档并发轮数<input id="wifiMqttStageRounds" type="number" min="1" max="10000" value="10" /></label>
-            <label>并发轮次间隔（毫秒）<input id="wifiMqttIntervalMs" type="number" min="0" value="100" /></label>
-            <label>单条超时（毫秒）<input id="wifiMqttTimeoutMs" type="number" min="100" value="3000" /></label>
-          </div>
-          <div class="performance-thresholds">
-            <h3>结果判定阈值</h3>
-            <label>最大 P95 RTT（毫秒）<input id="wifiMqttMaxRtt" type="number" min="0" value="1500" /></label>
-            <label>最大丢失率（%）<input id="wifiMqttMaxLoss" type="number" min="0" max="100" step="0.1" value="1" /></label>
-            <label>最大串包数量<input id="wifiMqttMaxCrossed" type="number" min="0" value="0" /></label>
+          <div class="performance-config-groups">
+            <fieldset class="performance-config-group"><legend>MQTT 连接参数</legend><div class="performance-form-grid">
+              <label>Broker 地址<input id="wifiMqttBroker" placeholder="broker.example.com" /></label>
+              <label>Broker 端口<input id="wifiMqttBrokerPort" type="number" min="1" max="65535" value="1883" /></label>
+              <label>用户名<input id="wifiMqttUsername" autocomplete="off" /></label>
+              <label>密码<input id="wifiMqttPassword" type="password" autocomplete="off" /></label>
+              <label>设备 UUID<input id="wifiMqttUuid" /></label>
+            </div></fieldset>
+            <fieldset class="performance-config-group"><legend>并发模型参数</legend><div class="performance-form-grid">
+              <label>并发阶梯<input id="wifiMqttStages" value="1,2,5,10,20" /></label>
+              <label>每档并发轮数<input id="wifiMqttStageRounds" type="number" min="1" max="10000" value="10" /></label>
+              <label>并发轮次间隔（毫秒）<input id="wifiMqttIntervalMs" type="number" min="0" value="100" /></label>
+              <label>单条应答超时（毫秒）<input id="wifiMqttTimeoutMs" type="number" min="100" value="3000" /></label>
+            </div></fieldset>
+            <fieldset class="performance-config-group performance-config-thresholds"><legend>结果判定阈值</legend><div class="performance-form-grid">
+              <label>最大 P95 RTT（毫秒）<input id="wifiMqttMaxRtt" type="number" min="0" value="1500" /></label>
+              <label>最大丢失率（%）<input id="wifiMqttMaxLoss" type="number" min="0" max="100" step="0.1" value="1" /></label>
+              <label>最大串包数量<input id="wifiMqttMaxCrossed" type="number" min="0" value="0" /></label>
+            </div></fieldset>
           </div>
           <p class="performance-hint">每轮所有随机 Client ID 客户端同时发送一条指令，全部收到回复或超时后才统一进入下一轮；固定循环：全配置 → 设备信息 → 白名单增/删/查 → 开锁 → 设备信息 → 落锁。每条请求独立 serialNo，严格匹配回复；仅用于专用测试锁。</p>
-          <label class="performance-scenario">测试场景<textarea id="wifiMqttScenario" rows="5" placeholder="填写并发连接、消息频率、网络环境和通过标准"></textarea></label>
+          <fieldset class="performance-config-group performance-config-records"><legend>测试记录</legend><div class="performance-form-grid">
+            <label class="performance-scenario">测试场景<textarea id="wifiMqttScenario" rows="5" placeholder="填写并发连接、消息频率、网络环境和通过标准"></textarea></label>
+          </div></fieldset>
           <pre class="command-preview" id="wifiMqttCommand">MQTT 虚拟客户端阶梯：1 → 2 → 5 → 10 → 20</pre>
           <div class="performance-actions"><button type="button" class="primary" data-performance-run="mqtt-concurrency">开始压测</button><button type="button" class="danger" data-performance-stop disabled>停止</button><button type="button" data-performance-export disabled>导出报告</button></div>
         </article>

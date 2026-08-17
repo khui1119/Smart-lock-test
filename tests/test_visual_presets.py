@@ -1310,6 +1310,28 @@ def test_wifi_performance_keeps_mqtt_blocking_and_concurrency_as_separate_panels
     assert "wifiMqttStageDuration" not in index
 
 
+def test_wifi_combined_performance_pages_group_configuration_by_purpose():
+    root = Path(__file__).resolve().parents[1]
+    index = (root / "web" / "index.html").read_text(encoding="utf-8")
+    styles = (root / "web" / "styles.css").read_text(encoding="utf-8")
+
+    def panel(panel_id: str) -> str:
+        start = index.index(f'id="{panel_id}"')
+        return index[start:index.index("</article>", start)]
+
+    stress = panel("wifiStressPanel")
+    blocking = panel("wifiMqttBlockingPanel")
+    concurrency = panel("wifiMqttConcurrencyPanel")
+    stability = panel("wifiStabilityPanel")
+
+    assert all(title in stress for title in ["测试目标与周期", "TCP 满载参数", "Ping 探测参数", "结果判定阈值", "测试记录"])
+    assert all(title in blocking for title in ["TCP 满载参数", "Ping 探测参数", "MQTT 连接参数", "MQTT 灌入参数", "测试记录"])
+    assert all(title in concurrency for title in ["MQTT 连接参数", "并发模型参数", "结果判定阈值", "测试记录"])
+    assert all(title in stability for title in ["测试周期与 Ping 监测", "MQTT 连接参数", "随机业务参数", "Ping 结果判定阈值", "MQTT 结果判定阈值", "测试记录"])
+    assert ".performance-config-groups" in styles
+    assert ".performance-config-group legend" in styles
+
+
 def test_wifi_stress_accepts_and_exports_tcp_device_output():
     root = Path(__file__).resolve().parents[1]
     index = (root / "web" / "index.html").read_text(encoding="utf-8")
