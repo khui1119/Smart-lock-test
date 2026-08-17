@@ -539,7 +539,7 @@
             <button type="button" class="danger" id="embeddedBrokerStop" disabled>停止 Broker</button>
             <button type="button" id="embeddedBrokerApplyAll" disabled>应用到所有 MQTT 页面</button>
           </div>
-          <p id="embeddedBrokerMessage" class="status">Broker 默认手动启动。锁端必须连接电脑的局域网 IP，平台自身使用 127.0.0.1。</p>
+          <p id="embeddedBrokerMessage" class="status">Broker 默认手动启动。选择电脑的局域网 IP 后，可一键应用到全部 MQTT 页面。</p>
         </section>
 
         <section class="embedded-broker-grid">
@@ -548,7 +548,7 @@
             <dl class="embedded-broker-status-list">
               <div><dt>进程</dt><dd id="embeddedBrokerPid">-</dd></div>
               <div><dt>版本</dt><dd id="embeddedBrokerVersion">-</dd></div>
-              <div><dt>平台连接地址</dt><dd><code id="embeddedBrokerLocalAddress">请选择锁端局域网 IP</code> <button type="button" data-copy-broker="local">复制</button></dd></div>
+              <div><dt>统一连接地址</dt><dd><code id="embeddedBrokerLocalAddress">请选择局域网 IP</code> <button type="button" data-copy-broker="local">复制</button></dd></div>
               <div><dt>锁端连接地址</dt><dd><select id="embeddedBrokerLanAddress"><option value="">未检测到局域网 IPv4</option></select> <button type="button" data-copy-broker="lan">复制</button></dd></div>
               <div><dt>在线客户端</dt><dd id="embeddedBrokerOnlineClients">0</dd></div>
               <div><dt>追踪事件</dt><dd id="embeddedBrokerEventCount">0</dd></div>

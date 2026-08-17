@@ -1,5 +1,14 @@
 const byId = (id) => document.getElementById(id);
-const state = { running: false, cursor: 0, events: [], links: [] };
+const state = { running: false, cursor: 0, events: [], links: [], appliedBrokerRestored: false };
+const APPLIED_BROKER_STORAGE_KEY = "smartLockTestPlatform.appliedEmbeddedBroker.v1";
+const MQTT_CONNECTION_GROUPS = [
+  ["MQTT 协议自动化", "host", "port", "username", "password"],
+  ["BLE 设备入网参数", "bleMqttHost", "bleMqttPort", "bleMqttUsername", "bleMqttPassword"],
+  ["BLE/MQTT 一致性", "consistencyBroker", "consistencyBrokerPort", "consistencyUsername", "consistencyPassword"],
+  ["MQTT 消息堵塞", "wifiBlockingBroker", "wifiBlockingBrokerPort", "wifiBlockingUsername", "wifiBlockingPassword"],
+  ["MQTT 业务并发", "wifiMqttBroker", "wifiMqttBrokerPort", "wifiMqttUsername", "wifiMqttPassword"],
+  ["WiFi 稳定性", "wifiStabilityBroker", "wifiStabilityBrokerPort", "wifiStabilityUsername", "wifiStabilityPassword"],
+];
 
 async function postJson(path, body = {}) {
   const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -85,14 +94,21 @@ function renderStatus(payload, { announce = false } = {}) {
     setText(
       "embeddedBrokerMessage",
       payload.running
-        ? "Broker 已启动。平台连接用 127.0.0.1；锁端连接用下方局域网 IP。"
+        ? "Broker 已启动。选择局域网 IP 后，可一键应用到全部 MQTT 页面。"
         : "Broker 已停止，请点击“启动 Broker”。",
     );
   }
 }
 
 async function refreshStatus({ announce = false } = {}) {
-  try { renderStatus(await postJson("/api/embedded-broker/status"), { announce }); }
+  try {
+    const payload = await postJson("/api/embedded-broker/status");
+    renderStatus(payload, { announce });
+    if (!state.appliedBrokerRestored) {
+      restoreAppliedBrokerFields(payload);
+      state.appliedBrokerRestored = true;
+    }
+  }
   catch (error) { setText("embeddedBrokerMessage", `状态读取失败：${error.message}`); }
 }
 
@@ -114,7 +130,7 @@ async function startBroker() {
     const payload = await postJson("/api/embedded-broker/start", brokerConfig());
     state.cursor = 0; state.events = []; state.links = [];
     renderStatus(payload);
-    setText("embeddedBrokerMessage", "Broker 已启动。平台连接用 127.0.0.1；锁端连接用下方局域网 IP。");
+    setText("embeddedBrokerMessage", "Broker 已启动。选择局域网 IP 后，可一键应用到全部 MQTT 页面。");
   } catch (error) {
     setText("embeddedBrokerMessage", `启动失败：${error.message}`);
     await refreshStatus();
@@ -136,28 +152,39 @@ function fill(id, value) {
   return true;
 }
 
-function applyAll() {
-  const config = brokerConfig();
-  const lan = byId("embeddedBrokerLanAddress").value;
-  const platformHost = lan || "127.0.0.1";
-  const platformGroups = [
-    ["MQTT 协议自动化", "host", "port", "username", "password"],
-    ["BLE/MQTT 一致性", "consistencyBroker", "consistencyBrokerPort", "consistencyUsername", "consistencyPassword"],
-    ["MQTT 消息堵塞", "wifiBlockingBroker", "wifiBlockingBrokerPort", "wifiBlockingUsername", "wifiBlockingPassword"],
-    ["MQTT 业务并发", "wifiMqttBroker", "wifiMqttBrokerPort", "wifiMqttUsername", "wifiMqttPassword"],
-    ["WiFi 稳定性", "wifiStabilityBroker", "wifiStabilityBrokerPort", "wifiStabilityUsername", "wifiStabilityPassword"],
-  ];
+function applyBrokerFields(config, { announce = true, persist = true } = {}) {
   const applied = [];
-  platformGroups.forEach(([name, host, port, username, password]) => {
-    if (fill(host, platformHost)) {
-      fill(port, config.port); fill(username, config.username); fill(password, config.password); applied.push(name);
+  MQTT_CONNECTION_GROUPS.forEach(([name, host, port, username, password]) => {
+    if (fill(host, config.host)) {
+      fill(port, config.port);
+      fill(username, config.username);
+      if (config.password !== undefined) fill(password, config.password);
+      applied.push(name);
     }
   });
-  if (lan) {
-    fill("bleMqttHost", lan); fill("bleMqttPort", config.port); fill("bleMqttUsername", config.username); fill("bleMqttPassword", config.password);
+  if (persist) {
+    try {
+      localStorage.setItem(APPLIED_BROKER_STORAGE_KEY, JSON.stringify({ host: config.host, port: config.port, username: config.username }));
+    } catch (_) { /* Ignore unavailable browser storage. */ }
   }
-  setText("embeddedBrokerLocalAddress", `${platformHost}:${config.port}`);
-  setText("embeddedBrokerMessage", `已应用到：${applied.join("、")}。平台与锁端统一使用 ${platformHost}:${config.port}。Ping、TCP、UDP、WiFi 压测不连接 MQTT，因此不修改。未自动向锁下发配置。`);
+  setText("embeddedBrokerLocalAddress", `${config.host}:${config.port}`);
+  if (announce) setText("embeddedBrokerMessage", `已应用到：${applied.join("、")}。全部 MQTT 连接统一使用 ${config.host}:${config.port}，刷新页面后仍会保留。目标 IP 属于 Ping/iperf 测试对象，不会修改。未自动向锁下发配置。`);
+}
+
+function restoreAppliedBrokerFields(payload) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(APPLIED_BROKER_STORAGE_KEY) || "null");
+    if (!saved?.host) return;
+    const addresses = payload.lanAddresses || [];
+    const currentHost = addresses.includes(saved.host) ? saved.host : (byId("embeddedBrokerLanAddress").value || saved.host);
+    applyBrokerFields({ host: currentHost, port: Number(saved.port) || payload.port || 1883, username: saved.username || "" }, { announce: false, persist: currentHost !== saved.host });
+  } catch (_) { /* Ignore unavailable or malformed browser storage. */ }
+}
+
+function applyAll() {
+  const config = brokerConfig();
+  const host = byId("embeddedBrokerLanAddress").value || "127.0.0.1";
+  applyBrokerFields({ ...config, host });
 }
 
 async function clearTrace() {

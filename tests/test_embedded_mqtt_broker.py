@@ -122,14 +122,21 @@ def test_broker_api_routes_ui_module_and_portable_build_are_wired():
     assert index.count("data-clear-broker-trace") == 2
     assert 'querySelectorAll("[data-clear-broker-trace]")' in module
     assert "applyAll" in module
-    for field_id in ("wifiBlockingBroker", "wifiMqttBroker", "wifiStabilityBroker"):
+    for field_id in (
+        "host", "bleMqttHost", "consistencyBroker", "wifiBlockingBroker",
+        "wifiMqttBroker", "wifiStabilityBroker",
+    ):
         assert field_id in module
-    assert "platformHost = lan" in module
+    assert "MQTT_CONNECTION_GROUPS" in module
+    assert "APPLIED_BROKER_STORAGE_KEY" in module
+    assert "restoreAppliedBrokerFields(payload)" in module
+    assert "localStorage.setItem(APPLIED_BROKER_STORAGE_KEY" in module
     assert "loopbackConflict" in module
     assert 'payload.running ? "Broker 已启动" : "Broker 已停止"' in module
     assert "await refreshStatus({ announce: true })" in module
-    assert "payload.running" in module and "Broker 已启动。平台连接用 127.0.0.1" in module
-    assert "Ping、TCP、UDP、WiFi 压测不连接 MQTT" in module
+    assert "payload.running" in module and "可一键应用到全部 MQTT 页面" in module
+    assert "目标 IP 属于 Ping/iperf 测试对象，不会修改" in module
+    assert "统一连接地址" in index
     assert "align-items: start" in styles
     assert ".embedded-broker-status-list dd" in styles
     assert "#embeddedBrokerMessage" in styles
