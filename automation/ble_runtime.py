@@ -427,6 +427,7 @@ class BleConnectionSession:
         self.auth_timeout = float(config.get("authTimeout") or self.timeout)
         self.messages: queue.Queue[bytes] = queue.Queue()
         self.event_messages: queue.Queue[dict[str, Any]] = queue.Queue()
+        self._notify_buffer = b""
         self._event_notify_buffer = b""
         self.events: list[dict[str, Any]] = []
         self.keepalive_interval = 15
@@ -595,7 +596,10 @@ class BleConnectionSession:
 
     def _on_notify(self, sender: int, data: bytearray) -> None:
         fragment = bytes(data)
-        self.messages.put(fragment)
+        self._notify_buffer += fragment
+        response_frames, self._notify_buffer = split_ble_notify_frames([self._notify_buffer])
+        for raw in response_frames:
+            self.messages.put(raw)
         self._event_notify_buffer += fragment
         frames, self._event_notify_buffer = split_ble_notify_frames([self._event_notify_buffer])
         for raw in frames:
@@ -989,6 +993,7 @@ class BleConnectionSession:
             raise ble_protocol.ProtocolError(f"BLE 心跳失败：{self.keepalive_error}")
 
     def _drain_messages(self) -> None:
+        self._notify_buffer = b""
         while True:
             try:
                 self.messages.get_nowait()
@@ -1514,7 +1519,9 @@ def split_ble_notify_frames(raw_messages: list[bytes]) -> tuple[list[bytes], byt
         while True:
             start = buffer.find(ble_protocol.HEADER_55AA)
             if start < 0:
-                buffer = b""
+                # Preserve a possible split header (0x55 in one ATT Notify,
+                # 0xAA in the next) instead of discarding it as noise.
+                buffer = buffer[-1:] if buffer.endswith(ble_protocol.HEADER_55AA[:1]) else b""
                 break
             if start > 0:
                 buffer = buffer[start:]

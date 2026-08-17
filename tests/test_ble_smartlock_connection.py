@@ -78,6 +78,7 @@ def test_ble_notify_events_survive_command_reply_queue_consumption():
     session = ble_runtime.BleConnectionSession.__new__(ble_runtime.BleConnectionSession)
     session.messages = queue.Queue()
     session.event_messages = queue.Queue()
+    session._notify_buffer = b""
     session._event_notify_buffer = b""
     session.notify_uuid = "notify"
     inner = ble_protocol.build_response(
@@ -95,6 +96,7 @@ def test_ble_notify_events_survive_command_reply_queue_consumption():
 
     session._on_notify(0, bytearray(outer[:8]))
     assert session.poll_events() == []
+    assert session.messages.empty()
     session._on_notify(0, bytearray(outer[8:]))
 
     event = session.poll_events()
@@ -102,7 +104,47 @@ def test_ble_notify_events_survive_command_reply_queue_consumption():
     assert event[0]["payload"]["command"] == "0x70"
     assert event[0]["payload"]["tlv"][0]["tag"] == "0x05"
     assert event[0]["payload"]["tlv"][0]["valueHex"] == "01"
-    assert session.messages.qsize() == 2
+    assert session.messages.qsize() == 1
+    assert session.messages.get_nowait() == outer
+
+
+def test_ble_notify_reassembles_header_split_across_notifications():
+    session = ble_runtime.BleConnectionSession.__new__(ble_runtime.BleConnectionSession)
+    session.messages = queue.Queue()
+    session.event_messages = queue.Queue()
+    session._notify_buffer = b""
+    session._event_notify_buffer = b""
+    session.notify_uuid = "notify"
+    response = ble_protocol.build_response(
+        0x07,
+        status=0,
+        data=bytes(range(16)),
+        header=ble_protocol.HEADER_55AA,
+    )
+
+    session._on_notify(0, bytearray(response[:1]))
+    assert session.messages.empty()
+    session._on_notify(0, bytearray(response[1:]))
+
+    assert session.messages.get_nowait() == response
+    assert session.messages.empty()
+
+
+def test_ble_notify_queues_multiple_complete_responses_without_cross_packet_mixup():
+    session = ble_runtime.BleConnectionSession.__new__(ble_runtime.BleConnectionSession)
+    session.messages = queue.Queue()
+    session.event_messages = queue.Queue()
+    session._notify_buffer = b""
+    session._event_notify_buffer = b""
+    session.notify_uuid = "notify"
+    first = ble_protocol.build_response(0x07, status=0, data=bytes(range(16)), header=ble_protocol.HEADER_55AA)
+    second = ble_protocol.build_response(0x08, status=0, data=b"", header=ble_protocol.HEADER_55AA)
+
+    session._on_notify(0, bytearray(first + second))
+
+    assert session.messages.get_nowait() == first
+    assert session.messages.get_nowait() == second
+    assert session.messages.empty()
 
 
 def test_ble_case_metadata_matches_mqtt_style_partitions():

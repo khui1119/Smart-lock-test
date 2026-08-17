@@ -1208,7 +1208,7 @@ span {
 
 .ble-auth-key-history-toggle {
   position: absolute;
-  top: 50%;
+  top: calc(50% - 2px);
   right: 4px;
   width: 30px;
   height: 30px;
