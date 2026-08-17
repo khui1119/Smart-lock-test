@@ -615,7 +615,8 @@ def _wifi_tcp_rows(record: dict[str, Any]) -> tuple[list[str], list[list[str]]]:
     summary = (root_summary.get("tcp") or {}) if record.get("testType") in {"stress", "mqtt-blocking"} else root_summary
     duration = summary.get("durationSeconds") or config.get("duration")
     stats_duration = summary.get("statisticsIntervalSeconds") or duration
-    return ["PC测试时长（s）", "设备接收时长（s）", "客户端发送数据（[SUM] 合计）", "服务端接收数据（Bytes）", "平均吞吐量（Mbps，[SUM]）", "设备接收吞吐（Mbps）", "峰值吞吐量（Mbps，[SUM]）", "最低吞吐量（Mbps，[SUM]）", "波动范围（Mbps）"], [[
+    aggregate_label = "[SUM] 合计" if summary.get("aggregateSource") == "[SUM]" else "各连接推导合计"
+    return ["PC测试时长（s）", "设备接收时长（s）", f"客户端发送数据（{aggregate_label}）", "服务端接收数据（Bytes）", f"平均吞吐量（Mbps，{aggregate_label}）", "设备接收吞吐（Mbps）", f"峰值吞吐量（Mbps，{aggregate_label}）", f"最低吞吐量（Mbps，{aggregate_label}）", "波动范围（Mbps）"], [[
         f"{_report_seconds(duration)}\n（统计区间 {_report_seconds(stats_duration)}）" if duration is not None else "-",
         _report_seconds(summary.get("deviceDurationSeconds")),
         _report_bytes(summary.get("transfer")),
@@ -633,13 +634,14 @@ def _wifi_tcp_connection_rows(record: dict[str, Any]) -> tuple[list[str], list[l
     summary = (root_summary.get("tcp") or {}) if record.get("testType") in {"stress", "mqtt-blocking"} else root_summary
     rows = [[
         f"连接 {item.get('connectionId', '-')}",
+        "完成" if item.get("status") != "failed" else f"异常结束：{item.get('failureReason') or '未知原因'}",
         _report_seconds(item.get("durationSeconds")),
         _report_bytes(item.get("transfer")),
         _report_rate(item.get("averageRate")),
         _report_rate(item.get("peakRate")),
         _report_rate(item.get("minRate")),
     ] for item in summary.get("tcpConnections") or []]
-    return ["TCP 连接", "持续时间（s）", "传输数据量", "平均吞吐量", "峰值吞吐量", "最低吞吐量"], rows
+    return ["TCP 连接", "状态", "持续时间（s）", "传输数据量", "平均吞吐量", "峰值吞吐量", "最低吞吐量"], rows
 
 
 def _wifi_udp_rows(record: dict[str, Any]) -> tuple[list[str], list[list[str]]]:

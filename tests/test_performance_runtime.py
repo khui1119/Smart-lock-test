@@ -521,6 +521,36 @@ def test_wifi_stress_report_shows_sum_metrics_and_tcp_connection_details():
     assert "各 TCP 连接明细" in report_html and "连接 1" in report_html and "连接 2" in report_html
 
 
+def test_parallel_tcp_without_sum_keeps_failed_connection_details_and_derives_aggregate():
+    summary = performance_runtime.summarize_wifi_result(
+        "tcp",
+        {"parallel": 4, "interval": 1, "duration": 60},
+        [
+            "[  1] 0.00-0.00 sec  0.000 Bytes  0.000 bits/sec",
+            "[  1] tcp write failed",
+            "[  2] 0.00-0.01 sec 128 KBytes 119 Mbits/sec",
+            "[  2] tcp write failed",
+            "[  3] 0.00-1.00 sec 1.50 MBytes 12.6 Mbits/sec",
+            "[  3] 0.00-60.00 sec 71.8 MBytes 10.0 Mbits/sec",
+            "[  4] 0.00-0.01 sec 128 KBytes 119 Mbits/sec",
+            "[  4] tcp write failed",
+        ],
+        0,
+    )
+
+    assert summary["aggregateSource"] == "derived-from-connections"
+    assert summary["parallelConnections"] == 4
+    assert summary["connectionFailures"] == 3
+    assert [item["connectionId"] for item in summary["tcpConnections"]] == ["1", "2", "3", "4"]
+    assert [item["status"] for item in summary["tcpConnections"]] == ["failed", "failed", "completed", "failed"]
+    assert summary["transfer"]["unit"] == "Bytes"
+
+    record = {"testType": "stress", "config": {}, "summary": {"tcp": summary}}
+    headers, rows = performance_reporting._wifi_tcp_connection_rows(record)
+    assert "状态" in headers
+    assert rows[0][1].startswith("异常结束")
+
+
 def test_tcp_device_output_completes_server_summary():
     parsed = performance_reporting._parse_tcp_device_output(
         "TCP_RX:[Total] 0.00-10.04 6.226 MBytes 5.202 Mbits/sec 192.168.1.2:60450"

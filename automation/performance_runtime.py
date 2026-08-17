@@ -435,25 +435,76 @@ def summarize_wifi_result(test_type: str, config: dict[str, Any], lines: list[st
         connection_ids = sorted({item["connectionId"] for item in samples if item["connectionId"] != "SUM"}, key=int)
         sum_samples = [item for item in samples if item["connectionId"] == "SUM"]
         primary = sum_samples or (samples if len(connection_ids) <= 1 else [])
-        if primary:
-            final = max(primary, key=lambda item: (item["endSec"] - item["startSec"], item["endSec"], item["index"]))
+        if samples:
             interval_seconds = max(0.001, float(config.get("interval") or 1))
-            interval_samples = [item for item in primary if item["endSec"] - item["startSec"] <= interval_seconds * 1.25]
-            rate_samples = interval_samples or [final]
+            expected_duration = max(0.0, float(config.get("duration") or 0))
+            failed_ids = {
+                match.group(1)
+                for line in lines
+                for match in [re.search(r"\[\s*(\d+)\s*\]\s+tcp write failed", line, re.IGNORECASE)]
+                if match
+            }
             stream_details = []
+            stream_finals = []
             for connection_id in connection_ids:
                 items = [item for item in samples if item["connectionId"] == connection_id]
                 stream_final = max(items, key=lambda item: (item["endSec"] - item["startSec"], item["endSec"], item["index"]))
-                stream_intervals = [item for item in items if item["endSec"] - item["startSec"] <= interval_seconds * 1.25]
+                stream_finals.append(stream_final)
+                stream_intervals = [
+                    item for item in items
+                    if interval_seconds * 0.5 <= item["endSec"] - item["startSec"] <= interval_seconds * 1.25
+                ]
                 stream_rates = stream_intervals or [stream_final]
+                duration = stream_final["endSec"] - stream_final["startSec"]
+                completed = connection_id not in failed_ids and (not expected_duration or duration >= expected_duration * 0.9)
                 stream_details.append({
                     "connectionId": connection_id,
-                    "durationSeconds": stream_final["endSec"] - stream_final["startSec"],
+                    "status": "completed" if completed else "failed",
+                    "failureReason": None if completed else ("tcp write failed" if connection_id in failed_ids else "未达到配置时长"),
+                    "durationSeconds": duration,
                     "transfer": stream_final["transfer"],
                     "averageRate": stream_final["rate"],
                     "peakRate": max(stream_rates, key=lambda item: item["rate"]["value"])["rate"],
                     "minRate": min(stream_rates, key=lambda item: item["rate"]["value"])["rate"],
                 })
+            if not primary and stream_finals:
+                byte_factors = {"BYTES": 1.0, "KBYTES": 1024.0, "MBYTES": 1024.0 ** 2, "GBYTES": 1024.0 ** 3}
+                rate_factors = {"BITS/SEC": 0.000001, "KBITS/SEC": 0.001, "MBITS/SEC": 1.0, "GBITS/SEC": 1000.0}
+                total_bytes = sum(
+                    item["transfer"]["value"] * byte_factors.get(str(item["transfer"]["unit"]).upper(), 1.0)
+                    for item in stream_finals
+                )
+                duration = max((item["endSec"] - item["startSec"] for item in stream_finals), default=0.0)
+                grouped_rates: dict[tuple[float, float], float] = {}
+                for item in samples:
+                    sample_duration = item["endSec"] - item["startSec"]
+                    if interval_seconds * 0.5 <= sample_duration <= interval_seconds * 1.25:
+                        key = (item["startSec"], item["endSec"])
+                        grouped_rates[key] = grouped_rates.get(key, 0.0) + item["rate"]["value"] * rate_factors.get(str(item["rate"]["unit"]).upper(), 1.0)
+                aggregate_intervals = [
+                    {"startSec": key[0], "endSec": key[1], "value": round(value, 6), "unit": "Mbits/sec"}
+                    for key, value in sorted(grouped_rates.items())
+                ]
+                average_mbps = total_bytes * 8 / duration / 1_000_000 if duration else 0.0
+                rates = [item["value"] for item in aggregate_intervals]
+                return {
+                    "exitCode": exit_code,
+                    "aggregateSource": "derived-from-connections",
+                    "parallelConnections": len(connection_ids),
+                    "lastRate": {"value": round(average_mbps, 3), "unit": "Mbits/sec"},
+                    "intervals": aggregate_intervals,
+                    "averageRate": {"value": round(average_mbps, 3), "unit": "Mbits/sec"},
+                    "peakRate": {"value": max(rates), "unit": "Mbits/sec"} if rates else None,
+                    "minRate": {"value": min(rates), "unit": "Mbits/sec"} if rates else None,
+                    "durationSeconds": duration,
+                    "statisticsIntervalSeconds": interval_seconds,
+                    "transfer": {"value": round(total_bytes, 3), "unit": "Bytes"},
+                    "tcpConnections": stream_details,
+                    "connectionFailures": sum(1 for item in stream_details if item["status"] == "failed"),
+                }
+            final = max(primary, key=lambda item: (item["endSec"] - item["startSec"], item["endSec"], item["index"]))
+            interval_samples = [item for item in primary if item["endSec"] - item["startSec"] <= interval_seconds * 1.25]
+            rate_samples = interval_samples or [final]
             return {
                 "exitCode": exit_code,
                 "aggregateSource": "[SUM]" if sum_samples else "single-connection",
@@ -470,6 +521,7 @@ def summarize_wifi_result(test_type: str, config: dict[str, Any], lines: list[st
                 "statisticsIntervalSeconds": interval_seconds,
                 "transfer": final["transfer"],
                 "tcpConnections": stream_details,
+                "connectionFailures": sum(1 for item in stream_details if item["status"] == "failed"),
             }
     rate_matches = [
         {"value": float(match.group(1)), "unit": match.group(2)}
