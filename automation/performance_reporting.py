@@ -801,8 +801,9 @@ def _wifi_sections_html(records: list[dict[str, Any]]) -> str:
             ping_headers, ping_rows = _wifi_ping_rows(ping_record)
             output.append(_metric_grid_html("并行 Ping 数据", ping_headers, ping_rows))
         rssi = (record.get("summary") or {}).get("wifiRssi") or {}
-        output.append(_metric_grid_html("锁端 WiFi RSSI（BLE 扫描）", ["采集状态", "最小（dBm）", "平均（dBm）", "最大（dBm）"], [[
+        output.append(_metric_grid_html("锁端 WiFi RSSI（BLE 扫描）", ["采集状态", "采集间隔（秒）", "有效样本数", "最小（dBm）", "平均（dBm）", "最大（dBm）"], [[
             "已采集" if rssi.get("available") else f"未采集：{rssi.get('error') or '未知错误'}",
+            _report_scalar(rssi.get("intervalSeconds")), _report_scalar(rssi.get("samples")),
             _report_scalar(rssi.get("rssiDbmMin")), _report_scalar(rssi.get("rssiDbmAverage")), _report_scalar(rssi.get("rssiDbmMax")),
         ]]))
         output.append(
@@ -1191,9 +1192,11 @@ def _markdown(payload: dict[str, Any]) -> str:
             rssi = summary.get("wifiRssi") or {}
             lines.extend(["", "## 锁端 WiFi RSSI（BLE 扫描）", ""])
             lines.extend(_metric_grid_markdown(
-                ["采集状态", "最小（dBm）", "平均（dBm）", "最大（dBm）"],
+                ["采集状态", "采集间隔（秒）", "有效样本数", "最小（dBm）", "平均（dBm）", "最大（dBm）"],
                 [[
                     "已采集" if rssi.get("available") else f"未采集：{rssi.get('error') or '未知错误'}",
+                    _report_scalar(rssi.get("intervalSeconds")),
+                    _report_scalar(rssi.get("samples")),
                     _report_scalar(rssi.get("rssiDbmMin")),
                     _report_scalar(rssi.get("rssiDbmAverage")),
                     _report_scalar(rssi.get("rssiDbmMax")),

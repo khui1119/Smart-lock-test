@@ -1,4 +1,5 @@
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -33,6 +34,21 @@ def test_wifi_ssid_is_optional_without_ble_connection():
     assert command == ["ping", "192.168.1.20", "-l", "32", "-n", "3"]
     assert config["lockWifiSsid"] == ""
     assert config["bleSessionId"] == ""
+    assert config["wifiRssiIntervalSeconds"] == 5
+
+
+def test_wifi_rssi_interval_is_validated_and_preserved():
+    _command, config = performance_runtime.build_wifi_command(
+        {"testType": "ping", "host": "192.168.1.20", "size": 32, "count": 3,
+         "wifiRssiIntervalSeconds": 30}
+    )
+    assert config["wifiRssiIntervalSeconds"] == 30
+    for invalid in (4, 3601):
+        with pytest.raises(protocol.ProtocolError):
+            performance_runtime.build_wifi_command(
+                {"testType": "ping", "host": "192.168.1.20", "size": 32, "count": 3,
+                 "wifiRssiIntervalSeconds": invalid}
+            )
 
 
 def test_wifi_ssid_is_required_with_ble_connection():
@@ -872,6 +888,37 @@ def test_lock_wifi_rssi_summary_uses_lock_scan_values_only():
     }
 
 
+def test_wifi_rssi_sampling_runs_at_start_periodically_and_at_end(monkeypatch):
+    session = performance_runtime.WifiPerformanceSession(
+        "rssi-test", [],
+        {"testType": "ping", "lockWifiSsid": "test-ap", "bleSessionId": "ble-1",
+         "wifiRssiIntervalSeconds": 0.01},
+    )
+    stages = []
+
+    def fake_sample(stage):
+        stages.append(stage)
+
+    monkeypatch.setattr(session, "_sample_lock_wifi_rssi", fake_sample)
+    session._start_lock_wifi_rssi_sampling()
+    time.sleep(0.04)
+    session._stop_lock_wifi_rssi_sampling()
+
+    assert stages[0] == "开始"
+    assert "周期" in stages
+    assert stages[-1] == "结束"
+
+
+def test_wifi_record_includes_rssi_sampling_interval(monkeypatch):
+    session = performance_runtime.WifiPerformanceSession(
+        "rssi-record", [], {"testType": "ping", "count": 1, "wifiRssiIntervalSeconds": 30}
+    )
+    session.exit_code = 0
+    monkeypatch.setattr(performance_reporting, "evaluate_wifi_result", lambda *_args: {})
+    record = session.record()
+    assert record["summary"]["wifiRssi"]["intervalSeconds"] == 30
+
+
 def test_wifi_command_keeps_selected_ble_session(monkeypatch):
     monkeypatch.setattr(performance_runtime, "_iperf_executable", lambda _body: "iperf")
 
@@ -888,12 +935,14 @@ def test_performance_report_titles_and_rssi_are_specific(tmp_path: Path, monkeyp
     ping = {"kind": "wifi-performance", "testType": "ping", "command": "ping 192.168.1.1 -n 1",
             "config": {"scenario": "baseline", "thresholds": {"maxAverageMs": 100, "maxLossPercent": 1}},
             "summary": {"sent": 1, "received": 1, "lossPercent": 0, "averageMs": 2, "p95Ms": 2,
-                        "wifiRssi": {"available": True, "rssiDbmMin": -63, "rssiDbmAverage": -60, "rssiDbmMax": -58}}}
+                        "wifiRssi": {"available": True, "intervalSeconds": 5, "samples": 3,
+                                     "rssiDbmMin": -63, "rssiDbmAverage": -60, "rssiDbmMax": -58}}}
     result = performance_reporting.save_performance_report({"record": ping})
     html = Path(result["html"]).read_text(encoding="utf-8")
     assert "Ping 测试报告" in html
     assert "锁端 WiFi RSSI（BLE 扫描）" in html
     assert "-63" in html and "-60" in html and "-58" in html
+    assert "采集间隔（秒）" in html and "有效样本数" in html
     assert performance_reporting._performance_report_title({"kind": "wifi-performance-suite"}) == "WiFi Ping、TCP、UDP 综合测试报告"
 
 

@@ -1320,6 +1320,8 @@ def test_wifi_start_failure_is_visible_and_validates_rssi_ssid_before_request():
     assert 'if (config.bleSessionId && !String(config.lockWifiSsid || "").trim())' in performance
     assert 'showWifiStartError(panel, "请填写锁端 WiFi SSID，用于 BLE 扫描采集 RSSI")' in performance
     assert 'byId("wifiLockRssiSsid")?.focus()' in performance
+    assert 'intervalInput.id = "wifiLockRssiInterval"' in performance
+    assert 'wifiRssiIntervalSeconds: Number(byId("wifiLockRssiInterval")?.value) || 5' in performance
 
 
 def test_ble_concurrency_page_exposes_only_three_esp32_ports():

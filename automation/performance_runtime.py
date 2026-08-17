@@ -239,6 +239,12 @@ def build_wifi_command(body: dict[str, Any]) -> tuple[list[str], dict[str, Any]]
     config["scenario"] = scenario
     config["lockWifiSsid"] = lock_wifi_ssid
     config["bleSessionId"] = ble_session_id
+    config["wifiRssiIntervalSeconds"] = _integer(
+        {"wifiRssiIntervalSeconds": body.get("wifiRssiIntervalSeconds", 5)},
+        "wifiRssiIntervalSeconds",
+        5,
+        3600,
+    )
     return command, {"testType": test_type, **config}
 
 
@@ -530,6 +536,9 @@ class WifiPerformanceSession:
     mqtt_stop: threading.Event = field(default_factory=threading.Event)
     mqtt_summary: dict[str, Any] = field(default_factory=dict)
     lock_wifi_rssi_samples: list[dict[str, Any]] = field(default_factory=list)
+    wifi_rssi_thread: threading.Thread | None = None
+    wifi_rssi_stop: threading.Event = field(default_factory=threading.Event)
+    wifi_rssi_sampling_started: bool = False
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     def start(self) -> None:
@@ -542,7 +551,7 @@ class WifiPerformanceSession:
             if test_type == "mqtt-concurrency":
                 with self.lock:
                     self.state = "running"
-                self._sample_lock_wifi_rssi("开始")
+                self._start_lock_wifi_rssi_sampling()
                 from automation.mqtt_business_concurrency import MqttBusinessConcurrencyRunner
                 mqtt_config = self.config["mqtt"]
                 runner_config = {
@@ -563,7 +572,6 @@ class WifiPerformanceSession:
                     stage_serials = [item.get("serialNo") for item in requests if item.get("stage") == stage.get("concurrency")]
                     stage["brokerTrace"] = EMBEDDED_BROKER.trace_for_mqtt(mqtt_config, stage_serials, sent_times)
                 self.config["mqttSummary"] = self.mqtt_summary
-                self._sample_lock_wifi_rssi("结束")
                 with self.lock:
                     self.exit_code = 0
                     self.state = "stopped" if self.stop_requested else "completed"
@@ -577,7 +585,7 @@ class WifiPerformanceSession:
             )
             with self.lock:
                 self.state = "running"
-            self._sample_lock_wifi_rssi("开始")
+            self._start_lock_wifi_rssi_sampling()
             if test_type == "mqtt-blocking":
                 self._start_mqtt_blocking()
             elif test_type == "wifi-stability":
@@ -607,7 +615,6 @@ class WifiPerformanceSession:
                 self.mqtt_stop.set()
                 if self.mqtt_thread:
                     self.mqtt_thread.join(timeout=2)
-            self._sample_lock_wifi_rssi("结束")
             with self.lock:
                 self.state = "stopped" if self.stop_requested else ("completed" if self.exit_code == 0 else "failed")
         except Exception as exc:
@@ -616,6 +623,7 @@ class WifiPerformanceSession:
                 self.lines.append(f"[system] 测试启动或执行失败：{exc}")
                 self.state = "failed"
         finally:
+            self._stop_lock_wifi_rssi_sampling()
             self.finished_at = time.time()
 
     def _append_line(self, line: str) -> None:
@@ -643,6 +651,36 @@ class WifiPerformanceSession:
             else:
                 self.lines.append(f"[lock-wifi-rssi] {stage}未采集：{sample.get('error') or '未知错误'}")
 
+    def _start_lock_wifi_rssi_sampling(self) -> None:
+        self.wifi_rssi_sampling_started = True
+        self.wifi_rssi_stop.clear()
+        self._sample_lock_wifi_rssi("开始")
+        if not self.config.get("lockWifiSsid") or not self.config.get("bleSessionId"):
+            return
+        self.wifi_rssi_thread = threading.Thread(
+            target=self._lock_wifi_rssi_sampling_worker,
+            name=f"wifi-rssi-{self.session_id}",
+            daemon=True,
+        )
+        self.wifi_rssi_thread.start()
+
+    def _lock_wifi_rssi_sampling_worker(self) -> None:
+        interval = max(0.01, float(self.config.get("wifiRssiIntervalSeconds") or 5))
+        while not self.wifi_rssi_stop.wait(interval):
+            self._sample_lock_wifi_rssi("周期")
+
+    def _stop_lock_wifi_rssi_sampling(self) -> None:
+        if not self.wifi_rssi_sampling_started:
+            return
+        self.wifi_rssi_stop.set()
+        if self.wifi_rssi_thread and self.wifi_rssi_thread.is_alive():
+            self.wifi_rssi_thread.join(timeout=30)
+        if not self.wifi_rssi_thread or not self.wifi_rssi_thread.is_alive():
+            self._sample_lock_wifi_rssi("结束")
+        else:
+            self._append_line("[lock-wifi-rssi] 周期采集尚未结束，跳过结束节点采集")
+        self.wifi_rssi_sampling_started = False
+
     def stop(self) -> None:
         with self.lock:
             self.stop_requested = True
@@ -656,6 +694,7 @@ class WifiPerformanceSession:
                 except subprocess.TimeoutExpired:
                     candidate.kill()
         self.mqtt_stop.set()
+        self.wifi_rssi_stop.set()
 
     def _start_mqtt_blocking(self) -> None:
         self.mqtt_thread = threading.Thread(target=self._mqtt_blocking_worker, name=f"mqtt-blocking-{self.session_id}", daemon=True)
@@ -976,6 +1015,7 @@ class WifiPerformanceSession:
         summary = ({"mqtt": self.mqtt_summary} if self.config["testType"] == "mqtt-concurrency"
                    else summarize_wifi_result(self.config["testType"], self.config, list(self.lines), self.exit_code or 0))
         summary["wifiRssi"] = _summarize_lock_wifi_rssi(list(self.lock_wifi_rssi_samples))
+        summary["wifiRssi"]["intervalSeconds"] = self.config.get("wifiRssiIntervalSeconds", 5)
         from automation.performance_reporting import evaluate_wifi_result
         return {
             "id": self.session_id,
