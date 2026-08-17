@@ -306,11 +306,55 @@ def _summarize_lock_wifi_rssi(samples: list[dict[str, Any]]) -> dict[str, Any]:
 def _empty_mqtt_stability_summary() -> dict[str, Any]:
     return {"sent": 0, "received": 0, "timedOut": 0, "lossPercent": 100.0,
             "business": {name: {"succeeded": 0, "failed": 0, "averageRttMs": 0, "maxRttMs": 0} for name in ("config", "unlock", "lock")},
+            "businessDetails": [],
             "clientConnects": 0, "clientDisconnects": 0,
             "deviceConnectReports": 0, "deviceDisconnectReports": 0, "deviceReconnectReports": 0,
             "consecutiveFailures": 0, "maxConsecutiveFailures": 0,
             "averageReconnectMs": None, "maxReconnectMs": None,
             "minRttMs": None, "averageRttMs": None, "maxRttMs": None, "p95RttMs": None}
+
+
+def _new_mqtt_stability_business_detail(
+    sequence: int,
+    operation: str,
+    command_name: str,
+    topic: str,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "sequence": sequence,
+        "operation": operation,
+        "cmd": command_name,
+        "serialNo": str(payload.get("serialNo") or ""),
+        "sentAt": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "sentTopic": topic,
+        "sentPayload": dict(payload),
+        "status": "pending",
+        "rttMs": None,
+        "replyAt": None,
+        "replyTopic": None,
+        "replyPayload": None,
+        "failureReason": None,
+    }
+
+
+def _finish_mqtt_stability_business_detail(
+    detail: dict[str, Any],
+    *,
+    status: str,
+    rtt_ms: float | None = None,
+    reply_topic: str | None = None,
+    reply_payload: dict[str, Any] | None = None,
+    failure_reason: str | None = None,
+) -> None:
+    detail.update({
+        "status": status,
+        "rttMs": round(rtt_ms, 3) if rtt_ms is not None else None,
+        "replyAt": time.strftime("%Y-%m-%d %H:%M:%S") if reply_payload is not None else None,
+        "replyTopic": reply_topic,
+        "replyPayload": dict(reply_payload) if reply_payload is not None else None,
+        "failureReason": failure_reason,
+    })
 
 
 def summarize_wifi_result(test_type: str, config: dict[str, Any], lines: list[str], exit_code: int) -> dict[str, Any]:
@@ -718,6 +762,22 @@ class WifiPerformanceSession:
                     success = payload.get("code") == protocol.SUCCESS_CODE and event_uuid == cfg["uuid"] and event_cmd == request["cmd"]
                     result["business"][operation]["succeeded" if success else "failed"] += 1
                     if success: business_rtts[operation].append(rtt_ms)
+                    failure_reason = None
+                    if not success:
+                        if payload.get("code") != protocol.SUCCESS_CODE:
+                            failure_reason = f"设备返回错误码 {payload.get('code') or '-'}"
+                        elif event_uuid != cfg["uuid"]:
+                            failure_reason = f"回复 UUID 不匹配：{event_uuid or '-'}"
+                        else:
+                            failure_reason = f"回复指令不匹配：期望 {request['cmd']}，实际 {event_cmd or '-'}"
+                    _finish_mqtt_stability_business_detail(
+                        request["detail"],
+                        status="success" if success else "failed",
+                        rtt_ms=rtt_ms,
+                        reply_topic=message.topic,
+                        reply_payload=payload,
+                        failure_reason=failure_reason,
+                    )
                     with self.lock:
                         self.lines.append(f"[mqtt] 随机业务接收 operation={operation} cmd={event_cmd} serialNo={payload.get('serialNo')} code={payload.get('code')} RTT={rtt_ms:.1f}ms")
             client.on_connect, client.on_disconnect, client.on_connect_fail, client.on_subscribe, client.on_message = on_connect, on_disconnect, on_connect_fail, on_subscribe, on_message
@@ -762,8 +822,17 @@ class WifiPerformanceSession:
                     operation, command_name, command_data = operations[operation_index]
                     message = protocol.cmd_request(command_name, cfg["uuid"], command_data)
                     serial_no = str(message.payload["serialNo"])
-                    with guard: pending[serial_no] = {"started": time.monotonic(), "operation": operation, "cmd": command_name}
-                    client.publish(protocol.command_topic(cfg["uuid"]), json.dumps(message.payload, ensure_ascii=False, separators=(",", ":")), qos=0)
+                    command_topic = protocol.command_topic(cfg["uuid"])
+                    detail = _new_mqtt_stability_business_detail(
+                        len(result["businessDetails"]) + 1,
+                        operation,
+                        command_name,
+                        command_topic,
+                        message.payload,
+                    )
+                    result["businessDetails"].append(detail)
+                    with guard: pending[serial_no] = {"started": time.monotonic(), "operation": operation, "cmd": command_name, "detail": detail}
+                    client.publish(command_topic, json.dumps(message.payload, ensure_ascii=False, separators=(",", ":")), qos=0)
                     result["sent"] += 1
                     with self.lock:
                         self.lines.append(f"[mqtt] 随机业务发送 operation={operation} cmd={command_name} serialNo={serial_no}")
@@ -776,6 +845,12 @@ class WifiPerformanceSession:
                         if serial_no in pending:
                             request = pending.pop(serial_no); result["timedOut"] += 1
                             result["business"][request["operation"]]["failed"] += 1
+                            _finish_mqtt_stability_business_detail(
+                                request["detail"],
+                                status="timeout",
+                                rtt_ms=cfg["timeoutMs"],
+                                failure_reason=f"等待回复超过 {cfg['timeoutMs']} ms",
+                            )
                             with self.lock:
                                 self.lines.append(f"[mqtt] 随机业务超时 operation={request['operation']} serialNo={serial_no}")
                     if operation == "config":

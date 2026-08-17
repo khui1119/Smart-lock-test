@@ -789,6 +789,8 @@ def _wifi_sections_html(records: list[dict[str, Any]]) -> str:
         commands = "<br>".join(html.escape(item) for item in _wifi_command_lines(record)) or "-"
         output.append(f"<p class=\"report-command\"><strong>执行指令：</strong><code>{commands}</code></p>")
         output.append(_metric_grid_html(title, headers, rows))
+        if test_type == "wifi-stability":
+            output.append(_wifi_stability_business_html(record))
         if test_type in {"tcp", "stress"}:
             detail_headers, detail_rows = _wifi_tcp_connection_rows(record)
             if detail_rows:
@@ -813,19 +815,83 @@ def _wifi_sections_html(records: list[dict[str, Any]]) -> str:
 def _wifi_stability_rows(record: dict[str, Any]) -> tuple[list[str], list[list[str]]]:
     summary = record.get("summary") or {}
     ping, mqtt = summary.get("ping") or {}, summary.get("mqtt") or {}
-    business = mqtt.get("business") or {}
-    config, unlock, lock = business.get("config") or {}, business.get("unlock") or {}, business.get("lock") or {}
-    return ["Ping 数据包（个）", "Ping 丢包率", "Ping RTT", "MQTT 随机业务（次）", "配置查询", "开锁", "落锁", "MQTT RTT", "锁与 Broker 连接事件（次）"], [[
+    return ["Ping 数据包（个）", "Ping 丢包率", "Ping RTT", "MQTT RTT", "锁与 Broker 连接事件（次）"], [[
         f"发送 {_report_scalar(ping.get('sent'))} · 接收 {_report_scalar(ping.get('received'))}",
         f"{_report_scalar(ping.get('lossPercent'))}%",
         f"平均 {_report_ms(ping.get('averageMs'))}\nP95 {_report_ms(ping.get('p95Ms'))}",
-        f"发送 {_report_scalar(mqtt.get('sent'))} · 应答 {_report_scalar(mqtt.get('received'))}",
-        f"成功 {_report_scalar(config.get('succeeded'))} · 失败 {_report_scalar(config.get('failed'))}\n平均 RTT {_report_ms(config.get('averageRttMs'))}\n峰值 RTT {_report_ms(config.get('maxRttMs'))}",
-        f"成功 {_report_scalar(unlock.get('succeeded'))} · 失败 {_report_scalar(unlock.get('failed'))}\n平均 RTT {_report_ms(unlock.get('averageRttMs'))}\n峰值 RTT {_report_ms(unlock.get('maxRttMs'))}",
-        f"成功 {_report_scalar(lock.get('succeeded'))} · 失败 {_report_scalar(lock.get('failed'))}\n平均 RTT {_report_ms(lock.get('averageRttMs'))}\n峰值 RTT {_report_ms(lock.get('maxRttMs'))}",
         f"平均 {_report_ms(mqtt.get('averageRttMs'))}\nP95 {_report_ms(mqtt.get('p95RttMs'))}",
         f"断开 {_report_scalar(mqtt.get('deviceDisconnectReports'))} · 重连 {_report_scalar(mqtt.get('deviceReconnectReports'))}",
     ]]
+
+
+def _wifi_stability_business_html(record: dict[str, Any]) -> str:
+    mqtt = ((record.get("summary") or {}).get("mqtt") or {})
+    business = mqtt.get("business") or {}
+    details = mqtt.get("businessDetails") or []
+    section = _metric_grid_html("MQTT 随机业务汇总", ["发送（次）", "应答（次）", "超时（次）", "丢失率"], [[
+        _report_scalar(mqtt.get("sent")),
+        _report_scalar(mqtt.get("received")),
+        _report_scalar(mqtt.get("timedOut")),
+        f"{_report_scalar(mqtt.get('lossPercent'))}%",
+    ]])
+    operation_names = {"config": "配置查询", "unlock": "开锁", "lock": "落锁"}
+    for operation in ("config", "unlock", "lock"):
+        stats = business.get(operation) or {}
+        operation_details = [item for item in details if item.get("operation") == operation]
+        entries: list[str] = []
+        for item in operation_details:
+            status = {"success": "成功", "failed": "失败", "timeout": "超时", "pending": "未完成"}.get(str(item.get("status")), str(item.get("status") or "未知"))
+            sent_payload = html.escape(json.dumps(item.get("sentPayload"), ensure_ascii=False, indent=2))
+            reply_payload = "未收到回复" if item.get("replyPayload") is None else html.escape(json.dumps(item.get("replyPayload"), ensure_ascii=False, indent=2))
+            failure = f'<p class="business-failure">失败原因：{html.escape(str(item.get("failureReason")))}</p>' if item.get("failureReason") else ""
+            entries.append(
+                '<article class="business-entry">'
+                f'<h4>#{html.escape(str(item.get("sequence") or "-"))} · {html.escape(status)} · RTT {_report_ms(item.get("rttMs"))}</h4>'
+                f'{failure}<div class="exchange-grid"><section><h5>发送</h5><p>时间：{html.escape(str(item.get("sentAt") or "-"))}</p>'
+                f'<p>Topic：<code>{html.escape(str(item.get("sentTopic") or "-"))}</code></p><pre>{sent_payload}</pre></section>'
+                f'<section><h5>返回</h5><p>时间：{html.escape(str(item.get("replyAt") or "-"))}</p>'
+                f'<p>Topic：<code>{html.escape(str(item.get("replyTopic") or "-"))}</code></p><pre>{reply_payload}</pre></section></div></article>'
+            )
+        content = "".join(entries) or '<p class="empty-detail">无逐条收发数据；旧版报告只保留汇总统计。</p>'
+        section += (
+            '<details class="business-group">'
+            f'<summary>{operation_names[operation]}　成功 {_report_scalar(stats.get("succeeded"))} · 失败 {_report_scalar(stats.get("failed"))}'
+            f'　平均 RTT {_report_ms(stats.get("averageRttMs"))} · 峰值 RTT {_report_ms(stats.get("maxRttMs"))}</summary>'
+            f'{content}</details>'
+        )
+    return section
+
+
+def _wifi_stability_business_markdown(record: dict[str, Any]) -> list[str]:
+    mqtt = ((record.get("summary") or {}).get("mqtt") or {})
+    business = mqtt.get("business") or {}
+    details = mqtt.get("businessDetails") or []
+    lines = ["", "## MQTT 随机业务", ""]
+    lines.extend(_metric_grid_markdown(
+        ["发送（次）", "应答（次）", "超时（次）", "丢失率"],
+        [[_report_scalar(mqtt.get("sent")), _report_scalar(mqtt.get("received")), _report_scalar(mqtt.get("timedOut")), f"{_report_scalar(mqtt.get('lossPercent'))}%"]],
+    ))
+    operation_names = {"config": "配置查询", "unlock": "开锁", "lock": "落锁"}
+    for operation in ("config", "unlock", "lock"):
+        stats = business.get(operation) or {}
+        lines.extend(["", f"### {operation_names[operation]}：成功 {_report_scalar(stats.get('succeeded'))} · 失败 {_report_scalar(stats.get('failed'))}", ""])
+        operation_details = [item for item in details if item.get("operation") == operation]
+        if not operation_details:
+            lines.append("无逐条收发数据；旧版报告只保留汇总统计。")
+            continue
+        for item in operation_details:
+            status = {"success": "成功", "failed": "失败", "timeout": "超时", "pending": "未完成"}.get(str(item.get("status")), str(item.get("status") or "未知"))
+            lines.extend([
+                f"<details><summary>#{item.get('sequence', '-')} · {status} · RTT {_report_ms(item.get('rttMs'))}</summary>", "",
+                f"- 发送时间：{item.get('sentAt') or '-'}", f"- 发送 Topic：`{item.get('sentTopic') or '-'}`",
+                "```json", json.dumps(item.get("sentPayload"), ensure_ascii=False, indent=2), "```",
+                f"- 返回时间：{item.get('replyAt') or '-'}", f"- 返回 Topic：`{item.get('replyTopic') or '-'}`",
+                "```json", "未收到回复" if item.get("replyPayload") is None else json.dumps(item.get("replyPayload"), ensure_ascii=False, indent=2), "```",
+            ])
+            if item.get("failureReason"):
+                lines.append(f"- 失败原因：{item.get('failureReason')}")
+            lines.extend(["", "</details>", ""])
+    return lines
 
 
 def _threshold_sections(record: dict[str, Any]) -> tuple[str, list[str]]:
@@ -909,6 +975,8 @@ def _safe_report_record(record: dict[str, Any]) -> dict[str, Any]:
     # The pasted server log is only an input to parsing; keep reports summary-only.
     clean_config = dict(clean.get("config") or {})
     clean_config.pop("deviceOutput", None)
+    if clean.get("testType") == "wifi-stability":
+        clean_config.pop("mqttSummary", None)
     if clean.get("testType") == "mqtt-concurrency":
         clean_config.pop("mqttSummary", None)
         clean_summary = dict(clean.get("summary") or {})
@@ -1113,6 +1181,8 @@ def _markdown(payload: dict[str, Any]) -> str:
             lines.extend(["", "## 统计信息"])
             headers, rows = (_wifi_ping_rows(record) if record.get("testType") == "ping" else _wifi_tcp_rows(record) if record.get("testType") in {"tcp", "stress"} else _wifi_udp_rows(record) if record.get("testType") == "udp" else _wifi_stability_rows(record))
             lines.extend(_metric_grid_markdown(headers, rows))
+            if record.get("testType") == "wifi-stability":
+                lines.extend(_wifi_stability_business_markdown(record))
             if record.get("testType") in {"tcp", "stress"}:
                 detail_headers, detail_rows = _wifi_tcp_connection_rows(record)
                 if detail_rows:
@@ -1191,6 +1261,14 @@ code{{display:block;margin-top:6px;padding:9px 12px;border:1px solid #dbe3ec;bor
 .report-details{{margin:8px 0 28px;padding:10px 14px;border:1px solid #dbe3ec;border-radius:8px;background:#fafbfd;color:#40546a}}
 .report-details summary{{cursor:pointer;font-weight:650;color:#365772}}
 .report-details pre{{margin:12px 0 2px;white-space:pre-wrap;line-height:1.55;font-family:Consolas,Microsoft YaHei,sans-serif;font-size:13px}}
+.business-group{{margin:10px 0;border:1px solid #d6dee8;border-radius:9px;background:#fff}}
+.business-group>summary{{padding:13px 15px;cursor:pointer;font-weight:700;color:#29465f;background:#f5f8fb;border-radius:9px}}
+.business-group[open]>summary{{border-bottom:1px solid #d6dee8;border-radius:9px 9px 0 0}}
+.business-entry{{margin:14px;padding:14px;border:1px solid #e0e6ed;border-radius:8px;background:#fbfcfd}}
+.business-entry h4{{margin:0 0 10px;color:#243247;font-size:15px}}.business-entry h5{{margin:0 0 8px;color:#1f6fb2;font-size:14px}}
+.business-entry p{{margin:5px 0;font-size:13px}}.business-entry code{{display:inline;padding:2px 5px;margin:0;font-size:12px}}
+.business-entry pre{{margin:8px 0 0;padding:10px;border:1px solid #e1e7ee;border-radius:6px;background:#fff;white-space:pre-wrap;word-break:break-word;font:12px/1.5 Consolas,monospace}}
+.exchange-grid{{display:grid;grid-template-columns:1fr 1fr;gap:12px}}.business-failure{{color:#c62828;font-weight:700}}.empty-detail{{padding:4px 15px 14px;color:#607086}}
 .table-wrap{{overflow-x:auto;margin:12px 0 28px;border:1px solid #d6dee8;border-radius:9px}}
 table{{width:100%;min-width:640px;border-collapse:separate;border-spacing:0;margin:0;font-size:14px}}
 .report-table--wide{{min-width:980px}}
@@ -1198,8 +1276,8 @@ th,td{{padding:11px 12px;text-align:center;vertical-align:middle;white-space:pre
 th:last-child,td:last-child{{border-right:0}}tbody tr:last-child td{{border-bottom:0}}th{{background:#f1f5f9;font-weight:700;white-space:normal;color:#243247}}tbody tr:nth-child(even) td{{background:#fafbfd}}
 .metric-note{{margin:-12px 0 28px;padding:10px 14px;border-left:4px solid #1f6fb2;background:#f5f9fd;color:#40546a}}
 .pass{{color:#16803c;font-weight:700}}.fail{{color:#c62828;font-weight:700}}
-@media(max-width:760px){{body{{margin:16px auto;padding:0 12px}}h1{{font-size:23px}}h2{{font-size:18px}}.metric-grid,.metric-grid--four{{grid-template-columns:1fr 1fr;gap:8px}}.metric-card{{padding:11px 12px}}.metric-value{{font-size:15px}}th,td{{padding:8px 7px;font-size:12px}}}}
-@media(max-width:440px){{.metric-grid{{grid-template-columns:1fr}}}}
+@media(max-width:760px){{body{{margin:16px auto;padding:0 12px}}h1{{font-size:23px}}h2{{font-size:18px}}.metric-grid,.metric-grid--four,.exchange-grid{{grid-template-columns:1fr 1fr;gap:8px}}.metric-card{{padding:11px 12px}}.metric-value{{font-size:15px}}th,td{{padding:8px 7px;font-size:12px}}}}
+@media(max-width:440px){{.metric-grid,.metric-grid--four,.exchange-grid{{grid-template-columns:1fr}}}}
 @media print{{body{{max-width:none;margin:0;padding:0 10mm}}.metric-grid{{grid-template-columns:repeat(3,1fr);gap:6px}}.metric-card{{break-inside:avoid;padding:9px 10px}}.metric-value{{font-size:13px}}.table-wrap{{overflow:visible}}table,.report-table--wide{{min-width:0;font-size:9px}}th,td{{padding:5px 4px}}}}
 </style></head><body><h1>{html.escape(title)}</h1><p>生成时间：{html.escape(payload['generatedAt'])}</p><p><strong>测试类型：</strong>{html.escape(test_type)}</p><p><strong>测试场景：</strong>{html.escape(scenario)}</p>{sections}<h2>判定：<span class="{verdict_class}">{html.escape(verdict)}</span></h2></body></html>'''
 

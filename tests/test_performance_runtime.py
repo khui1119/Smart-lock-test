@@ -364,7 +364,9 @@ def test_wifi_stability_report_includes_metrics_and_threshold_table(tmp_path: Pa
     monkeypatch.setattr(performance_reporting, "REPORT_ROOT", tmp_path)
     result = performance_reporting.save_performance_report({"record": {
         "kind": "wifi-performance", "testType": "wifi-stability", "config": {"scenario": "基准", "thresholds": {"maxAverageMs": 100, "maxP95Ms": 200, "maxLossPercent": 1, "maxMqttRttMs": 1000, "maxMqttLossPercent": 1, "maxDeviceDisconnects": 0}},
-        "summary": {"ping": {"sent": 2, "received": 2, "lossPercent": 0, "averageMs": 2, "p95Ms": 3}, "mqtt": {"sent": 2, "received": 2, "lossPercent": 0, "averageRttMs": 10, "p95RttMs": 12, "deviceDisconnectReports": 0, "deviceReconnectReports": 0}},
+        "summary": {"ping": {"sent": 2, "received": 2, "lossPercent": 0, "averageMs": 2, "p95Ms": 3}, "mqtt": {"sent": 2, "received": 1, "timedOut": 1, "lossPercent": 50, "averageRttMs": 10, "p95RttMs": 12, "deviceDisconnectReports": 0, "deviceReconnectReports": 0,
+            "business": {"config": {"succeeded": 1, "failed": 0, "averageRttMs": 10, "maxRttMs": 10}, "unlock": {"succeeded": 0, "failed": 0, "averageRttMs": 0, "maxRttMs": 0}, "lock": {"succeeded": 0, "failed": 1, "averageRttMs": 0, "maxRttMs": 0}},
+            "businessDetails": [{"sequence": 2, "operation": "lock", "cmd": "control", "serialNo": "abc123", "sentAt": "2026-08-17 12:00:00", "sentTopic": "access_device/v1/cmd/LOCK001", "sentPayload": {"cmd": "control", "serialNo": "abc123", "data": {"command": 2}}, "status": "timeout", "rttMs": 15000, "replyAt": None, "replyTopic": None, "replyPayload": None, "failureReason": "等待回复超过 15000 ms"}] }},
     }})
 
     html = Path(result["html"]).read_text(encoding="utf-8")
@@ -373,6 +375,39 @@ def test_wifi_stability_report_includes_metrics_and_threshold_table(tmp_path: Pa
     assert 'class="metric-grid"' in html
     assert html.count('class="metric-card"') >= 9
     assert "<th>Ping 发送/接收（个）</th>" not in html
+    assert "MQTT 随机业务（次）" not in html
+    assert 'class="business-group"' in html
+    assert "落锁　成功 0 · 失败 1" in html
+    assert "access_device/v1/cmd/LOCK001" in html
+    assert "等待回复超过 15000 ms" in html
+
+
+def test_mqtt_stability_business_detail_keeps_request_reply_and_failure_reason():
+    detail = performance_runtime._new_mqtt_stability_business_detail(
+        1, "lock", "control", "access_device/v1/cmd/LOCK001",
+        {"cmd": "control", "serialNo": "abc123", "data": {"command": 2}},
+    )
+    performance_runtime._finish_mqtt_stability_business_detail(
+        detail,
+        status="failed",
+        rtt_ms=123.4567,
+        reply_topic="access_device/v1/cmd/reply",
+        reply_payload={"cmd": "control", "serialNo": "abc123", "code": "300012"},
+        failure_reason="设备返回错误码 300012",
+    )
+
+    assert detail["status"] == "failed"
+    assert detail["rttMs"] == 123.457
+    assert detail["sentPayload"]["data"]["command"] == 2
+    assert detail["replyPayload"]["code"] == "300012"
+    assert detail["failureReason"] == "设备返回错误码 300012"
+
+
+def test_wifi_stability_frontend_summary_does_not_use_throughput_placeholder():
+    source = (Path(__file__).resolve().parents[1] / "web" / "performance.mjs").read_text(encoding="utf-8")
+
+    assert 'record?.testType === "wifi-stability"' in source
+    assert "MQTT 应答 ${mqtt.received" in source
 
 
 def test_report_metric_grid_uses_compact_cards_and_paired_markdown_rows():
