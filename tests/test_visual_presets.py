@@ -1317,7 +1317,7 @@ def test_wifi_start_failure_is_visible_and_validates_rssi_ssid_before_request():
     assert 'const message = `启动失败：${error}`' in performance
     assert "wifiOutput.textContent = message" in performance
     assert "if (controls.message) controls.message.textContent = message" in performance
-    assert 'if (!String(config.lockWifiSsid || "").trim())' in performance
+    assert 'if (config.bleSessionId && !String(config.lockWifiSsid || "").trim())' in performance
     assert 'showWifiStartError(panel, "请填写锁端 WiFi SSID，用于 BLE 扫描采集 RSSI")' in performance
     assert 'byId("wifiLockRssiSsid")?.focus()' in performance
 

@@ -106,7 +106,8 @@ def build_wifi_command(body: dict[str, Any]) -> tuple[list[str], dict[str, Any]]
     if test_type != "mqtt-concurrency":
         host = _ipv4(body)
     lock_wifi_ssid = str(body.get("lockWifiSsid") or "").strip()
-    if not lock_wifi_ssid:
+    ble_session_id = str(body.get("bleSessionId") or "").strip()
+    if ble_session_id and not lock_wifi_ssid:
         raise protocol.ProtocolError("请填写锁端 WiFi SSID，用于 BLE 扫描采集 RSSI")
     if test_type == "mqtt-concurrency":
         from automation.mqtt_business_concurrency import parse_stages
@@ -237,7 +238,7 @@ def build_wifi_command(body: dict[str, Any]) -> tuple[list[str], dict[str, Any]]
     config["thresholds"] = thresholds if isinstance(thresholds, dict) else {}
     config["scenario"] = scenario
     config["lockWifiSsid"] = lock_wifi_ssid
-    config["bleSessionId"] = str(body.get("bleSessionId") or "").strip()
+    config["bleSessionId"] = ble_session_id
     return command, {"testType": test_type, **config}
 
 

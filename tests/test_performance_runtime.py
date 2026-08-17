@@ -25,6 +25,26 @@ def test_build_ping_command_uses_validated_argument_list():
     assert config["scenario"] == "固定距离基准"
 
 
+def test_wifi_ssid_is_optional_without_ble_connection():
+    command, config = performance_runtime.build_wifi_command(
+        {"testType": "ping", "host": "192.168.1.20", "size": 32, "count": 3}
+    )
+
+    assert command == ["ping", "192.168.1.20", "-l", "32", "-n", "3"]
+    assert config["lockWifiSsid"] == ""
+    assert config["bleSessionId"] == ""
+
+
+def test_wifi_ssid_is_required_with_ble_connection():
+    with pytest.raises(protocol.ProtocolError, match="请填写锁端 WiFi SSID"):
+        performance_runtime.build_wifi_command(
+            {
+                "testType": "ping", "host": "192.168.1.20", "size": 32, "count": 3,
+                "bleSessionId": "ble-session-1",
+            }
+        )
+
+
 def test_build_iperf2_tcp_and_udp_commands(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(performance_runtime.shutil, "which", lambda name: r"D:\T\iperf2\iperf.exe")
 

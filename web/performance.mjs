@@ -101,7 +101,7 @@ function showWifiStartError(panel, error) {
 async function startWifiTest(type, panel) {
   if (wifiSession.id && !wifiSession.record) return;
   const config = wifiConfig(type);
-  if (!String(config.lockWifiSsid || "").trim()) {
+  if (config.bleSessionId && !String(config.lockWifiSsid || "").trim()) {
     showWifiStartError(panel, "请填写锁端 WiFi SSID，用于 BLE 扫描采集 RSSI");
     byId("wifiLockRssiSsid")?.focus();
     return;
