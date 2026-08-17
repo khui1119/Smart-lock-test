@@ -709,7 +709,10 @@ def _wifi_summary_text(record: dict[str, Any]) -> str:
 
 
 def _wifi_rssi_text(record: dict[str, Any]) -> str:
-    rssi = (record.get("summary") or {}).get("wifiRssi") or {}
+    summary = record.get("summary") or {}
+    if "wifiRssi" not in summary:
+        return ""
+    rssi = summary.get("wifiRssi") or {}
     if not rssi.get("available"):
         return f"锁端 WiFi RSSI：未采集到（{rssi.get('error') or 'BLE 扫描未返回目标 SSID'}）"
     return (
@@ -812,21 +815,22 @@ def _wifi_sections_html(records: list[dict[str, Any]]) -> str:
             output.append(_metric_grid_html("并行 Ping 数据", ping_headers, ping_rows))
         if test_type == "mqtt-blocking":
             mqtt = (record.get("summary") or {}).get("mqtt") or {}
-            output.append(_metric_grid_html("MQTT 业务回复数据", ["发送（条）", "回复（条）", "超时（条）", "丢失率（%）", "平均 RTT（ms）", "P95 RTT（ms）", "最大 RTT（ms）", "最大在途 配置/实际（条）", "积压触发（次）", "积压等待（ms）", "迟到回复（条）", "未知回复（条）"], [[
+            output.append(_metric_grid_html("MQTT 业务回复数据", ["发送（条）", "回复（条）", "超时（条）", "丢失率（%）", "平均 RTT（ms）", "P95 RTT（ms）", "最大 RTT（ms）", "持续时长（s）", "消息间隔（ms）", "实际发送速率（条/s）", "峰值待回复（条）", "迟到回复（条）", "未知回复（条）"], [[
                 _report_scalar(mqtt.get("sent")), _report_scalar(mqtt.get("received")), _report_scalar(mqtt.get("timedOut")),
                 _report_scalar(mqtt.get("lossPercent")), _report_scalar(mqtt.get("averageRttMs")),
                 _report_scalar(mqtt.get("p95RttMs")), _report_scalar(mqtt.get("maxRttMs")),
-                f"{_report_scalar(mqtt.get('maxInflightConfigured'))} / {_report_scalar(mqtt.get('maxInflightObserved'))}",
-                _report_scalar(mqtt.get("backpressureEvents")), _report_scalar(mqtt.get("backpressureWaitMs")),
+                _report_scalar(mqtt.get("durationSeconds")), _report_scalar(mqtt.get("intervalMs")),
+                _report_scalar(mqtt.get("actualSendRatePerSecond")), _report_scalar(mqtt.get("peakPending")),
                 _report_scalar(mqtt.get("lateReplies")), _report_scalar(mqtt.get("unmatchedReplies")),
             ]]))
             output.append(_broker_trace_html(record))
-        rssi = (record.get("summary") or {}).get("wifiRssi") or {}
-        output.append(_metric_grid_html("锁端 WiFi RSSI（BLE 扫描）", ["采集状态", "采集间隔（秒）", "有效样本数", "最小（dBm）", "平均（dBm）", "最大（dBm）"], [[
-            "已采集" if rssi.get("available") else f"未采集：{rssi.get('error') or '未知错误'}",
-            _report_scalar(rssi.get("intervalSeconds")), _report_scalar(rssi.get("samples")),
-            _report_scalar(rssi.get("rssiDbmMin")), _report_scalar(rssi.get("rssiDbmAverage")), _report_scalar(rssi.get("rssiDbmMax")),
-        ]]))
+        if "wifiRssi" in (record.get("summary") or {}):
+            rssi = (record.get("summary") or {}).get("wifiRssi") or {}
+            output.append(_metric_grid_html("锁端 WiFi RSSI（BLE 扫描）", ["采集状态", "采集间隔（秒）", "有效样本数", "最小（dBm）", "平均（dBm）", "最大（dBm）"], [[
+                "已采集" if rssi.get("available") else f"未采集：{rssi.get('error') or '未知错误'}",
+                _report_scalar(rssi.get("intervalSeconds")), _report_scalar(rssi.get("samples")),
+                _report_scalar(rssi.get("rssiDbmMin")), _report_scalar(rssi.get("rssiDbmAverage")), _report_scalar(rssi.get("rssiDbmMax")),
+            ]]))
         output.append(
             '<details class="report-details"><summary>查看文本摘要</summary>'
             f'<pre>{html.escape(_wifi_summary_text(record))}\n{html.escape(_wifi_rssi_text(record))}</pre></details>'
@@ -1218,27 +1222,28 @@ def _markdown(payload: dict[str, Any]) -> str:
                 mqtt = summary.get("mqtt") or {}
                 lines.extend(["", "## MQTT 业务回复数据", ""])
                 lines.extend(_metric_grid_markdown(
-                    ["发送（条）", "回复（条）", "超时（条）", "丢失率（%）", "平均 RTT（ms）", "P95 RTT（ms）", "最大 RTT（ms）", "最大在途 配置/实际（条）", "积压触发（次）", "积压等待（ms）", "迟到回复（条）", "未知回复（条）"],
+                    ["发送（条）", "回复（条）", "超时（条）", "丢失率（%）", "平均 RTT（ms）", "P95 RTT（ms）", "最大 RTT（ms）", "持续时长（s）", "消息间隔（ms）", "实际发送速率（条/s）", "峰值待回复（条）", "迟到回复（条）", "未知回复（条）"],
                     [[_report_scalar(mqtt.get("sent")), _report_scalar(mqtt.get("received")), _report_scalar(mqtt.get("timedOut")),
                       _report_scalar(mqtt.get("lossPercent")), _report_scalar(mqtt.get("averageRttMs")),
                       _report_scalar(mqtt.get("p95RttMs")), _report_scalar(mqtt.get("maxRttMs")),
-                      f"{_report_scalar(mqtt.get('maxInflightConfigured'))} / {_report_scalar(mqtt.get('maxInflightObserved'))}",
-                      _report_scalar(mqtt.get("backpressureEvents")), _report_scalar(mqtt.get("backpressureWaitMs")),
+                      _report_scalar(mqtt.get("durationSeconds")), _report_scalar(mqtt.get("intervalMs")),
+                      _report_scalar(mqtt.get("actualSendRatePerSecond")), _report_scalar(mqtt.get("peakPending")),
                       _report_scalar(mqtt.get("lateReplies")), _report_scalar(mqtt.get("unmatchedReplies"))]],
                 ))
-            rssi = summary.get("wifiRssi") or {}
-            lines.extend(["", "## 锁端 WiFi RSSI（BLE 扫描）", ""])
-            lines.extend(_metric_grid_markdown(
-                ["采集状态", "采集间隔（秒）", "有效样本数", "最小（dBm）", "平均（dBm）", "最大（dBm）"],
-                [[
-                    "已采集" if rssi.get("available") else f"未采集：{rssi.get('error') or '未知错误'}",
-                    _report_scalar(rssi.get("intervalSeconds")),
-                    _report_scalar(rssi.get("samples")),
-                    _report_scalar(rssi.get("rssiDbmMin")),
-                    _report_scalar(rssi.get("rssiDbmAverage")),
-                    _report_scalar(rssi.get("rssiDbmMax")),
-                ]],
-            ))
+            if "wifiRssi" in summary:
+                rssi = summary.get("wifiRssi") or {}
+                lines.extend(["", "## 锁端 WiFi RSSI（BLE 扫描）", ""])
+                lines.extend(_metric_grid_markdown(
+                    ["采集状态", "采集间隔（秒）", "有效样本数", "最小（dBm）", "平均（dBm）", "最大（dBm）"],
+                    [[
+                        "已采集" if rssi.get("available") else f"未采集：{rssi.get('error') or '未知错误'}",
+                        _report_scalar(rssi.get("intervalSeconds")),
+                        _report_scalar(rssi.get("samples")),
+                        _report_scalar(rssi.get("rssiDbmMin")),
+                        _report_scalar(rssi.get("rssiDbmAverage")),
+                        _report_scalar(rssi.get("rssiDbmMax")),
+                    ]],
+                ))
     if not (record.get("kind") == "wifi-performance" and record.get("testType") in {"ping", "tcp", "udp", "stress", "mqtt-blocking", "wifi-stability"}):
         lines.extend(["", "## 统计信息", "", "| 指标 | 数值 | 指标 | 数值 |", "|---|---:|---|---:|"])
         lines.extend("| " + " | ".join(str(item if item is not None else "-") for item in row) + " |" for row in _rows(summary, record.get("testType", "")))

@@ -1328,6 +1328,12 @@ def test_mqtt_blocking_accepts_and_exports_tcp_device_output():
     assert 'id="wifiBlockingDeviceOutput"' in index
     assert 'deviceOutput: byId("wifiBlockingDeviceOutput")?.value || ""' in performance
     assert 'if (record.testType === "mqtt-blocking") record.config.deviceOutput = byId("wifiBlockingDeviceOutput")?.value' in performance
+    assert 'id="wifiBlockingPingSize"' in index
+    assert 'id="wifiBlockingPingCount"' in index
+    assert 'id="wifiBlockingCount"' not in index
+    assert 'id="wifiBlockingInflight"' not in index
+    assert 'mqttCount:' not in performance
+    assert 'mqttInflight:' not in performance
 
 
 def test_wifi_start_failure_is_visible_and_validates_rssi_ssid_before_request():

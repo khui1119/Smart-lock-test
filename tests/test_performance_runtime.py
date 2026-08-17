@@ -106,7 +106,7 @@ def test_mqtt_blocking_uses_generated_client_id(monkeypatch: pytest.MonkeyPatch)
     _command, config = performance_runtime.build_wifi_command(
         {
             "testType": "mqtt-blocking", "host": "192.168.1.20", "port": 5001, "duration": 10, "parallel": 1, "interval": 1,
-            "pingSize": 32, "pingCount": 10, "mqttCount": 1, "mqttIntervalMs": 0, "mqttTimeoutMs": 1000, "mqttInflight": 1,
+            "pingSize": 32, "pingCount": 10, "mqttIntervalMs": 100, "mqttTimeoutMs": 1000,
             "mqtt": {"host": "broker.example", "port": 1883, "uuid": "device-uuid", "clientId": "ignored-user-value"},
             "lockWifiSsid": "test-ap",
             "deviceOutput": "TCP_RX:[Total] 0.00-10.00 6.2 MBytes 5.2 Mbits/sec",
@@ -115,6 +115,9 @@ def test_mqtt_blocking_uses_generated_client_id(monkeypatch: pytest.MonkeyPatch)
 
     assert config["mqtt"]["clientId"].startswith("wifi-blocking-")
     assert config["mqtt"]["clientId"] != "ignored-user-value"
+    assert config["mqtt"]["durationSeconds"] == 10
+    assert config["mqtt"]["intervalMs"] == 100
+    assert "count" not in config["mqtt"] and "inflight" not in config["mqtt"]
     assert config["deviceOutput"].startswith("TCP_RX:[Total]")
     assert [item["cmd"] for item in config["mqtt"]["operations"]] == [
         "getConfig", "getConfig", "getConfig", "getPermission", "insertPermission",
@@ -123,7 +126,7 @@ def test_mqtt_blocking_uses_generated_client_id(monkeypatch: pytest.MonkeyPatch)
     assert config["mqtt"]["operations"][-2]["data"] == "doorInfo"
 
 
-def test_mqtt_blocking_sends_asynchronously_up_to_application_inflight_limit(monkeypatch: pytest.MonkeyPatch):
+def test_mqtt_blocking_sends_asynchronously_for_configured_duration(monkeypatch: pytest.MonkeyPatch):
     clients = []
 
     class FakeClient:
@@ -165,7 +168,7 @@ def test_mqtt_blocking_sends_asynchronously_up_to_application_inflight_limit(mon
         "mqtt-blocking-async", [],
         {"testType": "mqtt-blocking", "mqtt": {
             "host": "broker", "port": 1883, "uuid": "LOCK001", "keepalive": 30,
-            "count": 3, "intervalMs": 0, "timeoutMs": 20, "inflight": 2,
+            "durationSeconds": 0.035, "intervalMs": 5, "timeoutMs": 20,
             "operations": [performance_runtime._mqtt_blocking_operations()[0]],
         }},
     )
@@ -174,14 +177,16 @@ def test_mqtt_blocking_sends_asynchronously_up_to_application_inflight_limit(mon
 
     summary = session.mqtt_summary
     assert len(clients) == 1
-    assert summary["sent"] == 3
+    assert 4 <= summary["sent"] <= 10
     assert summary["received"] == 0
-    assert summary["timedOut"] == 3
-    assert summary["maxInflightConfigured"] == 2
-    assert summary["maxInflightObserved"] == 2
-    assert summary["backpressureEvents"] >= 1
+    assert summary["timedOut"] == summary["sent"]
+    assert summary["durationSeconds"] == 0.035
+    assert summary["intervalMs"] == 5
+    assert summary["peakPending"] >= 3
+    assert summary["actualSendRatePerSecond"] > 0
+    assert "maxInflightConfigured" not in summary
     first_timeout = next(index for index, line in enumerate(session.lines) if "[mqtt] timeout" in line)
-    assert sum("[mqtt] send" in line for line in session.lines[:first_timeout]) == 2
+    assert sum("[mqtt] send" in line for line in session.lines[:first_timeout]) >= 3
 
 
 def test_mqtt_business_concurrency_config_and_stage_summary():
@@ -681,7 +686,9 @@ def test_mqtt_blocking_report_shows_device_tcp_and_mqtt_reply_metrics(tmp_path: 
     assert "设备接收时长（s）" in html
     assert "MQTT 业务回复数据" in html
     assert "超时（条）" in html
-    assert "最大在途 配置/实际（条）" in html
+    assert "持续时长（s）" in html
+    assert "峰值待回复（条）" in html
+    assert "最大在途" not in html
 
 
 def test_udp_device_output_accepts_space_after_interval_dash():
@@ -1063,12 +1070,30 @@ def test_wifi_rssi_sampling_runs_at_start_periodically_and_at_end(monkeypatch):
 
 def test_wifi_record_includes_rssi_sampling_interval(monkeypatch):
     session = performance_runtime.WifiPerformanceSession(
-        "rssi-record", [], {"testType": "ping", "count": 1, "wifiRssiIntervalSeconds": 30}
+        "rssi-record", [], {"testType": "ping", "count": 1, "lockWifiSsid": "test-ap",
+                             "bleSessionId": "ble-1", "wifiRssiIntervalSeconds": 30}
     )
     session.exit_code = 0
     monkeypatch.setattr(performance_reporting, "evaluate_wifi_result", lambda *_args: {})
     record = session.record()
     assert record["summary"]["wifiRssi"]["intervalSeconds"] == 30
+
+
+def test_wifi_without_ble_session_skips_rssi_sampling_and_report_field(monkeypatch):
+    session = performance_runtime.WifiPerformanceSession(
+        "no-ble-rssi", [], {"testType": "ping", "count": 1, "wifiRssiIntervalSeconds": 30}
+    )
+    session.exit_code = 0
+    monkeypatch.setattr(performance_reporting, "evaluate_wifi_result", lambda *_args: {})
+
+    session._start_lock_wifi_rssi_sampling()
+    session._stop_lock_wifi_rssi_sampling()
+    record = session.record()
+
+    assert session.lock_wifi_rssi_samples == []
+    assert "wifiRssi" not in record["summary"]
+    assert performance_reporting._wifi_rssi_text(record) == ""
+    assert "锁端 WiFi RSSI" not in performance_reporting._wifi_sections_html([record])
 
 
 def test_wifi_command_keeps_selected_ble_session(monkeypatch):
