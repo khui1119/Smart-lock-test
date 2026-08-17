@@ -90,7 +90,36 @@ function msThreshold(id, fallback) {
 }
 function wifiResultSummary(record) { const s = record?.summary || {}; const verdict = record?.evaluation?.message || "失败"; const rssi = s.wifiRssi?.available ? `，锁端 WiFi RSSI ${s.wifiRssi.rssiDbmAverage ?? "-"} dBm` : `，锁端 WiFi RSSI 未采集（${s.wifiRssi?.error || "请先连接 BLE 门锁"}）`; if (record?.testType === "ping") return `${verdict}：接收 ${s.received}/${s.sent}，丢包 ${s.lossPercent ?? "-"}% ，平均 ${s.averageMs ?? "-"} ms${rssi}`; if (record?.testType === "udp") return `${verdict}：吞吐 ${s.averageRate?.value ?? s.lastRate?.value ?? "-"}，抖动 ${s.jitterMs ?? "-"} ms，丢包 ${s.lossPercent ?? "-"}%${rssi}`; return `${verdict}：吞吐 ${s.tcp?.averageRate?.value ?? s.averageRate?.value ?? s.lastRate?.value ?? "-"}${rssi}`; }
 async function pollWifiSession() { if (!wifiSession.id || wifiSession.stopped) return; try { const p = await postJson("/api/performance/wifi/poll", { sessionId: wifiSession.id, cursor: wifiSession.cursor }); wifiSession.cursor = p.cursor; appendLines(wifiOutput, p.lines); const c = wifiControls(wifiSession.panel); c.state.textContent = stateLabel(p.state); if (["completed", "failed", "stopped"].includes(p.state)) { wifiSession.record = p.record || null; if (p.error) appendLines(wifiOutput, [`[system] ${p.error}`]); if (wifiSession.record?.testType) { wifiRecords[wifiSession.record.testType] = wifiSession.record; updateWifiSuiteExport(); } setWifiRunning(wifiSession.panel, false); c.state.textContent = p.state === "completed" ? wifiResultSummary(wifiSession.record) : (p.error || stateLabel(p.state)); return; } setTimeout(pollWifiSession, 500); } catch (e) { appendLines(wifiOutput, [`[system] ${e.message}`]); wifiControls(wifiSession.panel).state.textContent = e.message; setWifiRunning(wifiSession.panel, false); } }
-async function startWifiTest(type, panel) { if (wifiSession.id && !wifiSession.record) return; Object.assign(wifiSession, { id: "", cursor: 0, record: null, panel, stopped: false }); wifiOutput.textContent = "正在启动…"; setWifiRunning(panel, true); try { const p = await postJson("/api/performance/wifi/start", wifiConfig(type)); wifiSession.id = p.sessionId; wifiOutput.textContent = `$ ${p.command}`; pollWifiSession(); } catch (e) { wifiControls(panel).state.textContent = e.message; setWifiRunning(panel, false); } }
+function showWifiStartError(panel, error) {
+  const message = `启动失败：${error}`;
+  const controls = wifiControls(panel);
+  controls.state.textContent = "未启动";
+  if (controls.message) controls.message.textContent = message;
+  wifiOutput.textContent = message;
+  setWifiRunning(panel, false);
+}
+async function startWifiTest(type, panel) {
+  if (wifiSession.id && !wifiSession.record) return;
+  const config = wifiConfig(type);
+  if (!String(config.lockWifiSsid || "").trim()) {
+    showWifiStartError(panel, "请填写锁端 WiFi SSID，用于 BLE 扫描采集 RSSI");
+    byId("wifiLockRssiSsid")?.focus();
+    return;
+  }
+  Object.assign(wifiSession, { id: "", cursor: 0, record: null, panel, stopped: false });
+  const controls = wifiControls(panel);
+  if (controls.message) controls.message.textContent = "";
+  wifiOutput.textContent = "正在启动…";
+  setWifiRunning(panel, true);
+  try {
+    const payload = await postJson("/api/performance/wifi/start", config);
+    wifiSession.id = payload.sessionId;
+    wifiOutput.textContent = `$ ${payload.command}`;
+    pollWifiSession();
+  } catch (error) {
+    showWifiStartError(panel, error.message);
+  }
+}
 async function stopWifiTest() { if (!wifiSession.id) return; await postJson("/api/performance/wifi/stop", { sessionId: wifiSession.id }); wifiSession.stopped = false; pollWifiSession(); }
 function scenarioFieldId(record) { return ({ ping: "wifiPingScenario", tcp: "wifiTcpScenario", udp: "wifiUdpScenario", stress: record?.kind === "ble-performance" ? "bleStressScenario" : "wifiStressScenario", "mqtt-blocking": "wifiBlockingScenario", "mqtt-concurrency": "wifiMqttScenario", "wifi-stability": "wifiStabilityScenario", timing: "bleTimingScenario", stability: "bleStabilityScenario", cycle: "bleCycleScenario", parametersweep: "bleSweepScenario", "ble-concurrency": "bleConcurrencyScenario" })[record?.testType] || ""; }
 async function exportRecord(record, output) { if (!record) return; const field = byId(scenarioFieldId(record)); const scenario = String(field?.value ?? record.config?.scenario ?? "").trim(); if (!scenario) { output.textContent = "导出前必须填写测试场景"; return; } record.config = { ...(record.config || {}), scenario }; if (record.testType === "tcp") record.config.deviceOutput = byId("wifiTcpDeviceOutput")?.value || record.config.deviceOutput || ""; if (record.testType === "udp") record.config.deviceOutput = byId("wifiUdpDeviceOutput")?.value || record.config.deviceOutput || ""; output.textContent = "正在导出报告"; try { const p = await postJson("/api/performance/report", { record }); output.textContent = `报告已导出：${p.html}`; window.open(p.viewUrl, "_blank", "noopener"); } catch (e) { output.textContent = e.message; } }

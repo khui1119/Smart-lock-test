@@ -1310,6 +1310,18 @@ def test_wifi_performance_keeps_mqtt_blocking_and_concurrency_as_separate_panels
     assert "wifiMqttStageDuration" not in index
 
 
+def test_wifi_start_failure_is_visible_and_validates_rssi_ssid_before_request():
+    root = Path(__file__).resolve().parents[1]
+    performance = (root / "web" / "performance.mjs").read_text(encoding="utf-8")
+
+    assert 'const message = `启动失败：${error}`' in performance
+    assert "wifiOutput.textContent = message" in performance
+    assert "if (controls.message) controls.message.textContent = message" in performance
+    assert 'if (!String(config.lockWifiSsid || "").trim())' in performance
+    assert 'showWifiStartError(panel, "请填写锁端 WiFi SSID，用于 BLE 扫描采集 RSSI")' in performance
+    assert 'byId("wifiLockRssiSsid")?.focus()' in performance
+
+
 def test_ble_concurrency_page_exposes_only_three_esp32_ports():
     root = Path(__file__).resolve().parents[1]
     index = (root / "web" / "index.html").read_text(encoding="utf-8")
