@@ -742,7 +742,7 @@
             <label>最大在途请求数<input id="wifiBlockingInflight" type="number" min="1" max="256" value="1" /></label>
           </div>
           <div class="performance-thresholds"><h3>结果判定阈值</h3><label>最大 MQTT 平均 RTT（毫秒）<input id="wifiBlockingMaxRtt" type="number" min="0" value="1000" /></label><label>最大 MQTT 丢失率（%）<input id="wifiBlockingMaxLoss" type="number" min="0" max="100" step="0.1" value="1" /></label><label>Ping 最大平均时延（毫秒）<input id="wifiBlockingPingMaxAverage" type="number" min="0" value="100" /></label><label>Ping 最大丢包率（%）<input id="wifiBlockingPingMaxLoss" type="number" min="0" max="100" step="0.1" value="1" /></label><label>TCP 最低平均吞吐（Mbps）<input id="wifiBlockingMinThroughput" type="number" min="0" step="0.1" value="1" /></label></div>
-          <p class="performance-hint">同时运行 TCP 满载、Ping 与 MQTT 业务指令轮询，观察网络拥塞时的 MQTT 延迟、丢失和业务回复完整性。</p>
+          <p class="performance-hint">同时运行 TCP 满载、Ping 与单客户端 MQTT 异步持续灌入；按消息间隔发送，不等待上一条回复。每条请求独立 serialNo、独立超时；达到最大在途请求数时暂停注入，待队列释放后继续。</p>
           <label class="performance-scenario">测试场景<textarea id="wifiBlockingScenario" rows="5" placeholder="填写网络负载、消息频率、距离和通过标准"></textarea></label>
           <label class="performance-scenario">设备端 TCP 结果<textarea id="wifiBlockingDeviceOutput" rows="4" placeholder="请粘贴设备端输出"></textarea></label>
           <pre class="command-preview" id="wifiBlockingCommand">iperf + ping + MQTT 业务轮询</pre>

@@ -812,10 +812,13 @@ def _wifi_sections_html(records: list[dict[str, Any]]) -> str:
             output.append(_metric_grid_html("并行 Ping 数据", ping_headers, ping_rows))
         if test_type == "mqtt-blocking":
             mqtt = (record.get("summary") or {}).get("mqtt") or {}
-            output.append(_metric_grid_html("MQTT 业务回复数据", ["发送（条）", "回复（条）", "超时（条）", "丢失率（%）", "平均 RTT（ms）", "P95 RTT（ms）", "最大 RTT（ms）"], [[
+            output.append(_metric_grid_html("MQTT 业务回复数据", ["发送（条）", "回复（条）", "超时（条）", "丢失率（%）", "平均 RTT（ms）", "P95 RTT（ms）", "最大 RTT（ms）", "最大在途 配置/实际（条）", "积压触发（次）", "积压等待（ms）", "迟到回复（条）", "未知回复（条）"], [[
                 _report_scalar(mqtt.get("sent")), _report_scalar(mqtt.get("received")), _report_scalar(mqtt.get("timedOut")),
                 _report_scalar(mqtt.get("lossPercent")), _report_scalar(mqtt.get("averageRttMs")),
                 _report_scalar(mqtt.get("p95RttMs")), _report_scalar(mqtt.get("maxRttMs")),
+                f"{_report_scalar(mqtt.get('maxInflightConfigured'))} / {_report_scalar(mqtt.get('maxInflightObserved'))}",
+                _report_scalar(mqtt.get("backpressureEvents")), _report_scalar(mqtt.get("backpressureWaitMs")),
+                _report_scalar(mqtt.get("lateReplies")), _report_scalar(mqtt.get("unmatchedReplies")),
             ]]))
             output.append(_broker_trace_html(record))
         rssi = (record.get("summary") or {}).get("wifiRssi") or {}
@@ -1215,10 +1218,13 @@ def _markdown(payload: dict[str, Any]) -> str:
                 mqtt = summary.get("mqtt") or {}
                 lines.extend(["", "## MQTT 业务回复数据", ""])
                 lines.extend(_metric_grid_markdown(
-                    ["发送（条）", "回复（条）", "超时（条）", "丢失率（%）", "平均 RTT（ms）", "P95 RTT（ms）", "最大 RTT（ms）"],
+                    ["发送（条）", "回复（条）", "超时（条）", "丢失率（%）", "平均 RTT（ms）", "P95 RTT（ms）", "最大 RTT（ms）", "最大在途 配置/实际（条）", "积压触发（次）", "积压等待（ms）", "迟到回复（条）", "未知回复（条）"],
                     [[_report_scalar(mqtt.get("sent")), _report_scalar(mqtt.get("received")), _report_scalar(mqtt.get("timedOut")),
                       _report_scalar(mqtt.get("lossPercent")), _report_scalar(mqtt.get("averageRttMs")),
-                      _report_scalar(mqtt.get("p95RttMs")), _report_scalar(mqtt.get("maxRttMs"))]],
+                      _report_scalar(mqtt.get("p95RttMs")), _report_scalar(mqtt.get("maxRttMs")),
+                      f"{_report_scalar(mqtt.get('maxInflightConfigured'))} / {_report_scalar(mqtt.get('maxInflightObserved'))}",
+                      _report_scalar(mqtt.get("backpressureEvents")), _report_scalar(mqtt.get("backpressureWaitMs")),
+                      _report_scalar(mqtt.get("lateReplies")), _report_scalar(mqtt.get("unmatchedReplies"))]],
                 ))
             rssi = summary.get("wifiRssi") or {}
             lines.extend(["", "## 锁端 WiFi RSSI（BLE 扫描）", ""])

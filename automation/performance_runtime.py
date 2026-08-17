@@ -971,31 +971,77 @@ class WifiPerformanceSession:
 
     def _mqtt_blocking_worker(self) -> None:
         cfg = self.config.get("mqtt") or {}
-        result = {"sent": 0, "received": 0, "timedOut": 0, "lossPercent": 0.0, "minRttMs": None, "averageRttMs": None, "maxRttMs": None, "p95RttMs": None}
+        result = {
+            "sent": 0, "received": 0, "timedOut": 0, "publishFailed": 0,
+            "lateReplies": 0, "unmatchedReplies": 0, "cancelled": 0,
+            "lossPercent": 0.0, "minRttMs": None, "averageRttMs": None,
+            "maxRttMs": None, "p95RttMs": None,
+            "maxInflightConfigured": int(cfg.get("inflight") or 1),
+            "maxInflightObserved": 0, "backpressureEvents": 0,
+            "backpressureWaitMs": 0.0,
+        }
         rtts: list[float] = []
         trace_serials: list[str] = []
         trace_sent_times: dict[str, int] = {}
+        client = None
+        pending: dict[str, dict[str, Any]] = {}
+        timed_out_serials: set[str] = set()
+        lock = threading.Lock()
         try:
             import importlib
             mqtt = importlib.import_module("paho.mqtt.client")
-            pending: dict[str, float] = {}
-            lock = threading.Lock()
-            client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=cfg.get("clientId") or f"wifi-blocking-{self.session_id}")
-            if hasattr(client, "max_inflight_messages_set"):
-                client.max_inflight_messages_set(cfg.get("inflight", 1))
+            max_inflight = max(1, int(cfg.get("inflight") or 1))
+            timeout_seconds = max(0.001, float(cfg["timeoutMs"]) / 1000.0)
+            interval_seconds = max(0.0, float(cfg["intervalMs"]) / 1000.0)
+            client = mqtt.Client(
+                mqtt.CallbackAPIVersion.VERSION2,
+                client_id=cfg.get("clientId") or f"wifi-blocking-{self.session_id}",
+            )
             if cfg.get("username"):
                 client.username_pw_set(cfg.get("username"), cfg.get("password") or None)
+
             def on_message(_client, _userdata, message):
                 try:
                     payload = json.loads(message.payload.decode("utf-8", errors="replace"))
                 except Exception:
                     return
-                serial = payload.get("serialNo") if isinstance(payload, dict) else None
+                serial = str(payload.get("serialNo") or "") if isinstance(payload, dict) else ""
+                now = time.monotonic()
                 with lock:
-                    started = pending.pop(str(serial), None)
-                if started is not None:
-                    rtts.append((time.monotonic() - started) * 1000)
-                    result["received"] += 1
+                    request = pending.pop(serial, None)
+                    if request is not None:
+                        rtt_ms = (now - request["started"]) * 1000
+                        rtts.append(rtt_ms)
+                        result["received"] += 1
+                    elif serial and serial in timed_out_serials:
+                        result["lateReplies"] += 1
+                        rtt_ms = None
+                    else:
+                        result["unmatchedReplies"] += 1
+                        rtt_ms = None
+                with self.lock:
+                    if request is not None:
+                        self.lines.append(
+                            f"[mqtt] recv {request['name']} serialNo={serial} RTT={rtt_ms:.1f}ms"
+                        )
+                    elif serial and serial in timed_out_serials:
+                        self.lines.append(f"[mqtt] late-reply serialNo={serial}")
+                    else:
+                        self.lines.append(f"[mqtt] unmatched-reply serialNo={serial or '-'}")
+
+            def expire_pending(now: float) -> None:
+                expired: list[tuple[str, dict[str, Any]]] = []
+                with lock:
+                    for serial, request in list(pending.items()):
+                        if now - request["started"] >= timeout_seconds:
+                            expired.append((serial, pending.pop(serial)))
+                            timed_out_serials.add(serial)
+                    result["timedOut"] += len(expired)
+                if expired:
+                    with self.lock:
+                        for serial, request in expired:
+                            self.lines.append(f"[mqtt] timeout {request['name']} serialNo={serial}")
+
             client.on_message = on_message
             client.connect(cfg["host"], cfg["port"], keepalive=cfg.get("keepalive", 30))
             client.subscribe(protocol.CMD_REPLY_TOPIC, qos=0)
@@ -1003,38 +1049,92 @@ class WifiPerformanceSession:
             operations = list(cfg.get("operations") or [])
             if not operations:
                 raise protocol.ProtocolError("MQTT 堵塞压测没有可执行业务指令")
-            for index in range(cfg["count"]):
-                if self.mqtt_stop.is_set():
-                    break
-                operation = operations[index % len(operations)]
-                message = protocol.cmd_request(operation["cmd"], cfg["uuid"], operation.get("data"))
-                serial_no = str(message.payload["serialNo"])
-                trace_serials.append(serial_no)
-                trace_sent_times[serial_no] = time.time_ns() // 1000
+
+            sent_index = 0
+            next_send_at = time.monotonic()
+            backpressure_started: float | None = None
+            while sent_index < cfg["count"] and not self.mqtt_stop.is_set():
+                now = time.monotonic()
+                expire_pending(now)
                 with lock:
-                    pending[serial_no] = time.monotonic()
-                client.publish(protocol.command_topic(cfg["uuid"]), json.dumps(message.payload, ensure_ascii=False, separators=(",", ":")), qos=0)
-                result["sent"] += 1
-                with self.lock:
-                    self.lines.append(f"[mqtt] send {operation['name']} serialNo={serial_no}")
-                deadline = time.monotonic() + cfg["timeoutMs"] / 1000
-                while time.monotonic() < deadline and serial_no in pending and not self.mqtt_stop.is_set():
-                    time.sleep(0.01)
-                with lock:
-                    if serial_no in pending:
-                        pending.pop(serial_no, None)
-                        result["timedOut"] += 1
+                    pending_count = len(pending)
+                if pending_count >= max_inflight:
+                    if backpressure_started is None:
+                        backpressure_started = now
+                        result["backpressureEvents"] += 1
+                else:
+                    if backpressure_started is not None:
+                        result["backpressureWaitMs"] += (now - backpressure_started) * 1000
+                        backpressure_started = None
+                    if now >= next_send_at:
+                        operation = operations[sent_index % len(operations)]
+                        message = protocol.cmd_request(operation["cmd"], cfg["uuid"], operation.get("data"))
+                        serial_no = str(message.payload["serialNo"])
+                        started = time.monotonic()
+                        trace_serials.append(serial_no)
+                        trace_sent_times[serial_no] = time.time_ns() // 1000
+                        with lock:
+                            pending[serial_no] = {"started": started, "name": operation["name"]}
+                            current_inflight = len(pending)
+                            result["maxInflightObserved"] = max(result["maxInflightObserved"], current_inflight)
+                        publish_info = client.publish(
+                            protocol.command_topic(cfg["uuid"]),
+                            json.dumps(message.payload, ensure_ascii=False, separators=(",", ":")),
+                            qos=0,
+                        )
+                        result["sent"] += 1
+                        sent_index += 1
                         with self.lock:
-                            self.lines.append(f"[mqtt] timeout {operation['name']} serialNo={serial_no}")
-                if cfg["intervalMs"]:
-                    time.sleep(cfg["intervalMs"] / 1000)
-            client.loop_stop()
-            client.disconnect()
-            result["lossPercent"] = round(result["timedOut"] * 100 / result["sent"], 3) if result["sent"] else 100.0
+                            self.lines.append(
+                                f"[mqtt] send {operation['name']} serialNo={serial_no} "
+                                f"inflight={current_inflight}/{max_inflight}"
+                            )
+                        if getattr(publish_info, "rc", 0):
+                            with lock:
+                                pending.pop(serial_no, None)
+                                result["publishFailed"] += 1
+                            with self.lock:
+                                self.lines.append(
+                                    f"[mqtt] publish-failed {operation['name']} serialNo={serial_no} "
+                                    f"rc={getattr(publish_info, 'rc', '-')}"
+                                )
+                        next_send_at = started + interval_seconds
+                        continue
+                time.sleep(0.005)
+
+            while not self.mqtt_stop.is_set():
+                now = time.monotonic()
+                expire_pending(now)
+                with lock:
+                    if not pending:
+                        break
+                time.sleep(0.005)
+
+            if backpressure_started is not None:
+                result["backpressureWaitMs"] += (time.monotonic() - backpressure_started) * 1000
+            if self.mqtt_stop.is_set():
+                with lock:
+                    result["cancelled"] = len(pending)
+                    pending.clear()
+            failures = result["timedOut"] + result["publishFailed"]
+            result["lossPercent"] = round(failures * 100 / result["sent"], 3) if result["sent"] else 100.0
+            result["backpressureWaitMs"] = round(result["backpressureWaitMs"], 3)
             if rtts:
-                result.update({"minRttMs": round(min(rtts), 3), "averageRttMs": round(sum(rtts) / len(rtts), 3), "maxRttMs": round(max(rtts), 3), "p95RttMs": _percentile(rtts, 0.95)})
+                result.update({
+                    "minRttMs": round(min(rtts), 3),
+                    "averageRttMs": round(sum(rtts) / len(rtts), 3),
+                    "maxRttMs": round(max(rtts), 3),
+                    "p95RttMs": _percentile(rtts, 0.95),
+                })
         except Exception as exc:
             result["error"] = str(exc)
+        finally:
+            if client is not None:
+                try:
+                    client.loop_stop()
+                    client.disconnect()
+                except Exception:
+                    pass
         with self.lock:
             from automation.embedded_mqtt_broker import EMBEDDED_BROKER
             result["brokerTrace"] = EMBEDDED_BROKER.trace_for_mqtt(
