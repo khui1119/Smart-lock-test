@@ -239,6 +239,8 @@ def build_wifi_command(body: dict[str, Any]) -> tuple[list[str], dict[str, Any]]
     config["scenario"] = scenario
     config["lockWifiSsid"] = lock_wifi_ssid
     config["bleSessionId"] = ble_session_id
+    if test_type in {"tcp", "udp", "stress"}:
+        config["deviceOutput"] = str(body.get("deviceOutput") or "")
     config["wifiRssiIntervalSeconds"] = _integer(
         {"wifiRssiIntervalSeconds": body.get("wifiRssiIntervalSeconds", 5)},
         "wifiRssiIntervalSeconds",

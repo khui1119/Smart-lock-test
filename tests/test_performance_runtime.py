@@ -90,11 +90,13 @@ def test_build_wifi_stress_combines_tcp_and_ping(monkeypatch: pytest.MonkeyPatch
             "pingCount": 60,
             "pingTimeoutMs": 3000,
             "lockWifiSsid": "test-ap",
+            "deviceOutput": "TCP_RX:[Total] 0.00-60.00 30 MBytes 4 Mbits/sec",
         }
     )
 
     assert command[-8:] == ["-c", "192.168.1.20", "-p", "5001", "-P", "4", "-t", "60", "-i", "1"][-8:]
     assert config["pingCommand"] == ["ping", "192.168.1.20", "-l", "1024", "-n", "60"]
+    assert config["deviceOutput"].startswith("TCP_RX:[Total]")
 
 
 def test_mqtt_blocking_uses_generated_client_id(monkeypatch: pytest.MonkeyPatch):
@@ -530,6 +532,20 @@ def test_tcp_device_output_completes_server_summary():
         "deviceAverageRate": {"value": 5.202, "unit": "Mbits/sec"},
         "deviceOutputParsed": True,
     }
+
+
+def test_wifi_stress_device_output_enriches_nested_tcp_summary():
+    record = {
+        "testType": "stress",
+        "config": {"deviceOutput": "TCP_RX:[Total] 0.00-10.04 6.226 MBytes 5.202 Mbits/sec"},
+        "summary": {"tcp": {"averageRate": {"value": 5.3, "unit": "Mbits/sec"}}, "ping": {}},
+    }
+
+    enriched = performance_reporting._enrich_tcp_record(record)
+
+    assert enriched["summary"]["tcp"]["deviceDurationSeconds"] == 10.04
+    assert enriched["summary"]["tcp"]["deviceReceivedData"] == {"value": 6.226, "unit": "MBytes"}
+    assert enriched["summary"]["tcp"]["deviceAverageRate"] == {"value": 5.202, "unit": "Mbits/sec"}
 
 
 def test_udp_device_output_accepts_space_after_interval_dash():

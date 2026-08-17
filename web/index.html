@@ -718,6 +718,7 @@
           </div>
           <p class="performance-hint">安全压测仅叠加TCP吞吐和Ping，不发送任何开锁、落锁、重启或配置命令。</p>
           <label class="performance-scenario">测试场景<textarea id="wifiStressScenario" rows="6" placeholder="填写距离、隔墙、AP、干扰源、持续时间和通过标准"></textarea></label>
+          <label class="performance-scenario">设备端 TCP 结果<textarea id="wifiStressDeviceOutput" rows="4" placeholder="请粘贴设备端输出"></textarea></label>
           <pre class="command-preview" id="wifiStressCommand">iperf + ping</pre>
           <div class="performance-actions"><button type="button" class="primary" data-performance-run="stress">开始压测</button><button type="button" class="danger" data-performance-stop disabled>停止</button><button type="button" data-performance-export disabled>导出报告</button></div>
         </article>

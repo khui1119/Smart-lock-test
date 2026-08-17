@@ -556,7 +556,8 @@ def _enrich_udp_record(record: dict[str, Any]) -> dict[str, Any]:
 
 
 def _enrich_tcp_record(record: dict[str, Any]) -> dict[str, Any]:
-    if record.get("testType") != "tcp":
+    test_type = record.get("testType")
+    if test_type not in {"tcp", "stress"}:
         return record
     clean = dict(record)
     config = dict(clean.get("config") or {})
@@ -564,7 +565,12 @@ def _enrich_tcp_record(record: dict[str, Any]) -> dict[str, Any]:
     if parsed is None:
         return clean
     summary = dict(clean.get("summary") or {})
-    summary.update(parsed)
+    if test_type == "stress":
+        tcp_summary = dict(summary.get("tcp") or {})
+        tcp_summary.update(parsed)
+        summary["tcp"] = tcp_summary
+    else:
+        summary.update(parsed)
     clean["config"] = config
     clean["summary"] = summary
     return clean
@@ -1303,7 +1309,7 @@ def save_performance_report(body: dict[str, Any]) -> dict[str, Any]:
     else:
         if not str((record.get("config") or {}).get("scenario") or "").strip():
             raise protocol.ProtocolError("导出报告前必须填写测试场景")
-        if record.get("testType") == "tcp" and _parse_tcp_device_output((record.get("config") or {}).get("deviceOutput")) is None:
+        if record.get("testType") in {"tcp", "stress"} and _parse_tcp_device_output((record.get("config") or {}).get("deviceOutput")) is None:
             raise protocol.ProtocolError("请填写设备端结果")
         if record.get("testType") == "udp" and _parse_udp_device_output((record.get("config") or {}).get("deviceOutput")) is None:
             raise protocol.ProtocolError("请填写设备端结果")
