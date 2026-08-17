@@ -370,6 +370,22 @@ def test_wifi_stability_report_includes_metrics_and_threshold_table(tmp_path: Pa
     html = Path(result["html"]).read_text(encoding="utf-8")
     assert "WiFi 稳定性与 MQTT 长连接数据" in html
     assert "阈值判定明细" in html
+    assert 'class="metric-grid"' in html
+    assert html.count('class="metric-card"') >= 9
+    assert "<th>Ping 发送/接收（个）</th>" not in html
+
+
+def test_report_metric_grid_uses_compact_cards_and_paired_markdown_rows():
+    headers = ["A", "B", "C", "D", "E"]
+    rows = [["1", "2", "3", "4", "5"]]
+
+    report_html = performance_reporting._metric_grid_html("Summary", headers, rows)
+    markdown = performance_reporting._metric_grid_markdown(headers, rows)
+
+    assert report_html.count('class="metric-card"') == 5
+    assert '<table' not in report_html
+    assert markdown[:2] == ["| 指标 | 数值 | 指标 | 数值 |", "|---|---:|---|---:|"]
+    assert markdown[-1] == "| E | 5 |  |  |"
 
 
 def test_wifi_report_labels_and_thresholds_include_units(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -385,6 +401,8 @@ def test_wifi_report_labels_and_thresholds_include_units(tmp_path: Path, monkeyp
     assert "平均延迟（ms）" in html
     assert "2.00 ms" in html and "1.00%" in html
     assert "包大小（Bytes）" in markdown
+    assert 'class="metric-grid"' in html
+    assert "| 指标 | 数值 | 指标 | 数值 |" in markdown
 
 
 def test_udp_summary_reads_last_iperf2_result():
