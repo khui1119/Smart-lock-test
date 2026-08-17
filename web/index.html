@@ -744,6 +744,7 @@
           <div class="performance-thresholds"><h3>结果判定阈值</h3><label>最大 MQTT 平均 RTT（毫秒）<input id="wifiBlockingMaxRtt" type="number" min="0" value="1000" /></label><label>最大 MQTT 丢失率（%）<input id="wifiBlockingMaxLoss" type="number" min="0" max="100" step="0.1" value="1" /></label><label>Ping 最大平均时延（毫秒）<input id="wifiBlockingPingMaxAverage" type="number" min="0" value="100" /></label><label>Ping 最大丢包率（%）<input id="wifiBlockingPingMaxLoss" type="number" min="0" max="100" step="0.1" value="1" /></label><label>TCP 最低平均吞吐（Mbps）<input id="wifiBlockingMinThroughput" type="number" min="0" step="0.1" value="1" /></label></div>
           <p class="performance-hint">同时运行 TCP 满载、Ping 与 MQTT 业务指令轮询，观察网络拥塞时的 MQTT 延迟、丢失和业务回复完整性。</p>
           <label class="performance-scenario">测试场景<textarea id="wifiBlockingScenario" rows="5" placeholder="填写网络负载、消息频率、距离和通过标准"></textarea></label>
+          <label class="performance-scenario">设备端 TCP 结果<textarea id="wifiBlockingDeviceOutput" rows="4" placeholder="请粘贴设备端输出"></textarea></label>
           <pre class="command-preview" id="wifiBlockingCommand">iperf + ping + MQTT 业务轮询</pre>
           <div class="performance-actions"><button type="button" class="primary" data-performance-run="mqtt-blocking">开始堵塞压测</button><button type="button" class="danger" data-performance-stop disabled>停止</button><button type="button" data-performance-export disabled>导出报告</button></div>
         </article>

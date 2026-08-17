@@ -1320,6 +1320,16 @@ def test_wifi_stress_accepts_and_exports_tcp_device_output():
     assert 'if (record.testType === "stress") record.config.deviceOutput = byId("wifiStressDeviceOutput")?.value' in performance
 
 
+def test_mqtt_blocking_accepts_and_exports_tcp_device_output():
+    root = Path(__file__).resolve().parents[1]
+    index = (root / "web" / "index.html").read_text(encoding="utf-8")
+    performance = (root / "web" / "performance.mjs").read_text(encoding="utf-8")
+
+    assert 'id="wifiBlockingDeviceOutput"' in index
+    assert 'deviceOutput: byId("wifiBlockingDeviceOutput")?.value || ""' in performance
+    assert 'if (record.testType === "mqtt-blocking") record.config.deviceOutput = byId("wifiBlockingDeviceOutput")?.value' in performance
+
+
 def test_wifi_start_failure_is_visible_and_validates_rssi_ssid_before_request():
     root = Path(__file__).resolve().parents[1]
     performance = (root / "web" / "performance.mjs").read_text(encoding="utf-8")

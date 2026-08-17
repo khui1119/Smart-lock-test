@@ -557,7 +557,7 @@ def _enrich_udp_record(record: dict[str, Any]) -> dict[str, Any]:
 
 def _enrich_tcp_record(record: dict[str, Any]) -> dict[str, Any]:
     test_type = record.get("testType")
-    if test_type not in {"tcp", "stress"}:
+    if test_type not in {"tcp", "stress", "mqtt-blocking"}:
         return record
     clean = dict(record)
     config = dict(clean.get("config") or {})
@@ -565,7 +565,7 @@ def _enrich_tcp_record(record: dict[str, Any]) -> dict[str, Any]:
     if parsed is None:
         return clean
     summary = dict(clean.get("summary") or {})
-    if test_type == "stress":
+    if test_type in {"stress", "mqtt-blocking"}:
         tcp_summary = dict(summary.get("tcp") or {})
         tcp_summary.update(parsed)
         summary["tcp"] = tcp_summary
@@ -789,6 +789,8 @@ def _wifi_sections_html(records: list[dict[str, Any]]) -> str:
             title, table = "UDP 测试数据", _wifi_udp_rows(record)
         elif test_type == "stress":
             title, table = "WiFi 压测 TCP 主指标（[SUM] 合计）", _wifi_tcp_rows(record)
+        elif test_type == "mqtt-blocking":
+            title, table = "MQTT 消息堵塞 TCP 主指标", _wifi_tcp_rows(record)
         elif test_type == "wifi-stability":
             title, table = "WiFi 稳定性与 MQTT 长连接数据", _wifi_stability_rows(record)
         else:
@@ -799,15 +801,23 @@ def _wifi_sections_html(records: list[dict[str, Any]]) -> str:
         output.append(_metric_grid_html(title, headers, rows))
         if test_type == "wifi-stability":
             output.append(_wifi_stability_business_html(record))
-        if test_type in {"tcp", "stress"}:
+        if test_type in {"tcp", "stress", "mqtt-blocking"}:
             detail_headers, detail_rows = _wifi_tcp_connection_rows(record)
             if detail_rows:
                 output.append(_wifi_table_html("各 TCP 连接明细", detail_headers, detail_rows))
-        if test_type == "stress":
+        if test_type in {"stress", "mqtt-blocking"}:
             root_summary, config = record.get("summary") or {}, record.get("config") or {}
             ping_record = {"config": {"size": config.get("pingSize")}, "summary": root_summary.get("ping") or {}}
             ping_headers, ping_rows = _wifi_ping_rows(ping_record)
             output.append(_metric_grid_html("并行 Ping 数据", ping_headers, ping_rows))
+        if test_type == "mqtt-blocking":
+            mqtt = (record.get("summary") or {}).get("mqtt") or {}
+            output.append(_metric_grid_html("MQTT 业务回复数据", ["发送（条）", "回复（条）", "超时（条）", "丢失率（%）", "平均 RTT（ms）", "P95 RTT（ms）", "最大 RTT（ms）"], [[
+                _report_scalar(mqtt.get("sent")), _report_scalar(mqtt.get("received")), _report_scalar(mqtt.get("timedOut")),
+                _report_scalar(mqtt.get("lossPercent")), _report_scalar(mqtt.get("averageRttMs")),
+                _report_scalar(mqtt.get("p95RttMs")), _report_scalar(mqtt.get("maxRttMs")),
+            ]]))
+            output.append(_broker_trace_html(record))
         rssi = (record.get("summary") or {}).get("wifiRssi") or {}
         output.append(_metric_grid_html("锁端 WiFi RSSI（BLE 扫描）", ["采集状态", "采集间隔（秒）", "有效样本数", "最小（dBm）", "平均（dBm）", "最大（dBm）"], [[
             "已采集" if rssi.get("available") else f"未采集：{rssi.get('error') or '未知错误'}",
@@ -1186,17 +1196,30 @@ def _markdown(payload: dict[str, Any]) -> str:
     lines = [f"# {title}", "", f"生成时间：{payload['generatedAt']}", f"测试类型：{test_type}", f"测试场景：{config.get('scenario') or '-'}"]
     if record.get("kind") == "wifi-performance":
         lines.extend([f"执行指令：{'；'.join(_wifi_command_lines(record)) or '-'}"])
-        if record.get("testType") in {"ping", "tcp", "udp", "stress", "wifi-stability"}:
+        if record.get("testType") in {"ping", "tcp", "udp", "stress", "mqtt-blocking", "wifi-stability"}:
             lines.extend(["", "## 统计信息"])
-            headers, rows = (_wifi_ping_rows(record) if record.get("testType") == "ping" else _wifi_tcp_rows(record) if record.get("testType") in {"tcp", "stress"} else _wifi_udp_rows(record) if record.get("testType") == "udp" else _wifi_stability_rows(record))
+            headers, rows = (_wifi_ping_rows(record) if record.get("testType") == "ping" else _wifi_tcp_rows(record) if record.get("testType") in {"tcp", "stress", "mqtt-blocking"} else _wifi_udp_rows(record) if record.get("testType") == "udp" else _wifi_stability_rows(record))
             lines.extend(_metric_grid_markdown(headers, rows))
             if record.get("testType") == "wifi-stability":
                 lines.extend(_wifi_stability_business_markdown(record))
-            if record.get("testType") in {"tcp", "stress"}:
+            if record.get("testType") in {"tcp", "stress", "mqtt-blocking"}:
                 detail_headers, detail_rows = _wifi_tcp_connection_rows(record)
                 if detail_rows:
                     lines.extend(["", "## 各 TCP 连接明细", "", "| " + " | ".join(detail_headers) + " |", "|" + "|".join("---" for _ in detail_headers) + "|"])
                     lines.extend("| " + " | ".join(value.replace("\n", " / ") for value in row) + " |" for row in detail_rows)
+            if record.get("testType") == "mqtt-blocking":
+                ping_record = {"config": {"size": config.get("pingSize")}, "summary": summary.get("ping") or {}}
+                ping_headers, ping_rows = _wifi_ping_rows(ping_record)
+                lines.extend(["", "## 并行 Ping 数据", ""])
+                lines.extend(_metric_grid_markdown(ping_headers, ping_rows))
+                mqtt = summary.get("mqtt") or {}
+                lines.extend(["", "## MQTT 业务回复数据", ""])
+                lines.extend(_metric_grid_markdown(
+                    ["发送（条）", "回复（条）", "超时（条）", "丢失率（%）", "平均 RTT（ms）", "P95 RTT（ms）", "最大 RTT（ms）"],
+                    [[_report_scalar(mqtt.get("sent")), _report_scalar(mqtt.get("received")), _report_scalar(mqtt.get("timedOut")),
+                      _report_scalar(mqtt.get("lossPercent")), _report_scalar(mqtt.get("averageRttMs")),
+                      _report_scalar(mqtt.get("p95RttMs")), _report_scalar(mqtt.get("maxRttMs"))]],
+                ))
             rssi = summary.get("wifiRssi") or {}
             lines.extend(["", "## 锁端 WiFi RSSI（BLE 扫描）", ""])
             lines.extend(_metric_grid_markdown(
@@ -1210,7 +1233,7 @@ def _markdown(payload: dict[str, Any]) -> str:
                     _report_scalar(rssi.get("rssiDbmMax")),
                 ]],
             ))
-    if not (record.get("kind") == "wifi-performance" and record.get("testType") in {"ping", "tcp", "udp", "stress", "wifi-stability"}):
+    if not (record.get("kind") == "wifi-performance" and record.get("testType") in {"ping", "tcp", "udp", "stress", "mqtt-blocking", "wifi-stability"}):
         lines.extend(["", "## 统计信息", "", "| 指标 | 数值 | 指标 | 数值 |", "|---|---:|---|---:|"])
         lines.extend("| " + " | ".join(str(item if item is not None else "-") for item in row) + " |" for row in _rows(summary, record.get("testType", "")))
     if record.get("kind") == "ble-performance" and record.get("testType") in {"timing", "cycle"}:
@@ -1242,7 +1265,7 @@ def _html(payload: dict[str, Any]) -> str:
         title = _performance_report_title(record)
         scenario = str(config.get("scenario") or "-")
         test_type = _REPORT_TEST_TYPES.get(record.get("testType"), str(record.get("testType") or "-"))
-        if record.get("kind") == "wifi-performance" and record.get("testType") in {"ping", "tcp", "udp", "stress", "wifi-stability"}:
+        if record.get("kind") == "wifi-performance" and record.get("testType") in {"ping", "tcp", "udp", "stress", "mqtt-blocking", "wifi-stability"}:
             sections = _wifi_sections_html([record])
         else:
             rows = "".join(f"<tr><td>{html.escape(str(a))}</td><td>{html.escape(str(b if b is not None else '-'))}</td></tr>" for a, b in _rows(summary, record.get("testType", "")))
@@ -1311,7 +1334,7 @@ def save_performance_report(body: dict[str, Any]) -> dict[str, Any]:
     else:
         if not str((record.get("config") or {}).get("scenario") or "").strip():
             raise protocol.ProtocolError("导出报告前必须填写测试场景")
-        if record.get("testType") in {"tcp", "stress"} and _parse_tcp_device_output((record.get("config") or {}).get("deviceOutput")) is None:
+        if record.get("testType") in {"tcp", "stress", "mqtt-blocking"} and _parse_tcp_device_output((record.get("config") or {}).get("deviceOutput")) is None:
             raise protocol.ProtocolError("请填写设备端结果")
         if record.get("testType") == "udp" and _parse_udp_device_output((record.get("config") or {}).get("deviceOutput")) is None:
             raise protocol.ProtocolError("请填写设备端结果")

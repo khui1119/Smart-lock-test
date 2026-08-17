@@ -107,11 +107,13 @@ def test_mqtt_blocking_uses_generated_client_id(monkeypatch: pytest.MonkeyPatch)
             "pingSize": 32, "pingCount": 10, "mqttCount": 1, "mqttIntervalMs": 0, "mqttTimeoutMs": 1000, "mqttInflight": 1,
             "mqtt": {"host": "broker.example", "port": 1883, "uuid": "device-uuid", "clientId": "ignored-user-value"},
             "lockWifiSsid": "test-ap",
+            "deviceOutput": "TCP_RX:[Total] 0.00-10.00 6.2 MBytes 5.2 Mbits/sec",
         }
     )
 
     assert config["mqtt"]["clientId"].startswith("wifi-blocking-")
     assert config["mqtt"]["clientId"] != "ignored-user-value"
+    assert config["deviceOutput"].startswith("TCP_RX:[Total]")
     assert [item["cmd"] for item in config["mqtt"]["operations"]] == [
         "getConfig", "getConfig", "getConfig", "getPermission", "insertPermission",
         "getPermission", "delPermission", "control", "getConfig", "control",
@@ -576,6 +578,46 @@ def test_wifi_stress_device_output_enriches_nested_tcp_summary():
     assert enriched["summary"]["tcp"]["deviceDurationSeconds"] == 10.04
     assert enriched["summary"]["tcp"]["deviceReceivedData"] == {"value": 6.226, "unit": "MBytes"}
     assert enriched["summary"]["tcp"]["deviceAverageRate"] == {"value": 5.202, "unit": "Mbits/sec"}
+
+
+def test_mqtt_blocking_device_output_enriches_nested_tcp_summary():
+    record = {
+        "testType": "mqtt-blocking",
+        "config": {"deviceOutput": "TCP_RX:[Total] 0.00-10.04 6.226 MBytes 5.202 Mbits/sec"},
+        "summary": {"tcp": {}, "ping": {}, "mqtt": {}},
+    }
+
+    enriched = performance_reporting._enrich_tcp_record(record)
+
+    assert enriched["summary"]["tcp"]["deviceDurationSeconds"] == 10.04
+    assert enriched["summary"]["tcp"]["deviceReceivedData"] == {"value": 6.226, "unit": "MBytes"}
+
+
+def test_mqtt_blocking_report_shows_device_tcp_and_mqtt_reply_metrics(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(performance_reporting, "REPORT_ROOT", tmp_path)
+    result = performance_reporting.save_performance_report({"record": {
+        "kind": "wifi-performance", "testType": "mqtt-blocking", "command": "iperf -P 1",
+        "secondaryCommand": "ping 192.168.1.2", "config": {
+            "scenario": "lab", "duration": 10, "pingSize": 32,
+            "deviceOutput": "TCP_RX:[Total] 0.00-10.04 6.226 MBytes 5.202 Mbits/sec",
+        },
+        "summary": {
+            "tcp": {"durationSeconds": 10, "transfer": {"value": 6.2, "unit": "MBytes"},
+                    "averageRate": {"value": 5.2, "unit": "Mbits/sec"}},
+            "ping": {"sent": 10, "received": 10, "lost": 0, "lossPercent": 0, "averageMs": 3},
+            "mqtt": {"sent": 10, "received": 9, "timedOut": 1, "lossPercent": 10,
+                     "averageRttMs": 120, "p95RttMs": 180, "maxRttMs": 200},
+            "wifiRssi": {"available": False, "samples": 0, "intervalSeconds": 5},
+        },
+        "evaluation": {"message": "失败"},
+    }})
+
+    report = json.loads(Path(result["json"]).read_text(encoding="utf-8"))["record"]
+    html = Path(result["html"]).read_text(encoding="utf-8")
+    assert report["summary"]["tcp"]["deviceDurationSeconds"] == 10.04
+    assert "设备接收时长（s）" in html
+    assert "MQTT 业务回复数据" in html
+    assert "超时（条）" in html
 
 
 def test_udp_device_output_accepts_space_after_interval_dash():
