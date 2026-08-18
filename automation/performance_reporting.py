@@ -812,6 +812,53 @@ def _metric_grid_markdown(headers: list[str], rows: list[list[str]]) -> list[str
     return lines
 
 
+def _precondition_groups(headers: list[str], row: list[str]) -> list[tuple[str, list[str], list[str]]]:
+    groups: list[tuple[str, list[str], list[str]]] = []
+    positions: dict[str, int] = {}
+    for label, value in zip(headers, row):
+        category, separator, metric = str(label).partition(" · ")
+        if not separator:
+            category, metric = "通用", category
+        if category not in positions:
+            positions[category] = len(groups)
+            groups.append((category, [], []))
+        _name, labels, values = groups[positions[category]]
+        labels.append(metric)
+        values.append(value)
+    return groups
+
+
+def _precondition_groups_html(title: str, headers: list[str], rows: list[list[str]]) -> str:
+    if len(rows) != 1 or len(headers) != len(rows[0]):
+        return _metric_grid_html(title, headers, rows)
+    sections = []
+    for category, labels, values in _precondition_groups(headers, rows[0]):
+        cards = "".join(
+            '<div class="metric-card">'
+            f'<div class="metric-label">{html.escape(label)}</div>'
+            f'<div class="metric-value">{html.escape(str(value)).replace(chr(10), "<br>")}</div>'
+            '</div>'
+            for label, value in zip(labels, values)
+        )
+        sections.append(
+            '<section class="precondition-group">'
+            f'<h3>{html.escape(category)}</h3><div class="metric-grid">{cards}</div>'
+            '</section>'
+        )
+    return f'<h2>{html.escape(title)}</h2>' + "".join(sections)
+
+
+def _precondition_groups_markdown(headers: list[str], rows: list[list[str]], heading_level: int = 3) -> list[str]:
+    if len(rows) != 1 or len(headers) != len(rows[0]):
+        return _metric_grid_markdown(headers, rows)
+    lines: list[str] = []
+    for category, labels, values in _precondition_groups(headers, rows[0]):
+        lines.extend([f"{'#' * heading_level} {category}", ""])
+        lines.extend(_metric_grid_markdown(labels, [values]))
+        lines.append("")
+    return lines
+
+
 def _wifi_precondition_rows(record: dict[str, Any]) -> tuple[list[str], list[list[str]]]:
     test_type = str(record.get("testType") or "")
     config = record.get("config") or {}
@@ -857,7 +904,7 @@ def _wifi_precondition_rows(record: dict[str, Any]) -> tuple[list[str], list[lis
         timeout_ms = mqtt.get("timeoutMs")
         items = [
             ("Ping · 目标 IP", config.get("host")), ("Ping · 数据长度（Bytes）", config.get("pingSize")),
-            ("Ping · 发送次数", config.get("pingCount")), ("测试持续时长（s）", config.get("duration")),
+            ("Ping · 发送次数", config.get("pingCount")), ("通用 · 测试持续时长（s）", config.get("duration")),
             ("MQTT · Broker", f"{mqtt.get('host') or '-'}:{mqtt.get('port') or '-'}"),
             ("MQTT · 设备 UUID", mqtt.get("uuid")),
             ("MQTT · 随机业务间隔（分钟）", f"{mqtt.get('businessMinIntervalMinutes') or '-'}～{mqtt.get('businessMaxIntervalMinutes') or '-'}"),
@@ -973,7 +1020,7 @@ def _wifi_sections_html(records: list[dict[str, Any]]) -> str:
         commands = "<br>".join(html.escape(item) for item in _wifi_command_lines(record)) or "-"
         condition_headers, condition_rows = _wifi_precondition_rows(record)
         if condition_rows:
-            output.append(_metric_grid_html("前置测试条件", condition_headers, condition_rows))
+            output.append(_precondition_groups_html("前置测试条件", condition_headers, condition_rows))
         output.append(f"<p class=\"report-command\"><strong>执行指令：</strong><code>{commands}</code></p>")
         output.append(_metric_grid_html(title, headers, rows))
         if test_type == "wifi-stability":
@@ -1357,7 +1404,7 @@ def _markdown(payload: dict[str, Any]) -> str:
             condition_headers, condition_rows = _wifi_precondition_rows(item)
             if condition_rows:
                 lines.extend(["### 前置测试条件", ""])
-                lines.extend(_metric_grid_markdown(condition_headers, condition_rows))
+                lines.extend(_precondition_groups_markdown(condition_headers, condition_rows, heading_level=4))
                 lines.append("")
             lines.extend([f"执行指令：{'；'.join(_wifi_command_lines(item)) or '-'}", ""])
             headers, rows = (_wifi_ping_rows(item) if item.get("testType") == "ping" else _wifi_tcp_rows(item) if item.get("testType") in {"tcp", "stress"} else _wifi_udp_rows(item))
@@ -1379,7 +1426,7 @@ def _markdown(payload: dict[str, Any]) -> str:
         condition_headers, condition_rows = _wifi_precondition_rows(record)
         if condition_rows:
             lines.extend(["", "## 前置测试条件", ""])
-            lines.extend(_metric_grid_markdown(condition_headers, condition_rows))
+            lines.extend(_precondition_groups_markdown(condition_headers, condition_rows, heading_level=3))
         lines.extend(["", f"执行指令：{'；'.join(_wifi_command_lines(record)) or '-'}"])
         if record.get("testType") in {"ping", "tcp", "udp", "stress", "mqtt-blocking", "wifi-stability"}:
             lines.extend(["", "## 统计信息"])
@@ -1418,7 +1465,7 @@ def _markdown(payload: dict[str, Any]) -> str:
         condition_headers, condition_rows = _ble_precondition_rows(record)
         if condition_rows:
             lines.extend(["", "## 前置测试条件", ""])
-            lines.extend(_metric_grid_markdown(condition_headers, condition_rows))
+            lines.extend(_precondition_groups_markdown(condition_headers, condition_rows, heading_level=3))
     if not (record.get("kind") == "wifi-performance" and record.get("testType") in {"ping", "tcp", "udp", "stress", "mqtt-blocking", "wifi-stability"}):
         lines.extend(["", "## 统计信息", "", "| 指标 | 数值 | 指标 | 数值 |", "|---|---:|---|---:|"])
         lines.extend("| " + " | ".join(str(item if item is not None else "-") for item in row) + " |" for row in _rows(summary, record.get("testType", "")))
@@ -1462,7 +1509,7 @@ def _html(payload: dict[str, Any]) -> str:
                 condition_headers, condition_rows = _ble_precondition_rows(record)
             else:
                 condition_headers, condition_rows = [], []
-            sections = _metric_grid_html("前置测试条件", condition_headers, condition_rows) if condition_rows else ""
+            sections = _precondition_groups_html("前置测试条件", condition_headers, condition_rows) if condition_rows else ""
             sections += f'<h2>统计信息</h2><div class="table-wrap"><table><thead><tr><th>指标</th><th>数值</th></tr></thead><tbody>{rows}</tbody></table></div>'
             if record.get("testType") in {"timing", "cycle"}:
                 sections += _ble_timing_details_html(record)
@@ -1483,6 +1530,9 @@ code{{display:block;margin-top:6px;padding:9px 12px;border:1px solid #dbe3ec;bor
 .report-command{{margin:18px 0 6px}}
 .metric-grid{{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:12px 0 28px}}
 .metric-grid--four{{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.precondition-group{{margin:10px 0 24px}}
+.precondition-group h3{{margin:12px 0 8px;color:#365772;font-size:16px}}
+.precondition-group .metric-grid{{margin:8px 0 0}}
 .metric-card{{min-width:0;padding:14px 16px;border:1px solid #dbe3ec;border-radius:9px;background:#f8fafc}}
 .metric-label{{margin-bottom:7px;color:#607086;font-size:13px;line-height:1.4}}
 .metric-value{{color:#142033;font-size:17px;font-weight:650;line-height:1.45;word-break:break-word}}

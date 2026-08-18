@@ -852,9 +852,11 @@ def test_mqtt_blocking_report_shows_device_tcp_and_mqtt_reply_metrics(tmp_path: 
     assert "MQTT 业务回复数据" in html
     assert "超时（条）" in html
     assert "前置测试条件" in html
-    assert "TCP · 持续时长（s）" in html
-    assert "Ping · 数据长度（Bytes）" in html
-    assert "MQTT · 消息间隔（ms）" in html
+    assert '<h3>TCP</h3>' in html and "持续时长（s）" in html
+    assert '<h3>Ping</h3>' in html and "数据长度（Bytes）" in html
+    assert '<h3>MQTT</h3>' in html and "消息间隔（ms）" in html
+    assert html.count('class="precondition-group"') == 3
+    assert html.index('<h3>TCP</h3>') < html.index('<h3>Ping</h3>') < html.index('<h3>MQTT</h3>')
     assert "单条应答超时（s）" in html
     assert ">15<" in html
     assert html.index("前置测试条件") < html.index("执行指令")
@@ -886,7 +888,8 @@ def test_each_wifi_report_puts_its_preconditions_before_results(test_type: str, 
     html = performance_reporting._html({"generatedAt": "now", "record": record})
 
     assert "前置测试条件" in html
-    assert expected_label in html
+    category, label = expected_label.split(" · ", 1)
+    assert f"<h3>{category}</h3>" in html and label in html
     assert html.index("前置测试条件") < html.index(result_title)
 
 
@@ -981,9 +984,12 @@ def test_each_single_esp32_ble_report_puts_preconditions_before_results(test_typ
     markdown = performance_reporting._markdown({"generatedAt": "now", "record": record})
 
     assert "前置测试条件" in html and "前置测试条件" in markdown
-    assert expected_label in html and expected_label in markdown
+    category, label = expected_label.split(" · ", 1)
+    assert f"<h3>{category}</h3>" in html and label in html
+    assert f"### {category}" in markdown and label in markdown
     assert html.index("前置测试条件") < html.index("统计信息")
-    assert "ESP32 · 串口" in html and "BLE · RSSI 采集间隔（s）" in html
+    assert '<h3>ESP32</h3>' in html and "串口" in html
+    assert '<h3>门锁</h3>' in html and '<h3>BLE</h3>' in html and "RSSI 采集间隔（s）" in html
     assert "00112233445566778899AABBCCDDEEFF" not in html
 
 
@@ -1003,7 +1009,7 @@ def test_ble_three_client_report_preconditions_include_ports_and_concurrency_lad
 
     assert "前置测试条件" in html
     assert "COM3 / COM4 / COM5" in html
-    assert "并发压测 · 并发阶梯" in html and "1 → 2 → 3" in html
+    assert '<h3>并发压测</h3>' in html and "并发阶梯" in html and "1 → 2 → 3" in html
     assert html.index("前置测试条件") < html.index("统计信息")
 
 
