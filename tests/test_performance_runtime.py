@@ -266,7 +266,9 @@ def test_mqtt_blocking_counts_after_timeout_reply_in_rtt_and_broker_window(monke
     assert summary["lossPercent"] == 0
     assert summary["averageRttMs"] >= 50
     assert summary["brokerTrace"]["completeLinks"] == 1
-    assert any("[MQTT][超时后接收]" in line and "RTT=" in line for line in session.lines)
+    late_line = next(line for line in session.lines if "[MQTT][超时后接收]" in line)
+    assert "指令=查询全部配置" in late_line and "cmd=getConfig" in late_line and "serialNo=" in late_line
+    assert "RTT=" not in late_line and "code=" not in late_line
 
 
 def test_mqtt_business_concurrency_config_and_stage_summary():
@@ -325,19 +327,22 @@ def test_mqtt_concurrency_logs_distinguish_late_crossed_and_unknown_replies():
     assert 'mqtt_log("迟到"' in source
     assert 'mqtt_log("未知回复"' in source
     assert 'mqtt_log("串包"' in source
-    assert '"发送", 并发=stage' in source and '"接收", 并发=stage' in source
+    assert '"发送", 指令=operation["name"], cmd=operation["cmd"], serialNo=serial' in source
+    assert '"接收", 指令=item["name"], cmd=item["cmd"], serialNo=serial' in source
     assert "client_label" in source
     assert "串包/未知回复" not in source
     assert "owner_client != client_id" in source
 
 
-def test_mqtt_realtime_log_format_is_structured_and_truncated():
+def test_mqtt_message_log_only_contains_instruction_cmd_and_serial():
     detail = compact_value({"value": "x" * 200}, max_chars=30)
-    line = mqtt_log("发送", 客户端="客户端01", 指令="查询全部配置", serialNo="0123456789", data=detail)
+    line = mqtt_log(
+        "发送", 客户端="客户端01", 指令="查询全部配置", cmd="getConfig",
+        serialNo="0123456789", code="000000", RTT="12ms", data=detail,
+    )
 
-    assert line.startswith("[MQTT][发送] 客户端=客户端01 | 指令=查询全部配置")
-    assert "serialNo=0123456789" in line
-    assert "省略" in line
+    assert line == "[MQTT][发送] 指令=查询全部配置 | cmd=getConfig | serialNo=0123456789"
+    assert all(name not in line for name in ("客户端=", "code=", "RTT=", "data=", "省略"))
 
 
 def test_mqtt_blocking_device_output_is_explained_in_realtime_log():
