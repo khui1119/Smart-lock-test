@@ -1432,7 +1432,7 @@ def test_ble_progress_timeout_message_contains_last_stage_and_wait_time():
 def test_host_summarizes_raw_stress_events_without_firmware_calculation():
     summary = performance_reporting.summarize_ble_performance_events("stress", {}, [
         {"type": "query-result", "sequence": 1, "operation": "all-config", "success": True, "rttMs": 30, "elapsedMs": 1000, "requestBytes": 33, "responseBytes": 80},
-        {"type": "query-result", "sequence": 2, "operation": "unlock", "success": False, "rttMs": 1000, "elapsedMs": 2000, "requestBytes": 33, "responseBytes": 0},
+        {"type": "query-result", "sequence": 2, "operation": "unlock", "success": False, "rttMs": 1000, "elapsedMs": 2000, "requestBytes": 33, "responseBytes": 0, "errorCode": 19},
         {"type": "rssi", "value": -55}, {"type": "rssi", "value": -65},
         {"type": "disconnect", "reason": 8, "category": "remote-or-link"},
         {"type": "reconnect", "success": True, "elapsedMs": 320, "consecutiveFailures": 0},
@@ -1440,8 +1440,8 @@ def test_host_summarizes_raw_stress_events_without_firmware_calculation():
     assert summary["querySent"] == 2
     assert summary["commandSent"] == 2 and summary["commandSucceeded"] == 1 and summary["commandFailed"] == 1
     assert summary["instructionStats"] == [
-        {"operation": "all-config", "name": "查询全部配置", "sent": 1, "succeeded": 1, "failed": 0, "failureRate": 0.0, "averageRttMs": 30.0, "maxRttMs": 30.0},
-        {"operation": "unlock", "name": "开锁", "sent": 1, "succeeded": 0, "failed": 1, "failureRate": 100.0, "averageRttMs": None, "maxRttMs": None},
+        {"operation": "all-config", "name": "查询全部配置", "sent": 1, "succeeded": 1, "failed": 0, "failureRate": 0.0, "averageRttMs": 30.0, "maxRttMs": 30.0, "failureReasons": []},
+        {"operation": "unlock", "name": "开锁", "sent": 1, "succeeded": 0, "failed": 1, "failureRate": 100.0, "averageRttMs": None, "maxRttMs": None, "failureReasons": [{"code": "19", "count": 1}]},
     ]
     assert summary["lossPercent"] == 50.0
     assert summary["averageRttMs"] == 30.0
