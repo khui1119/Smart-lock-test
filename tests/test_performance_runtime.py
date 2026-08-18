@@ -106,7 +106,7 @@ def test_mqtt_blocking_uses_generated_client_id(monkeypatch: pytest.MonkeyPatch)
     _command, config = performance_runtime.build_wifi_command(
         {
             "testType": "mqtt-blocking", "host": "192.168.1.20", "port": 5001, "duration": 10, "parallel": 1, "interval": 1,
-            "pingSize": 32, "pingCount": 10, "mqttIntervalMs": 100, "mqttTimeoutMs": 1000,
+            "pingSize": 32, "pingCount": 10, "mqttIntervalMs": 100, "mqttTimeoutMs": 15000,
             "mqtt": {"host": "broker.example", "port": 1883, "uuid": "device-uuid", "clientId": "ignored-user-value"},
             "lockWifiSsid": "test-ap",
             "deviceOutput": "TCP_RX:[Total] 0.00-10.00 6.2 MBytes 5.2 Mbits/sec",
@@ -117,6 +117,7 @@ def test_mqtt_blocking_uses_generated_client_id(monkeypatch: pytest.MonkeyPatch)
     assert config["mqtt"]["clientId"] != "ignored-user-value"
     assert config["mqtt"]["durationSeconds"] == 10
     assert config["mqtt"]["intervalMs"] == 100
+    assert config["mqtt"]["timeoutMs"] == 15000
     assert "count" not in config["mqtt"] and "inflight" not in config["mqtt"]
     assert config["deviceOutput"].startswith("TCP_RX:[Total]")
     assert [item["cmd"] for item in config["mqtt"]["operations"]] == [
@@ -630,8 +631,49 @@ def test_tcp_device_output_completes_server_summary():
         "deviceDurationSeconds": 10.04,
         "deviceReceivedData": {"value": 6.226, "unit": "MBytes"},
         "deviceAverageRate": {"value": 5.202, "unit": "Mbits/sec"},
+        "devicePeakRate": {"value": 5.202, "unit": "Mbits/sec"},
+        "deviceMinRate": {"value": 5.202, "unit": "Mbits/sec"},
+        "deviceRateSampleCount": 1,
+        "deviceRateSource": "summary-only",
         "deviceOutputParsed": True,
     }
+
+
+def test_tcp_device_output_uses_interval_rows_for_device_peak_and_minimum():
+    parsed = performance_reporting._parse_tcp_device_output(
+        "0.00-1.00 sec 1.00 MBytes 8.00 Mbits/sec\n"
+        "1.00-2.00 sec 0.50 MBytes 4.00 Mbits/sec\n"
+        "TCP_RX:[Total] 0.00-2.00 1.50 MBytes 6.00 Mbits/sec"
+    )
+
+    assert parsed["deviceAverageRate"] == {"value": 6.0, "unit": "Mbits/sec"}
+    assert parsed["devicePeakRate"] == {"value": 8.0, "unit": "Mbits/sec"}
+    assert parsed["deviceMinRate"] == {"value": 4.0, "unit": "Mbits/sec"}
+    assert parsed["deviceRateSampleCount"] == 2
+    assert parsed["deviceRateSource"] == "intervals"
+
+
+def test_tcp_report_rows_fall_back_to_device_summary_when_client_output_is_missing():
+    record = performance_reporting._enrich_tcp_record({
+        "testType": "mqtt-blocking",
+        "config": {"duration": 10, "deviceOutput": "TCP_RX:[Total] 0.00-10.00 6.00 MBytes 4.80 Mbits/sec"},
+        "summary": {"tcp": {}, "ping": {}, "mqtt": {}},
+    })
+
+    headers, rows = performance_reporting._wifi_tcp_rows(record)
+
+    assert "设备端汇总单样本" in headers[2]
+    assert rows[0][2] == "6.000 MBytes"
+    assert rows[0][4] == "4.80 Mbits/sec"
+    assert rows[0][6] == "4.80 Mbits/sec"
+    assert rows[0][7] == "4.80 Mbits/sec"
+    assert rows[0][8] == "4.80 Mbits/sec – 4.80 Mbits/sec"
+    evaluation = performance_reporting.evaluate_wifi_result(
+        "mqtt-blocking",
+        record["summary"],
+        {"minThroughput": 1, "maxAverageMs": 100, "maxLossPercent": 1, "maxMqttRttMs": 1000, "maxMqttLossPercent": 1},
+    )
+    assert next(check for check in evaluation["checks"] if "吞吐" in check["name"])["actual"] == 4.8
 
 
 def test_wifi_stress_device_output_enriches_nested_tcp_summary():
@@ -667,6 +709,7 @@ def test_mqtt_blocking_report_shows_device_tcp_and_mqtt_reply_metrics(tmp_path: 
         "kind": "wifi-performance", "testType": "mqtt-blocking", "command": "iperf -P 1",
         "secondaryCommand": "ping 192.168.1.2", "config": {
             "scenario": "lab", "duration": 10, "pingSize": 32,
+            "mqtt": {"timeoutMs": 15000},
             "deviceOutput": "TCP_RX:[Total] 0.00-10.04 6.226 MBytes 5.202 Mbits/sec",
         },
         "summary": {
@@ -688,6 +731,8 @@ def test_mqtt_blocking_report_shows_device_tcp_and_mqtt_reply_metrics(tmp_path: 
     assert "超时（条）" in html
     assert "持续时长（s）" in html
     assert "峰值待回复（条）" in html
+    assert "单条应答超时（s）" in html
+    assert ">15<" in html
     assert "最大在途" not in html
 
 

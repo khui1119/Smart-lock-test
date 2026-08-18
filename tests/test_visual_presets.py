@@ -60,7 +60,7 @@ def test_custom_mqtt_command_uses_standard_envelope_without_source_code_registra
     assert message.payload["cmd"] == "queryNewFeature"
     assert message.payload["data"] == {"mode": 15}
     assert message.payload["uuid"] == "114C27"
-    assert len(message.payload["serialNo"]) == 16
+    assert len(message.payload["serialNo"]) == 10
 
 
 def test_custom_mqtt_command_rejects_empty_or_event_direction():

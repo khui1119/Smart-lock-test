@@ -1316,9 +1316,9 @@ def test_remote_door_scenario_owns_both_commands_and_full_physical_sequence():
         assert len(action["received"]) == 1
         request_serial = action["payload"]["serialNo"]
         reply_serial = action["received"][0]["payload"]["serialNo"]
-        assert len(request_serial) == 16
+        assert len(request_serial) == 10
         assert len(reply_serial) == 10
-        assert request_serial.startswith(reply_serial)
+        assert request_serial == reply_serial
 
 
 @pytest.mark.parametrize(

@@ -14,7 +14,7 @@ EVENT_TOPIC = "access_device/v1/event"
 EVENT_REPLY_TOPIC = "access_device/v1/event/{uuid}/reply"
 
 SUCCESS_CODE = "000000"
-SERIAL_NO_LENGTH = 16
+SERIAL_NO_LENGTH = 10
 SERIAL_NO_MAX_LENGTH = SERIAL_NO_LENGTH
 RESULT_CODES = {
     "000000",
@@ -69,7 +69,7 @@ def now() -> int:
 
 
 def serial_no() -> str:
-    """Return a platform request ID: exactly 16 lowercase hexadecimal characters."""
+    """Return a platform request ID: exactly 10 lowercase hexadecimal characters."""
     return uuid_lib.uuid4().hex[:SERIAL_NO_LENGTH]
 
 

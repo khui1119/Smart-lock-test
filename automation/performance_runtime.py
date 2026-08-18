@@ -1012,24 +1012,38 @@ class WifiPerformanceSession:
                 serial = str(payload.get("serialNo") or "") if isinstance(payload, dict) else ""
                 now = time.monotonic()
                 with lock:
-                    request = pending.pop(serial, None)
+                    rtt_ms = None
+                    timed_out_serial = None
+                    request_serial = next(
+                        (candidate for candidate in pending if protocol.serial_matches(candidate, serial)),
+                        None,
+                    )
+                    request = pending.pop(request_serial, None) if request_serial else None
                     if request is not None:
                         rtt_ms = (now - request["started"]) * 1000
                         rtts.append(rtt_ms)
                         result["received"] += 1
-                    elif serial and serial in timed_out_serials:
+                    else:
+                        timed_out_serial = next(
+                            (candidate for candidate in timed_out_serials if protocol.serial_matches(candidate, serial)),
+                            None,
+                        )
+                    if request is None and timed_out_serial is not None:
                         result["lateReplies"] += 1
                         rtt_ms = None
-                    else:
+                    elif request is None:
                         result["unmatchedReplies"] += 1
                         rtt_ms = None
                 with self.lock:
                     if request is not None:
                         self.lines.append(
-                            f"[mqtt] recv {request['name']} serialNo={serial} RTT={rtt_ms:.1f}ms"
+                            f"[mqtt] recv {request['name']} requestSerialNo={request_serial} "
+                            f"replySerialNo={serial} RTT={rtt_ms:.1f}ms"
                         )
-                    elif serial and serial in timed_out_serials:
-                        self.lines.append(f"[mqtt] late-reply serialNo={serial}")
+                    elif timed_out_serial is not None:
+                        self.lines.append(
+                            f"[mqtt] late-reply requestSerialNo={timed_out_serial} replySerialNo={serial}"
+                        )
                     else:
                         self.lines.append(f"[mqtt] unmatched-reply serialNo={serial or '-'}")
 

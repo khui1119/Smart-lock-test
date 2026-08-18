@@ -59,9 +59,9 @@ def evaluate_wifi_result(test_type: str, summary: dict[str, Any], thresholds: di
             _check("丢包率", summary.get("lossPercent"), "<=", t.get("maxLossPercent", 1)),
         ])
     elif test_type == "tcp":
-        checks.append(_check("平均吞吐量(Mbps)", _rate_mbps(summary.get("averageRate") or summary.get("lastRate")), ">=", t.get("minThroughput", 0)))
+        checks.append(_check("平均吞吐量(Mbps)", _rate_mbps(summary.get("averageRate") or summary.get("lastRate") or summary.get("deviceAverageRate")), ">=", t.get("minThroughput", 0)))
         if "minPeakThroughput" in t:
-            checks.append(_check("峰值吞吐量(Mbps)", _rate_mbps(summary.get("peakRate") or summary.get("lastRate")), ">=", t["minPeakThroughput"]))
+            checks.append(_check("峰值吞吐量(Mbps)", _rate_mbps(summary.get("peakRate") or summary.get("lastRate") or summary.get("devicePeakRate") or summary.get("deviceAverageRate")), ">=", t["minPeakThroughput"]))
     elif test_type == "udp":
         checks.extend([
             _check("平均吞吐量(Mbps)", _rate_mbps(summary.get("averageRate") or summary.get("lastRate")), ">=", t.get("minThroughput", 0)),
@@ -524,12 +524,34 @@ def _parse_tcp_device_output(text: Any) -> dict[str, Any] | None:
     matches = list(_IPERF_DEVICE_TOTAL_RE.finditer(raw))
     if not matches:
         return None
-    match = matches[-1]
+    match = max(
+        matches,
+        key=lambda item: (
+            float(item.group("end")) - float(item.group("start")),
+            item.start(),
+        ),
+    )
     start, end = float(match.group("start")), float(match.group("end"))
+    duration = max(0.0, end - start)
+    interval_rates = []
+    for item in matches:
+        item_duration = float(item.group("end")) - float(item.group("start"))
+        if item is match or item_duration <= 0 or (duration and item_duration >= duration * 0.9):
+            continue
+        rate = _rate_mbps({"value": float(item.group("rate")), "unit": item.group("rate_unit")})
+        if rate is not None:
+            interval_rates.append(rate)
+    average_rate = {"value": float(match.group("rate")), "unit": match.group("rate_unit")}
+    average_mbps = _rate_mbps(average_rate)
+    rate_samples = interval_rates or ([average_mbps] if average_mbps is not None else [])
     return {
-        "deviceDurationSeconds": round(max(0.0, end - start), 3),
+        "deviceDurationSeconds": round(duration, 3),
         "deviceReceivedData": {"value": float(match.group("bytes")), "unit": match.group("byte_unit")},
-        "deviceAverageRate": {"value": float(match.group("rate")), "unit": match.group("rate_unit")},
+        "deviceAverageRate": average_rate,
+        "devicePeakRate": {"value": round(max(rate_samples), 6), "unit": "Mbits/sec"} if rate_samples else None,
+        "deviceMinRate": {"value": round(min(rate_samples), 6), "unit": "Mbits/sec"} if rate_samples else None,
+        "deviceRateSampleCount": len(rate_samples),
+        "deviceRateSource": "intervals" if interval_rates else "summary-only",
         "deviceOutputParsed": True,
     }
 
@@ -615,17 +637,27 @@ def _wifi_tcp_rows(record: dict[str, Any]) -> tuple[list[str], list[list[str]]]:
     summary = (root_summary.get("tcp") or {}) if record.get("testType") in {"stress", "mqtt-blocking"} else root_summary
     duration = summary.get("durationSeconds") or config.get("duration")
     stats_duration = summary.get("statisticsIntervalSeconds") or duration
+    has_client_metrics = bool(summary.get("transfer") or summary.get("averageRate") or summary.get("lastRate"))
     aggregate_label = "[SUM] 合计" if summary.get("aggregateSource") == "[SUM]" else "各连接推导合计"
-    return ["PC测试时长（s）", "设备接收时长（s）", f"客户端发送数据（{aggregate_label}）", "服务端接收数据（Bytes）", f"平均吞吐量（Mbps，{aggregate_label}）", "设备接收吞吐（Mbps）", f"峰值吞吐量（Mbps，{aggregate_label}）", f"最低吞吐量（Mbps，{aggregate_label}）", "波动范围（Mbps）"], [[
+    source_label = aggregate_label if has_client_metrics else (
+        "设备端分段数据" if summary.get("deviceRateSource") == "intervals" else "设备端汇总单样本"
+    )
+    transfer = summary.get("transfer") or summary.get("deviceReceivedData")
+    average_rate = summary.get("averageRate") or summary.get("lastRate") or summary.get("deviceAverageRate")
+    peak_rate = summary.get("peakRate") or summary.get("devicePeakRate")
+    min_rate = summary.get("minRate") or summary.get("deviceMinRate")
+    effective_rates = {"peakRate": peak_rate, "minRate": min_rate}
+    transfer_label = f"客户端发送数据（{source_label}）" if has_client_metrics else f"设备接收数据（{source_label}）"
+    return ["PC测试时长（s）", "设备接收时长（s）", transfer_label, "服务端接收数据（Bytes）", f"平均吞吐量（Mbps，{source_label}）", "设备接收吞吐（Mbps）", f"峰值吞吐量（Mbps，{source_label}）", f"最低吞吐量（Mbps，{source_label}）", "波动范围（Mbps）"], [[
         f"{_report_seconds(duration)}\n（统计区间 {_report_seconds(stats_duration)}）" if duration is not None else "-",
         _report_seconds(summary.get("deviceDurationSeconds")),
-        _report_bytes(summary.get("transfer")),
+        _report_bytes(transfer),
         _report_bytes(summary.get("deviceReceivedData")),
-        _report_rate(summary.get("averageRate") or summary.get("lastRate")),
+        _report_rate(average_rate),
         _report_rate(summary.get("deviceAverageRate")),
-        _report_rate(summary.get("peakRate")),
-        _report_rate(summary.get("minRate")),
-        _report_rate_range(summary),
+        _report_rate(peak_rate),
+        _report_rate(min_rate),
+        _report_rate_range(effective_rates),
     ]]
 
 
@@ -815,10 +847,12 @@ def _wifi_sections_html(records: list[dict[str, Any]]) -> str:
             output.append(_metric_grid_html("并行 Ping 数据", ping_headers, ping_rows))
         if test_type == "mqtt-blocking":
             mqtt = (record.get("summary") or {}).get("mqtt") or {}
-            output.append(_metric_grid_html("MQTT 业务回复数据", ["发送（条）", "回复（条）", "超时（条）", "丢失率（%）", "平均 RTT（ms）", "P95 RTT（ms）", "最大 RTT（ms）", "持续时长（s）", "消息间隔（ms）", "实际发送速率（条/s）", "峰值待回复（条）", "迟到回复（条）", "未知回复（条）"], [[
+            timeout_ms = ((record.get("config") or {}).get("mqtt") or {}).get("timeoutMs")
+            output.append(_metric_grid_html("MQTT 业务回复数据", ["发送（条）", "回复（条）", "超时（条）", "丢失率（%）", "平均 RTT（ms）", "P95 RTT（ms）", "最大 RTT（ms）", "单条应答超时（s）", "持续时长（s）", "消息间隔（ms）", "实际发送速率（条/s）", "峰值待回复（条）", "迟到回复（条）", "未知回复（条）"], [[
                 _report_scalar(mqtt.get("sent")), _report_scalar(mqtt.get("received")), _report_scalar(mqtt.get("timedOut")),
                 _report_scalar(mqtt.get("lossPercent")), _report_scalar(mqtt.get("averageRttMs")),
                 _report_scalar(mqtt.get("p95RttMs")), _report_scalar(mqtt.get("maxRttMs")),
+                _report_scalar(round(float(timeout_ms) / 1000, 3)) if timeout_ms is not None else "-",
                 _report_scalar(mqtt.get("durationSeconds")), _report_scalar(mqtt.get("intervalMs")),
                 _report_scalar(mqtt.get("actualSendRatePerSecond")), _report_scalar(mqtt.get("peakPending")),
                 _report_scalar(mqtt.get("lateReplies")), _report_scalar(mqtt.get("unmatchedReplies")),
@@ -1017,7 +1051,7 @@ def _safe_report_record(record: dict[str, Any]) -> dict[str, Any]:
         )
         if not clean.get("evaluation"):
             clean["evaluation"] = evaluate_ble_result(clean.get("testType", ""), clean["summary"], clean_config.get("thresholds"))
-    if clean.get("kind") == "wifi-performance" and not clean.get("evaluation"):
+    if clean.get("kind") == "wifi-performance":
         clean["evaluation"] = evaluate_wifi_result(clean.get("testType", ""), clean.get("summary") or {}, clean_config.get("thresholds"))
     return clean
 

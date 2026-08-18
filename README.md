@@ -10,7 +10,7 @@
   - 设备回复：`access_device/v1/cmd/reply`
   - 设备事件：`access_device/v1/event`
   - 平台事件回复：`access_device/v1/event/{uuid}/reply`
-- 标准字段：`serialNo`、`uuid`、`cmd`、`data`、`code`、`time`、`sign`。平台下发的 `serialNo` 固定为16位小写十六进制字符；锁回复允许返回该值的截短前缀，平台按前缀关联请求与回复。
+- 标准字段：`serialNo`、`uuid`、`cmd`、`data`、`code`、`time`、`sign`。MQTT 消息的 `serialNo` 固定为 10 位小写十六进制字符；平台按该字段关联请求与回复，并兼容历史消息的前缀关联。
 - 指令类：`getConfig`、`setConfig`、`getPermission`、`insertPermission`、`delPermission`、`control`、`upgradeFirmware`，包含正向、边界和异常参数用例
 - 事件类：`connect`、`alarm`、`access`、`breakLink`
 - 配置项：支持查询 `sysInfo`、`netInfo`、`mqttInfo`、`doorInfo`；配置修改仅支持 `sysTime`、`openTimeout`、`sound`、`unlock`、`lock`、`keyboard`
