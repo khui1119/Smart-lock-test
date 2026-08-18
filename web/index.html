@@ -915,20 +915,20 @@
         </article>
 
         <article class="panel performance-panel hidden" id="bleStressPanel" data-performance-page>
-          <header class="performance-panel-head"><div><span class="section-kicker">BLE STRESS</span><h2>只读状态查询阶梯加压</h2></div><output class="performance-state" data-ble-state>未运行</output></header>
-          <div class="performance-form-grid"><label>持续时长（分钟）<input id="bleStressDuration" type="number" min="1" value="30" /></label><label>起始间隔（毫秒）<input id="bleStressStartInterval" type="number" min="100" step="1" value="2000" /></label><label>最小间隔（毫秒）<input id="bleStressMinInterval" type="number" min="100" step="1" value="250" /></label></div>
+          <header class="performance-panel-head"><div><span class="section-kicker">BLE STRESS</span><h2>BLE 连续业务压力测试</h2></div><output class="performance-state" data-ble-state>未运行</output></header>
+          <div class="performance-form-grid"><label>持续时长（分钟）<input id="bleStressDuration" type="number" min="1" value="30" /></label></div>
           <p class="performance-hint">连续轮询：全配置 → 设备信息 → 白名单增/删/查 → 开锁 → 设备信息 → 落锁。每条完整应答后立即发送下一条，不固定等待间隔。</p>
           <label class="performance-scenario">测试场景<textarea id="bleStressScenario" rows="6" placeholder="填写距离、遮挡、持续时间和丢响应停止标准"></textarea></label>
-          <div class="performance-thresholds"><h3>结果判定阈值</h3><label>最大查询失败率（%）<input id="bleStressMaxFailure" type="number" min="0" max="100" step="0.1" value="1" /></label><label>最大状态查询RTT（毫秒）<input id="bleStressMaxRtt" type="number" min="0" step="1" value="1000" /></label></div>
+          <div class="performance-thresholds"><h3>结果判定阈值</h3><label>最大指令失败率（%）<input id="bleStressMaxFailure" type="number" min="0" max="100" step="0.1" value="1" /></label><label>最大指令 RTT（毫秒）<input id="bleStressMaxRtt" type="number" min="0" step="1" value="1000" /></label></div>
           <div class="performance-actions"><button type="button" class="primary" data-ble-run="stress">开始压测</button><button type="button" class="danger" data-ble-stop disabled>停止</button><button type="button" data-ble-export disabled>导出报告</button></div>
         </article>
 
         <article class="panel performance-panel hidden" id="bleParameterSweepPanel" data-performance-page>
           <header class="performance-panel-head"><div><span class="section-kicker">BLE LINK PARAMETER LOAD</span><h2>BLE 链路参数组合压力测试</h2></div><output class="performance-state" data-ble-state>未运行</output></header>
-          <div class="performance-form-grid"><label>每组持续时长（分钟）<input id="bleSweepDuration" type="number" min="1" value="5" /></label><label>起始间隔（毫秒）<input id="bleSweepStartInterval" type="number" min="100" value="2000" /></label><label>最小间隔（毫秒）<input id="bleSweepMinInterval" type="number" min="100" value="250" /></label></div>
+          <div class="performance-form-grid"><label>每组持续时长（分钟）<input id="bleSweepDuration" type="number" min="1" value="5" /></label></div>
           <p class="performance-hint">自动遍历 MTU 23/64/128/256/512 与连接间隔 20/50/100/200 ms，共 20 组；每组使用连续 Notify 应答驱动轮询：全配置 → 设备信息 → 白名单增/删/查 → 开锁 → 设备信息 → 落锁。</p>
           <label class="performance-scenario">测试场景<textarea id="bleSweepScenario" rows="6" placeholder="填写距离、遮挡、每组时长和通过标准"></textarea></label>
-          <div class="performance-thresholds"><h3>结果判定阈值</h3><label>最大查询失败率（%）<input id="bleSweepMaxFailure" type="number" min="0" max="100" step="0.1" value="1" /></label><label>最大查询 RTT（毫秒）<input id="bleSweepMaxRtt" type="number" min="0" value="1000" /></label></div>
+          <div class="performance-thresholds"><h3>结果判定阈值</h3><label>最大指令失败率（%）<input id="bleSweepMaxFailure" type="number" min="0" max="100" step="0.1" value="1" /></label><label>最大指令 RTT（毫秒）<input id="bleSweepMaxRtt" type="number" min="0" value="1000" /></label></div>
           <div class="performance-actions"><button type="button" class="primary" data-ble-run="parametersweep">开始 20 组遍历</button><button type="button" class="danger" data-ble-stop disabled>停止</button><button type="button" data-ble-export disabled>导出报告</button></div>
         </article>
 

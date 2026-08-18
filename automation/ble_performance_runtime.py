@@ -17,7 +17,6 @@ from automation.serial_support import serial_modules
 _COM_PATTERN = re.compile(r"^COM\d+$", re.IGNORECASE)
 _TERMINAL_STATES = {"completed", "failed", "stopped"}
 _PARAMETER_SWEEP_GROUP_COUNT = 20
-_LADDER_RAMP_FRACTION = 0.60
 _BLE_SESSION_ID_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 _BLE_TX_POWER_DBM = frozenset({-12, -9, -6, -3, 0, 3, 6, 9})
 
@@ -25,7 +24,7 @@ _BLE_TX_POWER_DBM = frozenset({-12, -9, -6, -3, 0, 3, 6, 9})
 def _actual_tx_power_dbm(requested_dbm: int) -> int:
     return requested_dbm
 _PROGRESS_EVENT_TYPES = {
-    "progress", "sample", "rssi", "load-step", "query-result",
+    "progress", "sample", "rssi", "query-result",
     "reconnect", "sweep-result", "stability-business", "actuator-result", "error",
 }
 
@@ -39,21 +38,6 @@ def _integer(body: dict[str, Any], key: str, minimum: int, maximum: int, default
     if not minimum <= value <= maximum:
         raise protocol.ProtocolError(f"{key} 必须在 {minimum}~{maximum} 之间")
     return value
-
-
-def adaptive_ladder_step_every(duration_seconds: int, start_interval_ms: int, min_interval_ms: int) -> int:
-    """Return queries per ladder level so the minimum interval gets useful dwell time."""
-    if start_interval_ms <= min_interval_ms:
-        return 1
-
-    pre_minimum_intervals: list[int] = []
-    interval = start_interval_ms
-    while interval > min_interval_ms:
-        pre_minimum_intervals.append(interval)
-        interval = max(min_interval_ms, interval // 2)
-
-    ramp_budget_ms = duration_seconds * 1_000 * _LADDER_RAMP_FRACTION
-    return max(1, int(ramp_budget_ms // sum(pre_minimum_intervals)))
 
 
 def _command_watchdog_seconds(config: dict[str, Any], initial_watchdog_seconds: float) -> float:
@@ -187,26 +171,12 @@ def build_ble_performance_command(body: dict[str, Any]) -> tuple[dict[str, Any],
         public_config.update({key: command[key] for key in ("cycles", "cooldownMs", "retries")})
     elif test_type == "stress":
         command["durationSeconds"] = _integer(body, "durationSeconds", 1, 604_800, 1_800)
-        command["startIntervalMs"] = _integer(body, "startIntervalMs", 100, 60_000, 2_000)
-        command["minIntervalMs"] = _integer(body, "minIntervalMs", 100, 60_000, 250)
-        command["stepEvery"] = adaptive_ladder_step_every(
-            command["durationSeconds"], command["startIntervalMs"], command["minIntervalMs"]
-        )
         command["autoReconnect"] = bool(body.get("autoReconnect", True))
-        public_config.update({key: command[key] for key in ("durationSeconds", "startIntervalMs", "minIntervalMs", "stepEvery", "autoReconnect")})
-        public_config["stepEveryMode"] = "adaptive"
-        public_config["ladderRampPercent"] = int(_LADDER_RAMP_FRACTION * 100)
+        public_config.update({key: command[key] for key in ("durationSeconds", "autoReconnect")})
     else:
         command["durationSeconds"] = _integer(body, "durationSeconds", 1, 604_800, 300)
-        command["startIntervalMs"] = _integer(body, "startIntervalMs", 100, 60_000, 2_000)
-        command["minIntervalMs"] = _integer(body, "minIntervalMs", 100, 60_000, 250)
-        command["stepEvery"] = adaptive_ladder_step_every(
-            command["durationSeconds"], command["startIntervalMs"], command["minIntervalMs"]
-        )
         command["autoReconnect"] = bool(body.get("autoReconnect", True))
-        public_config.update({key: command[key] for key in ("durationSeconds", "startIntervalMs", "minIntervalMs", "stepEvery", "autoReconnect")})
-        public_config["stepEveryMode"] = "adaptive"
-        public_config["ladderRampPercent"] = int(_LADDER_RAMP_FRACTION * 100)
+        public_config.update({key: command[key] for key in ("durationSeconds", "autoReconnect")})
     return command, public_config
 
 

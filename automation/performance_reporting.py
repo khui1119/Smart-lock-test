@@ -128,10 +128,51 @@ def evaluate_ble_result(test_type: str, summary: dict[str, Any], thresholds: dic
         total = float(summary.get("querySucceeded", 0) or 0) + float(summary.get("queryFailed", 0) or 0)
         failure_rate = float(summary.get("failureRate", (summary.get("queryFailed", 0) or 0) * 100 / total if total else 100))
         checks.extend([
-            _check("查询失败率", failure_rate, "<=", t.get("maxFailureRate", 1)),
-            _check("最大配置查询RTT", summary.get("maxRttMs"), "<=", t.get("maxQueryRttMs", 1000)),
+            _check("指令失败率", failure_rate, "<=", t.get("maxFailureRate", 1)),
+            _check("最大指令 RTT", summary.get("maxRttMs"), "<=", t.get("maxQueryRttMs", 1000)),
         ])
     return _result(checks)
+
+
+_BLE_STRESS_OPERATION_NAMES = {
+    "all-config": "查询全部配置",
+    "device-info": "查询设备信息",
+    "whitelist-add": "新增白名单",
+    "whitelist-query": "查询白名单",
+    "whitelist-delete": "删除白名单",
+    "unlock": "开锁",
+    "lock": "落锁",
+}
+
+
+def _ble_instruction_stats(samples: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    grouped: dict[str, dict[str, Any]] = {}
+    for sample in samples:
+        operation = str(sample.get("operation") or "unknown")
+        entry = grouped.setdefault(operation, {
+            "operation": operation,
+            "name": _BLE_STRESS_OPERATION_NAMES.get(operation, operation),
+            "sent": 0,
+            "succeeded": 0,
+            "failed": 0,
+            "rtts": [],
+        })
+        entry["sent"] += 1
+        if sample.get("success") is True:
+            entry["succeeded"] += 1
+            rtt = _number(sample.get("rttMs"))
+            if rtt is not None:
+                entry["rtts"].append(rtt)
+        else:
+            entry["failed"] += 1
+    result = []
+    for entry in grouped.values():
+        rtts = entry.pop("rtts")
+        entry["failureRate"] = round(entry["failed"] * 100 / entry["sent"], 3) if entry["sent"] else 0.0
+        entry["averageRttMs"] = round(sum(rtts) / len(rtts), 3) if rtts else None
+        entry["maxRttMs"] = round(max(rtts), 3) if rtts else None
+        result.append(entry)
+    return result
 
 
 def summarize_ble_performance_events(test_type: str, firmware_summary: dict[str, Any], events: list[dict[str, Any]]) -> dict[str, Any]:
@@ -156,6 +197,8 @@ def summarize_ble_performance_events(test_type: str, firmware_summary: dict[str,
         up_bytes = sum(int(item.get("responseBytes") or 0) for item in succeeded)
         summary.update({
             "querySent": len(samples), "querySucceeded": len(succeeded), "queryFailed": len(samples) - len(succeeded),
+            "commandSent": len(samples), "commandSucceeded": len(succeeded), "commandFailed": len(samples) - len(succeeded),
+            "instructionStats": _ble_instruction_stats(samples),
             "lossPercent": round(100.0 * (len(samples) - len(succeeded)) / len(samples), 3),
             "averageRttMs": round(sum(rtts) / len(rtts), 3) if rtts else None,
             "maxRttMs": round(max(rtts), 3) if rtts else None,
@@ -240,7 +283,7 @@ def _rows(summary: dict[str, Any], test_type: str) -> list[tuple[str, Any, str, 
         metrics = summary.get("metrics") or {}
         return [("成功样本", summary.get("succeeded"), "失败样本", summary.get("failed")), ("扫描(ms)", metrics.get("scanMs"), "建立连接(ms)", metrics.get("connectMs")), ("服务发现(ms)", metrics.get("serviceMs"), "订阅通知(ms)", metrics.get("notifyMs")), ("认证(ms)", metrics.get("authMs"), "连接准备总时长(ms)", metrics.get("totalMs")), ("扫描RSSI", summary.get("scanRssi"), "", "")]
     if test_type == "stability":
-        return [("心跳成功", summary.get("querySucceeded"), "心跳失败", summary.get("queryFailed")), ("断线次数", summary.get("disconnects"), "重连次数", summary.get("reconnects")), ("RSSI最小", summary.get("rssiMin"), "RSSI平均", summary.get("rssiAverage")), ("RSSI最大", summary.get("rssiMax"), "失败率(%)", summary.get("failureRate"))]
+        return [("心跳成功", summary.get("querySucceeded"), "心跳失败", summary.get("queryFailed")), ("断线次数", summary.get("disconnects"), "重连次数", summary.get("reconnects")), ("RSSI最弱", summary.get("rssiMin"), "RSSI平均", summary.get("rssiAverage")), ("RSSI最强", summary.get("rssiMax"), "失败率(%)", summary.get("failureRate"))]
     if test_type == "cycle":
         metrics = summary.get("averageMetrics") or {}
         return [("请求轮数", summary.get("requested"), "成功轮数", summary.get("succeeded")), ("失败轮数", summary.get("failed"), "平均连接准备总时长(ms)", metrics.get("totalMs")), ("平均服务发现(ms)", metrics.get("serviceMs"), "平均认证(ms)", metrics.get("authMs"))]
@@ -368,17 +411,17 @@ def _base_rows(summary: dict[str, Any], test_type: str) -> list[tuple[str, Any]]
                 ("落锁 成功/失败", f"{lock.get('succeeded', 0)} / {lock.get('failed', 0)}"),
                 ("落锁 平均/峰值 RTT（ms）", f"{lock.get('averageRttMs', '-')} / {lock.get('maxRttMs', '-') }"),
                 ("断线次数", summary.get("disconnects")), ("重连次数", summary.get("reconnects")),
-                ("RSSI 最小", summary.get("rssiMin")), ("RSSI 平均", summary.get("rssiAverage")),
-                ("RSSI 最大", summary.get("rssiMax")), ("失败率（%）", _report_number(summary.get("failureRate")))]
+                ("RSSI 最弱", summary.get("rssiMin")), ("RSSI 平均", summary.get("rssiAverage")),
+                ("RSSI 最强", summary.get("rssiMax")), ("失败率（%）", _report_number(summary.get("failureRate")))]
     if test_type in {"stress", "parametersweep"}:
-        return [("查询发送", summary.get("querySent", summary.get("querySucceeded"))), ("查询成功", summary.get("querySucceeded")),
-                ("查询失败", summary.get("queryFailed")), ("丢包率（%）", _report_number(summary.get("lossPercent"))),
+        return [("指令发送", summary.get("commandSent", summary.get("querySent", summary.get("querySucceeded")))), ("指令成功", summary.get("commandSucceeded", summary.get("querySucceeded"))),
+                ("指令失败", summary.get("commandFailed", summary.get("queryFailed"))), ("丢包率（%）", _report_number(summary.get("lossPercent"))),
                 ("平均 RTT（ms）", _report_number(summary.get("averageRttMs"))), ("峰值 RTT（ms）", _report_number(summary.get("maxRttMs"))),
                 ("下行吞吐（Kbps）", _report_number(summary.get("downlinkThroughputKbps"))), ("上行吞吐（Kbps）", _report_number(summary.get("uplinkThroughputKbps"))),
-                ("RSSI 最小/平均/最大", f"{summary.get('rssiMin', '-')} / {summary.get('rssiAverage', '-')} / {summary.get('rssiMax', '-')}"),
+                ("RSSI 最弱/平均/最强", f"{summary.get('rssiMin', '-')} / {summary.get('rssiAverage', '-')} / {summary.get('rssiMax', '-')}"),
                 ("断链次数", summary.get("disconnects", 0)), ("成功重连次数", summary.get("reconnects", 0)),
                 ("平均重连（ms）", _report_number(summary.get("averageReconnectMs"))), ("最大连续重连失败", summary.get("maxConsecutiveReconnectFailures", 0)),
-                ("最终间隔（ms）", summary.get("finalIntervalMs")), ("连接丢失", summary.get("connectionLost"))]
+                ("连续应答驱动", "是"), ("连接丢失", summary.get("connectionLost"))]
     if test_type == "mqtt-blocking":
         mqtt = summary.get("mqtt") or {}
         tcp, ping = summary.get("tcp") or {}, summary.get("ping") or {}
@@ -404,14 +447,15 @@ def _rows(summary: dict[str, Any], test_type: str) -> list[tuple[str, Any]]:
         rows = [("完成阶梯（档）", summary.get("stagesCompleted")), ("客户端成功/失败（次）", f"{summary.get('clientsSucceeded', 0)} / {summary.get('clientsFailed', 0)}"),
                 ("查询成功/失败（条）", f"{summary.get('querySucceeded', 0)} / {summary.get('queryFailed', 0)}"),
                 ("丢包率（%）", summary.get("lossPercent")),
-                ("BLE RSSI 最小/平均/最大（dBm）", f"{summary.get('rssiMin', '-')} / {summary.get('rssiAverage', '-')} / {summary.get('rssiMax', '-')}")]
+                ("BLE RSSI 最弱/平均/最强（dBm）", f"{summary.get('rssiMin', '-')} / {summary.get('rssiAverage', '-')} / {summary.get('rssiMax', '-')}")]
         return rows
     rows = _base_rows(summary, test_type)
     if "wifiRssi" in summary:
         rows.extend(_wifi_rssi_rows(summary))
     if test_type in {"timing", "cycle", "stability", "stress", "parametersweep", "ble-concurrency"}:
         rows.append(("ESP32 发射功率 请求/实际（dBm）", f"{summary.get('requestedTxPowerDbm', summary.get('txPowerDbm', '-'))} / {summary.get('txPowerDbm', '-')}"))
-        rows.append(("BLE RSSI 最小/平均/最大（dBm）", f"{summary.get('rssiMin', '-')} / {summary.get('rssiAverage', '-')} / {summary.get('rssiMax', '-')}"))
+    if test_type in {"timing", "cycle"}:
+        rows.append(("BLE RSSI 最弱/平均/最强（dBm）", f"{summary.get('rssiMin', '-')} / {summary.get('rssiAverage', '-')} / {summary.get('rssiMax', '-')}"))
     return rows
 
 
@@ -468,7 +512,7 @@ def _wifi_rssi_rows(summary: dict[str, Any]) -> list[tuple[str, str]]:
     if not rssi.get("available"):
         return [("锁端 WiFi RSSI", f"未采集到；{rssi.get('error') or 'BLE 扫描未返回目标 SSID'}")]
     return [
-        ("锁端 WiFi RSSI 最小/平均/最大（dBm）", f"{rssi.get('rssiDbmMin', '-')} / {rssi.get('rssiDbmAverage', '-')} / {rssi.get('rssiDbmMax', '-')}") ,
+        ("锁端 WiFi RSSI 最弱/平均/最强（dBm）", f"{rssi.get('rssiDbmMin', '-')} / {rssi.get('rssiDbmAverage', '-')} / {rssi.get('rssiDbmMax', '-')}") ,
     ]
 def _report_ms(value: Any) -> str:
     number = _number(value)
@@ -961,13 +1005,11 @@ def _ble_precondition_rows(record: dict[str, Any]) -> tuple[list[str], list[list
             ("循环连接 · 单轮重试次数", config.get("retries")),
         ])
     elif test_type in {"stress", "parametersweep"}:
-        duration_label = "参数组合 · 每组持续时长（分钟）" if test_type == "parametersweep" else "阶梯压测 · 持续时长（分钟）"
+        category = "参数组合" if test_type == "parametersweep" else "连续压测"
+        duration_label = "参数组合 · 每组持续时长（分钟）" if test_type == "parametersweep" else "连续压测 · 持续时长（分钟）"
         items.extend([
             (duration_label, _scaled_number(config.get("durationSeconds"), 60)),
-            ("阶梯压测 · 起始间隔（ms）", config.get("startIntervalMs")),
-            ("阶梯压测 · 最小间隔（ms）", config.get("minIntervalMs")),
-            ("阶梯压测 · 每档指令数（自适应）", config.get("stepEvery")),
-            ("阶梯压测 · 自动重连", "开启" if config.get("autoReconnect") else "关闭"),
+            (f"{category} · 自动重连", "开启" if config.get("autoReconnect") else "关闭"),
         ])
         if test_type == "parametersweep":
             items.extend([
@@ -1040,7 +1082,7 @@ def _wifi_sections_html(records: list[dict[str, Any]]) -> str:
             output.append(_broker_trace_html(record))
         if "wifiRssi" in (record.get("summary") or {}):
             rssi = (record.get("summary") or {}).get("wifiRssi") or {}
-            output.append(_metric_grid_html("锁端 WiFi RSSI（BLE 扫描）", ["采集状态", "采集间隔（秒）", "有效样本数", "最小（dBm）", "平均（dBm）", "最大（dBm）"], [[
+            output.append(_metric_grid_html("锁端 WiFi RSSI（BLE 扫描）", ["采集状态", "采集间隔（秒）", "有效样本数", "最弱（dBm）", "平均（dBm）", "最强（dBm）"], [[
                 "已采集" if rssi.get("available") else f"未采集：{rssi.get('error') or '未知错误'}",
                 _report_scalar(rssi.get("intervalSeconds")), _report_scalar(rssi.get("samples")),
                 _report_scalar(rssi.get("rssiDbmMin")), _report_scalar(rssi.get("rssiDbmAverage")), _report_scalar(rssi.get("rssiDbmMax")),
@@ -1241,9 +1283,14 @@ _safe_record = _safe_report_record
 
 def _ble_stress_details_markdown(record: dict[str, Any]) -> list[str]:
     events = record.get("events") or []
-    samples = [event for event in events if event.get("type") == "query-result"]
-    lines = ["", "## 阶梯查询明细", "", "| 序号 | 档位(ms) | RTT(ms) | 结果 | 请求字节 | 回复字节 |", "|---:|---:|---:|:---:|---:|---:|"]
-    lines.extend(f"| {event.get('sequence', '-')} | {event.get('intervalMs', '-')} | {_report_number(event.get('rttMs'))} | {'成功' if event.get('success') else '失败'} | {event.get('requestBytes', '-')} | {event.get('responseBytes', '-')} |" for event in samples)
+    instruction_stats = (record.get("summary") or {}).get("instructionStats") or []
+    lines: list[str] = []
+    if instruction_stats:
+        lines.extend(["", "## 指令统计", "", "| 指令 | 标识 | 发送 | 成功 | 失败 | 失败率(%) | 平均 RTT(ms) | 峰值 RTT(ms) |", "|---|---|---:|---:|---:|---:|---:|---:|"])
+        lines.extend(
+            f"| {item.get('name', '-')} | {item.get('operation', '-')} | {item.get('sent', 0)} | {item.get('succeeded', 0)} | {item.get('failed', 0)} | {_report_number(item.get('failureRate'))} | {_report_number(item.get('averageRttMs'))} | {_report_number(item.get('maxRttMs'))} |"
+            for item in instruction_stats
+        )
     reasons = (record.get("summary") or {}).get("disconnectReasons") or []
     if reasons:
         lines.extend(["", "## 断链原因", "", "| 原始码 | 分类 |", "|---:|---|"])
@@ -1299,7 +1346,7 @@ def _concurrency_details_markdown(record: dict[str, Any]) -> list[str]:
         lines.extend(["", "> 链路顺序：平台→Broker→锁→锁端处理→Broker→平台。T3-T2 是 Broker→锁、锁端处理、锁→Broker 三段的合计；T2-T1 与 T4-T3 只表示 Broker 内部转发耗时。"])
         return lines
     else:
-        headers = ["BLE 客户端数", "客户端成功/失败", "查询成功/失败", "丢包率(%)", "RSSI 最小/平均/最大(dBm)"]
+        headers = ["BLE 客户端数", "客户端成功/失败", "查询成功/失败", "丢包率(%)", "RSSI 最弱/平均/最强(dBm)"]
         rows = [[stage.get("concurrency"), f"{stage.get('clientsSucceeded', 0)} / {stage.get('clientsFailed', 0)}", f"{stage.get('querySucceeded', 0)} / {stage.get('queryFailed', 0)}", stage.get("lossPercent"), f"{stage.get('rssiMin', '-')} / {stage.get('rssiAverage', '-')} / {stage.get('rssiMax', '-')}"] for stage in stages]
     lines = ["", "## 阶梯对比表", "", "| " + " | ".join(headers) + " |", "|" + "|".join("---" for _ in headers) + "|"]
     lines.extend("| " + " | ".join(str(value) for value in row) + " |" for row in rows)
@@ -1319,7 +1366,7 @@ def _concurrency_details_html(record: dict[str, Any]) -> str:
             + "<p class=\"metric-note\">链路顺序：平台→Broker→锁→锁端处理→Broker→平台。T3-T2 是 Broker→锁、锁端处理、锁→Broker 三段的合计；T2-T1 与 T4-T3 只表示 Broker 内部转发耗时。</p>"
         )
     else:
-        headers = ["BLE 客户端数", "客户端成功/失败", "查询成功/失败", "丢包率(%)", "RSSI 最小/平均/最大(dBm)"]
+        headers = ["BLE 客户端数", "客户端成功/失败", "查询成功/失败", "丢包率(%)", "RSSI 最弱/平均/最强(dBm)"]
         rows = [[stage.get("concurrency"), f"{stage.get('clientsSucceeded', 0)} / {stage.get('clientsFailed', 0)}", f"{stage.get('querySucceeded', 0)} / {stage.get('queryFailed', 0)}", stage.get("lossPercent"), f"{stage.get('rssiMin', '-')} / {stage.get('rssiAverage', '-')} / {stage.get('rssiMax', '-')}"] for stage in stages]
     return _wifi_table_html("阶梯对比表", headers, [[str(value) for value in row] for row in rows])
 
@@ -1380,9 +1427,13 @@ def _broker_trace_html(record: dict[str, Any]) -> str:
 
 def _ble_stress_details_html(record: dict[str, Any]) -> str:
     events = record.get("events") or []
-    samples = [event for event in events if event.get("type") == "query-result"]
-    rows = "".join(f"<tr><td>{html.escape(str(event.get('sequence', '-')))}</td><td>{html.escape(str(event.get('intervalMs', '-')))}</td><td>{html.escape(_report_number(event.get('rttMs')))}</td><td>{'成功' if event.get('success') else '失败'}</td><td>{html.escape(str(event.get('requestBytes', '-')))}</td><td>{html.escape(str(event.get('responseBytes', '-')))}</td></tr>" for event in samples)
-    section = f"<h2>阶梯查询明细</h2><div class=\"table-wrap\"><table><thead><tr><th>序号</th><th>档位(ms)</th><th>RTT(ms)</th><th>结果</th><th>请求字节</th><th>回复字节</th></tr></thead><tbody>{rows}</tbody></table></div>"
+    instruction_stats = (record.get("summary") or {}).get("instructionStats") or []
+    instruction_rows = [[
+        item.get("name", "-"), item.get("operation", "-"), item.get("sent", 0), item.get("succeeded", 0),
+        item.get("failed", 0), _report_number(item.get("failureRate")), _report_number(item.get("averageRttMs")),
+        _report_number(item.get("maxRttMs")),
+    ] for item in instruction_stats]
+    section = _wifi_table_html("指令统计", ["指令", "标识", "发送", "成功", "失败", "失败率(%)", "平均 RTT(ms)", "峰值 RTT(ms)"], instruction_rows) if instruction_rows else ""
     reasons = (record.get("summary") or {}).get("disconnectReasons") or []
     if reasons:
         reason_rows = "".join(f"<tr><td>{html.escape(str(item.get('code', '-')))}</td><td>{html.escape(str(item.get('category', 'unknown')))}</td></tr>" for item in reasons)

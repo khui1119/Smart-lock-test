@@ -971,8 +971,8 @@ def test_ble_timing_report_includes_each_sample_and_average(tmp_path: Path, monk
     ("timing", {"samples": 5}, "连接计时 · 样本数"),
     ("stability", {"durationSeconds": 86_400, "queryIntervalMs": 5_000, "businessMinIntervalMinutes": 30, "businessMaxIntervalMinutes": 90, "autoReconnect": True}, "长连接 · 随机业务间隔（分钟）"),
     ("cycle", {"cycles": 100, "cooldownMs": 1_000, "retries": 1}, "循环连接 · 循环次数"),
-    ("stress", {"durationSeconds": 3_600, "startIntervalMs": 2_000, "minIntervalMs": 250, "stepEvery": 225, "autoReconnect": True}, "阶梯压测 · 每档指令数（自适应）"),
-    ("parametersweep", {"durationSeconds": 3_600, "startIntervalMs": 2_000, "minIntervalMs": 250, "stepEvery": 225, "autoReconnect": True}, "参数组合 · MTU（Bytes）"),
+    ("stress", {"durationSeconds": 3_600, "autoReconnect": True}, "连续压测 · 持续时长（分钟）"),
+    ("parametersweep", {"durationSeconds": 3_600, "autoReconnect": True}, "参数组合 · MTU（Bytes）"),
 ])
 def test_each_single_esp32_ble_report_puts_preconditions_before_results(test_type: str, specific: dict, expected_label: str):
     config = {
@@ -1263,7 +1263,7 @@ def test_stability_evaluation_includes_random_business_failure_rate():
     assert business_check["passed"] is False
 
 
-def test_build_stress_command_forwards_ladder_fields():
+def test_build_stress_command_uses_response_driven_continuous_pressure():
     command, config = ble_performance_runtime.build_ble_performance_command(
         {
             "testType": "stress",
@@ -1271,13 +1271,12 @@ def test_build_stress_command_forwards_ladder_fields():
             "target": "DDEEFF",
             "authKey": "00112233445566778899AABBCCDDEEFF",
             "durationSeconds": 1800,
-            "startIntervalMs": 2000,
-            "minIntervalMs": 250,
         }
     )
     assert command["testType"] == "stress"
-    assert command["startIntervalMs"] == 2000
-    assert command["minIntervalMs"] == 250
+    assert command["durationSeconds"] == 1800
+    assert "startIntervalMs" not in command and "minIntervalMs" not in command and "stepEvery" not in command
+    assert "startIntervalMs" not in config and "minIntervalMs" not in config and "stepEvery" not in config
     assert "allowActuator" not in command
     assert config["thresholds"] == {}
 
@@ -1386,10 +1385,10 @@ def test_build_parameter_sweep_uses_firmware_camel_case_and_safe_read_only_ladde
         {
             "testType": "parameterSweep", "port": "COM4", "target": "DDEEFF",
             "authKey": "00112233445566778899AABBCCDDEEFF", "durationSeconds": 60,
-            "startIntervalMs": 2000, "minIntervalMs": 250,
         }
     )
     assert command["testType"] == "parameterSweep"
+    assert "startIntervalMs" not in command and "minIntervalMs" not in command and "stepEvery" not in command
     assert config["testType"] == "parametersweep"
     assert command["autoReconnect"] is True
     assert "allowActuator" not in command
@@ -1432,13 +1431,18 @@ def test_ble_progress_timeout_message_contains_last_stage_and_wait_time():
 
 def test_host_summarizes_raw_stress_events_without_firmware_calculation():
     summary = performance_reporting.summarize_ble_performance_events("stress", {}, [
-        {"type": "query-result", "sequence": 1, "success": True, "rttMs": 30, "elapsedMs": 1000, "requestBytes": 33, "responseBytes": 80},
-        {"type": "query-result", "sequence": 2, "success": False, "rttMs": 1000, "elapsedMs": 2000, "requestBytes": 33, "responseBytes": 0},
+        {"type": "query-result", "sequence": 1, "operation": "all-config", "success": True, "rttMs": 30, "elapsedMs": 1000, "requestBytes": 33, "responseBytes": 80},
+        {"type": "query-result", "sequence": 2, "operation": "unlock", "success": False, "rttMs": 1000, "elapsedMs": 2000, "requestBytes": 33, "responseBytes": 0},
         {"type": "rssi", "value": -55}, {"type": "rssi", "value": -65},
         {"type": "disconnect", "reason": 8, "category": "remote-or-link"},
         {"type": "reconnect", "success": True, "elapsedMs": 320, "consecutiveFailures": 0},
     ])
     assert summary["querySent"] == 2
+    assert summary["commandSent"] == 2 and summary["commandSucceeded"] == 1 and summary["commandFailed"] == 1
+    assert summary["instructionStats"] == [
+        {"operation": "all-config", "name": "查询全部配置", "sent": 1, "succeeded": 1, "failed": 0, "failureRate": 0.0, "averageRttMs": 30.0, "maxRttMs": 30.0},
+        {"operation": "unlock", "name": "开锁", "sent": 1, "succeeded": 0, "failed": 1, "failureRate": 100.0, "averageRttMs": None, "maxRttMs": None},
+    ]
     assert summary["lossPercent"] == 50.0
     assert summary["averageRttMs"] == 30.0
     assert summary["downlinkThroughputKbps"] == 0.264
@@ -1475,12 +1479,14 @@ def test_stress_report_has_ladder_disconnect_and_parameter_sweep_tables(tmp_path
         "kind": "ble-performance", "testType": "parametersweep", "config": {"scenario": "固定距离", "thresholds": {}},
         "summary": {"querySucceeded": 1, "queryFailed": 0, "maxRttMs": 30, "lossPercent": 0},
         "events": [
-            {"type": "query-result", "sequence": 1, "intervalMs": 2000, "success": True, "rttMs": 30, "requestBytes": 33, "responseBytes": 80},
+            {"type": "query-result", "sequence": 1, "operation": "all-config", "success": True, "rttMs": 30, "requestBytes": 33, "responseBytes": 80},
             {"type": "disconnect", "reason": 8, "category": "remote-or-link"},
             {"type": "sweep-result", "group": 1, "requestedMtu": 23, "actualMtu": 23, "requestedConnectionIntervalMs": 20, "summary": {"querySucceeded": 1, "queryFailed": 0, "maxRttMs": 30}},
         ],
     }})
     markdown = Path(result["markdown"]).read_text(encoding="utf-8")
     html = Path(result["html"]).read_text(encoding="utf-8")
-    assert "阶梯查询明细" in markdown and "断链原因" in markdown and "BLE 链路参数组合对比" in markdown
+    assert "指令统计" in markdown and "阶梯查询明细" not in markdown and "档位(ms)" not in markdown
+    assert "断链原因" in markdown and "BLE 链路参数组合对比" in markdown
+    assert "指令发送" in html and "查询全部配置" in html and "RSSI 最弱/平均/最强" in html
     assert "请求/实际连接间隔" in html
