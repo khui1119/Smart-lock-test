@@ -411,8 +411,16 @@ def summarize_wifi_result(test_type: str, config: dict[str, Any], lines: list[st
             },
         }
     if test_type in {"stress", "mqtt-blocking"}:
-        ping_lines = [line.removeprefix("[ping] ") for line in lines if line.startswith("[ping] ")]
-        iperf_lines = [line.removeprefix("[iperf] ") for line in lines if line.startswith("[iperf] ")]
+        ping_lines = [
+            line.removeprefix("[ping] ").removeprefix("[PING] ")
+            for line in lines
+            if line.startswith(("[ping] ", "[PING] "))
+        ]
+        iperf_lines = [
+            line.removeprefix("[iperf] ").removeprefix("[TCP][电脑端] ")
+            for line in lines
+            if line.startswith(("[iperf] ", "[TCP][电脑端] "))
+        ]
         result = {
             "exitCode": exit_code,
             "ping": summarize_wifi_result("ping", {"count": config["pingCount"]}, ping_lines, exit_code),

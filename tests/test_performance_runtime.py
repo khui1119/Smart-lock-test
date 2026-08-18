@@ -442,6 +442,23 @@ def test_ping_summary_represents_less_than_one_millisecond_as_half_millisecond()
     assert summary["averageMs"] == 0.5
 
 
+def test_combined_wifi_summary_accepts_structured_realtime_prefixes():
+    summary = performance_runtime.summarize_wifi_result(
+        "stress",
+        {"pingCount": 2, "parallel": 1, "interval": 1, "duration": 2},
+        [
+            "[PING] 来自 192.168.1.2 的回复: 字节=30 时间=1ms TTL=64",
+            "[PING] 来自 192.168.1.2 的回复: 字节=30 时间=3ms TTL=64",
+            "[TCP][电脑端] [  1] 0.0-2.0 sec 2.00 MBytes 8.00 Mbits/sec",
+        ],
+        0,
+    )
+
+    assert summary["ping"]["received"] == 2
+    assert summary["ping"]["averageMs"] == 2
+    assert summary["tcp"]["averageRate"] == {"value": 8.0, "unit": "Mbits/sec"}
+
+
 def test_wifi_stability_summary_uses_primary_ping_output():
     summary = performance_runtime.summarize_wifi_result(
         "wifi-stability",
@@ -810,8 +827,10 @@ def test_mqtt_blocking_report_shows_device_tcp_and_mqtt_reply_metrics(tmp_path: 
     result = performance_reporting.save_performance_report({"record": {
         "kind": "wifi-performance", "testType": "mqtt-blocking", "command": "iperf -P 1",
         "secondaryCommand": "ping 192.168.1.2", "config": {
-            "scenario": "lab", "duration": 10, "pingSize": 32,
-            "mqtt": {"timeoutMs": 15000},
+            "scenario": "lab", "host": "192.168.1.2", "port": 5001, "parallel": 1,
+            "duration": 10, "interval": 1, "pingSize": 32, "pingCount": 10,
+            "mqtt": {"host": "192.168.1.5", "port": 1883, "uuid": "LOCK001",
+                     "durationSeconds": 10, "intervalMs": 100, "timeoutMs": 15000},
             "deviceOutput": "TCP_RX:[Total] 0.00-10.04 6.226 MBytes 5.202 Mbits/sec",
         },
         "summary": {
@@ -832,16 +851,43 @@ def test_mqtt_blocking_report_shows_device_tcp_and_mqtt_reply_metrics(tmp_path: 
     assert "设备接收时长（s）" in html
     assert "MQTT 业务回复数据" in html
     assert "超时（条）" in html
-    assert "MQTT 测试条件" in html
-    assert "持续时长（s）" in html
+    assert "前置测试条件" in html
+    assert "TCP · 持续时长（s）" in html
+    assert "Ping · 数据长度（Bytes）" in html
+    assert "MQTT · 消息间隔（ms）" in html
     assert "单条应答超时（s）" in html
     assert ">15<" in html
-    assert html.index("MQTT 测试条件") < html.index("MQTT 业务回复数据")
+    assert html.index("前置测试条件") < html.index("执行指令")
+    assert html.index("前置测试条件") < html.index("MQTT 消息堵塞 TCP 主指标")
+    assert html.index("前置测试条件") < html.index("MQTT 业务回复数据")
     assert "实际发送速率（条/s）" not in html
     assert "峰值待回复（条）" not in html
     assert "迟到回复（条）" not in html
     assert "未知回复（条）" not in html
     assert "最大在途" not in html
+
+
+@pytest.mark.parametrize("test_type,config,expected_label,result_title", [
+    ("ping", {"host": "192.168.1.2", "size": 30, "count": 10}, "Ping · 目标 IP", "Ping 测试数据"),
+    ("tcp", {"host": "192.168.1.2", "port": 5001, "parallel": 4, "duration": 60, "interval": 1}, "TCP · 并行连接数", "TCP 主指标"),
+    ("udp", {"host": "192.168.1.2", "port": 5001, "bandwidth": "5M", "duration": 60, "interval": 1}, "UDP · 目标带宽", "UDP 测试数据"),
+    ("stress", {"host": "192.168.1.2", "port": 5001, "parallel": 4, "duration": 60, "interval": 1, "pingSize": 30, "pingCount": 60}, "Ping · 发送次数", "WiFi 压测 TCP 主指标"),
+    ("mqtt-blocking", {"host": "192.168.1.2", "port": 5001, "parallel": 1, "duration": 60, "interval": 1, "pingSize": 30, "pingCount": 60, "mqtt": {"host": "192.168.1.5", "port": 1883, "uuid": "LOCK001", "durationSeconds": 60, "intervalMs": 100, "timeoutMs": 15000}}, "MQTT · 消息间隔（ms）", "MQTT 消息堵塞 TCP 主指标"),
+    ("wifi-stability", {"host": "192.168.1.2", "duration": 3600, "pingSize": 30, "pingCount": 3600, "mqtt": {"host": "192.168.1.5", "port": 1883, "uuid": "LOCK001", "businessMinIntervalMinutes": 30, "businessMaxIntervalMinutes": 90, "timeoutMs": 15000}}, "MQTT · 随机业务间隔（分钟）", "WiFi 稳定性与 MQTT 长连接数据"),
+    ("mqtt-concurrency", {"mqtt": {"host": "192.168.1.5", "port": 1883, "uuid": "LOCK001"}, "stages": [1, 2, 5], "stageRounds": 10, "clientIntervalMs": 100, "requestTimeoutMs": 15000}, "MQTT · 并发阶梯", "统计信息"),
+])
+def test_each_wifi_report_puts_its_preconditions_before_results(test_type: str, config: dict, expected_label: str, result_title: str):
+    record = {
+        "kind": "wifi-performance", "testType": test_type,
+        "config": {"scenario": "lab", **config}, "summary": {},
+        "evaluation": {"message": "失败"},
+    }
+
+    html = performance_reporting._html({"generatedAt": "now", "record": record})
+
+    assert "前置测试条件" in html
+    assert expected_label in html
+    assert html.index("前置测试条件") < html.index(result_title)
 
 
 def test_udp_device_output_accepts_space_after_interval_dash():

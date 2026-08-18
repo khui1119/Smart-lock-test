@@ -812,14 +812,69 @@ def _metric_grid_markdown(headers: list[str], rows: list[list[str]]) -> list[str
     return lines
 
 
-def _mqtt_blocking_condition_rows(record: dict[str, Any]) -> tuple[list[str], list[list[str]]]:
-    mqtt = (record.get("summary") or {}).get("mqtt") or {}
-    timeout_ms = ((record.get("config") or {}).get("mqtt") or {}).get("timeoutMs")
-    return ["持续时长（s）", "消息间隔（ms）", "单条应答超时（s）"], [[
-        _report_scalar(mqtt.get("durationSeconds")),
-        _report_scalar(mqtt.get("intervalMs")),
-        _report_scalar(round(float(timeout_ms) / 1000, 3)) if timeout_ms is not None else "-",
-    ]]
+def _wifi_precondition_rows(record: dict[str, Any]) -> tuple[list[str], list[list[str]]]:
+    test_type = str(record.get("testType") or "")
+    config = record.get("config") or {}
+    mqtt = config.get("mqtt") or {}
+    items: list[tuple[str, Any]] = []
+
+    if test_type == "ping":
+        items = [
+            ("Ping · 目标 IP", config.get("host")),
+            ("Ping · 数据长度（Bytes）", config.get("size")),
+            ("Ping · 发送次数", config.get("count")),
+        ]
+    elif test_type == "tcp":
+        items = [
+            ("TCP · 目标 IP", config.get("host")), ("TCP · 端口", config.get("port")),
+            ("TCP · 并行连接数", config.get("parallel")), ("TCP · 持续时长（s）", config.get("duration")),
+            ("TCP · 统计间隔（s）", config.get("interval")),
+        ]
+    elif test_type == "udp":
+        items = [
+            ("UDP · 目标 IP", config.get("host")), ("UDP · 端口", config.get("port")),
+            ("UDP · 目标带宽", config.get("bandwidth")), ("UDP · 持续时长（s）", config.get("duration")),
+            ("UDP · 统计间隔（s）", config.get("interval")),
+        ]
+    elif test_type in {"stress", "mqtt-blocking"}:
+        items = [
+            ("TCP · 目标 IP", config.get("host")), ("TCP · 端口", config.get("port")),
+            ("TCP · 并行连接数", config.get("parallel")), ("TCP · 持续时长（s）", config.get("duration")),
+            ("TCP · 统计间隔（s）", config.get("interval")),
+            ("Ping · 数据长度（Bytes）", config.get("pingSize")),
+            ("Ping · 发送次数", config.get("pingCount")),
+        ]
+        if test_type == "mqtt-blocking":
+            timeout_ms = mqtt.get("timeoutMs")
+            items.extend([
+                ("MQTT · Broker", f"{mqtt.get('host') or '-'}:{mqtt.get('port') or '-'}"),
+                ("MQTT · 设备 UUID", mqtt.get("uuid")),
+                ("MQTT · 持续时长（s）", mqtt.get("durationSeconds")),
+                ("MQTT · 消息间隔（ms）", mqtt.get("intervalMs")),
+                ("MQTT · 单条应答超时（s）", round(float(timeout_ms) / 1000, 3) if timeout_ms is not None else None),
+            ])
+    elif test_type == "wifi-stability":
+        timeout_ms = mqtt.get("timeoutMs")
+        items = [
+            ("Ping · 目标 IP", config.get("host")), ("Ping · 数据长度（Bytes）", config.get("pingSize")),
+            ("Ping · 发送次数", config.get("pingCount")), ("测试持续时长（s）", config.get("duration")),
+            ("MQTT · Broker", f"{mqtt.get('host') or '-'}:{mqtt.get('port') or '-'}"),
+            ("MQTT · 设备 UUID", mqtt.get("uuid")),
+            ("MQTT · 随机业务间隔（分钟）", f"{mqtt.get('businessMinIntervalMinutes') or '-'}～{mqtt.get('businessMaxIntervalMinutes') or '-'}"),
+            ("MQTT · 单条应答超时（s）", round(float(timeout_ms) / 1000, 3) if timeout_ms is not None else None),
+        ]
+    elif test_type == "mqtt-concurrency":
+        timeout_ms = config.get("requestTimeoutMs")
+        items = [
+            ("MQTT · Broker", f"{mqtt.get('host') or '-'}:{mqtt.get('port') or '-'}"),
+            ("MQTT · 设备 UUID", mqtt.get("uuid")),
+            ("MQTT · 并发阶梯", " → ".join(str(value) for value in config.get("stages") or [])),
+            ("MQTT · 每档并发轮数", config.get("stageRounds")),
+            ("MQTT · 每客户端发送间隔（ms）", config.get("clientIntervalMs")),
+            ("MQTT · 单条应答超时（s）", round(float(timeout_ms) / 1000, 3) if timeout_ms is not None else None),
+        ]
+
+    return [name for name, _value in items], [[_report_scalar(value) for _name, value in items]] if items else []
 
 
 def _mqtt_blocking_result_rows(record: dict[str, Any]) -> tuple[list[str], list[list[str]]]:
@@ -855,10 +910,10 @@ def _wifi_sections_html(records: list[dict[str, Any]]) -> str:
             continue
         headers, rows = table
         commands = "<br>".join(html.escape(item) for item in _wifi_command_lines(record)) or "-"
+        condition_headers, condition_rows = _wifi_precondition_rows(record)
+        if condition_rows:
+            output.append(_metric_grid_html("前置测试条件", condition_headers, condition_rows))
         output.append(f"<p class=\"report-command\"><strong>执行指令：</strong><code>{commands}</code></p>")
-        if test_type == "mqtt-blocking":
-            condition_headers, condition_rows = _mqtt_blocking_condition_rows(record)
-            output.append(_metric_grid_html("MQTT 测试条件", condition_headers, condition_rows))
         output.append(_metric_grid_html(title, headers, rows))
         if test_type == "wifi-stability":
             output.append(_wifi_stability_business_html(record))
@@ -1237,7 +1292,13 @@ def _markdown(payload: dict[str, Any]) -> str:
         lines = ["# WiFi 性能综合测试报告", "", f"生成时间：{payload['generatedAt']}", "测试类型：WiFi Ping / TCP / UDP 综合测试", f"测试场景：{(record.get('config') or {}).get('scenario') or '-'}", ""]
         for item in record.get("records") or []:
             test_type = _REPORT_TEST_TYPES.get(item.get("testType"), str(item.get("testType") or "-"))
-            lines.extend([f"## {test_type}", f"执行指令：{'；'.join(_wifi_command_lines(item)) or '-'}", f"测试场景：{(item.get('config') or {}).get('scenario') or '-'}", ""])
+            lines.extend([f"## {test_type}", f"测试场景：{(item.get('config') or {}).get('scenario') or '-'}", ""])
+            condition_headers, condition_rows = _wifi_precondition_rows(item)
+            if condition_rows:
+                lines.extend(["### 前置测试条件", ""])
+                lines.extend(_metric_grid_markdown(condition_headers, condition_rows))
+                lines.append("")
+            lines.extend([f"执行指令：{'；'.join(_wifi_command_lines(item)) or '-'}", ""])
             headers, rows = (_wifi_ping_rows(item) if item.get("testType") == "ping" else _wifi_tcp_rows(item) if item.get("testType") in {"tcp", "stress"} else _wifi_udp_rows(item))
             lines.extend(_metric_grid_markdown(headers, rows))
             if item.get("testType") in {"tcp", "stress"}:
@@ -1250,14 +1311,15 @@ def _markdown(payload: dict[str, Any]) -> str:
     record = _safe_report_record(record)
     config, summary, evaluation = record.get("config") or {}, record.get("summary") or {}, record.get("evaluation") or {}
     title = _performance_report_title(record)
-    test_type = _REPORT_TEST_TYPES.get(record.get("testType"), str(record.get("testType") or "-"))
+    test_type_key = str(record.get("testType") or "")
+    test_type = _REPORT_TEST_TYPES.get(test_type_key, test_type_key or "-")
     lines = [f"# {title}", "", f"生成时间：{payload['generatedAt']}", f"测试类型：{test_type}", f"测试场景：{config.get('scenario') or '-'}"]
     if record.get("kind") == "wifi-performance":
-        lines.extend([f"执行指令：{'；'.join(_wifi_command_lines(record)) or '-'}"])
-        if record.get("testType") == "mqtt-blocking":
-            condition_headers, condition_rows = _mqtt_blocking_condition_rows(record)
-            lines.extend(["", "## MQTT 测试条件", ""])
+        condition_headers, condition_rows = _wifi_precondition_rows(record)
+        if condition_rows:
+            lines.extend(["", "## 前置测试条件", ""])
             lines.extend(_metric_grid_markdown(condition_headers, condition_rows))
+        lines.extend(["", f"执行指令：{'；'.join(_wifi_command_lines(record)) or '-'}"])
         if record.get("testType") in {"ping", "tcp", "udp", "stress", "mqtt-blocking", "wifi-stability"}:
             lines.extend(["", "## 统计信息"])
             headers, rows = (_wifi_ping_rows(record) if record.get("testType") == "ping" else _wifi_tcp_rows(record) if record.get("testType") in {"tcp", "stress", "mqtt-blocking"} else _wifi_udp_rows(record) if record.get("testType") == "udp" else _wifi_stability_rows(record))
@@ -1322,12 +1384,15 @@ def _html(payload: dict[str, Any]) -> str:
         config, summary, evaluation = record.get("config") or {}, record.get("summary") or {}, record.get("evaluation") or {}
         title = _performance_report_title(record)
         scenario = str(config.get("scenario") or "-")
-        test_type = _REPORT_TEST_TYPES.get(record.get("testType"), str(record.get("testType") or "-"))
+        test_type_key = str(record.get("testType") or "")
+        test_type = _REPORT_TEST_TYPES.get(test_type_key, test_type_key or "-")
         if record.get("kind") == "wifi-performance" and record.get("testType") in {"ping", "tcp", "udp", "stress", "mqtt-blocking", "wifi-stability"}:
             sections = _wifi_sections_html([record])
         else:
             rows = "".join(f"<tr><td>{html.escape(str(a))}</td><td>{html.escape(str(b if b is not None else '-'))}</td></tr>" for a, b in _rows(summary, record.get("testType", "")))
-            sections = f'<h2>统计信息</h2><div class="table-wrap"><table><thead><tr><th>指标</th><th>数值</th></tr></thead><tbody>{rows}</tbody></table></div>'
+            condition_headers, condition_rows = _wifi_precondition_rows(record) if record.get("kind") == "wifi-performance" else ([], [])
+            sections = _metric_grid_html("前置测试条件", condition_headers, condition_rows) if condition_rows else ""
+            sections += f'<h2>统计信息</h2><div class="table-wrap"><table><thead><tr><th>指标</th><th>数值</th></tr></thead><tbody>{rows}</tbody></table></div>'
             if record.get("testType") in {"timing", "cycle"}:
                 sections += _ble_timing_details_html(record)
             if record.get("testType") in {"stress", "parametersweep"}:
