@@ -1355,6 +1355,8 @@ def test_mqtt_blocking_accepts_and_exports_tcp_device_output():
     assert 'id="wifiBlockingCount"' not in index
     assert 'id="wifiBlockingInflight"' not in index
     assert 'mqttCount:' not in performance
+    assert '"mqtt-blocking": "正在启动；实时日志将按 MQTT发送、MQTT接收、TCP（电脑端/设备端）、Ping 分类显示"' in performance
+    assert '"mqtt-concurrency": "正在启动；实时日志将按并发档位、客户端、MQTT发送、MQTT接收分类显示"' in performance
     assert 'mqttInflight:' not in performance
 
 

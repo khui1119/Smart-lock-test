@@ -116,7 +116,11 @@ async function startWifiTest(type, panel) {
   try {
     const payload = await postJson("/api/performance/wifi/start", config);
     wifiSession.id = payload.sessionId;
-    wifiOutput.textContent = `$ ${payload.command}`;
+    const startupMessages = {
+      "mqtt-blocking": "正在启动；实时日志将按 MQTT发送、MQTT接收、TCP（电脑端/设备端）、Ping 分类显示",
+      "mqtt-concurrency": "正在启动；实时日志将按并发档位、客户端、MQTT发送、MQTT接收分类显示",
+    };
+    wifiOutput.textContent = startupMessages[type] || `$ ${payload.command}`;
     pollWifiSession();
   } catch (error) {
     showWifiStartError(panel, error.message);

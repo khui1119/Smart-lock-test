@@ -16,21 +16,23 @@ from typing import Any
 
 import mqtt_protocol as protocol
 
+from automation.mqtt_log_format import compact_value, mqtt_log
+
 
 def _mqtt_blocking_operations() -> list[dict[str, Any]]:
     """Safe, response-driven business sequence used by MQTT load testing."""
     pressure_code = f"8{uuid.uuid4().int % 100_000:05d}"
     return [
-        {"name": "all-config", "cmd": "getConfig", "data": None},
-        {"name": "system-info", "cmd": "getConfig", "data": "sysInfo"},
-        {"name": "door-config", "cmd": "getConfig", "data": "doorInfo"},
-        {"name": "permission-list", "cmd": "getPermission", "data": {"page": 0, "size": 5}},
-        {"name": "add-pressure-password", "cmd": "insertPermission", "data": {"type": 0, "code": pressure_code, "repeat": 0}},
-        {"name": "query-pressure-password", "cmd": "getPermission", "data": {"page": 0, "size": 5, "code": pressure_code}},
-        {"name": "delete-pressure-password", "cmd": "delPermission", "data": {"type": 0, "code": pressure_code}},
-        {"name": "unlock", "cmd": "control", "data": {"command": 1}},
-        {"name": "door-status", "cmd": "getConfig", "data": "doorInfo"},
-        {"name": "lock", "cmd": "control", "data": {"command": 2}},
+        {"name": "查询全部配置", "cmd": "getConfig", "data": None},
+        {"name": "查询设备信息", "cmd": "getConfig", "data": "sysInfo"},
+        {"name": "查询门锁配置", "cmd": "getConfig", "data": "doorInfo"},
+        {"name": "查询白名单", "cmd": "getPermission", "data": {"page": 0, "size": 5}},
+        {"name": "新增压测白名单", "cmd": "insertPermission", "data": {"type": 0, "code": pressure_code, "repeat": 0}},
+        {"name": "查询压测白名单", "cmd": "getPermission", "data": {"page": 0, "size": 5, "code": pressure_code}},
+        {"name": "删除压测白名单", "cmd": "delPermission", "data": {"type": 0, "code": pressure_code}},
+        {"name": "开锁", "cmd": "control", "data": {"command": 1}},
+        {"name": "查询门锁状态", "cmd": "getConfig", "data": "doorInfo"},
+        {"name": "落锁", "cmd": "control", "data": {"command": 2}},
     ]
 
 
@@ -51,6 +53,18 @@ _IPERF_UDP_PATTERN = re.compile(
     re.IGNORECASE,
 )
 _WIFI_SIGNAL_PATTERN = re.compile(r"^\s*(?:Signal|信号)\s*:\s*(\d+)\s*%\s*$", re.IGNORECASE | re.MULTILINE)
+
+
+def _device_output_log_lines(value: Any, maximum_lines: int = 100) -> list[str]:
+    lines = [line.strip() for line in str(value or "").splitlines() if line.strip()]
+    if not lines:
+        return ["[TCP][设备端] 未填写设备端日志；平台只自动采集电脑端 iperf，设备端输出需粘贴后用于报告统计"]
+    shown = lines[:maximum_lines]
+    result = [f"[TCP][设备端] 已载入 {len(lines)} 行设备日志"]
+    result.extend(f"[TCP][设备端] {line}" for line in shown)
+    if len(lines) > maximum_lines:
+        result.append(f"[TCP][设备端] 其余 {len(lines) - maximum_lines} 行已省略")
+    return result
 
 
 def _float_value(value: Any, default: float | None = None) -> float | None:
@@ -604,6 +618,15 @@ class WifiPerformanceSession:
             if test_type == "mqtt-concurrency":
                 with self.lock:
                     self.state = "running"
+                    self.lines.extend([
+                        "========== MQTT 业务并发压力测试 ==========",
+                        mqtt_log(
+                            "启动",
+                            Broker=f"{self.config['mqtt'].get('host')}:{self.config['mqtt'].get('port')}",
+                            并发阶梯="→".join(str(value) for value in self.config.get("stages") or []),
+                            每档轮数=self.config.get("stageRounds"),
+                        ),
+                    ])
                 self._start_lock_wifi_rssi_sampling()
                 from automation.mqtt_business_concurrency import MqttBusinessConcurrencyRunner
                 mqtt_config = self.config["mqtt"]
@@ -629,6 +652,22 @@ class WifiPerformanceSession:
                     self.exit_code = 0
                     self.state = "stopped" if self.stop_requested else "completed"
                 return
+            if test_type == "mqtt-blocking":
+                mqtt_config = self.config.get("mqtt") or {}
+                with self.lock:
+                    self.lines.extend([
+                        "========== MQTT 消息堵塞压测 ==========",
+                        f"[TCP][电脑端][启动] {subprocess.list2cmdline(self.command)}",
+                        f"[PING][启动] {subprocess.list2cmdline(self.config['pingCommand'])}",
+                        mqtt_log(
+                            "启动",
+                            Broker=f"{mqtt_config.get('host')}:{mqtt_config.get('port')}",
+                            持续秒数=mqtt_config.get("durationSeconds"),
+                            发送间隔=f"{mqtt_config.get('intervalMs')}ms",
+                            应答超时=f"{mqtt_config.get('timeoutMs')}ms",
+                        ),
+                        *_device_output_log_lines(self.config.get("deviceOutput")),
+                    ])
             self.process = subprocess.Popen(
                 self.command,
                 stdout=subprocess.PIPE,
@@ -661,6 +700,9 @@ class WifiPerformanceSession:
                     reader.join()
                 codes = [self.process.wait(), self.secondary_process.wait()]
                 self.exit_code = next((code for code in codes if code != 0), 0)
+                if test_type == "mqtt-blocking":
+                    with self.lock:
+                        self.lines.append(f"[系统][进程结束] TCP退出码={codes[0]} | Ping退出码={codes[1]}")
             else:
                 self._capture(self.process, "")
                 self.exit_code = self.process.wait()
@@ -696,7 +738,8 @@ class WifiPerformanceSession:
             line = _decode_line(raw_line)
             if line:
                 with self.lock:
-                    self.lines.append(f"[{label}] {line}" if label else line)
+                    display_label = {"iperf": "TCP][电脑端", "ping": "PING"}.get(label, label)
+                    self.lines.append(f"[{display_label}] {line}" if display_label else line)
 
     def _sample_lock_wifi_rssi(self, stage: str) -> None:
         sample = _lock_wifi_rssi_snapshot(str(self.config.get("lockWifiSsid") or ""), str(self.config.get("bleSessionId") or ""))
@@ -991,7 +1034,7 @@ class WifiPerformanceSession:
         trace_sent_times: dict[str, int] = {}
         client = None
         pending: dict[str, dict[str, Any]] = {}
-        timed_out_serials: set[str] = set()
+        timed_out_requests: dict[str, dict[str, Any]] = {}
         lock = threading.Lock()
         try:
             import importlib
@@ -1027,7 +1070,7 @@ class WifiPerformanceSession:
                         result["received"] += 1
                     else:
                         timed_out_serial = next(
-                            (candidate for candidate in timed_out_serials if protocol.serial_matches(candidate, serial)),
+                            (candidate for candidate in timed_out_requests if protocol.serial_matches(candidate, serial)),
                             None,
                         )
                     if request is None and timed_out_serial is not None:
@@ -1038,16 +1081,22 @@ class WifiPerformanceSession:
                         rtt_ms = None
                 with self.lock:
                     if request is not None:
-                        self.lines.append(
-                            f"[mqtt] recv {request['name']} requestSerialNo={request_serial} "
-                            f"replySerialNo={serial} RTT={rtt_ms:.1f}ms"
-                        )
+                        self.lines.append(mqtt_log(
+                            "接收", 序号=f"#{request['sequence']:05d}", 指令=request["name"],
+                            serialNo=serial, code=payload.get("code"), RTT=f"{rtt_ms:.1f}ms",
+                            data=compact_value(payload.get("data")),
+                        ))
                     elif timed_out_serial is not None:
-                        self.lines.append(
-                            f"[mqtt] late-reply requestSerialNo={timed_out_serial} replySerialNo={serial}"
-                        )
+                        late = timed_out_requests[timed_out_serial]
+                        self.lines.append(mqtt_log(
+                            "迟到", 序号=f"#{late['sequence']:05d}", 指令=late["name"],
+                            serialNo=serial, code=payload.get("code"), data=compact_value(payload.get("data")),
+                        ))
                     else:
-                        self.lines.append(f"[mqtt] unmatched-reply serialNo={serial or '-'}")
+                        self.lines.append(mqtt_log(
+                            "未知回复", cmd=payload.get("cmd"), serialNo=serial or "-",
+                            code=payload.get("code"), data=compact_value(payload.get("data")),
+                        ))
 
             def expire_pending(now: float) -> None:
                 expired: list[tuple[str, dict[str, Any]]] = []
@@ -1055,17 +1104,22 @@ class WifiPerformanceSession:
                     for serial, request in list(pending.items()):
                         if now - request["started"] >= timeout_seconds:
                             expired.append((serial, pending.pop(serial)))
-                            timed_out_serials.add(serial)
+                            timed_out_requests[serial] = request
                     result["timedOut"] += len(expired)
                 if expired:
                     with self.lock:
                         for serial, request in expired:
-                            self.lines.append(f"[mqtt] timeout {request['name']} serialNo={serial}")
+                            self.lines.append(mqtt_log(
+                                "超时", 序号=f"#{request['sequence']:05d}", 指令=request["name"],
+                                serialNo=serial, 等待=f"{int(cfg['timeoutMs'])}ms",
+                            ))
 
             client.on_message = on_message
             client.connect(cfg["host"], cfg["port"], keepalive=cfg.get("keepalive", 30))
             client.subscribe(protocol.CMD_REPLY_TOPIC, qos=0)
             client.loop_start()
+            with self.lock:
+                self.lines.append(mqtt_log("状态", 状态="网络循环已启动", 订阅主题=protocol.CMD_REPLY_TOPIC))
             operations = list(cfg.get("operations") or [])
             if not operations:
                 raise protocol.ProtocolError("MQTT 堵塞压测没有可执行业务指令")
@@ -1087,7 +1141,11 @@ class WifiPerformanceSession:
                     trace_serials.append(serial_no)
                     trace_sent_times[serial_no] = time.time_ns() // 1000
                     with lock:
-                        pending[serial_no] = {"started": started, "name": operation["name"]}
+                        pending[serial_no] = {
+                            "started": started, "sequence": sent_index + 1,
+                            "name": operation["name"], "cmd": operation["cmd"],
+                            "data": operation.get("data"),
+                        }
                         current_pending = len(pending)
                         result["peakPending"] = max(result["peakPending"], current_pending)
                     publish_info = client.publish(
@@ -1098,18 +1156,20 @@ class WifiPerformanceSession:
                     result["sent"] += 1
                     sent_index += 1
                     with self.lock:
-                        self.lines.append(
-                            f"[mqtt] send {operation['name']} serialNo={serial_no} pending={current_pending}"
-                        )
+                        self.lines.append(mqtt_log(
+                            "发送", 序号=f"#{sent_index:05d}", 指令=operation["name"],
+                            cmd=operation["cmd"], serialNo=serial_no,
+                            在途=current_pending, data=compact_value(operation.get("data")),
+                        ))
                     if getattr(publish_info, "rc", 0):
                         with lock:
                             pending.pop(serial_no, None)
                             result["publishFailed"] += 1
                         with self.lock:
-                            self.lines.append(
-                                f"[mqtt] publish-failed {operation['name']} serialNo={serial_no} "
-                                f"rc={getattr(publish_info, 'rc', '-')}"
-                            )
+                            self.lines.append(mqtt_log(
+                                "发布失败", 序号=f"#{sent_index:05d}", 指令=operation["name"],
+                                serialNo=serial_no, rc=getattr(publish_info, "rc", "-"),
+                            ))
                     next_send_at = started + interval_seconds
                     continue
                 time.sleep(min(0.005, max(0.0005, next_send_at - now)))
@@ -1140,6 +1200,8 @@ class WifiPerformanceSession:
                 })
         except Exception as exc:
             result["error"] = str(exc)
+            with self.lock:
+                self.lines.append(mqtt_log("错误", 原因=str(exc)))
         finally:
             if client is not None:
                 try:
@@ -1152,6 +1214,10 @@ class WifiPerformanceSession:
             result["brokerTrace"] = EMBEDDED_BROKER.trace_for_mqtt(
                 cfg, trace_serials, trace_sent_times
             )
+            self.lines.append(mqtt_log(
+                "汇总", 发送=result["sent"], 接收=result["received"], 超时=result["timedOut"],
+                发布失败=result["publishFailed"], 丢失率=f"{result['lossPercent']}%",
+            ))
             self.mqtt_summary = result
             self.config["mqttSummary"] = result
 

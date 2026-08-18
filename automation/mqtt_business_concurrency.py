@@ -11,6 +11,8 @@ from typing import Any, Callable
 
 import mqtt_protocol as protocol
 
+from automation.mqtt_log_format import compact_value, mqtt_log
+
 
 BUSINESS_SEQUENCE = (
     ("全配置", "getConfig", None),
@@ -125,7 +127,7 @@ class MqttBusinessConcurrencyRunner:
             if self.stop_event.is_set():
                 break
             stage_requests: list[dict[str, Any]] = []
-            self.emit(f"[阶梯] 开始并发档位 {stage}，共 {self.config['stageRounds']} 轮")
+            self.emit(mqtt_log("档位", 并发=stage, 计划轮数=self.config["stageRounds"], 状态="开始"))
             start_gate = threading.Event()
             ready_events = [threading.Event() for _ in range(stage)]
             stage_clock = {"started": 0.0}
@@ -139,14 +141,17 @@ class MqttBusinessConcurrencyRunner:
             ready_count = sum(event.is_set() for event in ready_events)
             stage_started = time.monotonic()
             stage_clock["started"] = stage_started
-            self.emit(f"[阶梯] {ready_count}/{stage} 个客户端已连接订阅，统一放行发送")
+            self.emit(mqtt_log("档位", 并发=stage, 已就绪=f"{ready_count}/{stage}", 状态="同步放行"))
             start_gate.set()
             stage_join_deadline = time.monotonic() + self.config["stageRounds"] * ((self.config["timeoutMs"] + self.config["intervalMs"]) / 1000 + 1) + 15
             for worker in workers:
                 worker.join(timeout=max(0, stage_join_deadline - time.monotonic()))
             result = summarize_stage(stage, stage_started, time.monotonic(), stage_requests)
             stage_results.append(result)
-            self.emit(f"[阶梯] 并发 {stage} 完成：请求={result['totalRequests']} 成功={result['succeeded']} 超时={result['timedOut']} TPS={result['tps']}")
+            self.emit(mqtt_log(
+                "档位完成", 并发=stage, 请求=result["totalRequests"], 成功=result["succeeded"],
+                超时=result["timedOut"], TPS=result["tps"],
+            ))
         total = len(self.requests)
         successes = [item for item in self.requests if item.get("status") == "success"]
         timeouts = sum(item.get("status") == "timeout" for item in self.requests)
@@ -170,6 +175,7 @@ class MqttBusinessConcurrencyRunner:
 
     def _client_worker(self, mqtt: Any, stage: int, client_index: int, ready_event: threading.Event, start_gate: threading.Event, send_barrier: threading.Barrier, complete_barrier: threading.Barrier, stage_clock: dict[str, float], stage_requests: list[dict[str, Any]]) -> None:
         client_id = f"load-{secrets.token_hex(5)}"
+        client_label = f"客户端{client_index:02d}"
         stats = self.client_summaries.setdefault(client_id, {"sent": 0, "received": 0, "timedOut": 0})
         pending: dict[str, dict[str, Any]] = {}
         completed: set[str] = set()
@@ -188,7 +194,7 @@ class MqttBusinessConcurrencyRunner:
         def on_message(_c, _u, message):
             try: payload = json.loads(message.payload.decode("utf-8"))
             except Exception:
-                self.emit(f"[{client_id}] ← 异常回复：非 JSON"); return
+                self.emit(mqtt_log("异常回复", 并发=stage, 客户端=client_label, 原因="非JSON")); return
             serial = str(payload.get("serialNo") or "") if isinstance(payload, dict) else ""
             with condition:
                 completed_serial = next((value for value in completed if protocol.serial_matches(value, serial)), None)
@@ -198,10 +204,10 @@ class MqttBusinessConcurrencyRunner:
                             if item.get("status") == "timeout":
                                 item["lateReplyTopic"] = message.topic
                                 item["lateReplyPayload"] = payload
-                                self.emit(f"[{client_id}] ← 迟到回复（已超时，不计成功） cmd={payload.get('cmd')} serialNo={serial}")
+                                self.emit(mqtt_log("迟到", 并发=stage, 轮次=item.get("round"), 客户端=client_label, 指令=item.get("name"), serialNo=serial, code=payload.get("code")))
                             else:
                                 item["duplicates"] = int(item.get("duplicates") or 0) + 1
-                                self.emit(f"[{client_id}] ← 重复回复 cmd={payload.get('cmd')} serialNo={serial}")
+                                self.emit(mqtt_log("重复", 并发=stage, 轮次=item.get("round"), 客户端=client_label, 指令=item.get("name"), serialNo=serial, code=payload.get("code")))
                             break
                     return
                 request_serial = matching_pending_serial(pending, serial)
@@ -212,14 +218,13 @@ class MqttBusinessConcurrencyRunner:
                     if owned_serial and owner_client != client_id:
                         return
                     if str(payload.get("uuid") or "") == self.config["uuid"]:
-                        self.emit(f"[{client_id}] ← 未知回复（无对应请求） cmd={payload.get('cmd')} serialNo={serial or '-'}")
+                        self.emit(mqtt_log("未知回复", 并发=stage, 客户端=client_label, cmd=payload.get("cmd"), serialNo=serial or "-", code=payload.get("code"), data=compact_value(payload.get("data"))))
+                    return
+                if request_serial is None:
                     return
                 if str(payload.get("uuid") or "") != self.config["uuid"] or payload.get("cmd") != item["cmd"]:
                     item["crossed"] = True
-                    self.emit(
-                        f"[{client_id}] ← 串包：serialNo 匹配，但 uuid/cmd 不匹配 "
-                        f"expected={item['cmd']} actual={payload.get('cmd')} serialNo={serial}"
-                    )
+                    self.emit(mqtt_log("串包", 并发=stage, 轮次=item.get("round"), 客户端=client_label, 预期cmd=item["cmd"], 实际cmd=payload.get("cmd"), serialNo=serial))
                     return
                 item["code"] = payload.get("code")
                 item["rttMs"] = round((time.monotonic() - item["sentAtMono"]) * 1000, 3)
@@ -228,18 +233,22 @@ class MqttBusinessConcurrencyRunner:
                 item["replyPayload"] = payload
                 pending.pop(request_serial, None); completed.add(request_serial); condition.notify_all()
                 stats["received"] += 1
-                self.emit(f"[{client_id}] ← {item['name']} serialNo={serial} code={payload.get('code')} RTT={item['rttMs']} ms")
+                self.emit(mqtt_log(
+                    "接收", 并发=stage, 轮次=item.get("round"), 客户端=client_label,
+                    指令=item["name"], serialNo=serial, code=payload.get("code"),
+                    RTT=f"{item['rttMs']}ms", data=compact_value(payload.get("data")),
+                ))
         client.on_connect, client.on_subscribe, client.on_message = on_connect, on_subscribe, on_message
         try:
             client.connect(self.config["host"], self.config["port"], keepalive=self.config["keepalive"]); client.loop_start()
             setup_timeout = min(10, self.config["timeoutMs"] / 1000 + 2)
             if not connected.wait(setup_timeout):
-                self.emit(f"[{client_id}] 连接 Broker 超时"); return
+                self.emit(mqtt_log("连接失败", 并发=stage, 客户端=client_label, 原因="连接Broker超时")); return
             if not subscribed.wait(setup_timeout):
-                self.emit(f"[{client_id}] 等待应答主题订阅确认超时"); return
+                self.emit(mqtt_log("连接失败", 并发=stage, 客户端=client_label, 原因="应答主题订阅超时")); return
             ready_event.set()
             if not start_gate.wait(min(12, self.config["timeoutMs"] / 1000 + 4)):
-                self.emit(f"[{client_id}] 等待并发统一起跑超时"); return
+                self.emit(mqtt_log("连接失败", 并发=stage, 客户端=client_label, 原因="等待统一起跑超时")); return
             sequence = 0
             for _ in range(self.config["stageRounds"]):
                 if self.stop_event.is_set(): break
@@ -260,12 +269,16 @@ class MqttBusinessConcurrencyRunner:
                 with self.serial_lock: self.serial_owners[serial] = client_id
                 self.requests.append(item); stage_requests.append(item); stats["sent"] += 1
                 client.publish(message.topic, json.dumps(message.payload, ensure_ascii=False, separators=(",", ":")), qos=1)
-                self.emit(f"[并发{stage} 第{round_number}轮] [{client_id}] → {operation['name']} cmd={operation['cmd']} serialNo={serial}")
+                self.emit(mqtt_log(
+                    "发送", 并发=stage, 轮次=round_number, 客户端=client_label,
+                    指令=operation["name"], cmd=operation["cmd"], serialNo=serial,
+                    data=compact_value(operation.get("data")),
+                ))
                 with condition:
                     condition.wait_for(lambda: serial not in pending or self.stop_event.is_set(), timeout=self.config["timeoutMs"] / 1000)
                     if serial in pending:
                         item["status"] = "timeout"; pending.pop(serial, None); completed.add(serial); stats["timedOut"] += 1
-                        self.emit(f"[{client_id}] × 超时 {item['name']} serialNo={serial}")
+                        self.emit(mqtt_log("超时", 并发=stage, 轮次=round_number, 客户端=client_label, 指令=item["name"], serialNo=serial, 等待=f"{self.config['timeoutMs']}ms"))
                 try:
                     complete_barrier.wait(timeout=self.config["timeoutMs"] / 1000 + 5)
                 except threading.BrokenBarrierError:
@@ -278,7 +291,7 @@ class MqttBusinessConcurrencyRunner:
                 for serial, entry in list(pending.items()): entry["status"] = "timeout"; completed.add(serial); stats["timedOut"] += 1
                 pending.clear()
         except Exception as exc:
-            self.emit(f"[{client_id}] 客户端失败：{exc}")
+            self.emit(mqtt_log("客户端失败", 并发=stage, 客户端=client_label, 原因=str(exc)))
         finally:
-            try: client.loop_stop(); client.disconnect()
+            try: client.disconnect(); client.loop_stop()
             except Exception: pass

@@ -9,6 +9,7 @@ import pytest
 import mqtt_protocol as protocol
 from automation import ble_concurrency_runtime, ble_performance_runtime, performance_reporting, performance_runtime, serial_support
 from automation.mqtt_business_concurrency import BUSINESS_SEQUENCE, matching_owned_serial, matching_pending_serial, operation_for, parse_stages, summarize_error_codes, summarize_stage
+from automation.mqtt_log_format import compact_value, mqtt_log
 
 
 def test_build_ping_command_uses_validated_argument_list():
@@ -188,8 +189,9 @@ def test_mqtt_blocking_sends_asynchronously_for_configured_duration(monkeypatch:
     assert summary["peakPending"] >= 3
     assert summary["actualSendRatePerSecond"] > 0
     assert "maxInflightConfigured" not in summary
-    first_timeout = next(index for index, line in enumerate(session.lines) if "[mqtt] timeout" in line)
-    assert sum("[mqtt] send" in line for line in session.lines[:first_timeout]) >= 3
+    first_timeout = next(index for index, line in enumerate(session.lines) if "[MQTT][超时]" in line)
+    assert sum("[MQTT][发送]" in line for line in session.lines[:first_timeout]) >= 3
+    assert any("[MQTT][汇总]" in line for line in session.lines)
 
 
 def test_mqtt_business_concurrency_config_and_stage_summary():
@@ -245,11 +247,31 @@ def test_mqtt_concurrency_resolves_truncated_reply_to_other_virtual_client():
 def test_mqtt_concurrency_logs_distinguish_late_crossed_and_unknown_replies():
     source = (Path(__file__).resolve().parents[1] / "automation" / "mqtt_business_concurrency.py").read_text(encoding="utf-8")
 
-    assert "迟到回复（已超时，不计成功）" in source
-    assert "未知回复（无对应请求）" in source
-    assert "串包：serialNo 匹配，但 uuid/cmd 不匹配" in source
+    assert 'mqtt_log("迟到"' in source
+    assert 'mqtt_log("未知回复"' in source
+    assert 'mqtt_log("串包"' in source
+    assert '"发送", 并发=stage' in source and '"接收", 并发=stage' in source
+    assert "client_label" in source
     assert "串包/未知回复" not in source
     assert "owner_client != client_id" in source
+
+
+def test_mqtt_realtime_log_format_is_structured_and_truncated():
+    detail = compact_value({"value": "x" * 200}, max_chars=30)
+    line = mqtt_log("发送", 客户端="客户端01", 指令="查询全部配置", serialNo="0123456789", data=detail)
+
+    assert line.startswith("[MQTT][发送] 客户端=客户端01 | 指令=查询全部配置")
+    assert "serialNo=0123456789" in line
+    assert "省略" in line
+
+
+def test_mqtt_blocking_device_output_is_explained_in_realtime_log():
+    missing = performance_runtime._device_output_log_lines("")
+    supplied = performance_runtime._device_output_log_lines("TCP_RX:[Total] 0.0-10.0 sec\n4.80 Mbits/sec")
+
+    assert "平台只自动采集电脑端 iperf" in missing[0]
+    assert supplied[0] == "[TCP][设备端] 已载入 2 行设备日志"
+    assert supplied[1].startswith("[TCP][设备端] TCP_RX:[Total]")
 
 
 def test_ble_concurrency_config_uses_selected_ports_and_public_rssi_interval():
