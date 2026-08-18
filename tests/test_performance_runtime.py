@@ -493,10 +493,13 @@ def test_mqtt_stability_business_detail_keeps_request_reply_and_failure_reason()
 
 
 def test_wifi_stability_frontend_summary_does_not_use_throughput_placeholder():
-    source = (Path(__file__).resolve().parents[1] / "web" / "performance.mjs").read_text(encoding="utf-8")
+    web_root = Path(__file__).resolve().parents[1] / "web"
+    source = (web_root / "performance-summary.mjs").read_text(encoding="utf-8")
+    entrypoint = (web_root / "performance.mjs").read_text(encoding="utf-8")
 
     assert 'record?.testType === "wifi-stability"' in source
     assert "MQTT 应答 ${mqtt.received" in source
+    assert 'import { wifiResultSummary } from "./performance-summary.mjs";' in entrypoint
 
 
 def test_report_metric_grid_uses_compact_cards_and_paired_markdown_rows():

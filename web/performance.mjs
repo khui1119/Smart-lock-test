@@ -1,3 +1,5 @@
+import { wifiResultSummary } from "./performance-summary.mjs";
+
 const byId = (id) => document.getElementById(id);
 const navButtons = [...document.querySelectorAll("[data-workspace]")];
 const protocolWorkspace = byId("protocolWorkspace");
@@ -88,7 +90,6 @@ function msThreshold(id, fallback) {
   const value = Number(byId(id)?.value);
   return Number.isFinite(value) ? value : fallback;
 }
-function wifiResultSummary(record) { const s = record?.summary || {}; const verdict = record?.evaluation?.message || "失败"; const rssi = !s.wifiRssi ? "" : s.wifiRssi.available ? `，锁端 WiFi RSSI ${s.wifiRssi.rssiDbmAverage ?? "-"} dBm` : `，锁端 WiFi RSSI 未采集（${s.wifiRssi.error || "BLE 扫描未返回目标 SSID"}）`; if (record?.testType === "ping") return `${verdict}：接收 ${s.received}/${s.sent}，丢包 ${s.lossPercent ?? "-"}% ，平均 ${s.averageMs ?? "-"} ms${rssi}`; if (record?.testType === "wifi-stability") { const ping = s.ping || {}; const mqtt = s.mqtt || {}; return `${verdict}：Ping 接收 ${ping.received ?? 0}/${ping.sent ?? 0}，丢包 ${ping.lossPercent ?? "-"}%；MQTT 应答 ${mqtt.received ?? 0}/${mqtt.sent ?? 0}，超时 ${mqtt.timedOut ?? 0}${rssi}`; } if (record?.testType === "udp") return `${verdict}：吞吐 ${s.averageRate?.value ?? s.lastRate?.value ?? "-"}，抖动 ${s.jitterMs ?? "-"} ms，丢包 ${s.lossPercent ?? "-"}%${rssi}`; return `${verdict}：吞吐 ${s.tcp?.averageRate?.value ?? s.averageRate?.value ?? s.lastRate?.value ?? "-"}${rssi}`; }
 async function pollWifiSession() { if (!wifiSession.id || wifiSession.stopped) return; try { const p = await postJson("/api/performance/wifi/poll", { sessionId: wifiSession.id, cursor: wifiSession.cursor }); wifiSession.cursor = p.cursor; appendLines(wifiOutput, p.lines); const c = wifiControls(wifiSession.panel); c.state.textContent = stateLabel(p.state); if (["completed", "failed", "stopped"].includes(p.state)) { wifiSession.record = p.record || null; if (p.error) appendLines(wifiOutput, [`[system] ${p.error}`]); if (wifiSession.record?.testType) { wifiRecords[wifiSession.record.testType] = wifiSession.record; updateWifiSuiteExport(); } setWifiRunning(wifiSession.panel, false); c.state.textContent = p.state === "completed" ? wifiResultSummary(wifiSession.record) : (p.error || stateLabel(p.state)); return; } setTimeout(pollWifiSession, 500); } catch (e) { appendLines(wifiOutput, [`[system] ${e.message}`]); wifiControls(wifiSession.panel).state.textContent = e.message; setWifiRunning(wifiSession.panel, false); } }
 function showWifiStartError(panel, error) {
   const message = `启动失败：${error}`;
