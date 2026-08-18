@@ -192,7 +192,30 @@ def summarize_ble_performance_events(test_type: str, firmware_summary: dict[str,
     implementation used by UI, JSON, Markdown and HTML reports.
     """
     summary = dict(firmware_summary)
-    samples = [item for item in events if item.get("type") == "query-result"]
+    samples: list[dict[str, Any]] = []
+    repaired_events = 0
+    for item in events:
+        if item.get("type") != "query-result":
+            continue
+        if item.get("operation"):
+            samples.append(item)
+            continue
+        # Recover the known UART-corruption form where adjacent JSON keys
+        # were merged (for example, "sequencoperation": "lock").
+        recovered = next(
+            (value for key, value in item.items()
+             if key.startswith("sequenc") and key.endswith("operation")
+             and value in _BLE_STRESS_OPERATION_NAMES),
+            None,
+        )
+        if recovered:
+            repaired = dict(item)
+            repaired["operation"] = recovered
+            repaired["eventRepair"] = "uart-merged-operation-field"
+            samples.append(repaired)
+            repaired_events += 1
+    if repaired_events:
+        summary["repairedUartEvents"] = repaired_events
     actuator_samples = [item for item in events if item.get("type") == "actuator-result"]
     disconnects = [item for item in events if item.get("type") == "disconnect"]
     reconnects = [item for item in events if item.get("type") == "reconnect"]

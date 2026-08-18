@@ -1452,6 +1452,16 @@ def test_host_summarizes_raw_stress_events_without_firmware_calculation():
     assert summary["averageReconnectMs"] == 320.0
 
 
+def test_host_repairs_uart_merged_operation_field_in_ble_stress_event():
+    summary = performance_reporting.summarize_ble_performance_events("stress", {}, [
+        {"type": "query-result", "sequencoperation": "lock", "success": True,
+         "rttMs": 40, "elapsedMs": 100, "requestBytes": 16, "responseBytes": 18},
+    ])
+    assert summary["commandSent"] == 1
+    assert summary["instructionStats"][0]["operation"] == "lock"
+    assert summary["repairedUartEvents"] == 1
+
+
 def test_ble_rssi_uses_final_firmware_summary_when_uart_samples_are_missing():
     summary = performance_reporting.summarize_ble_performance_events("timing", {
         "requested": 2, "succeeded": 2, "failed": 0,
