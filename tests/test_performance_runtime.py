@@ -1,5 +1,6 @@
 import json
 import importlib
+import threading
 import time
 from types import SimpleNamespace
 from pathlib import Path
@@ -135,6 +136,8 @@ def test_mqtt_blocking_sends_asynchronously_for_configured_duration(monkeypatch:
 
     class FakeClient:
         def __init__(self, *_args, **_kwargs):
+            self.on_connect = None
+            self.on_subscribe = None
             self.on_message = None
             clients.append(self)
 
@@ -142,9 +145,13 @@ def test_mqtt_blocking_sends_asynchronously_for_configured_duration(monkeypatch:
             return 0
 
         def subscribe(self, *_args, **_kwargs):
+            if self.on_subscribe:
+                self.on_subscribe(self, None, 1, [0], None)
             return (0, 1)
 
         def loop_start(self):
+            if self.on_connect:
+                self.on_connect(self, None, {}, 0, None)
             return None
 
         def loop_stop(self):
@@ -186,12 +193,80 @@ def test_mqtt_blocking_sends_asynchronously_for_configured_duration(monkeypatch:
     assert summary["timedOut"] == summary["sent"]
     assert summary["durationSeconds"] == 0.035
     assert summary["intervalMs"] == 5
-    assert summary["peakPending"] >= 3
-    assert summary["actualSendRatePerSecond"] > 0
+    assert "peakPending" not in summary
+    assert "actualSendRatePerSecond" not in summary
+    assert "lateReplies" not in summary and "unmatchedReplies" not in summary
     assert "maxInflightConfigured" not in summary
     first_timeout = next(index for index, line in enumerate(session.lines) if "[MQTT][超时]" in line)
     assert sum("[MQTT][发送]" in line for line in session.lines[:first_timeout]) >= 3
     assert any("[MQTT][汇总]" in line for line in session.lines)
+
+
+def test_mqtt_blocking_counts_after_timeout_reply_in_rtt_and_broker_window(monkeypatch: pytest.MonkeyPatch):
+    timers: list[threading.Timer] = []
+
+    class FakeClient:
+        def __init__(self, *_args, **_kwargs):
+            self.on_connect = None
+            self.on_subscribe = None
+            self.on_message = None
+
+        def connect(self, *_args, **_kwargs):
+            return 0
+
+        def subscribe(self, *_args, **_kwargs):
+            self.on_subscribe(self, None, 1, [0], None)
+            return (0, 1)
+
+        def loop_start(self):
+            self.on_connect(self, None, {}, 0, None)
+
+        def loop_stop(self):
+            return None
+
+        def disconnect(self):
+            return None
+
+        def publish(self, topic, body, **_kwargs):
+            request = json.loads(body)
+            reply = {**request, "code": protocol.SUCCESS_CODE}
+            message = SimpleNamespace(
+                topic=protocol.CMD_REPLY_TOPIC,
+                payload=json.dumps(reply).encode("utf-8"),
+            )
+            timer = threading.Timer(0.06, self.on_message, args=(self, None, message))
+            timer.start()
+            timers.append(timer)
+            return SimpleNamespace(rc=0)
+
+    fake_mqtt = SimpleNamespace(CallbackAPIVersion=SimpleNamespace(VERSION2=2), Client=FakeClient)
+    real_import_module = importlib.import_module
+    monkeypatch.setattr(
+        importlib,
+        "import_module",
+        lambda name: fake_mqtt if name == "paho.mqtt.client" else real_import_module(name),
+    )
+    from automation.embedded_mqtt_broker import EMBEDDED_BROKER
+    monkeypatch.setattr(EMBEDDED_BROKER, "trace_for_mqtt", lambda *_args, **_kwargs: {"completeLinks": 1})
+    session = performance_runtime.WifiPerformanceSession(
+        "mqtt-blocking-late", [],
+        {"testType": "mqtt-blocking", "mqtt": {
+            "host": "broker", "port": 1883, "uuid": "LOCK001", "keepalive": 30,
+            "durationSeconds": 0.001, "intervalMs": 5, "timeoutMs": 50,
+            "operations": [performance_runtime._mqtt_blocking_operations()[0]],
+        }},
+    )
+
+    session._mqtt_blocking_worker()
+    for timer in timers:
+        timer.join()
+
+    summary = session.mqtt_summary
+    assert summary["sent"] == summary["received"] == summary["timedOut"] == 1
+    assert summary["lossPercent"] == 0
+    assert summary["averageRttMs"] >= 50
+    assert summary["brokerTrace"]["completeLinks"] == 1
+    assert any("[MQTT][超时后接收]" in line and "RTT=" in line for line in session.lines)
 
 
 def test_mqtt_business_concurrency_config_and_stage_summary():
@@ -744,7 +819,8 @@ def test_mqtt_blocking_report_shows_device_tcp_and_mqtt_reply_metrics(tmp_path: 
                     "averageRate": {"value": 5.2, "unit": "Mbits/sec"}},
             "ping": {"sent": 10, "received": 10, "lost": 0, "lossPercent": 0, "averageMs": 3},
             "mqtt": {"sent": 10, "received": 9, "timedOut": 1, "lossPercent": 10,
-                     "averageRttMs": 120, "p95RttMs": 180, "maxRttMs": 200},
+                     "averageRttMs": 120, "p95RttMs": 180, "maxRttMs": 200,
+                     "durationSeconds": 10, "intervalMs": 100},
             "wifiRssi": {"available": False, "samples": 0, "intervalSeconds": 5},
         },
         "evaluation": {"message": "失败"},
@@ -756,10 +832,15 @@ def test_mqtt_blocking_report_shows_device_tcp_and_mqtt_reply_metrics(tmp_path: 
     assert "设备接收时长（s）" in html
     assert "MQTT 业务回复数据" in html
     assert "超时（条）" in html
+    assert "MQTT 测试条件" in html
     assert "持续时长（s）" in html
-    assert "峰值待回复（条）" in html
     assert "单条应答超时（s）" in html
     assert ">15<" in html
+    assert html.index("MQTT 测试条件") < html.index("MQTT 业务回复数据")
+    assert "实际发送速率（条/s）" not in html
+    assert "峰值待回复（条）" not in html
+    assert "迟到回复（条）" not in html
+    assert "未知回复（条）" not in html
     assert "最大在途" not in html
 
 

@@ -708,7 +708,8 @@ class WifiPerformanceSession:
                 self.exit_code = self.process.wait()
             if test_type == "mqtt-blocking":
                 if self.mqtt_thread:
-                    drain_timeout = float((self.config.get("mqtt") or {}).get("timeoutMs") or 3000) / 1000.0 + 2
+                    response_timeout = float((self.config.get("mqtt") or {}).get("timeoutMs") or 3000) / 1000.0
+                    drain_timeout = response_timeout * 2 + 2
                     self.mqtt_thread.join(timeout=drain_timeout)
                 self.mqtt_stop.set()
                 if self.mqtt_thread and self.mqtt_thread.is_alive():
@@ -1022,12 +1023,11 @@ class WifiPerformanceSession:
         cfg = self.config.get("mqtt") or {}
         result = {
             "sent": 0, "received": 0, "timedOut": 0, "publishFailed": 0,
-            "lateReplies": 0, "unmatchedReplies": 0, "cancelled": 0,
+            "cancelled": 0,
             "lossPercent": 0.0, "minRttMs": None, "averageRttMs": None,
             "maxRttMs": None, "p95RttMs": None,
             "durationSeconds": float(cfg.get("durationSeconds") or self.config.get("duration") or 1),
             "intervalMs": int(cfg.get("intervalMs") or 1),
-            "peakPending": 0, "actualSendRatePerSecond": 0.0,
         }
         rtts: list[float] = []
         trace_serials: list[str] = []
@@ -1036,6 +1036,8 @@ class WifiPerformanceSession:
         pending: dict[str, dict[str, Any]] = {}
         timed_out_requests: dict[str, dict[str, Any]] = {}
         lock = threading.Lock()
+        connected = threading.Event()
+        subscribed = threading.Event()
         try:
             import importlib
             mqtt = importlib.import_module("paho.mqtt.client")
@@ -1074,23 +1076,24 @@ class WifiPerformanceSession:
                             None,
                         )
                     if request is None and timed_out_serial is not None:
-                        result["lateReplies"] += 1
-                        rtt_ms = None
+                        request = timed_out_requests.pop(timed_out_serial)
+                        rtt_ms = (now - request["started"]) * 1000
+                        rtts.append(rtt_ms)
+                        result["received"] += 1
                     elif request is None:
-                        result["unmatchedReplies"] += 1
                         rtt_ms = None
                 with self.lock:
-                    if request is not None:
+                    if request is not None and timed_out_serial is None:
                         self.lines.append(mqtt_log(
                             "接收", 序号=f"#{request['sequence']:05d}", 指令=request["name"],
                             serialNo=serial, code=payload.get("code"), RTT=f"{rtt_ms:.1f}ms",
                             data=compact_value(payload.get("data")),
                         ))
-                    elif timed_out_serial is not None:
-                        late = timed_out_requests[timed_out_serial]
+                    elif request is not None and timed_out_serial is not None:
                         self.lines.append(mqtt_log(
-                            "迟到", 序号=f"#{late['sequence']:05d}", 指令=late["name"],
-                            serialNo=serial, code=payload.get("code"), data=compact_value(payload.get("data")),
+                            "超时后接收", 序号=f"#{request['sequence']:05d}", 指令=request["name"],
+                            serialNo=serial, code=payload.get("code"), RTT=f"{rtt_ms:.1f}ms",
+                            data=compact_value(payload.get("data")),
                         ))
                     else:
                         self.lines.append(mqtt_log(
@@ -1114,12 +1117,27 @@ class WifiPerformanceSession:
                                 serialNo=serial, 等待=f"{int(cfg['timeoutMs'])}ms",
                             ))
 
+            def on_connect(connected_client, _userdata, _flags, reason_code, _properties=None):
+                if int(getattr(reason_code, "value", reason_code)) == 0:
+                    connected.set()
+                    connected_client.subscribe(protocol.CMD_REPLY_TOPIC, qos=0)
+
+            def on_subscribe(_client, _userdata, _mid, reason_codes, _properties=None):
+                if not reason_codes or all(int(getattr(code, "value", code)) < 128 for code in reason_codes):
+                    subscribed.set()
+
+            client.on_connect = on_connect
+            client.on_subscribe = on_subscribe
             client.on_message = on_message
             client.connect(cfg["host"], cfg["port"], keepalive=cfg.get("keepalive", 30))
-            client.subscribe(protocol.CMD_REPLY_TOPIC, qos=0)
             client.loop_start()
+            setup_timeout = min(10.0, timeout_seconds + 2.0)
+            if not connected.wait(setup_timeout):
+                raise protocol.ProtocolError("MQTT 连接 Broker 超时，未开始发送压测消息")
+            if not subscribed.wait(setup_timeout):
+                raise protocol.ProtocolError("MQTT 回复主题订阅确认超时，未开始发送压测消息")
             with self.lock:
-                self.lines.append(mqtt_log("状态", 状态="网络循环已启动", 订阅主题=protocol.CMD_REPLY_TOPIC))
+                self.lines.append(mqtt_log("状态", 状态="Broker已连接、回复主题已订阅", 订阅主题=protocol.CMD_REPLY_TOPIC))
             operations = list(cfg.get("operations") or [])
             if not operations:
                 raise protocol.ProtocolError("MQTT 堵塞压测没有可执行业务指令")
@@ -1147,7 +1165,6 @@ class WifiPerformanceSession:
                             "data": operation.get("data"),
                         }
                         current_pending = len(pending)
-                        result["peakPending"] = max(result["peakPending"], current_pending)
                     publish_info = client.publish(
                         protocol.command_topic(cfg["uuid"]),
                         json.dumps(message.payload, ensure_ascii=False, separators=(",", ":")),
@@ -1174,9 +1191,6 @@ class WifiPerformanceSession:
                     continue
                 time.sleep(min(0.005, max(0.0005, next_send_at - now)))
 
-            sending_elapsed = max(0.001, min(time.monotonic(), send_deadline) - sending_started)
-            result["actualSendRatePerSecond"] = round(result["sent"] / sending_elapsed, 3)
-
             while not self.mqtt_stop.is_set():
                 now = time.monotonic()
                 expire_pending(now)
@@ -1185,12 +1199,19 @@ class WifiPerformanceSession:
                         break
                 time.sleep(0.005)
 
+            late_observation_deadline = time.monotonic() + timeout_seconds
+            while not self.mqtt_stop.is_set() and time.monotonic() < late_observation_deadline:
+                with lock:
+                    if result["received"] + result["publishFailed"] >= result["sent"]:
+                        break
+                time.sleep(min(0.01, max(0.001, timeout_seconds / 10)))
+
             if self.mqtt_stop.is_set():
                 with lock:
                     result["cancelled"] = len(pending)
                     pending.clear()
-            failures = result["timedOut"] + result["publishFailed"]
-            result["lossPercent"] = round(failures * 100 / result["sent"], 3) if result["sent"] else 100.0
+            missing_replies = max(0, result["sent"] - result["received"])
+            result["lossPercent"] = round(missing_replies * 100 / result["sent"], 3) if result["sent"] else 100.0
             if rtts:
                 result.update({
                     "minRttMs": round(min(rtts), 3),

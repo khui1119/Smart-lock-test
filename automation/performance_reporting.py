@@ -812,6 +812,29 @@ def _metric_grid_markdown(headers: list[str], rows: list[list[str]]) -> list[str
     return lines
 
 
+def _mqtt_blocking_condition_rows(record: dict[str, Any]) -> tuple[list[str], list[list[str]]]:
+    mqtt = (record.get("summary") or {}).get("mqtt") or {}
+    timeout_ms = ((record.get("config") or {}).get("mqtt") or {}).get("timeoutMs")
+    return ["持续时长（s）", "消息间隔（ms）", "单条应答超时（s）"], [[
+        _report_scalar(mqtt.get("durationSeconds")),
+        _report_scalar(mqtt.get("intervalMs")),
+        _report_scalar(round(float(timeout_ms) / 1000, 3)) if timeout_ms is not None else "-",
+    ]]
+
+
+def _mqtt_blocking_result_rows(record: dict[str, Any]) -> tuple[list[str], list[list[str]]]:
+    mqtt = (record.get("summary") or {}).get("mqtt") or {}
+    return ["发送（条）", "回复（条）", "超时（条）", "丢失率（%）", "平均 RTT（ms）", "P95 RTT（ms）", "最大 RTT（ms）"], [[
+        _report_scalar(mqtt.get("sent")),
+        _report_scalar(mqtt.get("received")),
+        _report_scalar(mqtt.get("timedOut")),
+        _report_scalar(mqtt.get("lossPercent")),
+        _report_scalar(mqtt.get("averageRttMs")),
+        _report_scalar(mqtt.get("p95RttMs")),
+        _report_scalar(mqtt.get("maxRttMs")),
+    ]]
+
+
 def _wifi_sections_html(records: list[dict[str, Any]]) -> str:
     output: list[str] = []
     for record in records:
@@ -833,6 +856,9 @@ def _wifi_sections_html(records: list[dict[str, Any]]) -> str:
         headers, rows = table
         commands = "<br>".join(html.escape(item) for item in _wifi_command_lines(record)) or "-"
         output.append(f"<p class=\"report-command\"><strong>执行指令：</strong><code>{commands}</code></p>")
+        if test_type == "mqtt-blocking":
+            condition_headers, condition_rows = _mqtt_blocking_condition_rows(record)
+            output.append(_metric_grid_html("MQTT 测试条件", condition_headers, condition_rows))
         output.append(_metric_grid_html(title, headers, rows))
         if test_type == "wifi-stability":
             output.append(_wifi_stability_business_html(record))
@@ -846,17 +872,8 @@ def _wifi_sections_html(records: list[dict[str, Any]]) -> str:
             ping_headers, ping_rows = _wifi_ping_rows(ping_record)
             output.append(_metric_grid_html("并行 Ping 数据", ping_headers, ping_rows))
         if test_type == "mqtt-blocking":
-            mqtt = (record.get("summary") or {}).get("mqtt") or {}
-            timeout_ms = ((record.get("config") or {}).get("mqtt") or {}).get("timeoutMs")
-            output.append(_metric_grid_html("MQTT 业务回复数据", ["发送（条）", "回复（条）", "超时（条）", "丢失率（%）", "平均 RTT（ms）", "P95 RTT（ms）", "最大 RTT（ms）", "单条应答超时（s）", "持续时长（s）", "消息间隔（ms）", "实际发送速率（条/s）", "峰值待回复（条）", "迟到回复（条）", "未知回复（条）"], [[
-                _report_scalar(mqtt.get("sent")), _report_scalar(mqtt.get("received")), _report_scalar(mqtt.get("timedOut")),
-                _report_scalar(mqtt.get("lossPercent")), _report_scalar(mqtt.get("averageRttMs")),
-                _report_scalar(mqtt.get("p95RttMs")), _report_scalar(mqtt.get("maxRttMs")),
-                _report_scalar(round(float(timeout_ms) / 1000, 3)) if timeout_ms is not None else "-",
-                _report_scalar(mqtt.get("durationSeconds")), _report_scalar(mqtt.get("intervalMs")),
-                _report_scalar(mqtt.get("actualSendRatePerSecond")), _report_scalar(mqtt.get("peakPending")),
-                _report_scalar(mqtt.get("lateReplies")), _report_scalar(mqtt.get("unmatchedReplies")),
-            ]]))
+            result_headers, result_rows = _mqtt_blocking_result_rows(record)
+            output.append(_metric_grid_html("MQTT 业务回复数据", result_headers, result_rows))
             output.append(_broker_trace_html(record))
         if "wifiRssi" in (record.get("summary") or {}):
             rssi = (record.get("summary") or {}).get("wifiRssi") or {}
@@ -1237,6 +1254,10 @@ def _markdown(payload: dict[str, Any]) -> str:
     lines = [f"# {title}", "", f"生成时间：{payload['generatedAt']}", f"测试类型：{test_type}", f"测试场景：{config.get('scenario') or '-'}"]
     if record.get("kind") == "wifi-performance":
         lines.extend([f"执行指令：{'；'.join(_wifi_command_lines(record)) or '-'}"])
+        if record.get("testType") == "mqtt-blocking":
+            condition_headers, condition_rows = _mqtt_blocking_condition_rows(record)
+            lines.extend(["", "## MQTT 测试条件", ""])
+            lines.extend(_metric_grid_markdown(condition_headers, condition_rows))
         if record.get("testType") in {"ping", "tcp", "udp", "stress", "mqtt-blocking", "wifi-stability"}:
             lines.extend(["", "## 统计信息"])
             headers, rows = (_wifi_ping_rows(record) if record.get("testType") == "ping" else _wifi_tcp_rows(record) if record.get("testType") in {"tcp", "stress", "mqtt-blocking"} else _wifi_udp_rows(record) if record.get("testType") == "udp" else _wifi_stability_rows(record))
@@ -1253,17 +1274,9 @@ def _markdown(payload: dict[str, Any]) -> str:
                 ping_headers, ping_rows = _wifi_ping_rows(ping_record)
                 lines.extend(["", "## 并行 Ping 数据", ""])
                 lines.extend(_metric_grid_markdown(ping_headers, ping_rows))
-                mqtt = summary.get("mqtt") or {}
                 lines.extend(["", "## MQTT 业务回复数据", ""])
-                lines.extend(_metric_grid_markdown(
-                    ["发送（条）", "回复（条）", "超时（条）", "丢失率（%）", "平均 RTT（ms）", "P95 RTT（ms）", "最大 RTT（ms）", "持续时长（s）", "消息间隔（ms）", "实际发送速率（条/s）", "峰值待回复（条）", "迟到回复（条）", "未知回复（条）"],
-                    [[_report_scalar(mqtt.get("sent")), _report_scalar(mqtt.get("received")), _report_scalar(mqtt.get("timedOut")),
-                      _report_scalar(mqtt.get("lossPercent")), _report_scalar(mqtt.get("averageRttMs")),
-                      _report_scalar(mqtt.get("p95RttMs")), _report_scalar(mqtt.get("maxRttMs")),
-                      _report_scalar(mqtt.get("durationSeconds")), _report_scalar(mqtt.get("intervalMs")),
-                      _report_scalar(mqtt.get("actualSendRatePerSecond")), _report_scalar(mqtt.get("peakPending")),
-                      _report_scalar(mqtt.get("lateReplies")), _report_scalar(mqtt.get("unmatchedReplies"))]],
-                ))
+                result_headers, result_rows = _mqtt_blocking_result_rows(record)
+                lines.extend(_metric_grid_markdown(result_headers, result_rows))
             if "wifiRssi" in summary:
                 rssi = summary.get("wifiRssi") or {}
                 lines.extend(["", "## 锁端 WiFi RSSI（BLE 扫描）", ""])
