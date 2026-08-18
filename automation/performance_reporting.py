@@ -877,6 +877,67 @@ def _wifi_precondition_rows(record: dict[str, Any]) -> tuple[list[str], list[lis
     return [name for name, _value in items], [[_report_scalar(value) for _name, value in items]] if items else []
 
 
+def _scaled_number(value: Any, divisor: float) -> float | None:
+    number = _number(value)
+    return round(number / divisor, 3) if number is not None else None
+
+
+def _ble_precondition_rows(record: dict[str, Any]) -> tuple[list[str], list[list[str]]]:
+    test_type = str(record.get("testType") or "")
+    if test_type not in {"timing", "stability", "cycle", "stress", "parametersweep", "ble-concurrency"}:
+        return [], []
+    config = record.get("config") or {}
+    ports = config.get("ports") if test_type == "ble-concurrency" else [config.get("port")]
+    port_text = " / ".join(str(value) for value in ports or [] if value)
+    items: list[tuple[str, Any]] = [
+        ("ESP32 · 串口", port_text or None),
+        ("ESP32 · 波特率", config.get("baudrate")),
+        ("门锁 · 目标 SN/名称", config.get("target")),
+        ("BLE · 扫描超时（s）", _scaled_number(config.get("scanTimeoutMs"), 1000)),
+        ("BLE · 阶段超时（s）", _scaled_number(config.get("stageTimeoutMs"), 1000)),
+        ("BLE · RSSI 采集间隔（s）", _scaled_number(config.get("rssiIntervalMs"), 1000)),
+        ("ESP32 · 请求发射功率（dBm）", config.get("txPowerDbm")),
+    ]
+    if test_type == "timing":
+        items.append(("连接计时 · 样本数", config.get("samples")))
+    elif test_type == "stability":
+        items.extend([
+            ("长连接 · 持续时长（分钟）", _scaled_number(config.get("durationSeconds"), 60)),
+            ("长连接 · 保活/查询间隔（s）", _scaled_number(config.get("queryIntervalMs"), 1000)),
+            ("长连接 · 随机业务间隔（分钟）", f"{config.get('businessMinIntervalMinutes') or '-'}～{config.get('businessMaxIntervalMinutes') or '-'}"),
+            ("长连接 · 自动重连", "开启" if config.get("autoReconnect") else "关闭"),
+        ])
+    elif test_type == "cycle":
+        items.extend([
+            ("循环连接 · 循环次数", config.get("cycles")),
+            ("循环连接 · 冷却时间（ms）", config.get("cooldownMs")),
+            ("循环连接 · 单轮重试次数", config.get("retries")),
+        ])
+    elif test_type in {"stress", "parametersweep"}:
+        duration_label = "参数组合 · 每组持续时长（分钟）" if test_type == "parametersweep" else "阶梯压测 · 持续时长（分钟）"
+        items.extend([
+            (duration_label, _scaled_number(config.get("durationSeconds"), 60)),
+            ("阶梯压测 · 起始间隔（ms）", config.get("startIntervalMs")),
+            ("阶梯压测 · 最小间隔（ms）", config.get("minIntervalMs")),
+            ("阶梯压测 · 每档指令数（自适应）", config.get("stepEvery")),
+            ("阶梯压测 · 自动重连", "开启" if config.get("autoReconnect") else "关闭"),
+        ])
+        if test_type == "parametersweep":
+            items.extend([
+                ("参数组合 · MTU（Bytes）", "23 / 64 / 128 / 256 / 512"),
+                ("参数组合 · 连接间隔（ms）", "20 / 50 / 100 / 200"),
+                ("参数组合 · 总组数", 20),
+            ])
+    elif test_type == "ble-concurrency":
+        items.extend([
+            ("并发压测 · ESP32 数量", len(config.get("ports") or [])),
+            ("并发压测 · 并发阶梯", " → ".join(str(value) for value in config.get("stages") or [])),
+            ("并发压测 · 每档持续时长（s）", config.get("stageDurationSeconds")),
+            ("并发压测 · 查询间隔（ms）", config.get("queryIntervalMs")),
+        ])
+    return [name for name, _value in items], [[_report_scalar(value) for _name, value in items]]
+
+
 def _mqtt_blocking_result_rows(record: dict[str, Any]) -> tuple[list[str], list[list[str]]]:
     mqtt = (record.get("summary") or {}).get("mqtt") or {}
     return ["发送（条）", "回复（条）", "超时（条）", "丢失率（%）", "平均 RTT（ms）", "P95 RTT（ms）", "最大 RTT（ms）"], [[
@@ -1353,6 +1414,11 @@ def _markdown(payload: dict[str, Any]) -> str:
                         _report_scalar(rssi.get("rssiDbmMax")),
                     ]],
                 ))
+    if record.get("kind") == "ble-performance":
+        condition_headers, condition_rows = _ble_precondition_rows(record)
+        if condition_rows:
+            lines.extend(["", "## 前置测试条件", ""])
+            lines.extend(_metric_grid_markdown(condition_headers, condition_rows))
     if not (record.get("kind") == "wifi-performance" and record.get("testType") in {"ping", "tcp", "udp", "stress", "mqtt-blocking", "wifi-stability"}):
         lines.extend(["", "## 统计信息", "", "| 指标 | 数值 | 指标 | 数值 |", "|---|---:|---|---:|"])
         lines.extend("| " + " | ".join(str(item if item is not None else "-") for item in row) + " |" for row in _rows(summary, record.get("testType", "")))
@@ -1390,7 +1456,12 @@ def _html(payload: dict[str, Any]) -> str:
             sections = _wifi_sections_html([record])
         else:
             rows = "".join(f"<tr><td>{html.escape(str(a))}</td><td>{html.escape(str(b if b is not None else '-'))}</td></tr>" for a, b in _rows(summary, record.get("testType", "")))
-            condition_headers, condition_rows = _wifi_precondition_rows(record) if record.get("kind") == "wifi-performance" else ([], [])
+            if record.get("kind") == "wifi-performance":
+                condition_headers, condition_rows = _wifi_precondition_rows(record)
+            elif record.get("kind") == "ble-performance":
+                condition_headers, condition_rows = _ble_precondition_rows(record)
+            else:
+                condition_headers, condition_rows = [], []
             sections = _metric_grid_html("前置测试条件", condition_headers, condition_rows) if condition_rows else ""
             sections += f'<h2>统计信息</h2><div class="table-wrap"><table><thead><tr><th>指标</th><th>数值</th></tr></thead><tbody>{rows}</tbody></table></div>'
             if record.get("testType") in {"timing", "cycle"}:

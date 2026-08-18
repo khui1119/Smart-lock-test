@@ -959,6 +959,54 @@ def test_ble_timing_report_includes_each_sample_and_average(tmp_path: Path, monk
     assert "状态查询 RTT" not in markdown
 
 
+@pytest.mark.parametrize("test_type,specific,expected_label", [
+    ("timing", {"samples": 5}, "连接计时 · 样本数"),
+    ("stability", {"durationSeconds": 86_400, "queryIntervalMs": 5_000, "businessMinIntervalMinutes": 30, "businessMaxIntervalMinutes": 90, "autoReconnect": True}, "长连接 · 随机业务间隔（分钟）"),
+    ("cycle", {"cycles": 100, "cooldownMs": 1_000, "retries": 1}, "循环连接 · 循环次数"),
+    ("stress", {"durationSeconds": 3_600, "startIntervalMs": 2_000, "minIntervalMs": 250, "stepEvery": 225, "autoReconnect": True}, "阶梯压测 · 每档指令数（自适应）"),
+    ("parametersweep", {"durationSeconds": 3_600, "startIntervalMs": 2_000, "minIntervalMs": 250, "stepEvery": 225, "autoReconnect": True}, "参数组合 · MTU（Bytes）"),
+])
+def test_each_single_esp32_ble_report_puts_preconditions_before_results(test_type: str, specific: dict, expected_label: str):
+    config = {
+        "scenario": "固定距离", "port": "COM3", "baudrate": 115200, "target": "LOCK001",
+        "scanTimeoutMs": 10_000, "stageTimeoutMs": 15_000, "rssiIntervalMs": 5_000,
+        "txPowerDbm": 3, "authKeyHex": "00112233445566778899AABBCCDDEEFF", **specific,
+    }
+    record = {
+        "kind": "ble-performance", "testType": test_type, "config": config,
+        "summary": {}, "events": [], "evaluation": {"message": "失败"},
+    }
+
+    html = performance_reporting._html({"generatedAt": "now", "record": record})
+    markdown = performance_reporting._markdown({"generatedAt": "now", "record": record})
+
+    assert "前置测试条件" in html and "前置测试条件" in markdown
+    assert expected_label in html and expected_label in markdown
+    assert html.index("前置测试条件") < html.index("统计信息")
+    assert "ESP32 · 串口" in html and "BLE · RSSI 采集间隔（s）" in html
+    assert "00112233445566778899AABBCCDDEEFF" not in html
+
+
+def test_ble_three_client_report_preconditions_include_ports_and_concurrency_ladder():
+    record = {
+        "kind": "ble-performance", "testType": "ble-concurrency",
+        "config": {
+            "scenario": "固定距离", "ports": ["COM3", "COM4", "COM5"], "stages": [1, 2, 3],
+            "baudrate": 115200, "target": "LOCK001", "scanTimeoutMs": 10_000,
+            "stageTimeoutMs": 15_000, "rssiIntervalMs": 5_000, "txPowerDbm": 3,
+            "stageDurationSeconds": 60, "queryIntervalMs": 1_000,
+        },
+        "summary": {}, "events": [], "evaluation": {"message": "失败"},
+    }
+
+    html = performance_reporting._html({"generatedAt": "now", "record": record})
+
+    assert "前置测试条件" in html
+    assert "COM3 / COM4 / COM5" in html
+    assert "并发压测 · 并发阶梯" in html and "1 → 2 → 3" in html
+    assert html.index("前置测试条件") < html.index("统计信息")
+
+
 def test_performance_report_exports_html_markdown_and_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(performance_reporting, "REPORT_ROOT", tmp_path)
     result = performance_reporting.save_performance_report(
