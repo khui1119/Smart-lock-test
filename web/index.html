@@ -743,7 +743,7 @@
             </div></fieldset>
             <fieldset class="performance-config-group"><legend>Ping 探测参数</legend><div class="performance-form-grid">
               <label>数据长度（字节）<input id="wifiStressPingSize" type="number" min="0" max="65500" value="1024" /></label>
-              <label>发送次数<input id="wifiStressPingCount" type="number" min="1" value="1800" /></label>
+              <label>发送次数（随持续时长）<input id="wifiStressPingCount" type="number" min="1" value="1800" readonly /></label>
             </div></fieldset>
             <fieldset class="performance-config-group performance-config-thresholds"><legend>结果判定阈值</legend><div class="performance-form-grid">
               <label>TCP 最低平均吞吐（Mbps）<input id="wifiStressMinThroughput" type="number" min="0" step="0.1" value="1" /></label>
@@ -774,7 +774,7 @@
             </div></fieldset>
             <fieldset class="performance-config-group"><legend>Ping 探测参数</legend><div class="performance-form-grid">
               <label>数据长度（字节）<input id="wifiBlockingPingSize" type="number" min="0" max="65500" value="1024" /></label>
-              <label>发送次数<input id="wifiBlockingPingCount" type="number" min="1" max="100000" value="60" /></label>
+              <label>发送次数（随持续时长）<input id="wifiBlockingPingCount" type="number" min="1" max="100000" value="60" readonly /></label>
             </div></fieldset>
             <fieldset class="performance-config-group"><legend>MQTT 连接参数</legend><div class="performance-form-grid">
               <label>Broker 地址<input id="wifiBlockingBroker" placeholder="broker.example.com" /></label>

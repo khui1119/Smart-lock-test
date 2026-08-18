@@ -107,6 +107,41 @@ def test_clear_trace_preserves_connected_client_state(tmp_path: Path):
     assert manager.clients["lock-client"]["online"] is True
 
 
+def test_device_reconnect_supersedes_old_random_client_id(monkeypatch, tmp_path: Path):
+    manager = EmbeddedBrokerManager(tmp_path, tmp_path / "work")
+    manager.work_root.mkdir(parents=True)
+    manager.trace_path.write_text("\n".join([
+        '{"event":"connect","clientId":"EA8BD8_old001","utcUs":100}',
+        '{"event":"connect","clientId":"EA8BD8_new002","utcUs":200}',
+        '{"event":"disconnect","clientId":"EA8BD8_old001","utcUs":300,"reason":7}',
+    ]) + "\n", encoding="utf-8")
+    monkeypatch.setattr(manager, "lan_addresses", lambda: [])
+    monkeypatch.setattr(manager, "loopback_conflict_pids", lambda: [])
+
+    status = manager.status()
+
+    assert manager.clients["EA8BD8_old001"]["online"] is False
+    assert manager.clients["EA8BD8_new002"]["online"] is True
+    assert [item["clientId"] for item in status["clients"]] == ["EA8BD8_new002"]
+    assert status["onlineClients"] == 1
+
+
+def test_live_event_poll_limits_trace_correlation_window(monkeypatch, tmp_path: Path):
+    manager = EmbeddedBrokerManager(tmp_path, tmp_path / "work")
+    for event_id in range(1, 2_001):
+        manager.events.append({"id": event_id, "event": "message_in", "serialNo": f"{event_id:010x}", "messageType": "request"})
+    seen = []
+    monkeypatch.setattr(
+        "automation.embedded_mqtt_broker.correlate_trace",
+        lambda events: seen.extend(events) or {"available": False, "links": []},
+    )
+
+    manager.events_after(cursor=2_000)
+
+    assert len(seen) == 1_200
+    assert seen[0]["id"] == 801
+
+
 def test_broker_api_routes_ui_module_and_portable_build_are_wired():
     root = Path(__file__).resolve().parents[1]
     runner = (root / "mqtt_visual_runner.py").read_text(encoding="utf-8")
@@ -133,6 +168,7 @@ def test_broker_api_routes_ui_module_and_portable_build_are_wired():
     assert "localStorage.setItem(APPLIED_BROKER_STORAGE_KEY" in module
     assert "loopbackConflict" in module
     assert 'payload.running ? "Broker 已启动" : "Broker 已停止"' in module
+    assert 'id="wifiBlockingPingCount"' in index and 'value="60" readonly' in index
     assert "await refreshStatus({ announce: true })" in module
     assert "payload.running" in module and "可一键应用到全部 MQTT 页面" in module
     assert "目标 IP 属于 Ping/iperf 测试对象，不会修改" in module

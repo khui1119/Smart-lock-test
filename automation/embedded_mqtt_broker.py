@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import socket
 import subprocess
 import threading
@@ -19,6 +20,8 @@ from automation.runtime_paths import data_path, resource_path
 
 
 MAX_EVENTS = 20_000
+MAX_LIVE_TRACE_EVENTS = 1_200
+_DEVICE_CLIENT_PATTERN = re.compile(r"^([0-9A-Fa-f]{6})_[0-9A-Za-z]+$")
 
 
 def _percentile(values: list[float], ratio: float) -> float | None:
@@ -73,6 +76,36 @@ def _redact_event(event: dict[str, Any], include_payload: bool = True) -> dict[s
     return clean
 
 
+def _serial_resolver(values: Iterable[str]):
+    """Resolve exact or truncated serial numbers without an O(N²) scan."""
+    ordered = list(dict.fromkeys(str(value) for value in values if str(value)))
+    exact = {value: value for value in ordered}
+    prefixes: dict[str, str] = {}
+    for value in ordered:
+        for end in range(1, len(value) + 1):
+            prefixes.setdefault(value[:end], value)
+
+    def resolve(value: Any) -> str | None:
+        serial = str(value or "")
+        if not serial:
+            return None
+        if serial in exact:
+            return exact[serial]
+        if serial in prefixes:
+            return prefixes[serial]
+        for end in range(len(serial) - 1, 0, -1):
+            if serial[:end] in exact:
+                return exact[serial[:end]]
+        return None
+
+    return resolve
+
+
+def _logical_device_id(client_id: str) -> str:
+    match = _DEVICE_CLIENT_PATTERN.fullmatch(client_id)
+    return match.group(1).upper() if match else ""
+
+
 def correlate_trace(
     events: Iterable[dict[str, Any]],
     serials: Iterable[str] | None = None,
@@ -92,14 +125,17 @@ def correlate_trace(
         and event.get("messageType") == "request"
         and event.get("serialNo")
     ))
+    wanted_set = set(wanted)
+    resolve_request = _serial_resolver(request_serials)
+    sent_times = platform_sent_utc_us or {}
+    resolve_sent = _serial_resolver(sent_times)
     groups: dict[str, list[dict[str, Any]]] = {}
     for event in cleaned:
         serial = event.get("serialNo") or ""
         if not serial:
             continue
-        matches = [item for item in request_serials if protocol.serial_matches(item, serial)]
-        canonical = next((item for item in matches if item == serial), matches[0] if matches else serial)
-        if wanted and canonical not in wanted:
+        canonical = resolve_request(serial) or serial
+        if wanted and canonical not in wanted_set:
             continue
         groups.setdefault(canonical, []).append(event)
 
@@ -111,8 +147,7 @@ def correlate_trace(
             continue
         requester = request_in.get("clientId") or ""
         t1 = _safe_int(request_in.get("utcUs"))
-        sent_times = platform_sent_utc_us or {}
-        sent_serial = next((item for item in sent_times if protocol.serial_matches(item, serial)), "")
+        sent_serial = resolve_sent(serial) or ""
         t0 = _safe_int(sent_times.get(sent_serial)) or None
         reply_in = next((item for item in group if item["event"] == "message_in" and item["messageType"] == "reply" and item.get("clientId") != requester and _safe_int(item.get("utcUs")) >= t1), None)
         lock_client = (reply_in or {}).get("clientId")
@@ -332,8 +367,19 @@ class EmbeddedBrokerManager:
                 self.events.append(clean)
                 client = clean.get("clientId") or ""
                 if client and clean.get("event") in {"connect", "disconnect"}:
+                    logical_device_id = _logical_device_id(client)
+                    if clean["event"] == "connect" and logical_device_id:
+                        for previous_id, previous in self.clients.items():
+                            if previous_id != client and previous.get("logicalDeviceId") == logical_device_id and previous.get("online"):
+                                previous.update({
+                                    "online": False,
+                                    "lastEvent": "superseded",
+                                    "disconnectReason": f"已由 {client} 新会话替代",
+                                    "supersededBy": client,
+                                })
                     self.clients[client] = {
                         "clientId": client,
+                        "logicalDeviceId": logical_device_id or None,
                         "online": clean["event"] == "connect",
                         "lastEvent": clean["event"],
                         "lastSeenUtcUs": clean.get("utcUs"),
@@ -345,7 +391,8 @@ class EmbeddedBrokerManager:
         with self._lock:
             self._read_trace()
             selected = [event for event in self.events if _safe_int(event.get("id")) > cursor][:max(1, min(limit, 2000))]
-            return {"ok": True, "events": selected, "cursor": selected[-1]["id"] if selected else cursor, "trace": correlate_trace(self.events)}
+            live_events = list(self.events)[-MAX_LIVE_TRACE_EVENTS:]
+            return {"ok": True, "events": selected, "cursor": selected[-1]["id"] if selected else cursor, "trace": correlate_trace(live_events)}
 
     def trace_for_serials(
         self,
@@ -437,6 +484,19 @@ class EmbeddedBrokerManager:
             lan_addresses = self.lan_addresses()
             loopback_conflicts = self.loopback_conflict_pids()
             platform_host = lan_addresses[0] if loopback_conflicts and lan_addresses else "127.0.0.1"
+            standalone_clients: list[dict[str, Any]] = []
+            latest_device_clients: dict[str, dict[str, Any]] = {}
+            for client in self.clients.values():
+                logical_device_id = str(client.get("logicalDeviceId") or "")
+                if not logical_device_id:
+                    standalone_clients.append(client)
+                    continue
+                previous = latest_device_clients.get(logical_device_id)
+                client_rank = (bool(client.get("online")), _safe_int(client.get("lastSeenUtcUs")))
+                previous_rank = (bool(previous.get("online")), _safe_int(previous.get("lastSeenUtcUs"))) if previous else (False, 0)
+                if previous is None or client_rank >= previous_rank:
+                    latest_device_clients[logical_device_id] = client
+            visible_clients = standalone_clients + list(latest_device_clients.values())
             return {
                 "ok": True,
                 "running": running,
@@ -453,8 +513,8 @@ class EmbeddedBrokerManager:
                 "startedAt": self.started_at,
                 "uptimeSeconds": round(time.time() - self.started_at, 3) if running and self.started_at else 0,
                 "lastError": self.last_error,
-                "clients": sorted(self.clients.values(), key=lambda item: item["clientId"]),
-                "onlineClients": sum(bool(item.get("online")) for item in self.clients.values()),
+                "clients": sorted(visible_clients, key=lambda item: item["clientId"]),
+                "onlineClients": sum(bool(item.get("online")) for item in visible_clients),
                 "eventCount": len(self.events),
                 "output": list(self.output)[-50:],
                 "firewallHint": f"锁需连接本机局域网 IP:{self.config.port}；若跨主机无法连接，请允许 mosquitto.exe 通过 Windows 专用网络防火墙。",

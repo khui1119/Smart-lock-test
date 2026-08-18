@@ -190,7 +190,9 @@ def build_wifi_command(body: dict[str, Any]) -> tuple[list[str], dict[str, Any]]
         command.extend(["-t", str(duration), "-i", str(interval)])
         if test_type in {"stress", "mqtt-blocking"}:
             ping_size = _integer(body, "pingSize", 0, 65500)
-            ping_count = _integer(body, "pingCount", 1, 100000)
+            # Windows ping sends about once per second. Keep its run time aligned
+            # with the TCP/MQTT test even when an old browser value is submitted.
+            ping_count = duration
             config.update(
                 {
                     "pingSize": ping_size,
@@ -897,8 +899,8 @@ class WifiPerformanceSession:
                 self.mqtt_stop.set()
                 if process and process.poll() is None:
                     process.terminate()
-                client.loop_stop()
                 client.disconnect()
+                client.loop_stop()
                 return
             deadline = time.monotonic() + self.config["duration"]
             minimum_seconds = cfg["businessMinIntervalMinutes"] * 60
@@ -957,8 +959,8 @@ class WifiPerformanceSession:
                     next_business = time.monotonic() + minimum_seconds + (secrets.randbelow(interval_span + 1) if interval_span else 0)
                 else:
                     self.mqtt_stop.wait(min(0.25, max(0.01, next_business - now)))
-            client.loop_stop()
             client.disconnect()
+            client.loop_stop()
         except Exception as exc:
             result["error"] = str(exc)
             with self.lock:
@@ -1141,8 +1143,8 @@ class WifiPerformanceSession:
         finally:
             if client is not None:
                 try:
-                    client.loop_stop()
                     client.disconnect()
+                    client.loop_stop()
                 except Exception:
                     pass
         with self.lock:

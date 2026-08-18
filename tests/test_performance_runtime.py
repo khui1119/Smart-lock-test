@@ -89,7 +89,7 @@ def test_build_wifi_stress_combines_tcp_and_ping(monkeypatch: pytest.MonkeyPatch
             "parallel": 4,
             "interval": 1,
             "pingSize": 1024,
-            "pingCount": 60,
+            "pingCount": 999,
             "pingTimeoutMs": 3000,
             "lockWifiSsid": "test-ap",
             "deviceOutput": "TCP_RX:[Total] 0.00-60.00 30 MBytes 4 Mbits/sec",
@@ -106,7 +106,7 @@ def test_mqtt_blocking_uses_generated_client_id(monkeypatch: pytest.MonkeyPatch)
     _command, config = performance_runtime.build_wifi_command(
         {
             "testType": "mqtt-blocking", "host": "192.168.1.20", "port": 5001, "duration": 10, "parallel": 1, "interval": 1,
-            "pingSize": 32, "pingCount": 10, "mqttIntervalMs": 100, "mqttTimeoutMs": 15000,
+            "pingSize": 32, "pingCount": 999, "mqttIntervalMs": 100, "mqttTimeoutMs": 15000,
             "mqtt": {"host": "broker.example", "port": 1883, "uuid": "device-uuid", "clientId": "ignored-user-value"},
             "lockWifiSsid": "test-ap",
             "deviceOutput": "TCP_RX:[Total] 0.00-10.00 6.2 MBytes 5.2 Mbits/sec",
@@ -115,6 +115,8 @@ def test_mqtt_blocking_uses_generated_client_id(monkeypatch: pytest.MonkeyPatch)
 
     assert config["mqtt"]["clientId"].startswith("wifi-blocking-")
     assert config["mqtt"]["clientId"] != "ignored-user-value"
+    assert config["pingCount"] == 10
+    assert config["pingCommand"][-1] == "10"
     assert config["mqtt"]["durationSeconds"] == 10
     assert config["mqtt"]["intervalMs"] == 100
     assert config["mqtt"]["timeoutMs"] == 15000
