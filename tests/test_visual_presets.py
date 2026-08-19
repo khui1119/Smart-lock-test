@@ -1415,3 +1415,22 @@ def test_ble_concurrency_page_exposes_only_three_esp32_ports():
 
     assert index.count("data-ble-concurrency-port") == 3
     assert "BLE 三客户端并发压力测试" in index
+
+
+def test_ble_multi_device_ui_uses_compact_dialog_and_five_device_limit():
+    root = Path(__file__).resolve().parents[1]
+    index = (root / "web" / "index.html").read_text(encoding="utf-8")
+    performance = (root / "web" / "performance.mjs").read_text(encoding="utf-8")
+    multi = (root / "web" / "ble-multi-device.mjs").read_text(encoding="utf-8")
+
+    assert 'id="openBleMultiDevice"' in index
+    assert 'id="bleMultiDeviceDialog"' in index
+    assert "多锁 BLE 性能并行测试" in index
+    assert "data-performance-panel=\"bleMultiDevice" not in index
+    assert 'import { initBleMultiDevice } from "./ble-multi-device.mjs"' in performance
+    assert "const MAX_DEVICES = 5" in multi
+    assert '"/api/performance/ble-multi/start"' in multi
+    assert '"/api/performance/ble-multi/poll"' in multi
+    assert '"/api/performance/ble-multi/stop"' in multi
+    assert "authKey:" in multi
+    assert "localStorage.setItem(STORAGE_KEY, JSON.stringify(safe))" in multi

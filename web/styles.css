@@ -163,6 +163,20 @@ body {
   margin: 0;
 }
 
+.performance-common-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.performance-common-actions [data-ble-multi-count] {
+  margin-left: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .check-field {
   display: flex !important;
   min-height: 42px;
@@ -636,6 +650,117 @@ span {
 
 .mqtt-case-dialog-foot {
   border-top: 1px solid var(--line);
+}
+
+.ble-multi-dialog {
+  width: min(1040px, calc(100vw - 32px));
+}
+
+.ble-multi-form {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 42px);
+}
+
+.ble-multi-scroll {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px;
+  overflow: auto;
+}
+
+.ble-multi-summary {
+  display: grid;
+  grid-template-columns: minmax(180px, auto) minmax(220px, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.ble-multi-summary span,
+.ble-multi-summary p {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.ble-multi-summary strong {
+  display: block;
+  margin-top: 3px;
+}
+
+.ble-multi-summary p {
+  margin: 0;
+}
+
+.ble-multi-toolbar,
+.ble-multi-run-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ble-multi-device-list {
+  display: grid;
+  gap: 9px;
+}
+
+.ble-multi-device-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(105px, .75fr) minmax(150px, 1fr) minmax(145px, 1fr) minmax(220px, 1.45fr);
+  align-items: end;
+  gap: 9px;
+  padding: 11px 54px 11px 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.ble-multi-device-row label {
+  min-width: 0;
+}
+
+.ble-multi-device-row input,
+.ble-multi-device-row select {
+  width: 100%;
+}
+
+.ble-multi-device-row .ble-multi-remove {
+  position: absolute;
+  top: 25px;
+  right: 10px;
+  min-width: 38px;
+  padding-inline: 10px;
+}
+
+.ble-multi-device-status {
+  grid-column: 1 / -1;
+  min-height: 18px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.ble-multi-device-row[data-state="running"],
+.ble-multi-device-row[data-state="ready"] {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+}
+
+.ble-multi-device-row[data-state="failed"] {
+  border-color: #d55b5b;
+}
+
+@media (max-width: 900px) {
+  .ble-multi-summary { grid-template-columns: 1fr; }
+  .ble-multi-device-row { grid-template-columns: 1fr 1fr; }
+}
+
+@media (max-width: 560px) {
+  .ble-multi-device-row { grid-template-columns: 1fr; }
+  .ble-multi-device-status { grid-column: 1; }
 }
 
 .profile-manager-dialog {

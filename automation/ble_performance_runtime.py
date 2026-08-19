@@ -202,6 +202,10 @@ class BlePerformanceSession:
     stop_requested: bool = False
     stop_requested_at: float | None = None
     connection: Any = None
+    firmware_ready: bool | None = None
+    start_barrier: threading.Barrier | None = None
+    close_connection_on_finish: bool = False
+    run_started_at: float | None = None
     lock: threading.Lock = field(default_factory=threading.Lock)
     thread: threading.Thread | None = None
 
@@ -213,9 +217,12 @@ class BlePerformanceSession:
         progress_seen = False
         run_resent = False
         try:
-            with _BLE_CONNECTION_LOCK:
-                self.connection = _BLE_CONNECTION
-                firmware_ready = bool(_BLE_CONNECTION_INFO.get("hello"))
+            if self.connection is None:
+                with _BLE_CONNECTION_LOCK:
+                    self.connection = _BLE_CONNECTION
+                    firmware_ready = bool(_BLE_CONNECTION_INFO.get("hello"))
+            else:
+                firmware_ready = bool(self.firmware_ready)
             if self.connection is None or not getattr(self.connection, "is_open", False):
                 raise protocol.ProtocolError("请先在串口区域点击连接ESP32")
             # The connect endpoint already performs and validates the firmware
@@ -225,7 +232,13 @@ class BlePerformanceSession:
                 self._wait_for_firmware()
             wire_command = {"id": self.session_id, **self.command}
             self._quiesce_firmware()
+            if self.start_barrier is not None:
+                try:
+                    self.start_barrier.wait(timeout=15.0)
+                except threading.BrokenBarrierError as exc:
+                    raise protocol.ProtocolError("多设备同步启动集合点失败") from exc
             self._write_json(wire_command)
+            self.run_started_at = time.time()
             with self.lock:
                 self.state = "running"
             # A dead UART reader must not leave the page in “正在启动/运行中”
@@ -338,6 +351,11 @@ class BlePerformanceSession:
                 self.state = "stopped" if self.stop_requested else "failed"
         finally:
             self.finished_at = time.time()
+            if self.close_connection_on_finish and self.connection is not None:
+                try:
+                    self.connection.close()
+                except Exception:
+                    pass
 
     def _write_json(self, payload: dict[str, Any]) -> None:
         safe_payload = {key: value for key, value in payload.items() if key != "authKeyHex"}
@@ -616,6 +634,14 @@ def disconnect_ble_performance(_body: dict[str, Any]) -> dict[str, Any]:
 def ble_performance_connection_status(_body: dict[str, Any]) -> dict[str, Any]:
     with _BLE_CONNECTION_LOCK:
         return {"ok": True, "connected": bool(_BLE_CONNECTION is not None and getattr(_BLE_CONNECTION, "is_open", False)), **_BLE_CONNECTION_INFO}
+
+
+def prepare_ble_performance_for_multi_device() -> None:
+    """Release the single-device UART before multi-device sessions take ownership."""
+    with _BLE_PERFORMANCE_LOCK:
+        if any(session.state not in _TERMINAL_STATES for session in _BLE_PERFORMANCE_SESSIONS.values()):
+            raise protocol.ProtocolError("单设备 BLE 性能测试正在运行，请先停止后再启动多设备测试")
+    disconnect_ble_performance({})
 
 
 # Ensure a normal service restart releases the OS serial handle even when the

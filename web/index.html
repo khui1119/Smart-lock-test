@@ -893,7 +893,7 @@
 
       <section id="blePerformanceWorkspace" class="performance-workspace hidden" aria-labelledby="blePerformanceTitle">
         <section class="panel performance-common-settings" aria-label="ESP32蓝牙测试公共设置">
-          <div class="performance-common-head"><div><span class="section-kicker">ESP32-S3 N16R8</span><h2>右侧USB串口</h2></div><div><button type="button" id="refreshBlePorts">刷新串口</button><button type="button" id="connectBlePerformance">连接ESP32</button><button type="button" id="disconnectBlePerformance">断开ESP32</button></div></div>
+          <div class="performance-common-head"><div><span class="section-kicker">ESP32-S3 N16R8</span><h2>右侧USB串口</h2></div><div class="performance-common-actions"><button type="button" id="openBleMultiDevice">多设备并行 <span data-ble-multi-count>0/5</span></button><button type="button" id="refreshBlePorts">刷新串口</button><button type="button" id="connectBlePerformance">连接ESP32</button><button type="button" id="disconnectBlePerformance">断开ESP32</button></div></div>
           <div class="performance-form-grid">
             <label>USB串口<select id="blePerformancePort"><option value="">请选择ESP32串口</option></select></label>
             <label>波特率<input id="blePerformanceBaudrate" type="number" value="115200" min="1200" max="4000000" /></label>
@@ -986,6 +986,28 @@
 
         <section class="panel performance-output"><div class="performance-output-head"><h2>ESP32实时输出</h2><button type="button" id="clearBlePerformanceOutput">清空输出</button></div><pre id="blePerformanceOutput">等待开始测试</pre></section>
       </section>
+
+      <dialog id="bleMultiDeviceDialog" class="mqtt-case-dialog ble-multi-dialog">
+        <form method="dialog" class="ble-multi-form">
+          <header class="mqtt-case-dialog-head">
+            <div><span class="section-kicker">MULTI LOCK · MULTI ESP32</span><h2>多锁 BLE 性能并行测试</h2><p>每台锁使用独立 ESP32；全部就绪后同步执行当前蓝牙性能测试项。</p></div>
+            <output class="performance-state" data-ble-multi-state>未运行</output>
+          </header>
+          <div class="ble-multi-scroll">
+            <section class="ble-multi-summary">
+              <div><span>当前测试项</span><strong data-ble-multi-test>—</strong></div>
+              <p>测试参数、阈值、场景沿用当前测试页；设备连接信息在下方独立配置。</p>
+              <div class="ble-multi-toolbar"><button type="button" data-ble-multi-refresh>刷新串口</button><button type="button" data-ble-multi-add>添加设备</button><span>最多 5 台</span></div>
+            </section>
+            <div class="ble-multi-device-list" data-ble-multi-devices></div>
+            <p class="performance-hint" data-ble-multi-message>至少配置 1 台设备。认证密钥仅发送到对应 ESP32 内存，不保存到浏览器、日志或报告。</p>
+          </div>
+          <footer class="mqtt-case-dialog-foot">
+            <div class="ble-multi-run-actions"><button type="button" class="primary" data-ble-multi-run>开始并行测试</button><button type="button" class="danger" data-ble-multi-stop disabled>停止全部</button><button type="button" data-ble-multi-export disabled>导出汇总报告</button></div>
+            <button type="submit">关闭</button>
+          </footer>
+        </form>
+      </dialog>
       </main>
     </div>
     <script type="module" src="/app.js"></script>
