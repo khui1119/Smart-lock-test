@@ -48,6 +48,13 @@ def _safe_int(value: Any, default: int = 0) -> int:
         return default
 
 
+def _safe_float(value: Any) -> float | None:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def _payload(event: dict[str, Any]) -> dict[str, Any]:
     value = event.get("payload")
     if not isinstance(value, str) or event.get("truncated"):
@@ -233,6 +240,9 @@ class EmbeddedBrokerManager:
         self._version_value: str | None = None
         self._loopback_conflict_checked_at = 0.0
         self._loopback_conflict_cache: list[int] = []
+        self._attached_pid: int | None = None
+        self._attached_verified = False
+        self._restore_managed_state()
 
     @property
     def trace_path(self) -> Path:
@@ -241,6 +251,116 @@ class EmbeddedBrokerManager:
     @property
     def executable(self) -> Path:
         return self.runtime_root / "mosquitto.exe"
+
+    @property
+    def state_path(self) -> Path:
+        return self.work_root / "broker-state.json"
+
+    @property
+    def generated_config_path(self) -> Path:
+        return self.work_root / "mosquitto.generated.conf"
+
+    def _restore_managed_state(self) -> None:
+        state: dict[str, Any] = {}
+        try:
+            state = json.loads(self.state_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            pass
+        port = _safe_int(state.get("port"), 0)
+        username = str(state.get("username") or "")
+        password_configured = bool(state.get("passwordConfigured"))
+        if not port and self.generated_config_path.is_file():
+            try:
+                generated = self.generated_config_path.read_text(encoding="utf-8")
+                match = re.search(r"(?m)^listener\s+(\d+)\s+", generated)
+                port = _safe_int(match.group(1), 1883) if match else 1883
+                password_configured = "allow_anonymous false" in generated
+                password_file = self.work_root / "passwords.txt"
+                if password_configured and password_file.is_file():
+                    username = password_file.read_text(encoding="utf-8", errors="replace").split(":", 1)[0].strip()
+            except OSError:
+                pass
+        if 1 <= port <= 65535:
+            self.config = EmbeddedBrokerConfig(port=port, username=username, password="*" if password_configured else "")
+        self.started_at = _safe_float(state.get("startedAt"))
+        self._attached_pid = _safe_int(state.get("pid"), 0) or None
+        self._attached_verified = False
+
+    def _save_managed_state(self, pid: int) -> None:
+        self.work_root.mkdir(parents=True, exist_ok=True)
+        state = {
+            "pid": pid,
+            "port": self.config.port,
+            "username": self.config.username,
+            "passwordConfigured": bool(self.config.password),
+            "startedAt": self.started_at,
+        }
+        temporary = self.state_path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+        temporary.replace(self.state_path)
+
+    def _listener_pids(self, port: int) -> list[int]:
+        if os.name != "nt":
+            return []
+        try:
+            result = subprocess.run(
+                ["netstat", "-ano", "-p", "tcp"], capture_output=True, text=True, timeout=3,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except Exception:
+            return []
+        listeners: set[int] = set()
+        suffix = f":{port}"
+        for line in result.stdout.splitlines():
+            parts = line.split()
+            if len(parts) < 4 or not parts[-1].isdigit():
+                continue
+            if parts[1].lower().endswith(suffix) and "listen" in line.lower():
+                listeners.add(int(parts[-1]))
+        return sorted(listeners)
+
+    def _process_executable(self, pid: int) -> Path | None:
+        if os.name != "nt" or pid <= 0:
+            return None
+        command = f"$p=Get-CimInstance Win32_Process -Filter 'ProcessId={pid}'; if ($p) {{$p.ExecutablePath}}"
+        try:
+            result = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
+                capture_output=True, text=True, timeout=5,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            value = result.stdout.strip()
+            return Path(value).resolve() if value else None
+        except Exception:
+            return None
+
+    def _is_owned_process(self, pid: int) -> bool:
+        executable = self._process_executable(pid)
+        return executable is not None and executable == self.executable.resolve()
+
+    def _managed_pid(self) -> int | None:
+        process = self.process
+        if process is not None and process.poll() is None:
+            return process.pid
+        self.process = None
+        if not self.state_path.is_file() and not self.generated_config_path.is_file():
+            self._attached_pid = None
+            self._attached_verified = False
+            return None
+        listeners = self._listener_pids(self.config.port)
+        candidates = ([self._attached_pid] if self._attached_pid else []) + listeners
+        for pid in dict.fromkeys(value for value in candidates if value):
+            verified = pid == self._attached_pid and self._attached_verified
+            if pid in listeners and (verified or self._is_owned_process(pid)):
+                needs_save = self._attached_pid != pid or not self.state_path.is_file()
+                self._attached_pid = pid
+                self._attached_verified = True
+                if needs_save:
+                    self._save_managed_state(pid)
+                return pid
+        self._attached_pid = None
+        self._attached_verified = False
+        return None
 
     def _write_config(self, config: EmbeddedBrokerConfig) -> Path:
         self.work_root.mkdir(parents=True, exist_ok=True)
@@ -299,8 +419,13 @@ class EmbeddedBrokerManager:
     def start(self, body: dict[str, Any]) -> dict[str, Any]:
         config = EmbeddedBrokerConfig.from_body(body)
         with self._lock:
-            if self.is_running:
-                if config == self.config:
+            if self._managed_pid() is not None:
+                same_config = (
+                    config.port == self.config.port
+                    and config.username == self.config.username
+                    and bool(config.password) == bool(self.config.password)
+                )
+                if same_config:
                     return self.status()
                 raise RuntimeError("Broker 已运行；修改配置前请先停止")
             self.last_error = ""
@@ -321,8 +446,11 @@ class EmbeddedBrokerManager:
                 stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
                 creationflags=creation_flags,
             )
+            self._attached_pid = None
+            self._attached_verified = False
             self.config = config
             self.started_at = time.time()
+            self._save_managed_state(self.process.pid)
             self._output_thread = threading.Thread(target=self._capture_output, name="embedded-mosquitto-output", daemon=True)
             self._output_thread.start()
         try:
@@ -336,6 +464,7 @@ class EmbeddedBrokerManager:
     def stop(self) -> dict[str, Any]:
         with self._lock:
             process = self.process
+            managed_pid = self._managed_pid()
             if process is not None and process.poll() is None:
                 process.terminate()
                 try:
@@ -343,13 +472,24 @@ class EmbeddedBrokerManager:
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait(timeout=2)
+            elif managed_pid is not None:
+                completed = subprocess.run(
+                    ["taskkill", "/PID", str(managed_pid), "/T", "/F"],
+                    capture_output=True, text=True, timeout=8,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                if completed.returncode != 0 and self._is_owned_process(managed_pid):
+                    raise RuntimeError(f"停止内嵌 Broker 失败：PID {managed_pid}")
             self.process = None
+            self._attached_pid = None
+            self._attached_verified = False
+            self.state_path.unlink(missing_ok=True)
             self._read_trace()
         return self.status()
 
     @property
     def is_running(self) -> bool:
-        return self.process is not None and self.process.poll() is None
+        return self._managed_pid() is not None
 
     def _read_trace(self) -> None:
         if not self.trace_path.is_file():
@@ -447,7 +587,8 @@ class EmbeddedBrokerManager:
 
     def loopback_conflict_pids(self) -> list[int]:
         """Return other Windows processes that intercept loopback on this broker port."""
-        if os.name != "nt" or not self.is_running or self.process is None:
+        managed_pid = self._managed_pid()
+        if os.name != "nt" or managed_pid is None:
             return []
         now = time.monotonic()
         if now - self._loopback_conflict_checked_at < 10:
@@ -459,7 +600,6 @@ class EmbeddedBrokerManager:
             )
         except Exception:
             return []
-        managed_pid = self.process.pid
         conflicts: set[int] = set()
         suffix = f":{self.config.port}"
         for line in result.stdout.splitlines():
@@ -480,7 +620,8 @@ class EmbeddedBrokerManager:
     def status(self) -> dict[str, Any]:
         with self._lock:
             self._read_trace()
-            running = self.is_running
+            managed_pid = self._managed_pid()
+            running = managed_pid is not None
             lan_addresses = self.lan_addresses()
             loopback_conflicts = self.loopback_conflict_pids()
             platform_host = lan_addresses[0] if loopback_conflicts and lan_addresses else "127.0.0.1"
@@ -500,7 +641,7 @@ class EmbeddedBrokerManager:
             return {
                 "ok": True,
                 "running": running,
-                "pid": self.process.pid if running and self.process else None,
+                "pid": managed_pid,
                 "version": self._version(),
                 "listenHost": "0.0.0.0",
                 "platformHost": platform_host,

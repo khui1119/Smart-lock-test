@@ -97,6 +97,48 @@ def test_manager_generates_anonymous_config_with_native_plugin(tmp_path: Path):
     assert "plugin_opt_trace_file" in text
 
 
+def test_manager_reattaches_running_bundled_broker_after_platform_restart(monkeypatch, tmp_path: Path):
+    runtime = tmp_path / "mosquitto"
+    runtime.mkdir()
+    (runtime / "mosquitto.exe").write_bytes(b"")
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "mosquitto.generated.conf").write_text(
+        "listener 1883 0.0.0.0\nallow_anonymous true\n",
+        encoding="utf-8",
+    )
+    trace = work / "trace.jsonl"
+    trace.write_text('{"event":"connect","clientId":"lock-1","utcUs":100}\n', encoding="utf-8")
+    manager = EmbeddedBrokerManager(runtime, work)
+    alive = {"value": True}
+    taskkill_calls: list[list[str]] = []
+
+    monkeypatch.setattr(manager, "_listener_pids", lambda port: [4321] if alive["value"] else [])
+    monkeypatch.setattr(manager, "_is_owned_process", lambda pid: pid == 4321)
+    monkeypatch.setattr(manager, "_version", lambda: "mosquitto version test")
+    monkeypatch.setattr(manager, "lan_addresses", lambda: ["192.168.1.20"])
+    monkeypatch.setattr(manager, "loopback_conflict_pids", lambda: [])
+
+    def run(command, **kwargs):
+        taskkill_calls.append(command)
+        alive["value"] = False
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr("automation.embedded_mqtt_broker.subprocess.run", run)
+
+    status = manager.status()
+    assert status["running"] is True
+    assert status["pid"] == 4321
+    assert manager.start({"port": 1883})["running"] is True
+    assert trace.exists()
+    assert manager.state_path.is_file()
+
+    stopped = manager.stop()
+    assert stopped["running"] is False
+    assert taskkill_calls == [["taskkill", "/PID", "4321", "/T", "/F"]]
+    assert not manager.state_path.exists()
+
+
 def test_clear_trace_preserves_connected_client_state(tmp_path: Path):
     manager = EmbeddedBrokerManager(tmp_path, tmp_path / "work")
     manager.events.append({"id": 1, "event": "message_in"})
