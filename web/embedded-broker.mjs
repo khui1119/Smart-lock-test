@@ -1,5 +1,14 @@
 const byId = (id) => document.getElementById(id);
-const state = { running: false, cursor: 0, events: [], links: [], appliedBrokerRestored: false };
+const state = {
+  running: false,
+  cursor: 0,
+  events: [],
+  links: [],
+  appliedBrokerRestored: false,
+  active: !byId("embeddedBrokerWorkspace").classList.contains("hidden"),
+  polling: false,
+  lastStatusAt: 0,
+};
 const APPLIED_BROKER_STORAGE_KEY = "smartLockTestPlatform.appliedEmbeddedBroker.v1";
 const MQTT_CONNECTION_GROUPS = [
   ["MQTT 协议自动化", "host", "port", "username", "password"],
@@ -215,4 +224,23 @@ document.querySelectorAll("[data-clear-broker-trace]").forEach((button) => butto
 document.querySelectorAll("[data-copy-broker]").forEach((button) => button.addEventListener("click", () => copyAddress(button.dataset.copyBroker)));
 
 await refreshStatus({ announce: true });
-setInterval(async () => { await refreshStatus(); await pollEvents(); }, 1500);
+window.addEventListener("platform-workspace-change", async (event) => {
+  state.active = event.detail?.workspace === "embedded-broker";
+  if (!state.active || document.hidden) return;
+  state.lastStatusAt = Date.now();
+  await refreshStatus();
+  await pollEvents();
+});
+setInterval(async () => {
+  if (!state.active || document.hidden || state.polling) return;
+  state.polling = true;
+  try {
+    if (Date.now() - state.lastStatusAt >= 5000) {
+      await refreshStatus();
+      state.lastStatusAt = Date.now();
+    }
+    await pollEvents();
+  } finally {
+    state.polling = false;
+  }
+}, 1000);

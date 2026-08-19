@@ -47,3 +47,28 @@ def test_custom_case_catalog_filters_invalid_records():
 
     assert [item["id"] for item in catalog["cases"]] == ["custom.mqtt.ok"]
     assert catalog["hiddenCaseIds"] == ["a"]
+
+
+def test_ble_custom_case_normalizes_single_request_and_expected_reply():
+    module_uri = (ROOT / "web" / "ble-case-catalog.mjs").as_uri()
+    expression = (
+        "catalog.normalizeBleCase({id:'custom.ble.nfc',title:'新增NFC',category:'NFC',"
+        "command:'0x10',dataHex:'01 04 aa bb',expectedStatus:'0',expectedDataHex:'00 ff',"
+        "requiredCapabilities:['credential.nfc'],suites:['protocol']})"
+    )
+    script = f'import * as catalog from {json.dumps(module_uri)}; console.log(JSON.stringify({expression}));'
+    result = subprocess.run(
+        ["node", "--input-type=module", "--eval", script],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    record = json.loads(result.stdout)
+
+    assert record["command"] == 0x10
+    assert record["dataHex"] == "0104AABB"
+    assert record["expectedStatus"] == "0x00"
+    assert record["expectedDataHex"] == "00FF"
+    assert record["requiredCapabilities"] == ["credential.nfc"]

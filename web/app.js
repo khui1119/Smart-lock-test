@@ -43,9 +43,12 @@ import {
   customMqttCommandIsDangerous,
   customMqttPreset,
   parseCustomMqttJson,
+  loadMqttCaseCatalog,
   readMqttCaseCatalog,
-  writeMqttCaseCatalog,
+  saveMqttCaseCatalog,
 } from "./mqtt-case-catalog.mjs";
+import { customBleCaseMetadata, customBlePreset, customBleWorkflowStepRequest, judgeCustomBleData, loadBleCaseCatalog, readBleCaseCatalog } from "./ble-case-catalog.mjs";
+import { createBleCaseManager } from "./ble-case-manager.mjs";
 import { createDeviceProfileManager } from "./device-profile-manager.mjs";
 import * as automationJudgement from "./automation-judgement.mjs";
 import { blePlainText, bleTagName, formatBleStructuredPlain, hexToBytes } from "./ble-plain-format.mjs";
@@ -59,6 +62,8 @@ const state = {
   cases: [],
   mqttSourcePresets: {},
   mqttSourceCases: [],
+  bleSourcePresets: {},
+  bleSourceCases: [],
   records: [],
   running: false,
   plannedTotal: 0,
@@ -136,6 +141,7 @@ const fields = {
   fullSuite: el("fullSuite"),
   suiteDescription: el("suiteDescription"),
   mqttOpenCustomCaseDialog: el("mqttOpenCustomCaseDialog"),
+  bleOpenCustomCaseDialog: el("bleOpenCustomCaseDialog"),
   mqttCustomCaseDialog: el("mqttCustomCaseDialog"),
   mqttCloseCustomCaseDialog: el("mqttCloseCustomCaseDialog"),
   mqttCancelCustomCaseDialog: el("mqttCancelCustomCaseDialog"),
@@ -242,10 +248,20 @@ const fields = {
 };
 
 const deviceProfileManager = createDeviceProfileManager({ state, appendResultRecord, connectedBleDevice, maskBroker, renderCases, setStatus, updateAutomationModeUi });
+let bleCaseManager = null;
 init();
 
 async function init() {
   bindActions();
+  bleCaseManager = createBleCaseManager({
+    isBusy: () => state.running || Boolean(state.liveListenSessionId),
+    notify: setStatus,
+    onChanged: async () => {
+      applyBleCaseCatalog();
+      renderCases();
+      updateAutomationModeUi();
+    },
+  });
   await loadServerConfiguration();
   restorePersistentFields(persistentPageFields());
   const restoredResourceCount = await restoreBleResources();
@@ -413,14 +429,29 @@ async function loadCases() {
   if (state.protocol === "mqtt") {
     state.mqttSourcePresets = data.presets || {};
     state.mqttSourceCases = data.cases || [];
+    await loadMqttCaseCatalog();
     applyMqttCaseCatalog();
     return;
   }
-  state.presets = data.presets || {};
-  state.cases = data.cases || [];
+  state.bleSourcePresets = data.presets || {};
+  state.bleSourceCases = data.cases || [];
+  await loadBleCaseCatalog();
+  applyBleCaseCatalog();
   state.bleFirmwareProfiles = data.firmwareProfiles || {};
   updateBleUpgradeUi();
-  renderMqttCaseManager();
+}
+
+function applyBleCaseCatalog() {
+  const catalog = readBleCaseCatalog();
+  const hidden = new Set(catalog.hiddenCaseIds);
+  state.presets = {
+    ...state.bleSourcePresets,
+    ...Object.fromEntries(catalog.cases.map((record) => [record.id, customBlePreset(record)])),
+  };
+  state.cases = [...state.bleSourceCases, ...catalog.cases.map(customBleCaseMetadata)]
+    .filter((item) => !hidden.has(item.id))
+    .map((item) => ({ ...item }));
+  bleCaseManager?.setSourceCases(state.bleSourceCases);
 }
 
 function openCustomMqttCaseDialog() {
@@ -446,8 +477,8 @@ function resetCustomMqttCaseForm() {
   fields.mqttCustomCategory.value = "自定义协议";
   fields.mqttCustomExpectedCode.value = "000000";
   fields.mqttCustomProtocolSuite.checked = true;
-  fields.mqttCustomFullSuite.checked = true;
-  fields.mqttCustomDangerous.checked = true;
+  fields.mqttCustomFullSuite.checked = false;
+  fields.mqttCustomDangerous.checked = false;
   fields.mqttCustomCaseType.value = "single";
   fields.mqttWorkflowSteps.innerHTML = "";
   appendCustomMqttWorkflowStep("main", { label: "主流程步骤 1" });
@@ -595,7 +626,7 @@ function fillMqttCaseManagerSelect(select, cases, emptyLabel) {
   if ([...select.options].some((option) => option.value === previous)) select.value = previous;
 }
 
-function addCustomMqttCase(event) {
+async function addCustomMqttCase(event) {
   event.preventDefault();
   if (state.running || state.liveListenSessionId) {
     setStatus("请先停止当前任务再新增用例", "warn");
@@ -650,7 +681,7 @@ function addCustomMqttCase(event) {
       suites,
       runOrder: 90000 + catalog.cases.length,
     });
-    writeMqttCaseCatalog(catalog);
+    await saveMqttCaseCatalog(catalog);
     applyMqttCaseCatalog();
     renderCases();
     updateAutomationModeUi();
@@ -661,7 +692,7 @@ function addCustomMqttCase(event) {
   }
 }
 
-function deleteSelectedMqttCase() {
+async function deleteSelectedMqttCase() {
   if (state.running || state.liveListenSessionId) {
     setStatus("请先停止当前任务再删除用例", "warn");
     return;
@@ -676,7 +707,14 @@ function deleteSelectedMqttCase() {
   } else if (!catalog.hiddenCaseIds.includes(caseId)) {
     catalog.hiddenCaseIds.push(caseId);
   }
-  writeMqttCaseCatalog(catalog);
+  try {
+    await saveMqttCaseCatalog(catalog);
+  } catch (error) {
+    setStatus(error?.message || String(error), "bad");
+    await loadMqttCaseCatalog();
+    applyMqttCaseCatalog();
+    return;
+  }
   applyMqttCaseCatalog();
   renderCases();
   updateAutomationModeUi();
@@ -686,7 +724,7 @@ function deleteSelectedMqttCase() {
   );
 }
 
-function restoreSelectedMqttCase() {
+async function restoreSelectedMqttCase() {
   if (state.running || state.liveListenSessionId) {
     setStatus("请先停止当前任务再恢复用例", "warn");
     return;
@@ -695,7 +733,14 @@ function restoreSelectedMqttCase() {
   if (!caseId) return;
   const catalog = readMqttCaseCatalog();
   catalog.hiddenCaseIds = catalog.hiddenCaseIds.filter((id) => id !== caseId);
-  writeMqttCaseCatalog(catalog);
+  try {
+    await saveMqttCaseCatalog(catalog);
+  } catch (error) {
+    setStatus(error?.message || String(error), "bad");
+    await loadMqttCaseCatalog();
+    applyMqttCaseCatalog();
+    return;
+  }
   applyMqttCaseCatalog();
   renderCases();
   updateAutomationModeUi();
@@ -779,6 +824,7 @@ function updateAutomationModeUi() {
   fields.protocolSuite.classList.toggle("active", suite === "protocol");
   fields.fullSuite.classList.toggle("active", suite === "full");
   fields.mqttOpenCustomCaseDialog.classList.toggle("hidden", !mqttMode);
+  fields.bleOpenCustomCaseDialog.classList.toggle("hidden", mqttMode);
   fields.robotConfigGroup.classList.toggle("hidden", suite !== "full");
   const label = suiteLabel();
   const description = suiteDescription();
@@ -1744,6 +1790,19 @@ function buildRequest(caseId) {
       netMqtt,
       resource: caseId.startsWith("resource.") ? buildBleResourcePayload(caseId) : null,
       allowInvalid: Boolean(preset.allowInvalid),
+      customCommand: Boolean(preset.customCommand),
+      customWorkflow: Boolean(preset.customWorkflow),
+      customWorkflowSteps: Array.isArray(preset.customWorkflowSteps)
+        ? preset.customWorkflowSteps.map((step) => ({ ...step }))
+        : [],
+      customExpectedDataHex: String(preset.expectedDataHex || ""),
+      customBlePreset: preset.customCommand ? {
+        command: Number(preset.command),
+        dataHex: String(preset.dataHex || ""),
+        expectedStatus: String(preset.expectedStatus || "0x00"),
+        expectedDataHex: String(preset.expectedDataHex || ""),
+        requiredCapabilities: [...(preset.requiredCapabilities || [])],
+      } : null,
       expectedCode: String(bleExpectedCodeForCase(caseId) || preset.expectedCode || preset.expectedStatus || "0x00"),
       data: physicalData,
       physicalScenario: preset.physicalScenario || "",
@@ -2263,7 +2322,7 @@ async function runCustomMqttWorkflowCase(request, item, context, buildUrl, runUr
       ok: workflowVerdict.passed,
       elapsedMs: actual.reduce((total, execution) => total + Number(execution.result?.elapsedMs || 0), 0),
       published: first?.result?.published || (first?.built?.ok ? { topic: first.built.topic, payload: first.built.payload } : { topic: "", payload: {} }),
-      replyTopic: "access_device/v1/cmd/reply",
+      replyTopic: state.protocol === "ble" ? "BLE Notify(按每步命令字匹配)" : "access_device/v1/cmd/reply",
       received: actual.flatMap((execution) => execution.result?.received || []),
       preparations: [],
       verifications: [],
@@ -2309,6 +2368,7 @@ async function runCustomMqttWorkflowCase(request, item, context, buildUrl, runUr
 }
 
 function customMqttWorkflowStepRequest(baseRequest, step) {
+  if (state.protocol === "ble") return customBleWorkflowStepRequest(baseRequest, step);
   return {
     caseId: baseRequest.caseId,
     modelId: baseRequest.modelId,
@@ -2341,9 +2401,10 @@ async function executeCustomMqttWorkflowStep(baseRequest, step, buildUrl, runUrl
     } else {
       result = await postJson(runUrl, stepRequest, { abortable: true });
       const replyVerdict = judgeResult(result, result.published?.payload || built.payload, stepRequest.expectedCode);
-      verdict = replyVerdict.passed && stepRequest.customExpectedDataConfigured
-        ? judgeCaseData(null, stepRequest, result)
-        : replyVerdict;
+      const checkReplyData = state.protocol === "ble"
+        ? Boolean(stepRequest.customExpectedDataHex)
+        : Boolean(stepRequest.customExpectedDataConfigured);
+      verdict = replyVerdict.passed && checkReplyData ? judgeCaseData(null, stepRequest, result) : replyVerdict;
     }
   } catch (error) {
     if (error?.name === "AbortError" || state.stopRequested) throw error;
@@ -2376,7 +2437,7 @@ function judgeCustomMqttWorkflow(executions) {
     };
   }
   const executed = executions.filter((execution) => execution.status === "passed");
-  if (!executed.length) return { passed: false, code: "", message: "逻辑闭环没有执行任何 MQTT 步骤" };
+  if (!executed.length) return { passed: false, code: "", message: `逻辑闭环没有执行任何 ${state.protocol.toUpperCase()} 步骤` };
   return {
     passed: true,
     code: executed.at(-1)?.verdict?.code || "000000",
@@ -3799,7 +3860,9 @@ function addRecord(item, request, built, result) {
     physicalOwnsPrimary,
   );
   const dataVerdict = !request.advancedGroup && !physicalOwnsPrimary && verdict.passed
-    && (isSuccessExpectedCode(request.expectedCode) || (request.customCommand && request.customExpectedDataConfigured))
+    && (isSuccessExpectedCode(request.expectedCode)
+      || (request.customCommand && request.customExpectedDataConfigured)
+      || (state.protocol === "ble" && request.customCommand))
     ? judgeCaseData(item, request, result)
     : verdict;
   const closedVerdict = !physicalOwnsPrimary && dataVerdict.passed && (result.verifications || []).length
@@ -3854,7 +3917,7 @@ function addCustomMqttWorkflowRecord(item, request, result) {
   const sent = {
     topic: "按闭环步骤分别发送",
     payload: {
-      用例类型: "MQTT 逻辑闭环",
+      用例类型: `${state.protocol.toUpperCase()} 逻辑闭环`,
       执行规则: "主流程失败后停止后续主流程；清理步骤仍执行",
       步骤: executions.map((execution, index) => ({
         序号: index + 1,
@@ -3871,16 +3934,16 @@ function addCustomMqttWorkflowRecord(item, request, result) {
     阶段: execution.phase === "cleanup" ? "清理" : "主流程",
     名称: execution.label,
     状态: execution.status,
-    预期code: execution.request?.expectedCode || "",
+    [state.protocol === "ble" ? "预期status" : "预期code"]: execution.request?.expectedCode || "",
     判定: execution.verdict?.message || "",
     messages: execution.result?.received || [],
   }));
   const record = {
     id: `${Date.now()}-${state.records.length + 1}`,
     caseId: item?.id || "",
-    protocol: "mqtt",
+    protocol: state.protocol,
     time: new Date().toLocaleString(),
-    name: item?.title || "MQTT 逻辑闭环",
+    name: item?.title || `${state.protocol.toUpperCase()} 逻辑闭环`,
     category: item?.category || "",
     cmd: "workflow",
     uuid: request.uuid,
@@ -3889,9 +3952,9 @@ function addCustomMqttWorkflowRecord(item, request, result) {
     replyCode: workflowVerdict.code,
     expectedCode: "每步独立校验",
     elapsedMs: executions.reduce((total, execution) => total + Number(execution.result?.elapsedMs || 0), 0),
-    broker: maskBroker(request.broker),
+    broker: state.protocol === "ble" ? maskBroker(request.ble || {}) : maskBroker(request.broker),
     sent,
-    replyTopic: "access_device/v1/cmd/reply（按每步 serialNo 匹配）",
+    replyTopic: state.protocol === "ble" ? "BLE Notify（按每步命令字匹配）" : "access_device/v1/cmd/reply（按每步 serialNo 匹配）",
     received,
     timeline,
     error: workflowVerdict.passed ? "" : workflowVerdict.message,
@@ -5224,7 +5287,10 @@ function judgeClosure(verifications) {
 }
 
 function judgeCaseData(item, request, result) {
-  if (state.protocol === "ble") return judgeBleCaseData(item, request, result);
+  if (state.protocol === "ble") {
+    if (request.customCommand) return judgeCustomBleData(request, result);
+    return judgeBleCaseData(item, request, result);
+  }
   if (request.customCommand) {
     const payload = firstReplyPayload(result.received || [], result.published?.payload?.serialNo);
     if (!request.customExpectedDataConfigured) {

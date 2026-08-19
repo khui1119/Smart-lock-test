@@ -1277,6 +1277,41 @@ def test_mqtt_case_manager_uses_modal_and_supports_single_or_workflow_cases():
     assert "robotOpenTimeoutTestSeconds" not in app
 
 
+def test_ble_case_manager_supports_single_workflow_and_platform_storage():
+    root = Path(__file__).resolve().parents[1]
+    index = (root / "web" / "index.html").read_text(encoding="utf-8")
+    app = (root / "web" / "app.js").read_text(encoding="utf-8")
+    manager = (root / "web" / "ble-case-manager.mjs").read_text(encoding="utf-8")
+    catalog = (root / "web" / "ble-case-catalog.mjs").read_text(encoding="utf-8")
+
+    for field_id in {
+        "bleOpenCustomCaseDialog", "bleCustomCaseDialog", "bleCustomCaseForm",
+        "bleCustomCommand", "bleCustomDataHex", "bleCustomExpectedStatus",
+        "bleCustomExpectedDataHex", "bleWorkflowSteps", "bleDeleteCaseSelect",
+        "bleRestoreCaseSelect",
+    }:
+        assert f'id="{field_id}"' in index
+    assert 'id="mqttCustomFullSuite" type="checkbox" />' in index
+    assert 'id="mqttCustomDangerous" type="checkbox" />' in index
+    assert 'id="bleCustomFullSuite" type="checkbox" />' in index
+    assert 'id="bleCustomDangerous" type="checkbox" />' in index
+    assert 'requestCatalog("/api/custom-cases/save"' in catalog
+    assert "BLE 逻辑闭环至少需要两个主流程步骤" in manager
+    assert "customBlePreset" in app
+    assert "customExpectedDataHex" in app
+
+
+def test_embedded_broker_polls_only_while_broker_workspace_is_visible():
+    root = Path(__file__).resolve().parents[1]
+    broker = (root / "web" / "embedded-broker.mjs").read_text(encoding="utf-8")
+    performance = (root / "web" / "performance.mjs").read_text(encoding="utf-8")
+
+    assert 'new CustomEvent("platform-workspace-change"' in performance
+    assert 'event.detail?.workspace === "embedded-broker"' in broker
+    assert "if (!state.active || document.hidden || state.polling) return" in broker
+    assert "Date.now() - state.lastStatusAt >= 5000" in broker
+
+
 def test_custom_mqtt_workflow_stops_main_flow_but_always_runs_cleanup_and_reports_every_step():
     root = Path(__file__).resolve().parents[1]
     app = (root / "web" / "app.js").read_text(encoding="utf-8")

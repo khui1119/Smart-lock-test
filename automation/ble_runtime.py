@@ -26,10 +26,53 @@ def ble_connect_wait_timeout(command_timeout: float) -> float:
     return max(float(command_timeout) * 3 + 5, 20)
 
 
+def custom_ble_preset_for_request(case_id: str, request: dict[str, Any]) -> dict[str, Any] | None:
+    raw = request.get("customBlePreset")
+    if not str(case_id or "").startswith("custom.ble.") or not isinstance(raw, dict):
+        return None
+    command_value = raw.get("command")
+    if command_value is None:
+        raise ble_protocol.ProtocolError("BLE 自定义命令字必须是 00~FF HEX")
+    try:
+        command_raw = str(command_value).strip().lower().removeprefix("0x")
+        command = int(command_raw, 16) if isinstance(command_value, str) else int(command_value)
+    except (TypeError, ValueError) as exc:
+        raise ble_protocol.ProtocolError("BLE 自定义命令字必须是 00~FF HEX") from exc
+    if not 0 <= command <= 0xFF:
+        raise ble_protocol.ProtocolError("BLE 自定义命令字必须是 00~FF HEX")
+    data_hex = normalize_hex_string(str(raw.get("dataHex") or ""))
+    expected_data_hex = normalize_hex_string(str(raw.get("expectedDataHex") or ""))
+    try:
+        bytes.fromhex(data_hex)
+        bytes.fromhex(expected_data_hex)
+    except ValueError as exc:
+        raise ble_protocol.ProtocolError("BLE 自定义 dataHex 和预期回复 dataHex 必须是偶数位 HEX") from exc
+    expected_status = str(raw.get("expectedStatus") or "0x00").strip()
+    try:
+        status = int(expected_status.lower().removeprefix("0x"), 16)
+    except ValueError as exc:
+        raise ble_protocol.ProtocolError("BLE 自定义预期 status 必须是 00~FF HEX") from exc
+    if not 0 <= status <= 0xFF:
+        raise ble_protocol.ProtocolError("BLE 自定义预期 status 必须是 00~FF HEX")
+    capabilities = [
+        str(value).strip()
+        for value in raw.get("requiredCapabilities") or []
+        if str(value or "").strip()
+    ]
+    return {
+        "command": command,
+        "dataHex": data_hex,
+        "expectedStatus": f"0x{status:02X}",
+        "expectedDataHex": expected_data_hex,
+        "requiredCapabilities": list(dict.fromkeys(capabilities)),
+        "customCommand": True,
+    }
+
+
 def ble_preset_for_request(case_id: str, request: dict[str, Any]) -> dict[str, Any] | None:
     preset = BLE_PRESETS.get(case_id)
     if not preset:
-        return None
+        return custom_ble_preset_for_request(case_id, request)
     preset = dict(preset)
     if case_id == "config.openTimeout20s" and request.get("openTimeoutSeconds") is not None:
         seconds = int(request["openTimeoutSeconds"])
@@ -1178,7 +1221,7 @@ def poll_ble_listen_session(request: dict[str, Any]) -> dict[str, Any]:
 
 def ble_case_eligibility(request: dict[str, Any]) -> dict[str, Any]:
     case_id = str(request.get("caseId") or "").strip()
-    preset = BLE_PRESETS.get(case_id) or {}
+    preset = BLE_PRESETS.get(case_id) or custom_ble_preset_for_request(case_id, request) or {}
     required = list(preset.get("requiredCapabilities") or [])
     session_id = str(request.get("sessionId") or "")
     with BLE_SESSIONS_LOCK:

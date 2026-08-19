@@ -1,0 +1,206 @@
+import {
+  bleCaseInput,
+  customBleCaseMetadata,
+  readBleCaseCatalog,
+  saveBleCaseCatalog,
+} from "./ble-case-catalog.mjs";
+
+const byId = (id) => document.getElementById(id);
+
+function stepCard(phase, initial = {}) {
+  const card = document.createElement("article");
+  card.className = "workflow-step";
+  card.dataset.stepId = initial.id || `step-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+  card.innerHTML = `
+    <div class="workflow-step-head">
+      <strong>${phase === "cleanup" ? "清理步骤" : "主流程步骤"}</strong>
+      <div>
+        <button type="button" data-ble-step-move="up" title="上移">↑</button>
+        <button type="button" data-ble-step-move="down" title="下移">↓</button>
+        <button type="button" data-ble-step-remove class="danger">删除</button>
+      </div>
+    </div>
+    <div class="workflow-step-grid">
+      <label>步骤名称<input data-ble-step-label maxlength="80" autocomplete="off" /></label>
+      <label>阶段<select data-ble-step-phase><option value="main">主流程</option><option value="cleanup">清理</option></select></label>
+      <label>命令字（HEX）<input data-ble-step-command maxlength="4" placeholder="例如 10" autocomplete="off" /></label>
+      <label>预期 status（HEX）<input data-ble-step-status maxlength="4" value="00" autocomplete="off" /></label>
+      <label class="json-field">发送 dataHex（可留空）<textarea data-ble-step-data rows="4" placeholder="例如 0104AABBCCDD"></textarea></label>
+      <label class="json-field">预期回复 dataHex（可留空；填写后精确匹配）<textarea data-ble-step-expected-data rows="4"></textarea></label>
+    </div>`;
+  card.querySelector("[data-ble-step-label]").value = initial.label || "";
+  card.querySelector("[data-ble-step-phase]").value = phase;
+  card.querySelector("[data-ble-step-command]").value = initial.command == null ? "" : Number(initial.command).toString(16).padStart(2, "0").toUpperCase();
+  card.querySelector("[data-ble-step-status]").value = String(initial.expectedStatus || "00").replace(/^0x/i, "");
+  card.querySelector("[data-ble-step-data]").value = initial.dataHex || "";
+  card.querySelector("[data-ble-step-expected-data]").value = initial.expectedDataHex || "";
+  card.querySelector("[data-ble-step-remove]").addEventListener("click", () => card.remove());
+  card.querySelector('[data-ble-step-move="up"]').addEventListener("click", () => {
+    if (card.previousElementSibling) card.parentElement.insertBefore(card, card.previousElementSibling);
+  });
+  card.querySelector('[data-ble-step-move="down"]').addEventListener("click", () => {
+    if (card.nextElementSibling) card.parentElement.insertBefore(card.nextElementSibling, card);
+  });
+  card.querySelector("[data-ble-step-phase]").addEventListener("change", (event) => {
+    card.querySelector(".workflow-step-head strong").textContent = event.target.value === "cleanup" ? "清理步骤" : "主流程步骤";
+  });
+  return card;
+}
+
+function readStep(card, index) {
+  const label = card.querySelector("[data-ble-step-label]").value.trim() || `步骤 ${index + 1}`;
+  return {
+    id: card.dataset.stepId,
+    label,
+    phase: card.querySelector("[data-ble-step-phase]").value,
+    command: bleCaseInput.normalizeCommand(card.querySelector("[data-ble-step-command]").value),
+    dataHex: bleCaseInput.normalizeHex(card.querySelector("[data-ble-step-data]").value, `${label}发送 dataHex`),
+    expectedStatus: bleCaseInput.normalizeStatus(card.querySelector("[data-ble-step-status]").value),
+    expectedDataHex: bleCaseInput.normalizeHex(card.querySelector("[data-ble-step-expected-data]").value, `${label}预期回复 dataHex`),
+  };
+}
+
+export function createBleCaseManager({ isBusy, notify, onChanged }) {
+  const button = byId("bleOpenCustomCaseDialog");
+  const dialog = byId("bleCustomCaseDialog");
+  const form = byId("bleCustomCaseForm");
+  const type = byId("bleCustomCaseType");
+  const single = byId("bleSingleCaseFields");
+  const workflow = byId("bleWorkflowCaseFields");
+  const steps = byId("bleWorkflowSteps");
+  let sourceCases = [];
+
+  function setTypeUi() {
+    const workflowMode = type.value === "workflow";
+    single.classList.toggle("hidden", workflowMode);
+    workflow.classList.toggle("hidden", !workflowMode);
+  }
+
+  function reset() {
+    form.reset();
+    byId("bleCustomCategory").value = "自定义协议";
+    byId("bleCustomExpectedStatus").value = "00";
+    byId("bleCustomProtocolSuite").checked = true;
+    byId("bleCustomFullSuite").checked = false;
+    byId("bleCustomDangerous").checked = false;
+    type.value = "single";
+    steps.replaceChildren(stepCard("main", { label: "主流程步骤 1" }), stepCard("main", { label: "主流程步骤 2" }));
+    setTypeUi();
+  }
+
+  function fillSelect(select, cases, emptyText) {
+    const previous = select.value;
+    select.replaceChildren();
+    if (!cases.length) select.add(new Option(emptyText, ""));
+    else cases
+      .sort((left, right) => `${left.category}${left.title}`.localeCompare(`${right.category}${right.title}`, "zh-CN"))
+      .forEach((item) => select.add(new Option(`${item.category}｜${item.title}${item.custom ? "（自定义）" : ""}`, item.id)));
+    if ([...select.options].some((option) => option.value === previous)) select.value = previous;
+  }
+
+  function renderManager() {
+    const catalog = readBleCaseCatalog();
+    const hidden = new Set(catalog.hiddenCaseIds);
+    const all = [...sourceCases, ...catalog.cases.map(customBleCaseMetadata)].map((item) => ({ ...item }));
+    fillSelect(byId("bleDeleteCaseSelect"), all.filter((item) => !hidden.has(item.id)), "没有可删除的用例");
+    fillSelect(byId("bleRestoreCaseSelect"), all.filter((item) => hidden.has(item.id)), "没有已删除的用例");
+    byId("bleDeleteCase").disabled = !byId("bleDeleteCaseSelect").value;
+    byId("bleRestoreCase").disabled = !byId("bleRestoreCaseSelect").value;
+  }
+
+  async function submit(event) {
+    event.preventDefault();
+    if (isBusy()) return notify("请先停止当前任务再新增用例", "warn");
+    const submitButton = byId("bleAddCustomCase");
+    submitButton.disabled = true;
+    try {
+      const title = byId("bleCustomTitle").value.trim();
+      if (!title) throw new Error("请填写用例名称");
+      const suites = [byId("bleCustomProtocolSuite").checked ? "protocol" : "", byId("bleCustomFullSuite").checked ? "full" : ""].filter(Boolean);
+      if (!suites.length) throw new Error("请至少选择一套 BLE 自动化方案");
+      const capabilities = byId("bleCustomCapabilities").value.split(/[,，\n]/).map((value) => value.trim()).filter(Boolean);
+      const caseType = type.value === "workflow" ? "workflow" : "single";
+      const commandFields = caseType === "workflow"
+        ? { workflowSteps: [...steps.querySelectorAll(".workflow-step")].map(readStep) }
+        : {
+            command: bleCaseInput.normalizeCommand(byId("bleCustomCommand").value),
+            dataHex: bleCaseInput.normalizeHex(byId("bleCustomDataHex").value, "发送 dataHex"),
+            expectedStatus: bleCaseInput.normalizeStatus(byId("bleCustomExpectedStatus").value),
+            expectedDataHex: bleCaseInput.normalizeHex(byId("bleCustomExpectedDataHex").value, "预期回复 dataHex"),
+          };
+      if (caseType === "workflow" && commandFields.workflowSteps.filter((step) => step.phase === "main").length < 2) {
+        throw new Error("BLE 逻辑闭环至少需要两个主流程步骤");
+      }
+      const catalog = readBleCaseCatalog();
+      catalog.cases.push({
+        id: `custom.ble.${Date.now().toString(36)}.${Math.random().toString(36).slice(2, 8)}`,
+        title,
+        category: byId("bleCustomCategory").value.trim() || "自定义协议",
+        caseType,
+        ...commandFields,
+        requiredCapabilities: capabilities,
+        dangerous: byId("bleCustomDangerous").checked,
+        allowInvalid: byId("bleCustomAllowInvalid").checked,
+        suites,
+        runOrder: 90000 + catalog.cases.length,
+      });
+      await saveBleCaseCatalog(catalog);
+      await onChanged();
+      dialog.close();
+      notify(`已添加自定义 BLE ${caseType === "workflow" ? "逻辑闭环" : "用例"}：${title}`, "ok");
+    } catch (error) {
+      notify(error?.message || String(error), "bad");
+    } finally {
+      submitButton.disabled = false;
+    }
+  }
+
+  async function removeSelected() {
+    if (isBusy()) return notify("请先停止当前任务再删除用例", "warn");
+    const caseId = byId("bleDeleteCaseSelect").value;
+    if (!caseId) return;
+    const catalog = readBleCaseCatalog();
+    const custom = catalog.cases.some((item) => item.id === caseId);
+    if (custom) catalog.cases = catalog.cases.filter((item) => item.id !== caseId);
+    else if (!catalog.hiddenCaseIds.includes(caseId)) catalog.hiddenCaseIds.push(caseId);
+    try {
+      await saveBleCaseCatalog(catalog);
+      await onChanged();
+      notify(custom ? "BLE 自定义用例已从平台目录永久删除" : "BLE 内置用例已隐藏，可随时恢复", "ok");
+    } catch (error) { notify(error?.message || String(error), "bad"); }
+  }
+
+  async function restoreSelected() {
+    if (isBusy()) return notify("请先停止当前任务再恢复用例", "warn");
+    const caseId = byId("bleRestoreCaseSelect").value;
+    if (!caseId) return;
+    const catalog = readBleCaseCatalog();
+    catalog.hiddenCaseIds = catalog.hiddenCaseIds.filter((id) => id !== caseId);
+    try {
+      await saveBleCaseCatalog(catalog);
+      await onChanged();
+      notify("BLE 用例已恢复到测试列表", "ok");
+    } catch (error) { notify(error?.message || String(error), "bad"); }
+  }
+
+  button.addEventListener("click", () => {
+    if (isBusy()) return notify("请先停止当前任务再新增用例", "warn");
+    reset(); renderManager(); dialog.showModal(); byId("bleCustomTitle").focus();
+  });
+  byId("bleCloseCustomCaseDialog").addEventListener("click", () => dialog.close());
+  byId("bleCancelCustomCaseDialog").addEventListener("click", () => dialog.close());
+  dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
+  type.addEventListener("change", setTypeUi);
+  byId("bleAddWorkflowMainStep").addEventListener("click", () => steps.appendChild(stepCard("main")));
+  byId("bleAddWorkflowCleanupStep").addEventListener("click", () => steps.appendChild(stepCard("cleanup")));
+  form.addEventListener("submit", submit);
+  byId("bleDeleteCase").addEventListener("click", removeSelected);
+  byId("bleRestoreCase").addEventListener("click", restoreSelected);
+  byId("bleDeleteCaseSelect").addEventListener("change", renderManager);
+  byId("bleRestoreCaseSelect").addEventListener("change", renderManager);
+
+  return {
+    setSourceCases(cases) { sourceCases = Array.isArray(cases) ? cases.map((item) => ({ ...item })) : []; renderManager(); },
+    render: renderManager,
+  };
+}

@@ -1,4 +1,15 @@
 export const MQTT_CASE_CATALOG_STORAGE_KEY = "mqttAutomationCustomCaseCatalogV1";
+let activeCatalog = null;
+
+function normalizedCatalog(value) {
+  const parsed = value && typeof value === "object" ? value : {};
+  return {
+    cases: Array.isArray(parsed.cases) ? parsed.cases.filter(validStoredCustomMqttCase) : [],
+    hiddenCaseIds: Array.isArray(parsed.hiddenCaseIds)
+      ? [...new Set(parsed.hiddenCaseIds.map((id) => String(id || "")).filter(Boolean))]
+      : [],
+  };
+}
 
 export function validStoredCustomMqttCase(item) {
   if (!item || typeof item !== "object"
@@ -13,21 +24,48 @@ export function validStoredCustomMqttCase(item) {
 }
 
 export function readMqttCaseCatalog(storage = window.localStorage) {
+  if (activeCatalog) return structuredClone(activeCatalog);
   try {
-    const parsed = JSON.parse(storage.getItem(MQTT_CASE_CATALOG_STORAGE_KEY) || "{}");
-    return {
-      cases: Array.isArray(parsed.cases) ? parsed.cases.filter(validStoredCustomMqttCase) : [],
-      hiddenCaseIds: Array.isArray(parsed.hiddenCaseIds)
-        ? [...new Set(parsed.hiddenCaseIds.map((id) => String(id || "")).filter(Boolean))]
-        : [],
-    };
+    return normalizedCatalog(JSON.parse(storage.getItem(MQTT_CASE_CATALOG_STORAGE_KEY) || "{}"));
   } catch (_error) {
     return { cases: [], hiddenCaseIds: [] };
   }
 }
 
-export function writeMqttCaseCatalog(catalog, storage = window.localStorage) {
-  storage.setItem(MQTT_CASE_CATALOG_STORAGE_KEY, JSON.stringify(catalog));
+export function writeMqttCaseCatalog(catalog) {
+  activeCatalog = normalizedCatalog(catalog);
+  return structuredClone(activeCatalog);
+}
+
+async function requestCatalog(path, body) {
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const payload = await response.json();
+  if (!response.ok || payload.ok === false) throw new Error(payload.error || `HTTP ${response.status}`);
+  return payload;
+}
+
+export async function loadMqttCaseCatalog(storage = window.localStorage) {
+  activeCatalog = null;
+  const legacy = readMqttCaseCatalog(storage);
+  const payload = await requestCatalog("/api/custom-cases/load", { protocol: "mqtt" });
+  const platform = normalizedCatalog(payload.catalog);
+  const migrateLegacy = !platform.cases.length && !platform.hiddenCaseIds.length
+    && (legacy.cases.length || legacy.hiddenCaseIds.length);
+  activeCatalog = migrateLegacy ? legacy : platform;
+  if (migrateLegacy) await saveMqttCaseCatalog(activeCatalog);
+  try { storage.removeItem(MQTT_CASE_CATALOG_STORAGE_KEY); } catch (_error) { /* Ignore unavailable storage. */ }
+  return structuredClone(activeCatalog);
+}
+
+export async function saveMqttCaseCatalog(catalog) {
+  const normalized = normalizedCatalog(catalog);
+  const payload = await requestCatalog("/api/custom-cases/save", { protocol: "mqtt", catalog: normalized });
+  activeCatalog = normalizedCatalog(payload.catalog);
+  return structuredClone(activeCatalog);
 }
 
 export function customMqttCaseMetadata(record) {

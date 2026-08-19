@@ -1265,6 +1265,57 @@ def test_ble_presets_match_v12_document_payload_shapes():
     assert "31 33 35 37 39 30" in replace_password
 
 
+def test_custom_ble_case_builds_and_runs_only_from_validated_request_preset():
+    request = {
+        "caseId": "custom.ble.nfc",
+        "sessionId": "custom-session",
+        "timeout": 1,
+        "ble": {"headerMode": "none"},
+        "customBlePreset": {
+            "command": 0x10,
+            "dataHex": "0104AABBCCDD",
+            "expectedStatus": "0x00",
+            "expectedDataHex": "00FF",
+            "requiredCapabilities": ["credential.nfc"],
+        },
+    }
+    built = ble_runtime.build_ble_message(request)
+    assert built["payload"]["command"] == "0x10"
+    assert built["payload"]["dataHex"] == "01 04 AA BB CC DD"
+
+    class FakeSession:
+        events = []
+
+        def write_and_wait(self, frame, timeout):
+            return {
+                "ok": True,
+                "elapsedMs": 8,
+                "published": {"topic": "BLE GATT Write", "payload": ble_protocol.frame_summary(frame)},
+                "replyTopic": "BLE Notify",
+                "received": [{"topic": "BLE Notify", "payload": {"command": "0x10", "status": "0x00", "dataHex": "00 FF"}}],
+            }
+
+    with ble_runtime.BLE_SESSIONS_LOCK:
+        ble_runtime.BLE_SESSIONS["custom-session"] = FakeSession()
+    try:
+        result = ble_runtime.run_ble_visual_case(request)
+    finally:
+        with ble_runtime.BLE_SESSIONS_LOCK:
+            ble_runtime.BLE_SESSIONS.pop("custom-session", None)
+
+    assert result["ok"] is True
+    assert result["published"]["payload"]["command"] == "0x10"
+
+
+def test_custom_ble_case_rejects_invalid_hex_before_device_write():
+    with pytest.raises(ble_protocol.ProtocolError, match="偶数位 HEX"):
+        ble_runtime.build_ble_message({
+            "caseId": "custom.ble.bad",
+            "ble": {"headerMode": "none"},
+            "customBlePreset": {"command": "10", "dataHex": "ABC"},
+        })
+
+
 def test_ble_password_whitelist_limit_variants_are_explicit_cases():
     cases = {case["id"]: case for case in list_ble_cases()}
     expected = {

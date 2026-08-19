@@ -39,6 +39,7 @@
         </div>
         <p id="suiteDescription">执行 MQTT 纯协议测试，不调用机械臂。</p>
         <button type="button" id="mqttOpenCustomCaseDialog" class="primary mqtt-case-entry">新增/管理 MQTT 用例</button>
+        <button type="button" id="bleOpenCustomCaseDialog" class="primary mqtt-case-entry hidden">新增/管理 BLE 用例</button>
         <button type="button" id="openDeviceProfileDialog">型号管理</button>
       </section>
 
@@ -84,7 +85,7 @@
           </section>
           <details class="mqtt-existing-case-manager">
             <summary>删除或恢复 MQTT 用例</summary>
-            <p>自定义用例删除后会从当前浏览器永久移除；内置用例只在本机隐藏，可随时恢复。</p>
+            <p>自定义用例保存在平台目录，删除后永久移除；内置用例只会隐藏，可随时恢复。</p>
             <div class="mqtt-case-manager-actions">
               <div class="manager-inline-action">
                 <select id="mqttDeleteCaseSelect" aria-label="选择要删除的 MQTT 用例"></select>
@@ -99,14 +100,64 @@
           <footer class="mqtt-case-dialog-foot">
             <div class="mqtt-case-options">
               <label class="checkline compact"><input id="mqttCustomProtocolSuite" type="checkbox" checked />加入纯协议自动化</label>
-              <label class="checkline compact"><input id="mqttCustomFullSuite" type="checkbox" checked />加入全流程自动化</label>
+              <label class="checkline compact"><input id="mqttCustomFullSuite" type="checkbox" />加入全流程自动化</label>
               <label class="checkline compact"><input id="mqttCustomAllowInvalid" type="checkbox" />归入异常测试</label>
-              <label class="checkline compact"><input id="mqttCustomDangerous" type="checkbox" checked />标记为危险（默认）</label>
+              <label class="checkline compact"><input id="mqttCustomDangerous" type="checkbox" />标记为危险</label>
             </div>
             <div class="dialog-actions">
               <button type="button" id="mqttCancelCustomCaseDialog">取消</button>
               <button type="submit" id="mqttAddCustomCase" class="primary">添加用例</button>
             </div>
+          </footer>
+        </form>
+      </dialog>
+
+      <dialog class="mqtt-case-dialog" id="bleCustomCaseDialog" aria-labelledby="bleCustomCaseDialogTitle">
+        <form id="bleCustomCaseForm" class="mqtt-custom-case-form">
+          <header class="mqtt-case-dialog-head">
+            <div>
+              <h2 id="bleCustomCaseDialogTitle">新增 BLE 用例</h2>
+              <p>填写 BLE 命令字、dataHex 和预期 Notify；支持单条请求与多步骤逻辑闭环。</p>
+            </div>
+            <button type="button" id="bleCloseCustomCaseDialog" class="dialog-close" aria-label="关闭新增 BLE 用例弹窗">×</button>
+          </header>
+          <div class="mqtt-case-common-fields">
+            <label>用例名称<input id="bleCustomTitle" maxlength="80" placeholder="例如：新增并查询 NFC 白名单" autocomplete="off" /></label>
+            <label>分类<input id="bleCustomCategory" value="自定义协议" maxlength="40" autocomplete="off" /></label>
+            <label>用例类型<select id="bleCustomCaseType"><option value="single">单条 BLE 请求</option><option value="workflow">逻辑闭环流程</option></select></label>
+            <label>能力标识（可不填）<input id="bleCustomCapabilities" placeholder="例如 credential.nfc；多个用逗号分隔" autocomplete="off" /></label>
+          </div>
+          <section id="bleSingleCaseFields" class="mqtt-single-case-fields">
+            <div class="mqtt-case-fields">
+              <label>命令字（HEX）<input id="bleCustomCommand" maxlength="4" placeholder="例如 10" autocomplete="off" /></label>
+              <label>预期 status（HEX）<input id="bleCustomExpectedStatus" value="00" maxlength="4" autocomplete="off" /></label>
+              <label class="json-field">发送 dataHex（可留空）<textarea id="bleCustomDataHex" rows="5" placeholder="例如 0104AABBCCDD"></textarea></label>
+              <label class="json-field">预期回复 dataHex（可留空；填写后精确匹配）<textarea id="bleCustomExpectedDataHex" rows="5"></textarea></label>
+            </div>
+          </section>
+          <section id="bleWorkflowCaseFields" class="mqtt-workflow-case-fields hidden">
+            <div class="workflow-builder-head">
+              <div><h3>逻辑闭环步骤</h3><p>主流程失败后停止后续主流程；清理步骤仍执行，适合新增→查询→删除→回查。</p></div>
+              <div class="workflow-builder-actions"><button type="button" id="bleAddWorkflowMainStep">添加主流程步骤</button><button type="button" id="bleAddWorkflowCleanupStep">添加清理步骤</button></div>
+            </div>
+            <div id="bleWorkflowSteps" class="mqtt-workflow-steps"></div>
+          </section>
+          <details class="mqtt-existing-case-manager">
+            <summary>删除或恢复 BLE 用例</summary>
+            <p>自定义用例保存在平台目录；内置用例只会隐藏，可随时恢复。</p>
+            <div class="mqtt-case-manager-actions">
+              <div class="manager-inline-action"><select id="bleDeleteCaseSelect" aria-label="选择要删除的 BLE 用例"></select><button type="button" id="bleDeleteCase" class="danger">删除选中用例</button></div>
+              <div class="manager-inline-action"><select id="bleRestoreCaseSelect" aria-label="选择要恢复的 BLE 用例"></select><button type="button" id="bleRestoreCase">恢复选中用例</button></div>
+            </div>
+          </details>
+          <footer class="mqtt-case-dialog-foot">
+            <div class="mqtt-case-options">
+              <label class="checkline compact"><input id="bleCustomProtocolSuite" type="checkbox" checked />加入纯协议自动化</label>
+              <label class="checkline compact"><input id="bleCustomFullSuite" type="checkbox" />加入全流程自动化</label>
+              <label class="checkline compact"><input id="bleCustomAllowInvalid" type="checkbox" />归入异常测试</label>
+              <label class="checkline compact"><input id="bleCustomDangerous" type="checkbox" />标记为危险</label>
+            </div>
+            <div class="dialog-actions"><button type="button" id="bleCancelCustomCaseDialog">取消</button><button type="submit" id="bleAddCustomCase" class="primary">添加用例</button></div>
           </footer>
         </form>
       </dialog>

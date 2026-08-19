@@ -94,6 +94,7 @@ from automation.embedded_mqtt_broker import (
     start_embedded_broker,
     stop_embedded_broker,
 )
+from automation.custom_case_catalog import load_custom_case_catalog, save_custom_case_catalog
 
 
 ROOT = resource_path()
@@ -415,6 +416,12 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.path == "/api/run":
                 self.write_json(run_mqtt_case_with_profile(body))
+                return
+            if self.path == "/api/custom-cases/load":
+                self.write_json(load_custom_case_catalog(body))
+                return
+            if self.path == "/api/custom-cases/save":
+                self.write_json(save_custom_case_catalog(body))
                 return
             if self.path == "/api/mqtt/concurrent-query":
                 self.write_json(run_mqtt_concurrent_query(body))
