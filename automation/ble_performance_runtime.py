@@ -18,7 +18,10 @@ _COM_PATTERN = re.compile(r"^COM\d+$", re.IGNORECASE)
 _TERMINAL_STATES = {"completed", "failed", "stopped"}
 _PARAMETER_SWEEP_GROUP_COUNT = 20
 _BLE_SESSION_ID_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
-_BLE_TX_POWER_DBM = frozenset({-12, -9, -6, -3, 0, 3, 6, 9})
+BLE_TX_POWER_DBM = frozenset({
+    -24, -21, -18, -15, -12, -9, -6, -3,
+    0, 3, 6, 9, 12, 15, 18, 20,
+})
 
 
 def _actual_tx_power_dbm(requested_dbm: int) -> int:
@@ -118,9 +121,12 @@ def build_ble_performance_command(body: dict[str, Any]) -> tuple[dict[str, Any],
     scan_timeout_ms = _integer(body, "scanTimeoutMs", 1_000, 120_000, 10_000)
     stage_timeout_ms = _integer(body, "stageTimeoutMs", 1_000, 120_000, 10_000)
     scenario = str(body.get("scenario") or "").strip()
-    tx_power_dbm = _integer(body, "txPowerDbm", -12, 9, 9)
-    if tx_power_dbm not in _BLE_TX_POWER_DBM:
-        raise protocol.ProtocolError("txPowerDbm 仅支持 -12/-9/-6/-3/0/+3/+6/+9 dBm")
+    tx_power_dbm = _integer(body, "txPowerDbm", -24, 20, 9)
+    if tx_power_dbm not in BLE_TX_POWER_DBM:
+        raise protocol.ProtocolError(
+            "txPowerDbm 仅支持 -24/-21/-18/-15/-12/-9/-6/-3/0/"
+            "+3/+6/+9/+12/+15/+18/+20 dBm"
+        )
     actual_tx_power_dbm = _actual_tx_power_dbm(tx_power_dbm)
 
     command: dict[str, Any] = {

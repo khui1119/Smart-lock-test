@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import mqtt_protocol as protocol
-from automation.ble_performance_runtime import _wait_for_hello
+from automation.ble_performance_runtime import BLE_TX_POWER_DBM, _wait_for_hello
 from automation.ble_runtime import parse_auth_key
 from automation.serial_support import serial_modules
 
@@ -32,6 +32,12 @@ def build_config(body: dict[str, Any]) -> dict[str, Any]:
     target = str(body.get("target") or "").strip()
     if not target: raise protocol.ProtocolError("请填写目标 SN/名称")
     key = parse_auth_key(str(body.get("authKey") or ""))
+    tx_power_dbm = _integer(body, "txPowerDbm", -24, 20, 9)
+    if tx_power_dbm not in BLE_TX_POWER_DBM:
+        raise protocol.ProtocolError(
+            "txPowerDbm 仅支持 -24/-21/-18/-15/-12/-9/-6/-3/0/"
+            "+3/+6/+9/+12/+15/+18/+20 dBm"
+        )
     return {
         "testType": "ble-concurrency", "ports": ports,
         "stages": list(range(1, len(ports) + 1)), "baudrate": _integer(body, "baudrate", 1200, 4_000_000, 115200),
@@ -41,7 +47,7 @@ def build_config(body: dict[str, Any]) -> dict[str, Any]:
         "rssiIntervalMs": _integer(body, "rssiIntervalMs", 100, 3_600_000, 5000),
         "scanTimeoutMs": _integer(body, "scanTimeoutMs", 1000, 120_000, 10_000),
         "stageTimeoutMs": _integer(body, "stageTimeoutMs", 1000, 120_000, 10_000),
-        "txPowerDbm": int(body.get("txPowerDbm", 9)), "scenario": str(body.get("scenario") or ""),
+        "txPowerDbm": tx_power_dbm, "scenario": str(body.get("scenario") or ""),
         "thresholds": body.get("thresholds") if isinstance(body.get("thresholds"), dict) else {},
     }
 

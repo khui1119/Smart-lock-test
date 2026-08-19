@@ -1289,9 +1289,33 @@ def test_build_ble_command_forwards_supported_tx_power_and_rejects_unsupported_p
     command, config = ble_performance_runtime.build_ble_performance_command(body)
     assert command["txPowerDbm"] == -9
     assert config["txPowerDbm"] == -9
-    body["txPowerDbm"] = -15
+    body["txPowerDbm"] = -24
+    command, config = ble_performance_runtime.build_ble_performance_command(body)
+    assert command["txPowerDbm"] == -24
+    assert config["txPowerDbm"] == -24
+    body["txPowerDbm"] = 20
+    command, config = ble_performance_runtime.build_ble_performance_command(body)
+    assert command["txPowerDbm"] == 20
+    assert config["txPowerDbm"] == 20
+    body["txPowerDbm"] = -23
     with pytest.raises(protocol.ProtocolError, match="txPowerDbm"):
         ble_performance_runtime.build_ble_performance_command(body)
+
+
+def test_ble_concurrency_uses_the_same_tx_power_levels_as_single_lock_tests():
+    body = {
+        "ports": ["COM3"], "target": "LOCK001",
+        "authKey": "01234567890123456789012345678901", "txPowerDbm": 20,
+    }
+    assert ble_concurrency_runtime.build_config(body)["txPowerDbm"] == 20
+    body["txPowerDbm"] = 19
+    with pytest.raises(protocol.ProtocolError, match="txPowerDbm"):
+        ble_concurrency_runtime.build_config(body)
+
+
+def test_ble_tx_power_selector_exposes_every_esp32_s3_discrete_level():
+    source = (Path(__file__).resolve().parents[1] / "web" / "performance.mjs").read_text(encoding="utf-8")
+    assert "[-24, -21, -18, -15, -12, -9, -6, -3, 0, 3, 6, 9, 12, 15, 18, 20].forEach" in source
 
 
 def test_lock_wifi_rssi_summary_uses_lock_scan_values_only():
