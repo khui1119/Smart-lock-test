@@ -422,12 +422,14 @@ BLE_PRESETS.update({
         "category": "会话健壮性",
         "title": "错误密钥、认证超时与重复读写",
         "advancedGroup": "bleSession",
+        "allowInvalid": True,
     },
     "advanced.bleResource": {
         "command": -2,
         "category": "资源传输异常",
         "title": "A4/A5/A6 错误流程协议响应",
         "advancedGroup": "bleResource",
+        "allowInvalid": True,
     },
 })
 
@@ -638,10 +640,10 @@ def physical_permission_preset(
 
 
 COMMAND_PRESETS: dict[str, dict[str, Any]] = {
-    "advanced.permission": {"direction": "command", "cmd": "advanced.permission", "data": None, "advancedGroup": "permission"},
-    "advanced.config": {"direction": "command", "cmd": "advanced.config", "data": None, "advancedGroup": "config"},
-    "advanced.report": {"direction": "command", "cmd": "advanced.report", "data": None, "advancedGroup": "report"},
-    "advanced.idempotency": {"direction": "command", "cmd": "advanced.idempotency", "data": None, "advancedGroup": "idempotency"},
+    "advanced.permission": {"direction": "command", "cmd": "advanced.permission", "data": None, "advancedGroup": "permission", "defaultSelected": False},
+    "advanced.config": {"direction": "command", "cmd": "advanced.config", "data": None, "advancedGroup": "config", "defaultSelected": False},
+    "advanced.report": {"direction": "command", "cmd": "advanced.report", "data": None, "advancedGroup": "report", "defaultSelected": False},
+    "advanced.idempotency": {"direction": "command", "cmd": "advanced.idempotency", "data": None, "advancedGroup": "idempotency", "defaultSelected": False},
     "getConfig": {"direction": "command", "data": None},
     "getConfig.sysInfo": {"direction": "command", "cmd": "getConfig", "data": "sysInfo"},
     "getConfig.netInfo": {"direction": "command", "cmd": "getConfig", "data": "netInfo"},
@@ -1161,6 +1163,10 @@ BLE_CASE_DEPENDENCIES = {
 }
 
 CASE_RUN_ORDER = {
+    "advanced.config": 9900,
+    "advanced.permission": 9910,
+    "advanced.report": 9920,
+    "advanced.idempotency": 9930,
     "setConfig.autoLockOn.physical": 100,
     "setConfig.autoLockOff.physical": 101,
     "setConfig.openTimeout": 110,
@@ -1426,7 +1432,7 @@ def list_cases() -> list[dict[str, Any]]:
                 "title": title,
                 "category": category,
                 "dangerous": dangerous,
-                "defaultSelected": not dangerous and not physical,
+                "defaultSelected": bool(preset.get("defaultSelected", not dangerous and not physical)),
                 "dependencies": CASE_DEPENDENCIES.get(key, []),
                 "runOrder": CASE_RUN_ORDER.get(key, len(cases) * 10),
                 "direction": preset.get("direction", "command"),

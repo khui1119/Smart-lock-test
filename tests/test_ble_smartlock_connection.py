@@ -147,6 +147,62 @@ def test_ble_notify_queues_multiple_complete_responses_without_cross_packet_mixu
     assert session.messages.empty()
 
 
+def test_ble_characteristic_discovery_corrects_write_uuid_used_as_notify_uuid():
+    class Characteristic:
+        def __init__(self, uuid, properties):
+            self.uuid = uuid
+            self.properties = properties
+
+    class Service:
+        uuid = ble_protocol.SMARTLOCK_SERVICE_UUID
+        characteristics = [
+            Characteristic("00010001-e985-b7e8-b186-e5a49ae5bca6", ["write-without-response"]),
+            Characteristic("00010002-e985-b7e8-b186-e5a49ae5bca6", ["notify"]),
+        ]
+
+    async def services():
+        return [Service()]
+
+    session = ble_runtime.BleConnectionSession.__new__(ble_runtime.BleConnectionSession)
+    session.write_uuid = "00010001-e985-b7e8-b186-e5a49ae5bca6"
+    session.notify_uuid = session.write_uuid
+    session.notify_candidates = []
+    session.write_with_response = True
+    session._get_services = services
+
+    asyncio.run(session._resolve_characteristics())
+
+    assert session.write_with_response is False
+    assert [uuid for uuid, _properties in session.notify_candidates] == [
+        "00010001-e985-b7e8-b186-e5a49ae5bca6",
+        "00010002-e985-b7e8-b186-e5a49ae5bca6",
+    ]
+
+
+def test_ble_notify_subscription_tries_all_candidates_before_authentication():
+    class Client:
+        def __init__(self):
+            self.started = []
+
+        async def start_notify(self, uuid, callback):
+            self.started.append(uuid)
+            if uuid == "wrong-write-char":
+                raise RuntimeError("not notifiable")
+
+    session = ble_runtime.BleConnectionSession.__new__(ble_runtime.BleConnectionSession)
+    session.client = Client()
+    session.notify_uuid = "wrong-write-char"
+    session.notify_candidates = [("wrong-write-char", set()), ("actual-notify-char", {"notify"})]
+    session.subscribed_notify_uuids = []
+    session.events = []
+
+    asyncio.run(session._start_notify_with_fallback())
+
+    assert session.client.started == ["wrong-write-char", "actual-notify-char"]
+    assert session.subscribed_notify_uuids == ["actual-notify-char"]
+    assert session.notify_uuid == "actual-notify-char"
+
+
 def test_ble_case_metadata_matches_mqtt_style_partitions():
     cases = {case["id"]: case for case in list_ble_cases()}
 

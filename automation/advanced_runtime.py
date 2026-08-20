@@ -122,6 +122,7 @@ class AdvancedAutomationSession:
     state: str = "starting"
     error: str = ""
     records: list[dict[str, Any]] = field(default_factory=list)
+    transport_steps: list[dict[str, Any]] = field(default_factory=list)
     lines: list[str] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
     mqtt_session_id: str = ""
@@ -140,12 +141,29 @@ class AdvancedAutomationSession:
             self.lines.append(f"{'通过' if passed else '失败'}：{group} / {title} - {message}")
 
     def mqtt(self, case_id: str, cmd: str, data: Any, **extra: Any) -> dict[str, Any]:
-        return self.mqtt_executor({
+        request = {
             "caseId": case_id, "modelId": self.body.get("modelId", ""),
             "uuid": self.body["uuid"], "cmd": cmd, "data": data,
             "timeout": self.body.get("timeout", 8), "mqttSessionId": self.mqtt_session_id,
             **extra,
+        }
+        started = time.time()
+        try:
+            result = self.mqtt_executor(request)
+        except Exception as exc:
+            self.transport_steps.append({
+                "protocol": "mqtt", "caseId": case_id, "cmd": cmd, "data": data,
+                "elapsedMs": int((time.time() - started) * 1000), "published": None,
+                "received": [], "error": str(exc),
+            })
+            raise
+        self.transport_steps.append({
+            "protocol": "mqtt", "caseId": case_id, "cmd": cmd, "data": data,
+            "elapsedMs": int(result.get("elapsedMs") or (time.time() - started) * 1000),
+            "published": result.get("published"), "received": result.get("received") or [],
+            "error": str(result.get("error") or ""),
         })
+        return result
 
     def _concurrent_query(self) -> None:
         messages = [
@@ -169,10 +187,30 @@ class AdvancedAutomationSession:
         self.add("并发查询", "并发查询 getConfig / getPermission", bool(result.get("ok")), message, result, result.get("elapsedMs", 0))
 
     def ble(self, case_id: str) -> dict[str, Any]:
-        return run_ble_visual_case_with_profile({
+        request = {
             "caseId": case_id, "sessionId": self.body.get("bleSessionId", ""),
             "timeout": self.body.get("timeout", 8), "ble": {"headerMode": "none"},
+        }
+        started = time.time()
+        try:
+            result = run_ble_visual_case_with_profile(request)
+        except Exception as exc:
+            self.transport_steps.append({
+                "protocol": "ble", "caseId": case_id, "cmd": case_id,
+                "elapsedMs": int((time.time() - started) * 1000), "published": None,
+                "received": [], "error": str(exc),
+            })
+            raise
+        published = result.get("published") or {}
+        payload = published.get("payload") if isinstance(published, dict) else {}
+        self.transport_steps.append({
+            "protocol": "ble", "caseId": case_id,
+            "cmd": str((payload or {}).get("command") or case_id),
+            "elapsedMs": int(result.get("elapsedMs") or (time.time() - started) * 1000),
+            "published": result.get("published"), "received": result.get("received") or [],
+            "error": str(result.get("error") or ""),
         })
+        return result
 
     def _run(self) -> None:
         try:
@@ -205,7 +243,9 @@ class AdvancedAutomationSession:
 
     def _all_permissions(self) -> list[dict[str, Any]]:
         found: list[dict[str, Any]] = []
-        size = 50
+        # Keep the workflow on the same proven paging contract as the normal
+        # MQTT protocol cases. Some lock firmware rejects size=50.
+        size = 5
         for page in range(100):
             result = self.mqtt("getPermission", "getPermission", {"page": page, "size": size})
             if not _mqtt_ok(result):
@@ -533,42 +573,42 @@ def run_integrated_advanced_case(
     passed = sum(item["status"] == "成功" for item in session.records)
     failed = len(session.records) - passed
     ok = not session.error and bool(session.records) and failed == 0
-    serial = protocol.serial_no()
-    protocol_name = "mqtt" if needs_mqtt else "ble"
-    concurrent_details = session.records[0].get("details") if group == "concurrentQuery" and session.records else None
-    published = (
-        {"topic": "并发发送 2 条 MQTT 命令", "payload": {"requests": concurrent_details.get("published") or []}}
-        if isinstance(concurrent_details, dict)
-        else {"topic": "集成自动化流程", "payload": {"serialNo": serial, "cmd": f"advanced.{group}", "group": group}}
-    )
-    received = (
-        [{"topic": "并发查询逐条结果", "payload": {
-            "summary": concurrent_details.get("summary") or {},
-            "results": concurrent_details.get("results") or [],
-            "failureReasons": concurrent_details.get("failureReasons") or [],
-            "duplicateReplies": concurrent_details.get("duplicateReplies") or [],
-            "unrelatedReplies": concurrent_details.get("unrelatedReplies") or [],
-            "ignoredReplies": concurrent_details.get("ignoredReplies") or [],
-        }}]
-        if isinstance(concurrent_details, dict)
-        else [{
-            "topic": "集成自动化结果",
-            "payload": (
-                {"serialNo": serial, "cmd": f"advanced.{group}", "code": "000000" if ok else "200000"}
-                if protocol_name == "mqtt"
-                else {"command": "*", "status": "0x00" if ok else "0x01", "businessLines": [session.error] if session.error else []}
-            ),
-        }]
-    )
+    actual_commands = list(dict.fromkeys(
+        str(step.get("cmd") or "") for step in session.transport_steps if step.get("cmd")
+    ))
+    real_requests = []
+    received = []
+    for index, step in enumerate(session.transport_steps, start=1):
+        published_step = step.get("published")
+        if isinstance(published_step, dict):
+            real_requests.append({
+                "step": index, "caseId": step.get("caseId"), "cmd": step.get("cmd"),
+                "topic": published_step.get("topic"), "payload": published_step.get("payload"),
+                "elapsedMs": step.get("elapsedMs"), "error": step.get("error") or "",
+            })
+        for item in step.get("received") or []:
+            if isinstance(item, dict):
+                received.append({**item, "step": index, "caseId": step.get("caseId"), "cmd": step.get("cmd")})
+        if step.get("error") and not step.get("received"):
+            received.append({
+                "topic": "高级流程步骤错误",
+                "payload": {"step": index, "caseId": step.get("caseId"), "cmd": step.get("cmd"), "error": step.get("error")},
+            })
+    published = {
+        "topic": "高级流程真实请求" if real_requests else "高级流程未发送设备请求",
+        "payload": {"workflowId": f"advanced.{group}", "requests": real_requests},
+    }
     return {
         "ok": True,
         "advancedOk": ok,
         "advancedError": session.error,
         "advancedRecords": session.records,
+        "advancedSteps": session.transport_steps,
+        "actualCommands": actual_commands,
         "advancedSummary": {"total": len(session.records), "passed": passed, "failed": failed},
         "elapsedMs": int((time.time() - started) * 1000),
         "published": published,
-        "replyTopic": "集成自动化结果",
+        "replyTopic": "按每个真实请求分别匹配",
         "received": [*received, *[
             {"topic": "集成自动化子项", "payload": record}
             for record in session.records

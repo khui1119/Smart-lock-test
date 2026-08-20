@@ -43,6 +43,21 @@ def test_integrated_automation_cases_are_in_existing_protocol_catalogs():
     assert "advanced.concurrentQuery" not in mqtt
     assert ble["advanced.bleSession"]["category"] == "会话健壮性"
     assert ble["advanced.bleResource"]["category"] == "资源传输异常"
+    assert all(mqtt[case_id]["defaultSelected"] is False for case_id in (
+        "advanced.permission", "advanced.config", "advanced.report", "advanced.idempotency",
+    ))
+    assert ble["advanced.bleSession"]["defaultSelected"] is False
+    assert ble["advanced.bleResource"]["defaultSelected"] is False
+    assert ble["advanced.bleSession"]["allowInvalid"] is True
+    assert ble["advanced.bleResource"]["allowInvalid"] is True
+
+
+def test_integrated_workflow_report_uses_real_commands_and_skips_empty_abort_record():
+    app = (Path(__file__).resolve().parents[1] / "web" / "app.js").read_text(encoding="utf-8")
+
+    assert '(result.actualCommands || []).join(" / ") || "未发送设备指令"' in app
+    assert "advancedSteps: result.advancedSteps || []" in app
+    assert "const hasExecutionEvidence = result.mainRequestExecuted !== false" in app
 
 
 def test_custom_mqtt_command_uses_standard_envelope_without_source_code_registration():

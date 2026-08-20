@@ -465,6 +465,7 @@ class BleConnectionSession:
         self.write_uuid = config.get("writeUuid") or ""
         self.notify_uuid = config.get("notifyUuid") or self.write_uuid
         self.notify_candidates: list[tuple[str, set[str]]] = []
+        self.subscribed_notify_uuids: list[str] = []
         self.write_with_response = False
         self.authenticated = False
         self.timeout = float(config.get("timeout") or 8)
@@ -570,8 +571,6 @@ class BleConnectionSession:
         raise ble_protocol.ProtocolError(f"重新扫描后仍未找到 BLE 设备：{self.scan_sn or self.address}")
 
     async def _resolve_characteristics(self) -> None:
-        if self.write_uuid and self.notify_uuid:
-            return
         services = await self._get_services()
         write_candidates = []
         notify_candidates = []
@@ -590,11 +589,17 @@ class BleConnectionSession:
                     notify_candidates.append((uuid, properties))
         if not self.write_uuid and write_candidates:
             self.write_uuid = choose_write_uuid(write_candidates)
-            props = next((properties for uuid, properties in write_candidates if uuid == self.write_uuid), set())
-            self.write_with_response = "write-without-response" not in props and "write" in props
-        self.notify_candidates = notify_candidates
-        if self.notify_uuid and all(self.notify_uuid != uuid for uuid, _properties in self.notify_candidates):
-            self.notify_candidates.insert(0, (self.notify_uuid, set()))
+        props = next((properties for uuid, properties in write_candidates if uuid == self.write_uuid), set())
+        self.write_with_response = "write-without-response" not in props and "write" in props
+        self.notify_candidates = list(notify_candidates)
+        if self.notify_uuid:
+            configured = next(
+                ((uuid, properties) for uuid, properties in self.notify_candidates if uuid == self.notify_uuid),
+                (self.notify_uuid, set()),
+            )
+            self.notify_candidates = [configured, *[
+                item for item in self.notify_candidates if item[0] != self.notify_uuid
+            ]]
         if not self.notify_uuid and notify_candidates:
             self.notify_uuid = notify_candidates[0][0]
         if not self.write_uuid:
@@ -603,17 +608,25 @@ class BleConnectionSession:
             raise ble_protocol.ProtocolError("未找到 SmartLock RX 通知特征 00010001/00010002")
 
     async def _start_notify_with_fallback(self) -> None:
+        import asyncio
+
         candidates = self.notify_candidates or [(self.notify_uuid, set())]
         errors = []
+        subscribed = []
         for uuid, _properties in candidates:
             try:
                 await self.client.start_notify(uuid, self._on_notify)
-                self.notify_uuid = uuid
-                return
+                subscribed.append(uuid)
             except Exception as exc:
                 errors.append(f"{uuid}: {exc}")
                 self.events.append({"type": "notify", "uuid": uuid, "status": "failed", "error": str(exc)})
-        raise ble_protocol.ProtocolError("启动 BLE 通知失败：" + "；".join(errors))
+        if not subscribed:
+            raise ble_protocol.ProtocolError("启动 BLE 通知失败：" + "；".join(errors))
+        self.subscribed_notify_uuids = subscribed
+        self.notify_uuid = subscribed[0]
+        # WinRT may finish start_notify just before the peer has applied the
+        # CCCD write. Give notifications a short settle window before auth.
+        await asyncio.sleep(0.15)
 
     async def _authenticate(self) -> None:
         import asyncio
@@ -639,6 +652,9 @@ class BleConnectionSession:
         return self.client.services
 
     def _on_notify(self, sender: int, data: bytearray) -> None:
+        sender_uuid = normalize_uuid(getattr(sender, "uuid", ""))
+        if sender_uuid in getattr(self, "subscribed_notify_uuids", []):
+            self.notify_uuid = sender_uuid
         fragment = bytes(data)
         self._notify_buffer += fragment
         response_frames, self._notify_buffer = split_ble_notify_frames([self._notify_buffer])
@@ -952,15 +968,17 @@ class BleConnectionSession:
             self.keepalive_task.cancel()
             self.keepalive_task = None
         if self.client is not None:
-            try:
-                await self.client.stop_notify(self.notify_uuid)
-            except Exception:
-                pass
+            for uuid in getattr(self, "subscribed_notify_uuids", []) or [self.notify_uuid]:
+                try:
+                    await self.client.stop_notify(uuid)
+                except Exception:
+                    pass
             try:
                 await self.client.disconnect()
             except Exception:
                 pass
         self.client = None
+        self.subscribed_notify_uuids = []
         self.authenticated = False
         self.events.append({"type": "reconnectDisconnect", "reason": action_name})
 
@@ -1119,12 +1137,14 @@ class BleConnectionSession:
                 pass
             self.keepalive_task = None
         if self.client is not None:
-            try:
-                await self.client.stop_notify(self.notify_uuid)
-            except Exception:
-                pass
+            for uuid in getattr(self, "subscribed_notify_uuids", []) or [self.notify_uuid]:
+                try:
+                    await self.client.stop_notify(uuid)
+                except Exception:
+                    pass
             await self.client.disconnect()
             self.events.append({"type": "disconnect"})
+        self.subscribed_notify_uuids = []
 
 
 def connect_ble_session(request: dict[str, Any]) -> dict[str, Any]:

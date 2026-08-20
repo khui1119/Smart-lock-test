@@ -1455,7 +1455,12 @@ async function runSelectedCases() {
         else if (sharedCleanup.length) addSharedPhysicalBatchCleanupRecord(sharedPhysicalBatch, sharedCleanup);
         state.activePhysicalRequest = null;
         if (error.name === "AbortError" || state.stopRequested) {
-          if (execution?.request) {
+          const result = execution?.result || {};
+          const hasExecutionEvidence = result.mainRequestExecuted !== false
+            || Boolean(result.published)
+            || Boolean(result.advancedSteps?.length)
+            || Boolean(result.received?.length);
+          if (execution?.request && hasExecutionEvidence) {
             addRecord(item, execution.request, execution.built || { ok: false }, execution.result || {});
           }
           break;
@@ -3758,7 +3763,10 @@ function addRecord(item, request, built, result) {
     time: new Date().toLocaleString(),
     name: item?.title || request.cmd,
     category: item?.category || "",
-    cmd: request.cmd,
+    cmd: request.advancedGroup
+      ? (result.actualCommands || []).join(" / ") || "未发送设备指令"
+      : request.cmd,
+    workflowId: request.advancedGroup ? item?.id || request.cmd : "",
     uuid: state.protocol === "ble" ? request.ble?.address || "BLE" : request.uuid,
     status: finalVerdict.passed ? "成功" : "失败",
     message: finalVerdict.message,
@@ -3771,6 +3779,7 @@ function addRecord(item, request, built, result) {
     received: mergedReceived,
     timeline,
     advancedRecords: result.advancedRecords || [],
+    advancedSteps: result.advancedSteps || [],
     error: result.physical?.error || result.error || "",
     profileEvidence: result.profileEvidence || result.eligibility || deviceProfileManager.evaluateCase(item),
   };
