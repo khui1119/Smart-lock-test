@@ -584,3 +584,16 @@ def test_device_profile_manager_uses_guided_labels_and_publish_confirmation():
     app = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
     assert "deviceProfileManager.evaluateCase(type2Case)" in app
     assert "deviceProfileManager.caseEligibility" not in app
+
+
+def test_published_profiles_expose_mqtt_firmware_labels_and_public_004_name():
+    payload = device_profile_service.device_profile_catalog_payload()
+    profiles = {item["modelId"]: item for item in payload["profiles"] if item["lifecycleStatus"] == "published"}
+
+    assert profiles["001"]["mqttFirmwareTargets"] == {
+        "0": {"label": "蓝牙", "versionKey": "sysInfo.version"},
+        "1": {"label": "英飞凌", "versionKey": "sysInfo.subVersion1"},
+        "2": {"label": "WiFi", "versionKey": "sysInfo.subVersion2"},
+    }
+    assert profiles["K004"]["displayName"] == "004"
+    assert profiles["K004"]["modelId"] == "K004"

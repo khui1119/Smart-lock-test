@@ -107,6 +107,39 @@ def test_frontend_evidence_uses_canonical_report_fields():
     assert result["resultStatuses"] == ["not-supported"]
 
 
+def test_published_model_options_use_public_names_without_versions_and_fixed_order():
+    result = run_domain(
+        "domain.sortPublishedProfiles(["
+        "{modelId:'004_FP',displayName:'004_FP',profileVersion:'2'},"
+        "{modelId:'K004',displayName:'004',profileVersion:'2'},"
+        "{modelId:'002',displayName:'002',profileVersion:'2'},"
+        "{modelId:'001',displayName:'001',profileVersion:'2'}"
+        "]).map((profile)=>({value:profile.modelId,label:domain.publishedProfileOptionLabel(profile)}))"
+    )
+
+    assert result == [
+        {"value": "001", "label": "001"},
+        {"value": "002", "label": "002"},
+        {"value": "K004", "label": "004"},
+        {"value": "004_FP", "label": "004_FP"},
+    ]
+
+
+def test_mqtt_firmware_target_uses_selected_profile_payload():
+    result = run_domain(
+        "[0,1,2].map((type)=>domain.mqttFirmwareTarget({mqttFirmwareTargets:{"
+        "'0':{label:'蓝牙',versionKey:'sysInfo.version'},"
+        "'1':{label:'英飞凌',versionKey:'sysInfo.subVersion1'},"
+        "'2':{label:'WiFi',versionKey:'sysInfo.subVersion2'}}},type))"
+    )
+
+    assert result == [
+        {"label": "蓝牙", "versionKey": "sysInfo.version"},
+        {"label": "英飞凌", "versionKey": "sysInfo.subVersion1"},
+        {"label": "WiFi", "versionKey": "sysInfo.subVersion2"},
+    ]
+
+
 def test_capability_catalog_keeps_backend_groups_labels_and_scopes():
     result = run_domain(
         "domain.normalizeProfileCatalog({profiles:[],templates:[],capabilityCatalog:{"

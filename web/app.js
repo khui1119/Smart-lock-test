@@ -50,6 +50,7 @@ import {
 import { customBleCaseMetadata, customBlePreset, customBleWorkflowStepRequest, judgeCustomBleData, loadBleCaseCatalog, readBleCaseCatalog } from "./ble-case-catalog.mjs";
 import { createBleCaseManager } from "./ble-case-manager.mjs";
 import { createDeviceProfileManager } from "./device-profile-manager.mjs";
+import { mqttFirmwareTarget } from "./device-profile-domain.mjs";
 import { readMqttConnection, setConnectionParameterSchema } from "./shared-connection-parameters.mjs";
 import * as automationJudgement from "./automation-judgement.mjs";
 import { blePlainText, bleTagName, formatBleStructuredPlain, hexToBytes } from "./ble-plain-format.mjs";
@@ -198,6 +199,9 @@ const fields = {
   firmwareType1Md5: el("firmwareType1Md5"),
   firmwareType2Url: el("firmwareType2Url"),
   firmwareType2Md5: el("firmwareType2Md5"),
+  mqttFirmwareType0Label: el("mqttFirmwareType0Label"),
+  mqttFirmwareType1Label: el("mqttFirmwareType1Label"),
+  mqttFirmwareType2Label: el("mqttFirmwareType2Label"),
   uuid: el("uuid"),
   robotBaseUrl: el("robotBaseUrl"),
   robotConfigGroup: el("robotConfigGroup"),
@@ -267,6 +271,7 @@ async function init() {
   window.dispatchEvent(new CustomEvent("shared-ble-connection-sync-request"));
   const restoredResourceCount = await restoreBleResources();
   await deviceProfileManager.load();
+  updateMqttUpgradeUi();
   await loadCases();
   updateAutomationModeUi();
   renderCases();
@@ -305,6 +310,7 @@ function bindActions() {
     deviceProfileManager.updateExecutionUi();
   });
   deviceProfileManager.bindActions();
+  deviceProfileManager.mqttProfileField.addEventListener("change", updateMqttUpgradeUi);
   fields.mqttOpenCustomCaseDialog.addEventListener("click", openCustomMqttCaseDialog);
   fields.mqttCloseCustomCaseDialog.addEventListener("click", closeCustomMqttCaseDialog);
   fields.mqttCancelCustomCaseDialog.addEventListener("click", closeCustomMqttCaseDialog);
@@ -3647,13 +3653,22 @@ function validateFirmwareInputs(item) {
 }
 function firmwareInputsForType(type) {
   const normalizedType = Number(type);
+  const target = mqttFirmwareTarget(deviceProfileManager.selectedMqttProfile(), normalizedType);
   if (normalizedType === 1) {
-    return { url: fields.firmwareType1Url, md5: fields.firmwareType1Md5, versionKey: "sysInfo.subVersion1", label: "后锁" };
+    return { url: fields.firmwareType1Url, md5: fields.firmwareType1Md5, ...target };
   }
   if (normalizedType === 2) {
-    return { url: fields.firmwareType2Url, md5: fields.firmwareType2Md5, versionKey: "sysInfo.subVersion2", label: "WiFi 固件" };
+    return { url: fields.firmwareType2Url, md5: fields.firmwareType2Md5, ...target };
   }
-  return { url: fields.firmwareType0Url, md5: fields.firmwareType0Md5, versionKey: "sysInfo.version", label: "前锁" };
+  return { url: fields.firmwareType0Url, md5: fields.firmwareType0Md5, ...target };
+}
+
+function updateMqttUpgradeUi() {
+  [0, 1, 2].forEach((type) => {
+    const target = mqttFirmwareTarget(deviceProfileManager.selectedMqttProfile(), type);
+    const label = fields[`mqttFirmwareType${type}Label`];
+    if (label) label.textContent = `${target.label}（type=${type}）`;
+  });
 }
 
 function addRecord(item, request, built, result) {

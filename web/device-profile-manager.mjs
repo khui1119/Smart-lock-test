@@ -7,8 +7,10 @@ import {
   evaluateCaseCapabilities,
   normalizeProfile,
   normalizeProfileCatalog,
+  publishedProfileOptionLabel,
   profileEditorEntries,
   profileForBleDevice,
+  sortPublishedProfiles,
 } from "./device-profile-domain.mjs";
 import { readMqttConnection } from "./shared-connection-parameters.mjs";
 
@@ -164,11 +166,11 @@ export function createDeviceProfileManager({
   }
 
   function publishedProfiles() {
-    return profiles.filter((profile) => (
+    return sortPublishedProfiles(profiles.filter((profile) => (
       profile.lifecycleStatus === "published"
       || profile.lifecycleStatus === "已发布"
       || Boolean(profile.profileVersion && !profile.lifecycleStatus)
-    ));
+    )));
   }
 
   function renderSelectors() {
@@ -178,7 +180,7 @@ export function createDeviceProfileManager({
     publishedProfiles().forEach((profile) => {
       const option = document.createElement("option");
       option.value = profile.modelId;
-      option.textContent = `${profile.displayName || profile.modelId}${profile.profileVersion ? ` · v${profile.profileVersion}` : ""}`;
+      option.textContent = publishedProfileOptionLabel(profile);
       fields.mqttProfile.appendChild(option);
     });
     if ([...fields.mqttProfile.options].some((option) => option.value === selectedModelId)) {

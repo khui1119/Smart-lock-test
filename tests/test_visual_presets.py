@@ -638,9 +638,10 @@ def test_normal_upgrades_use_type_specific_completion_event_and_version_closure_
     app_js = (root / "web" / "app.js").read_text(encoding="utf-8")
     domain_js = (root / "web" / "domain.mjs").read_text(encoding="utf-8")
     index_html = (root / "web" / "index.html").read_text(encoding="utf-8")
-    assert 'versionKey: "sysInfo.version"' in app_js
-    assert 'versionKey: "sysInfo.subVersion1"' in app_js
-    assert 'versionKey: "sysInfo.subVersion2"' in app_js
+    profile_domain_js = (root / "web" / "device-profile-domain.mjs").read_text(encoding="utf-8")
+    assert 'versionKey: "sysInfo.version"' in profile_domain_js
+    assert 'versionKey: "sysInfo.subVersion1"' in profile_domain_js
+    assert 'versionKey: "sysInfo.subVersion2"' in profile_domain_js
     assert 'kind: "upgradeVersion"' in app_js
     assert "hasExpectedMqttEvent(result, request)" in app_js
     assert "mqttUpgradeFailureEvent(result, request)" in app_js
@@ -655,8 +656,9 @@ def test_normal_upgrades_use_type_specific_completion_event_and_version_closure_
     assert "升级前后配置一致" in app_js
     for field_id in {"firmwareReconnectTimeout", "firmwareType0Url", "firmwareType1Url", "firmwareType2Url"}:
         assert f'id="{field_id}"' in index_html
-    assert "前锁（type=0）" in index_html
-    assert "后锁（type=1）" in index_html
+    assert 'id="mqttFirmwareType0Label">主设备（type=0）' in index_html
+    assert 'id="mqttFirmwareType1Label">子设备（type=1）' in index_html
+    assert "updateMqttUpgradeUi" in app_js
     assert "升级完成等待秒数" in index_html
     for removed_field_id in {"clientId", "firmwareType0Version", "firmwareType1Version", "firmwareType2Version"}:
         assert f'id="{removed_field_id}"' not in index_html

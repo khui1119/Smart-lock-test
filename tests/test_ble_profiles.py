@@ -5,6 +5,7 @@ from automation.ble_profiles import (
     ble_firmware_profiles_payload,
     ble_firmware_resource_supported,
     ble_firmware_target,
+    mqtt_firmware_targets_payload,
     normalize_ble_device_id,
 )
 from automation.ble_runtime import ble_resource_requires_reconnect
@@ -76,3 +77,18 @@ def test_ble_firmware_profiles_payload_is_frontend_ready():
         "002": {"type0": "前锁固件", "type1": "WiFi 固件", "type2": "后锁固件", "supportsType2": True, "capabilities": ["resource.type2"]},
         "004_FP": {"type0": "蓝牙固件", "type1": "WiFi 固件", "type2": "子设备固件", "supportsType2": False, "capabilities": []},
     }
+
+
+def test_mqtt_firmware_targets_reuse_device_firmware_names_in_mqtt_type_order():
+    assert mqtt_firmware_targets_payload("001") == {
+        "0": {"label": "蓝牙", "versionKey": "sysInfo.version"},
+        "1": {"label": "英飞凌", "versionKey": "sysInfo.subVersion1"},
+        "2": {"label": "WiFi", "versionKey": "sysInfo.subVersion2"},
+    }
+    assert mqtt_firmware_targets_payload("002") == {
+        "0": {"label": "前锁", "versionKey": "sysInfo.version"},
+        "1": {"label": "后锁", "versionKey": "sysInfo.subVersion1"},
+        "2": {"label": "WiFi", "versionKey": "sysInfo.subVersion2"},
+    }
+    assert mqtt_firmware_targets_payload("K004")["1"]["label"] == "英触摸"
+    assert mqtt_firmware_targets_payload("004_FP")["1"]["label"] == "子设备"

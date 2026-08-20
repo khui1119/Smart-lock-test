@@ -1,4 +1,9 @@
 import { hydrateMqttConnectionDefaults, readMqttConnection } from "./shared-connection-parameters.mjs";
+import {
+  normalizeProfileCatalog,
+  publishedProfileOptionLabel,
+  sortPublishedProfiles,
+} from "./device-profile-domain.mjs";
 
 const byId = (id) => document.getElementById(id);
 const workspace = byId("consistencyWorkspace");
@@ -98,9 +103,9 @@ async function load() {
   try {
     cases = (await json("/api/consistency/cases")).cases || [];
     renderCases();
-    const catalog = await json("/api/device-profiles");
-    (catalog.profiles || []).filter((item) => item.lifecycleStatus === "published" || item.lifecycleStatus === "已发布" || (item.profileVersion && !item.lifecycleStatus)).forEach((item) => {
-      const option = document.createElement("option"); option.value = item.modelId; option.textContent = `${item.displayName || item.modelId}${item.profileVersion ? ` · v${item.profileVersion}` : ""}`; byId("consistencyDeviceProfile").append(option);
+    const catalog = normalizeProfileCatalog(await json("/api/device-profiles"));
+    sortPublishedProfiles(catalog.publishedProfiles).forEach((item) => {
+      const option = document.createElement("option"); option.value = item.modelId; option.textContent = publishedProfileOptionLabel(item); byId("consistencyDeviceProfile").append(option);
     });
   } catch (error) { byId("consistencyMessage").textContent = error.message; }
 }

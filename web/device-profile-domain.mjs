@@ -7,6 +7,12 @@ export const CAPABILITY_STATES = Object.freeze([
 const CAPABILITY_STATE_SET = new Set(CAPABILITY_STATES);
 const CAPABILITY_OVERRIDE_STATE_SET = new Set(["supported", "unsupported"]);
 const CAPABILITY_FILTER_SET = new Set(["all", "differences", "pending"]);
+const PUBLISHED_MODEL_ORDER = Object.freeze(["001", "002", "K004", "004_FP"]);
+const DEFAULT_MQTT_FIRMWARE_TARGETS = Object.freeze({
+  0: Object.freeze({ label: "主设备", versionKey: "sysInfo.version" }),
+  1: Object.freeze({ label: "子设备", versionKey: "sysInfo.subVersion1" }),
+  2: Object.freeze({ label: "WiFi", versionKey: "sysInfo.subVersion2" }),
+});
 
 function text(value) {
   return String(value ?? "").trim();
@@ -76,6 +82,33 @@ export function normalizeProfileCatalog(payload = {}) {
       || profile.lifecycleStatus === "已发布"
       || Boolean(profile.profileVersion && !profile.lifecycleStatus)
     )),
+  };
+}
+
+export function publishedProfileOptionLabel(profile) {
+  const normalized = normalizeProfile(profile);
+  return normalized.displayName || normalized.modelId;
+}
+
+export function sortPublishedProfiles(profiles = []) {
+  const order = new Map(PUBLISHED_MODEL_ORDER.map((modelId, index) => [modelId, index]));
+  return [...profiles].sort((left, right) => {
+    const leftIndex = order.get(normalizeProfile(left).modelId) ?? Number.MAX_SAFE_INTEGER;
+    const rightIndex = order.get(normalizeProfile(right).modelId) ?? Number.MAX_SAFE_INTEGER;
+    return leftIndex - rightIndex
+      || publishedProfileOptionLabel(left).localeCompare(publishedProfileOptionLabel(right));
+  });
+}
+
+export function mqttFirmwareTarget(profile, type) {
+  const normalizedType = Number(type);
+  const fallback = DEFAULT_MQTT_FIRMWARE_TARGETS[normalizedType]
+    || DEFAULT_MQTT_FIRMWARE_TARGETS[0];
+  const target = profile?.mqttFirmwareTargets?.[String(normalizedType)]
+    || profile?.mqttFirmwareTargets?.[normalizedType];
+  return {
+    label: text(target?.label) || fallback.label,
+    versionKey: text(target?.versionKey) || fallback.versionKey,
   };
 }
 

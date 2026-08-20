@@ -86,6 +86,13 @@ BLE_FIRMWARE_TARGETS = {
     for device_id, profile in BLE_DEVICE_PROFILES.items()
 }
 
+MQTT_FIRMWARE_RESOURCE_TYPES = {0: 0, 1: 2, 2: 1}
+MQTT_FIRMWARE_VERSION_KEYS = {
+    0: "sysInfo.version",
+    1: "sysInfo.subVersion1",
+    2: "sysInfo.subVersion2",
+}
+
 
 def normalize_ble_device_id(device_type: str) -> str:
     normalized = str(device_type or "").strip().upper().replace("-", "_")
@@ -111,6 +118,18 @@ def ble_firmware_resource_label(file_type: int, device_type: str) -> str:
     if target:
         return target.label
     return {0: "主设备固件", 1: "WiFi 固件", 2: "子设备固件"}.get(int(file_type), "固件")
+
+
+def mqtt_firmware_targets_payload(device_type: str = "") -> dict[str, dict[str, str]]:
+    """Return MQTT upgrade labels in protocol type=0/1/2 order."""
+    targets: dict[str, dict[str, str]] = {}
+    for mqtt_type, resource_type in MQTT_FIRMWARE_RESOURCE_TYPES.items():
+        label = ble_firmware_resource_label(resource_type, device_type)
+        targets[str(mqtt_type)] = {
+            "label": label.removesuffix("固件").strip(),
+            "versionKey": MQTT_FIRMWARE_VERSION_KEYS[mqtt_type],
+        }
+    return targets
 
 
 def ble_firmware_resource_supported(file_type: int, device_type: str) -> bool:

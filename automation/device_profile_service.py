@@ -7,6 +7,7 @@ from typing import Any, Callable
 from automation.capability_catalog import (
     capability_catalog_payload as build_capability_catalog_payload,
 )
+from automation.ble_profiles import mqtt_firmware_targets_payload
 from automation.cases import BLE_EVENT_PRESETS, BLE_PRESETS, COMMAND_PRESETS
 from automation.device_profiles import (
     DeviceProfile,
@@ -35,6 +36,7 @@ def device_profile_payload(profile: DeviceProfile) -> dict[str, Any]:
             [profile.manufacturer_id] if profile.manufacturer_id is not None else []
         ),
         "deviceAliases": list(profile.aliases),
+        "mqttFirmwareTargets": mqtt_firmware_targets_payload(profile.model_id),
     }
 
 
