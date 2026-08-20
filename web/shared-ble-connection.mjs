@@ -31,7 +31,7 @@ function sourceValues(card) {
   return { keyword: field(card, "keyword").value.trim(), address: field(card, "device").value, authKey: field(card, "auth").value.trim(), timeout: Number(field(card, "timeout").value) || 8 };
 }
 function setStatus(text, kind = "") {
-  cards.forEach((card) => { const status = field(card, "status"); status.textContent = text; status.className = `ble-connection-status ${kind}`.trim(); });
+  cards.forEach((card) => { const status = field(card, "status"); status.textContent = text; status.title = text; status.className = `ble-connection-status ${kind}`.trim(); });
 }
 function syncInputs(source) {
   const values = sourceValues(source);

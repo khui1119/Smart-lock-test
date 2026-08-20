@@ -1453,8 +1453,16 @@ def test_wifi_performance_uses_compact_dialogs_and_multi_device_entry():
     assert 'import { initWifiPerformanceDialogs } from "./wifi-performance-dialogs.mjs"' in performance
     assert 'import { initWifiMultiDevice } from "./wifi-multi-device.mjs"' in performance
     assert "performance-dialog-source" in dialogs
+    config_dialog = index[index.index('id="wifiConfigDialog"'):index.index('</dialog>', index.index('id="wifiConfigDialog"'))]
+    assert 'id="wifiCommonParameterGrid"' not in config_dialog
+    assert 'id="wifiCommonParameterGrid"' in index[:index.index('id="wifiConfigDialog"')]
+    assert 'performance-thresholds' not in dialogs
+    assert 'performance-config-thresholds' in dialogs
+    assert ':not(.performance-config-thresholds)' in dialogs
     assert "const MAX_DEVICES = 5" in multi
     assert '"/api/performance/wifi-multi/start"' in multi
     assert '"/api/performance/wifi-multi/poll"' in multi
     assert '"/api/performance/wifi-multi/stop"' in multi
     assert ":focus-visible" in styles
+    assert "flex: 0 1 auto" in styles
+    assert "text-overflow: ellipsis" in styles

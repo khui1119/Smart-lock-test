@@ -657,6 +657,7 @@
             </div>
           </div>
           <output id="wifiAggregateMessage" class="performance-action-message" aria-live="polite"></output>
+          <fieldset class="performance-config-group performance-common-parameters"><legend>公共参数</legend><div id="wifiCommonParameterGrid" class="performance-form-grid"><label>iperf2 路径<input id="wifiIperfPath" value="D:\T\iperf2\iperf.exe" autocomplete="off" /></label></div></fieldset>
           <div class="wifi-iperf-instructions" aria-label="DA16200 iperf服务启动步骤">
             <p>设备端执行 <code>dpm off</code> 关闭低功耗后进入 <code>NET</code> 目录，按需启动下面的 TCP 或 UDP 服务。</p>
             <div class="wifi-command-row">
@@ -903,9 +904,8 @@
 
         <dialog id="wifiConfigDialog" class="mqtt-case-dialog performance-dialog wifi-config-dialog">
           <form method="dialog" class="performance-dialog-form">
-            <header class="mqtt-case-dialog-head"><div><span class="section-kicker">TEST SETTINGS</span><h2 data-wifi-config-title>测试参数与结果判定</h2><p>仅收起页面配置，不改变原有测试逻辑和已填写内容。</p></div><button type="submit" class="dialog-close" aria-label="关闭测试参数弹窗">×</button></header>
+            <header class="mqtt-case-dialog-head"><div><span class="section-kicker">TEST SETTINGS</span><h2 data-wifi-config-title>测试参数</h2><p>仅收起当前测试项的执行参数；公共参数和结果判定始终显示在页面。</p></div><button type="submit" class="dialog-close" aria-label="关闭测试参数弹窗">×</button></header>
             <div class="performance-dialog-scroll">
-              <fieldset class="performance-config-group"><legend>公共参数</legend><div id="wifiCommonParameterGrid" class="performance-form-grid"><label>iperf2 路径<input id="wifiIperfPath" value="D:\T\iperf2\iperf.exe" autocomplete="off" /></label></div></fieldset>
               <div data-wifi-config-content></div>
             </div>
             <footer class="mqtt-case-dialog-foot"><output data-wifi-config-message aria-live="polite">修改会自动保存。</output><button type="submit" class="primary" data-wifi-config-apply>应用并关闭</button></footer>

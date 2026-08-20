@@ -3,10 +3,9 @@ function visiblePanel(workspace) {
 }
 
 function configurableNodes(panel) {
-  return [...panel.children].filter((node) =>
-    node.classList?.contains("performance-config-groups")
-    || node.classList?.contains("performance-form-grid")
-    || node.classList?.contains("performance-thresholds"));
+  const directParameters = [...panel.children].filter((node) => node.classList?.contains("performance-form-grid"));
+  const groupedParameters = [...panel.querySelectorAll(":scope > .performance-config-groups > .performance-config-group:not(.performance-config-thresholds)")];
+  return [...directParameters, ...groupedParameters];
 }
 
 export function initWifiPerformanceDialogs({ workspace, saveForm }) {
@@ -34,8 +33,7 @@ export function initWifiPerformanceDialogs({ workspace, saveForm }) {
     const summary = document.createElement("section");
     summary.className = "performance-config-summary";
     const inputCount = nodes.reduce((total, node) => total + node.querySelectorAll("input,select,textarea").length, 0);
-    const thresholdCount = nodes.reduce((total, node) => total + node.querySelectorAll(".performance-config-thresholds input, .performance-thresholds input").length, 0);
-    summary.innerHTML = `<div><strong>测试参数与结果判定</strong><span>${inputCount} 项参数${thresholdCount ? ` · ${thresholdCount} 项阈值` : ""}</span></div>`;
+    summary.innerHTML = `<div><strong>测试参数</strong><span>${inputCount} 项执行参数</span></div>`;
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = "打开设置";
@@ -58,7 +56,7 @@ export function initWifiPerformanceDialogs({ workspace, saveForm }) {
     if (!panel || !entries.has(panel)) return;
     restoreNodes();
     openedPanel = panel;
-    configTitle.textContent = `${panel.querySelector("h2")?.textContent || "当前测试项"} · 参数与结果判定`;
+    configTitle.textContent = `${panel.querySelector("h2")?.textContent || "当前测试项"} · 测试参数`;
     (entries.get(panel) || []).forEach(({ node }) => {
       node.classList.remove("performance-dialog-source");
       configContent.append(node);
