@@ -50,6 +50,7 @@ import {
 import { customBleCaseMetadata, customBlePreset, customBleWorkflowStepRequest, judgeCustomBleData, loadBleCaseCatalog, readBleCaseCatalog } from "./ble-case-catalog.mjs";
 import { createBleCaseManager } from "./ble-case-manager.mjs";
 import { createDeviceProfileManager } from "./device-profile-manager.mjs";
+import { readMqttConnection, setConnectionParameterSchema } from "./shared-connection-parameters.mjs";
 import * as automationJudgement from "./automation-judgement.mjs";
 import { blePlainText, bleTagName, formatBleStructuredPlain, hexToBytes } from "./ble-plain-format.mjs";
 
@@ -216,7 +217,6 @@ const fields = {
   bleResourceType1FileField: el("bleResourceType1FileField"),
   bleResourceType2FileField: el("bleResourceType2FileField"),
   bleScan: el("bleScan"),
-  bleSearchConnect: el("bleSearchConnect"),
   bleConnect: el("bleConnect"),
   bleDisconnect: el("bleDisconnect"),
   bleConnectionStatus: el("bleConnectionStatus"),
@@ -264,6 +264,7 @@ async function init() {
   });
   await loadServerConfiguration();
   restorePersistentFields(persistentPageFields());
+  window.dispatchEvent(new CustomEvent("shared-ble-connection-sync-request"));
   const restoredResourceCount = await restoreBleResources();
   await deviceProfileManager.load();
   await loadCases();
@@ -297,10 +298,6 @@ function bindActions() {
   fields.exportReport.addEventListener("click", exportReport);
   fields.clearReport.addEventListener("click", clearReport);
   fields.clearEventLog.addEventListener("click", () => resetExecutionLog());
-  fields.bleScan.addEventListener("click", scanBleDevices);
-  fields.bleSearchConnect.addEventListener("click", searchAndConnectBleDevice);
-  fields.bleConnect.addEventListener("click", connectBleDevice);
-  fields.bleDisconnect.addEventListener("click", disconnectBleDevice);
   window.addEventListener("shared-ble-connection-change", syncSharedBleConnection);
   fields.bleDeviceSelect.addEventListener("change", () => {
     deviceProfileManager.clearConnectedBleProfile();
@@ -384,6 +381,7 @@ async function loadServerConfiguration() {
     if (data.runtime && typeof data.runtime === "object") {
       state.runtimeConfig = { ...state.runtimeConfig, ...data.runtime };
     }
+    setConnectionParameterSchema(data.parameterSchema);
   } catch (error) {
     console.warn("读取服务配置失败，继续使用页面内置默认值", error);
   }
@@ -392,6 +390,10 @@ async function loadServerConfiguration() {
 function runtimeNumber(key, fallback) {
   const value = Number(state.runtimeConfig?.[key]);
   return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+function protocolMqttConnection(extra = {}) {
+  return { ...readMqttConnection("protocol"), ...extra };
 }
 
 async function restoreBleResources() {
@@ -844,126 +846,6 @@ function updateAutomationModeUi() {
   fields.runSelected.textContent = suite === "full" ? "执行选中全流程测试" : "执行选中纯协议测试";
 }
 
-async function connectBleDevice() {
-  if (state.protocol !== "ble") return;
-  if (!fields.bleDeviceSelect.value && fields.bleSearchSn.value.trim()) {
-    await searchAndConnectBleDevice();
-    return;
-  }
-  if (!fields.bleDeviceSelect.value) {
-    setBleConnectionStatus("请先扫描并选择设备", "warn");
-    return;
-  }
-  setBleConnectionStatus("连接认证中", "warn");
-  fields.bleConnect.disabled = true;
-  const response = await postJson("/api/ble/connect", { ble: buildBleConfig() });
-  if (!response.ok || !response.connected) {
-    state.bleSessionId = "";
-    deviceProfileManager.clearConnectedBleProfile();
-    updateBleConnectionUi();
-    setBleConnectionStatus(response.error || "连接失败", "bad");
-    return;
-  }
-  state.bleSessionId = response.sessionId;
-  window.sharedBleSessionId = response.sessionId;
-  deviceProfileManager.setConnectedBleProfile(response.profile);
-  updateBleConnectionUi();
-  updateBleUpgradeUi();
-  setBleConnectionStatus(`已连接：${deviceLabelByAddress(response.address) || response.address}`, "ok");
-  publishBleAutomationConnection(response);
-}
-
-async function scanBleDevices() {
-  if (state.protocol !== "ble") return;
-  const keyword = fields.bleSearchSn.value.trim();
-  setBleConnectionStatus(keyword ? `扫描中：${keyword}` : "正在扫描设备", "warn");
-  fields.bleScan.disabled = true;
-  fields.bleSearchConnect.disabled = true;
-  fields.bleConnect.disabled = true;
-  const response = await postJson("/api/ble/scan", {
-    sn: keyword,
-    timeout: runtimeNumber("bleScanTimeout", 8),
-  });
-  if (!response.ok) {
-    state.bleDevices = [];
-    deviceProfileManager.clearConnectedBleProfile();
-    renderBleDevices();
-    updateBleConnectionUi();
-    setBleConnectionStatus(response.error || "扫描失败", "bad");
-    return [];
-  }
-  state.bleDevices = response.devices || [];
-  renderBleDevices();
-  updateBleUpgradeUi();
-  updateBleConnectionUi();
-  if (!state.bleDevices.length) {
-    setBleConnectionStatus(keyword ? `未扫描到：${keyword}` : "未扫描到设备", "warn");
-    return [];
-  }
-  setBleConnectionStatus(`已扫描 ${state.bleDevices.length} 台，未连接`, "");
-  return state.bleDevices;
-}
-
-async function searchAndConnectBleDevice() {
-  if (state.protocol !== "ble") return;
-  const keyword = fields.bleSearchSn.value.trim();
-  if (!keyword) {
-    setBleConnectionStatus("请先输入 SN 或设备名", "warn");
-    return;
-  }
-  setBleConnectionStatus(`搜索并连接：${keyword}`, "warn");
-  fields.bleScan.disabled = true;
-  fields.bleSearchConnect.disabled = true;
-  fields.bleConnect.disabled = true;
-  const response = await postJson("/api/ble/connect", {
-    ble: buildBleConfig({ address: "", scanSn: keyword, scanTimeout: runtimeNumber("bleScanTimeout", 8) }),
-  });
-  if (!response.ok || !response.connected) {
-    state.bleSessionId = "";
-    deviceProfileManager.clearConnectedBleProfile();
-    updateBleConnectionUi();
-    setBleConnectionStatus(response.error || "未找到设备或连接失败", "bad");
-    return;
-  }
-  state.bleSessionId = response.sessionId;
-  window.sharedBleSessionId = response.sessionId;
-  deviceProfileManager.setConnectedBleProfile(response.profile);
-  if (response.matchedDevice) {
-    upsertBleDevice(response.matchedDevice);
-    fields.bleDeviceSelect.value = response.address || response.matchedDevice.address || "";
-  }
-  updateBleConnectionUi();
-  updateBleUpgradeUi();
-  setBleConnectionStatus(`已连接：${deviceLabelByAddress(response.address) || response.address}`, "ok");
-  publishBleAutomationConnection(response);
-}
-
-async function disconnectBleDevice() {
-  if (!state.bleSessionId) return;
-  const sessionId = state.bleSessionId;
-  state.bleSessionId = "";
-  window.sharedBleSessionId = "";
-  deviceProfileManager.clearConnectedBleProfile();
-  updateBleConnectionUi();
-  await postJson("/api/ble/disconnect", { sessionId });
-  updateBleUpgradeUi();
-  setBleConnectionStatus("已断开", "");
-  publishBleAutomationConnection({ connected: false });
-}
-
-function publishBleAutomationConnection(response = {}) {
-  const matchedDevice = response.matchedDevice || connectedBleDevice();
-  window.dispatchEvent(new CustomEvent("ble-automation-connection-change", {
-    detail: {
-      connected: Boolean(state.bleSessionId),
-      sessionId: state.bleSessionId,
-      address: response.address || matchedDevice?.address || "",
-      matchedDevice: matchedDevice || null,
-      profile: response.profile || null,
-    },
-  }));
-}
-
 function syncSharedBleConnection(event) {
   const detail = event.detail || {};
   state.bleSessionId = detail.connected ? String(detail.sessionId || "") : "";
@@ -982,7 +864,6 @@ function updateBleConnectionUi() {
   const connected = Boolean(state.bleSessionId);
   fields.bleScan.disabled = connected || state.running;
   fields.bleConnect.disabled = connected || state.running;
-  fields.bleSearchConnect.disabled = connected || state.running;
   fields.bleDisconnect.disabled = !connected || state.running;
   if (state.protocol === "ble") {
     fields.runSelected.disabled = !connected || state.running;
@@ -998,6 +879,7 @@ function updateBleConnectionUi() {
 
 function setBleConnectionStatus(text, kind = "") {
   fields.bleConnectionStatus.textContent = text;
+  fields.bleConnectionStatus.title = text;
   fields.bleConnectionStatus.className = `ble-connection-status ${kind}`.trim();
 }
 
@@ -1617,13 +1499,9 @@ async function startMqttBatchSession() {
   setStatus("正在建立批次级 MQTT 命令会话并确认订阅...", "warn");
   const result = await postJson("/api/mqtt/session/start", {
     modelId: deviceProfileManager.selectedMqttProfile()?.modelId || "",
-    broker: {
-      host: fields.host.value.trim(),
-      port: Number(fields.port.value || 1883),
-      username: fields.username.value.trim(),
-      password: fields.password.value,
+    broker: protocolMqttConnection({
       keepalive: runtimeNumber("mqttKeepalive", 30),
-    },
+    }),
     timeout: runtimeNumber("mqttSessionReadyTimeout", 10),
   });
   if (!result.ok || result.status !== "ready" || !result.sessionId) {
@@ -1655,13 +1533,9 @@ async function ensureSharedPhysicalMqttListener(commandIds) {
   if (!physicalSelected) return;
   setStatus("正在启动批次级 MQTT 上报监听...", "warn");
   const result = await postJson("/api/physical/mqtt/listener/start", {
-    broker: {
-      host: fields.host.value.trim(),
-      port: Number(fields.port.value || 1883),
-      username: fields.username.value.trim(),
-      password: fields.password.value,
+    broker: protocolMqttConnection({
       keepalive: runtimeNumber("mqttKeepalive", 30),
-    },
+    }),
     timeout: runtimeNumber("mqttSessionReadyTimeout", 10),
   });
   if (!result.ok || result.status !== "ready") {
@@ -1815,12 +1689,7 @@ function buildRequest(caseId) {
       robot: preset.physicalScenario ? buildRobotConfig() : null,
       eventTransport: preset.physicalScenario ? "ble" : "",
       physicalBle: preset.physicalScenario ? buildConnectedPhysicalBleConfig() : null,
-      broker: {
-        host: fields.host.value.trim(),
-        port: Number(fields.port.value || 1883),
-        username: fields.username.value.trim(),
-        password: fields.password.value,
-      },
+      broker: protocolMqttConnection(),
       advancedGroup: preset.advancedGroup || "",
     };
   }
@@ -1870,12 +1739,7 @@ function buildRequest(caseId) {
     physicalBle: null,
     expectPermissionData: ["getPermission", "getPermission.byType"].includes(caseId),
     timeout: Number(fields.timeout.value || 15),
-    broker: {
-      host: fields.host.value.trim(),
-      port: Number(fields.port.value || 1883),
-      username: fields.username.value.trim(),
-      password: fields.password.value,
-    },
+    broker: protocolMqttConnection(),
     advancedGroup: preset.advancedGroup || "",
     permissionCapacity: Number(fields.mqttPermissionCapacity.value || 0),
   };
@@ -3653,12 +3517,7 @@ function buildAdHocRequest(cmd, data, baseRequest = null) {
     cmd,
     data,
     timeout: Number(fields.timeout.value || 15),
-    broker: {
-      host: fields.host.value.trim(),
-      port: Number(fields.port.value || 1883),
-      username: fields.username.value.trim(),
-      password: fields.password.value,
-    },
+    broker: protocolMqttConnection(),
   };
 }
 
@@ -3679,12 +3538,7 @@ function buildListenRequest(items) {
       cmd: item.cmd,
       matchData: item.matchData,
     })),
-    broker: {
-      host: fields.host.value.trim(),
-      port: Number(fields.port.value || 1883),
-      username: fields.username.value.trim(),
-      password: fields.password.value,
-    },
+    broker: protocolMqttConnection(),
   };
 }
 
@@ -3998,12 +3852,7 @@ function addErrorRecord(item, error) {
     message: error?.message || String(error || "执行异常"),
     replyCode: "",
     elapsedMs: 0,
-    broker: state.protocol === "ble" ? maskBroker(request?.ble || buildBleConfig()) : maskBroker(request?.broker || {
-      host: fields.host.value.trim(),
-      port: Number(fields.port.value || 1883),
-      username: fields.username.value.trim(),
-      password: fields.password.value,
-    }),
+    broker: state.protocol === "ble" ? maskBroker(request?.ble || buildBleConfig()) : maskBroker(request?.broker || protocolMqttConnection()),
     sent: {
       topic: state.protocol === "ble" ? "BLE GATT Write" : request?.uuid && request?.direction === "command" ? `access_device/v1/cmd/${request.uuid}` : "未构造",
       payload: request ? { cmd: request.cmd, data: request.data, 错误: error?.message || String(error || "") } : { 错误: error?.message || String(error || "") },
@@ -4590,12 +4439,7 @@ function addMonitorRecord(item, result, matchedMessage) {
     message: "已匹配设备上报",
     replyCode: "",
     elapsedMs: result.elapsedMs || 0,
-    broker: ble ? maskBroker(buildBleConfig()) : maskBroker({
-      host: fields.host.value.trim(),
-      port: Number(fields.port.value || 1883),
-      username: fields.username.value.trim(),
-      password: fields.password.value,
-    }),
+    broker: ble ? maskBroker(buildBleConfig()) : maskBroker(protocolMqttConnection()),
     sent: {
       topic: ble ? result.listenTopic || "BLE Notify" : result.listenTopic || "access_device/v1/event",
       payload: {
@@ -4626,12 +4470,7 @@ function addMonitorStatusRecord(items, result, message) {
     message: message || result.error || "监听窗口内未收到设备上报",
     replyCode: "",
     elapsedMs: result.elapsedMs || 0,
-    broker: ble ? maskBroker(buildBleConfig()) : maskBroker({
-      host: fields.host.value.trim(),
-      port: Number(fields.port.value || 1883),
-      username: fields.username.value.trim(),
-      password: fields.password.value,
-    }),
+    broker: ble ? maskBroker(buildBleConfig()) : maskBroker(protocolMqttConnection()),
     sent: {
       topic: ble ? result.listenTopic || "BLE Notify" : result.listenTopic || "access_device/v1/event",
       payload: {

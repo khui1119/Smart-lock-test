@@ -4,6 +4,11 @@ from pathlib import Path
 import pytest
 
 from automation import configuration
+from automation.connection_parameters import (
+    normalize_ble_connection,
+    normalize_mqtt_connection,
+)
+import mqtt_protocol
 from mqtt_visual_runner import parse_args
 
 
@@ -29,6 +34,32 @@ def test_default_configuration_is_valid_and_maps_to_page_fields():
         "bleScanTimeout": 8,
     }
     assert browser["fields"]["bleAuthKey"] == ""
+    assert [item["key"] for item in browser["parameterSchema"]["mqtt"]] == [
+        "host", "port", "username", "password", "uuid", "modelId", "timeout",
+    ]
+    assert [item["key"] for item in browser["parameterSchema"]["ble"]] == [
+        "keyword", "address", "authKey", "timeout",
+    ]
+
+
+def test_connection_parameter_normalizers_share_defaults_and_validation():
+    mqtt = normalize_mqtt_connection({"host": " broker.local ", "port": "1884", "uuid": " lock-1 ", "password": " pass word "})
+    ble = normalize_ble_connection({"snSearch": " LOCK001 ", "authKey": " secret "})
+
+    assert mqtt["host"] == "broker.local"
+    assert mqtt["port"] == 1884
+    assert mqtt["uuid"] == "lock-1"
+    assert mqtt["password"] == " pass word "
+    assert ble["scanSn"] == "LOCK001"
+    assert ble["timeout"] == 8
+    assert ble["scanTimeout"] == 8
+
+    with pytest.raises(mqtt_protocol.ProtocolError, match="MQTT 连接参数必须是对象"):
+        normalize_mqtt_connection([])
+    with pytest.raises(mqtt_protocol.ProtocolError, match="MQTT 端口"):
+        normalize_mqtt_connection({"port": []})
+    with pytest.raises(mqtt_protocol.ProtocolError, match="设备 SN/名称"):
+        normalize_ble_connection({})
 
 
 def test_environment_and_local_configuration_merge_in_priority_order(tmp_path, monkeypatch):

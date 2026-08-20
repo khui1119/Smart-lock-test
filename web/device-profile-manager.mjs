@@ -10,6 +10,7 @@ import {
   profileEditorEntries,
   profileForBleDevice,
 } from "./device-profile-domain.mjs";
+import { readMqttConnection } from "./shared-connection-parameters.mjs";
 
 const el = (id) => document.getElementById(id);
 const CAPABILITY_STATUS_LABELS = {
@@ -284,12 +285,7 @@ export function createDeviceProfileManager({
       message,
       replyCode: "",
       elapsedMs: 0,
-      broker: maskBroker({
-        host: fields.host.value.trim(),
-        port: Number(fields.port.value || 1883),
-        username: fields.username.value.trim(),
-        password: fields.password.value,
-      }),
+      broker: maskBroker(readMqttConnection("protocol")),
       sent: { topic: "未发送", payload: { 原因: message } },
       replyTopic: "未发送",
       received: [],

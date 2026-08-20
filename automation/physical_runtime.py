@@ -11,6 +11,7 @@ from datetime import datetime
 from typing import Any, Callable
 
 import mqtt_protocol as protocol
+from automation.connection_parameters import normalize_mqtt_connection
 import ble_protocol
 from automation import ble_runtime
 from automation.robot_client import PhysicalScenarioError, RobotActionResult, RobotHttpClient
@@ -311,7 +312,7 @@ def get_shared_physical_mqtt_hub(broker: dict[str, Any]) -> SharedPhysicalMqttHu
 
 
 def start_shared_physical_mqtt_listener(request: dict[str, Any]) -> dict[str, Any]:
-    broker = request.get("broker") or {}
+    broker = normalize_mqtt_connection(request.get("broker"), require_host=True)
     hub = get_shared_physical_mqtt_hub(broker)
     hub.wait_ready(timeout=float(request.get("timeout") or 10))
     return hub.status()
@@ -2204,6 +2205,7 @@ def start_mqtt_password_door_session(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def start_mqtt_physical_session(request: dict[str, Any]) -> dict[str, Any]:
+    request = {**request, "broker": normalize_mqtt_connection(request.get("broker"))}
     session = MqttPasswordDoorSession(request)
     with PHYSICAL_SESSIONS_LOCK:
         PHYSICAL_SESSIONS[session.run_id] = session

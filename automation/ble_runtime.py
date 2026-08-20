@@ -8,6 +8,7 @@ from typing import Any, Callable
 
 import ble_protocol
 import mqtt_protocol as protocol
+from automation.connection_parameters import normalize_ble_connection
 from automation.cases import BLE_PRESETS, BLE_RESOURCE_FILE_TYPES
 from automation.ble_profiles import BLE_MANUFACTURER_MODELS, ble_firmware_target
 from automation.device_profiles import ProfileError, load_device_profile_catalog
@@ -1127,7 +1128,7 @@ class BleConnectionSession:
 
 
 def connect_ble_session(request: dict[str, Any]) -> dict[str, Any]:
-    config = resolve_ble_address_from_sn(request.get("ble") or request)
+    config = resolve_ble_address_from_sn(normalize_ble_connection(request.get("ble") or request))
     session = None
     try:
         session = BleConnectionSession(config)

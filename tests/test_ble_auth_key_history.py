@@ -33,9 +33,9 @@ def test_shared_ble_cards_reuse_plaintext_history_and_persist_connection_fields(
     shared_ble = (ROOT / "web" / "shared-ble-connection.mjs").read_text(encoding="utf-8")
     persistence = (ROOT / "web" / "persistence.mjs").read_text(encoding="utf-8")
 
-    assert index_html.count('data-shared-ble-auth type="text"') == 2
-    assert index_html.count("data-shared-ble-auth-history-toggle") == 2
-    assert index_html.count("data-shared-ble-auth-history class=") == 2
+    assert index_html.count("data-shared-ble-auth-history-toggle") == 3
+    assert index_html.count("data-shared-ble-auth-history class=") == 3
+    assert index_html.count("data-shared-ble-auth ") == 3
     assert "bindBleAuthKeyHistory" in shared_ble
     assert "readSharedBleConnection" in shared_ble
     assert "writeSharedBleConnection(values)" in shared_ble

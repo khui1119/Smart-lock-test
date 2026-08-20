@@ -16,6 +16,7 @@ from typing import Any
 
 import mqtt_protocol as protocol
 
+from automation.connection_parameters import normalize_mqtt_connection
 from automation.mqtt_log_format import mqtt_log
 
 
@@ -126,11 +127,9 @@ def build_wifi_command(body: dict[str, Any]) -> tuple[list[str], dict[str, Any]]
         raise protocol.ProtocolError("请填写锁端 WiFi SSID，用于 BLE 扫描采集 RSSI")
     if test_type == "mqtt-concurrency":
         from automation.mqtt_business_concurrency import parse_stages
-        broker = body.get("mqtt") or {}
-        broker_host = str(broker.get("host") or "").strip()
-        device_uuid = str(broker.get("uuid") or "").strip()
-        if not broker_host or not device_uuid:
-            raise protocol.ProtocolError("MQTT 业务并发压力测试需要填写 Broker 地址和设备 UUID")
+        broker = normalize_mqtt_connection(body.get("mqtt"), require_host=True, require_uuid=True)
+        broker_host = broker["host"]
+        device_uuid = broker["uuid"]
         command = []
         config = {
             "mqtt": {"host": broker_host, "port": _integer({"port": broker.get("port", 1883)}, "port", 1, 65535),
@@ -149,10 +148,8 @@ def build_wifi_command(body: dict[str, Any]) -> tuple[list[str], dict[str, Any]]
     elif test_type == "wifi-stability":
         duration = _integer(body, "duration", 10, 604_800)
         ping_size = _integer(body, "pingSize", 0, 65_500)
-        broker = body.get("mqtt") or {}
-        broker_host = str(broker.get("host") or "").strip()
-        if not broker_host:
-            raise protocol.ProtocolError("WiFi 稳定性测试需要填写 MQTT 地址")
+        broker = normalize_mqtt_connection(body.get("mqtt"), require_host=True, require_uuid=True)
+        broker_host = broker["host"]
         mqtt_config = {
             "host": broker_host,
             "port": _integer({"port": broker.get("port", 1883)}, "port", 1, 65535),
@@ -167,8 +164,6 @@ def build_wifi_command(body: dict[str, Any]) -> tuple[list[str], dict[str, Any]]
         }
         if mqtt_config["businessMaxIntervalMinutes"] < mqtt_config["businessMinIntervalMinutes"]:
             raise protocol.ProtocolError("随机业务最大间隔不能小于最小间隔")
-        if not mqtt_config["uuid"]:
-            raise protocol.ProtocolError("WiFi 稳定性测试需要填写设备 UUID")
         count = max(1, duration)
         command = ["ping", host, "-l", str(ping_size), "-n", str(count)]
         config = {"host": host, "duration": duration, "pingSize": ping_size, "pingCount": count,
@@ -223,10 +218,8 @@ def build_wifi_command(body: dict[str, Any]) -> tuple[list[str], dict[str, Any]]
                 }
             )
         if test_type == "mqtt-blocking":
-            broker = body.get("mqtt") or {}
-            broker_host = str(broker.get("host") or "").strip()
-            if not broker_host:
-                raise protocol.ProtocolError("MQTT堵塞压测需要填写 MQTT 地址")
+            broker = normalize_mqtt_connection(body.get("mqtt"), require_host=True, require_uuid=True)
+            broker_host = broker["host"]
             mqtt_port = _integer({"port": broker.get("port", 1883)}, "port", 1, 65535)
             mqtt_interval = _integer(body, "mqttIntervalMs", 1, 60000)
             mqtt_timeout = _integer(body, "mqttTimeoutMs", 100, 60000)
@@ -242,8 +235,6 @@ def build_wifi_command(body: dict[str, Any]) -> tuple[list[str], dict[str, Any]]
                 "intervalMs": mqtt_interval,
                 "timeoutMs": mqtt_timeout,
             }
-            if not mqtt_config["uuid"]:
-                raise protocol.ProtocolError("MQTT堵塞压测需要填写设备 UUID")
             mqtt_config["password"] = str(broker.get("password") or "")
             config["mqtt"] = mqtt_config
     elif test_type != "mqtt-concurrency":

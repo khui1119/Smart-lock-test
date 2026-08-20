@@ -6,6 +6,7 @@ import time
 from typing import Any, Callable
 
 import mqtt_protocol as protocol
+from automation.connection_parameters import normalize_mqtt_connection
 
 
 MQTT_BATCH_SESSIONS: dict[str, "MqttBatchSession"] = {}
@@ -79,10 +80,8 @@ class MqttBatchSession:
     """One MQTT connection and inbox shared by a visual-runner batch."""
 
     def __init__(self, request: dict[str, Any], mqtt_module: Any) -> None:
-        broker = request.get("broker") or {}
-        host = broker.get("host")
-        if not host:
-            raise protocol.ProtocolError("请填写 MQTT Host")
+        broker = normalize_mqtt_connection(request.get("broker"), require_host=True)
+        host = broker["host"]
 
         self.session_id = protocol.serial_no()
         self.started = time.time()

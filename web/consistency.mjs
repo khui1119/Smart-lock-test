@@ -1,3 +1,5 @@
+import { hydrateMqttConnectionDefaults, readMqttConnection } from "./shared-connection-parameters.mjs";
+
 const byId = (id) => document.getElementById(id);
 const workspace = byId("consistencyWorkspace");
 let sessionId = "";
@@ -25,28 +27,20 @@ function selectedCaseIds() {
 
 function config() {
   syncConnectionDefaults();
+  const mqtt = readMqttConnection("consistency");
   return {
-    uuid: byId("consistencyUuid").value.trim(),
-    timeout: Number(byId("consistencyTimeout").value) || 8,
+    uuid: mqtt.uuid,
+    timeout: mqtt.timeout || 8,
     bleSessionId: window.sharedBleSessionId || "",
     openTimeoutSeconds: Number(byId("consistencyOpenTimeoutSeconds").value) || 20,
     caseIds: selectedCaseIds(),
-    modelId: byId("consistencyDeviceProfile").value,
-    broker: {
-      host: byId("consistencyBroker").value.trim(),
-      port: Number(byId("consistencyBrokerPort").value) || 1883,
-      username: byId("consistencyUsername").value,
-      password: byId("consistencyPassword").value,
-    },
+    modelId: mqtt.modelId,
+    broker: mqtt,
   };
 }
 
 function syncConnectionDefaults() {
-  const pairs = [["consistencyUuid", "uuid"], ["consistencyBroker", "host"], ["consistencyBrokerPort", "port"], ["consistencyUsername", "username"], ["consistencyPassword", "password"], ["consistencyTimeout", "timeout"], ["consistencyDeviceProfile", "mqttDeviceProfile"]];
-  pairs.forEach(([targetId, sourceId]) => {
-    const target = byId(targetId); const source = byId(sourceId);
-    if (target && source && !String(target.value || "").trim()) target.value = source.value;
-  });
+  hydrateMqttConnectionDefaults("consistency");
 }
 
 function renderCases() {

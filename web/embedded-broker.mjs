@@ -1,3 +1,5 @@
+import { applyMqttBrokerConnection } from "./shared-connection-parameters.mjs";
+
 const byId = (id) => document.getElementById(id);
 const state = {
   running: false,
@@ -10,15 +12,6 @@ const state = {
   lastStatusAt: 0,
 };
 const APPLIED_BROKER_STORAGE_KEY = "smartLockTestPlatform.appliedEmbeddedBroker.v1";
-const MQTT_CONNECTION_GROUPS = [
-  ["MQTT 协议自动化", "host", "port", "username", "password"],
-  ["BLE 设备入网参数", "bleMqttHost", "bleMqttPort", "bleMqttUsername", "bleMqttPassword"],
-  ["BLE/MQTT 一致性", "consistencyBroker", "consistencyBrokerPort", "consistencyUsername", "consistencyPassword"],
-  ["MQTT 消息堵塞", "wifiBlockingBroker", "wifiBlockingBrokerPort", "wifiBlockingUsername", "wifiBlockingPassword"],
-  ["MQTT 业务并发", "wifiMqttBroker", "wifiMqttBrokerPort", "wifiMqttUsername", "wifiMqttPassword"],
-  ["WiFi 稳定性", "wifiStabilityBroker", "wifiStabilityBrokerPort", "wifiStabilityUsername", "wifiStabilityPassword"],
-];
-
 async function postJson(path, body = {}) {
   const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const payload = await response.json();
@@ -152,25 +145,8 @@ async function stopBroker() {
   catch (error) { setText("embeddedBrokerMessage", `停止失败：${error.message}`); }
 }
 
-function fill(id, value) {
-  const input = byId(id);
-  if (!input) return false;
-  input.value = String(value ?? "");
-  input.dispatchEvent(new Event("input", { bubbles: true }));
-  input.dispatchEvent(new Event("change", { bubbles: true }));
-  return true;
-}
-
 function applyBrokerFields(config, { announce = true, persist = true } = {}) {
-  const applied = [];
-  MQTT_CONNECTION_GROUPS.forEach(([name, host, port, username, password]) => {
-    if (fill(host, config.host)) {
-      fill(port, config.port);
-      fill(username, config.username);
-      if (config.password !== undefined) fill(password, config.password);
-      applied.push(name);
-    }
-  });
+  const applied = applyMqttBrokerConnection(config, { persistPassword: config.password !== undefined });
   if (persist) {
     try {
       localStorage.setItem(APPLIED_BROKER_STORAGE_KEY, JSON.stringify({ host: config.host, port: config.port, username: config.username }));

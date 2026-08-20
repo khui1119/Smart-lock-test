@@ -189,6 +189,7 @@ def test_broker_api_routes_ui_module_and_portable_build_are_wired():
     runner = (root / "mqtt_visual_runner.py").read_text(encoding="utf-8")
     index = (root / "web" / "index.html").read_text(encoding="utf-8")
     module = (root / "web" / "embedded-broker.mjs").read_text(encoding="utf-8")
+    shared_parameters = (root / "web" / "shared-connection-parameters.mjs").read_text(encoding="utf-8")
     styles = (root / "web" / "styles.css").read_text(encoding="utf-8")
     build = (root / "scripts" / "build_portable_exe.ps1").read_text(encoding="utf-8")
     for route in ("/api/embedded-broker/start", "/api/embedded-broker/stop", "/api/embedded-broker/status", "/api/embedded-broker/events", "/api/embedded-broker/trace/clear"):
@@ -203,8 +204,9 @@ def test_broker_api_routes_ui_module_and_portable_build_are_wired():
         "host", "bleMqttHost", "consistencyBroker", "wifiBlockingBroker",
         "wifiMqttBroker", "wifiStabilityBroker",
     ):
-        assert field_id in module
-    assert "MQTT_CONNECTION_GROUPS" in module
+        assert field_id in shared_parameters
+    assert "applyMqttBrokerConnection" in module
+    assert "MQTT_CONNECTION_GROUPS" in shared_parameters
     assert "APPLIED_BROKER_STORAGE_KEY" in module
     assert "restoreAppliedBrokerFields(payload)" in module
     assert "localStorage.setItem(APPLIED_BROKER_STORAGE_KEY" in module

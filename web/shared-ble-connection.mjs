@@ -109,17 +109,8 @@ cards.forEach((card) => {
     field(card, name).addEventListener("change", () => syncInputs(card));
   });
 });
-window.addEventListener("ble-automation-connection-change", (event) => {
-  const detail = event.detail || {};
-  rememberSession(detail.sessionId || "");
-  if (detail.matchedDevice?.address) {
-    const index = devices.findIndex((item) => item.address === detail.matchedDevice.address);
-    if (index >= 0) devices[index] = detail.matchedDevice;
-    else devices.unshift(detail.matchedDevice);
-    renderDevices(detail.matchedDevice.address);
-  }
-  setConnected(Boolean(detail.connected));
-  setStatus(detail.connected ? `已连接：${detail.address || detail.matchedDevice?.address || "已认证设备"}` : "未连接", detail.connected ? "ok" : "");
+window.addEventListener("shared-ble-connection-sync-request", () => {
+  if (cards[0]) syncInputs(cards[0]);
 });
 const restored = readSharedBleConnection();
 if (restored.address) devices = [{ address: restored.address, name: "上次选择的设备" }];

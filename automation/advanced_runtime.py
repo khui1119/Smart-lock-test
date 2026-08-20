@@ -12,6 +12,7 @@ from typing import Any, Callable
 
 import ble_protocol
 import mqtt_protocol as protocol
+from automation.connection_parameters import normalize_mqtt_connection
 from automation.ble_runtime import BLE_SESSIONS, BLE_SESSIONS_LOCK, BleConnectionSession, ble_command_response_received, require_ble_session, run_ble_visual_case_with_profile
 from automation.mqtt_runtime import run_mqtt_concurrent_queries, start_mqtt_batch_session, stop_mqtt_batch_session
 from automation.runtime_paths import data_path
@@ -466,10 +467,9 @@ class AdvancedAutomationSession:
 
 
 def start_advanced_session(body: dict[str, Any], mqtt_executor: Callable[[dict[str, Any]], dict[str, Any]]) -> dict[str, Any]:
+    body = {**body, "broker": normalize_mqtt_connection(body.get("broker"), require_host=True)}
     if not str(body.get("uuid") or "").strip():
         raise protocol.ProtocolError("请填写设备 UUID")
-    if not str((body.get("broker") or {}).get("host") or "").strip():
-        raise protocol.ProtocolError("请填写 MQTT 地址")
     selected = body.get("items") or {}
     if any(selected.get(key, True) for key in ("bleSession", "bleResource")):
         if not str(body.get("bleSessionId") or "").strip():
@@ -504,10 +504,9 @@ def run_integrated_advanced_case(
         raise protocol.ProtocolError("未知的集成自动化测试项")
     needs_mqtt = group in {"permission", "config", "report", "idempotency"}
     if needs_mqtt:
+        body = {**body, "broker": normalize_mqtt_connection(body.get("broker"), require_host=True)}
         if not str(body.get("uuid") or "").strip():
             raise protocol.ProtocolError("请填写设备 UUID")
-        if not str((body.get("broker") or {}).get("host") or "").strip():
-            raise protocol.ProtocolError("请填写 MQTT 地址")
     else:
         require_ble_session(str(body.get("bleSessionId") or ""))
 

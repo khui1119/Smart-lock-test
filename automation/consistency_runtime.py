@@ -7,6 +7,7 @@ from typing import Any
 
 import mqtt_protocol as protocol
 from automation.ble_runtime import run_ble_visual_case_with_profile
+from automation.connection_parameters import normalize_mqtt_connection
 from automation.mqtt_runtime import start_mqtt_batch_session, stop_mqtt_batch_session
 
 
@@ -182,6 +183,7 @@ class ConsistencySession:
 
 
 def start_consistency_session(body: dict[str, Any]) -> dict[str, Any]:
+    body = dict(body, broker=normalize_mqtt_connection(body.get("broker"), require_host=True))
     if not str(body.get("bleSessionId") or "").strip():
         from automation.ble_runtime import BLE_SESSIONS, BLE_SESSIONS_LOCK
         with BLE_SESSIONS_LOCK:
@@ -191,8 +193,6 @@ def start_consistency_session(body: dict[str, Any]) -> dict[str, Any]:
         body = dict(body, bleSessionId=sessions[0])
     if not str(body.get("uuid") or "").strip():
         raise protocol.ProtocolError("请填写设备 UUID")
-    if not str((body.get("broker") or {}).get("host") or "").strip():
-        raise protocol.ProtocolError("请填写 MQTT 地址")
     if not body.get("caseIds"):
         raise protocol.ProtocolError("请至少选择一个一致性验证项目")
     session = ConsistencySession(uuid.uuid4().hex[:8], body)

@@ -73,13 +73,35 @@ def test_consistency_page_reuses_protocol_automation_layout():
     assert 'id="consistencyLog" class="event-log"' in index
     assert "grid-template-columns: minmax(300px, .9fr) minmax(0, 2fr)" in styles
     assert 'id="consistencyOpenTimeoutSeconds"' in index
-    assert index.count('data-shared-ble-connection') == 2
+    assert index.count('data-shared-ble-connection') == 3
     assert 'src="/shared-ble-connection.mjs"' in index
     shared_ble = (ROOT / "web" / "shared-ble-connection.mjs").read_text(encoding="utf-8")
+    shared_parameters = (ROOT / "web" / "shared-connection-parameters.mjs").read_text(encoding="utf-8")
     app = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
     assert 'scanSn: values.address ? "" : values.keyword' in shared_ble
-    assert 'window.addEventListener("ble-automation-connection-change"' in shared_ble
+    assert 'window.addEventListener("ble-automation-connection-change"' not in shared_ble
+    assert 'window.addEventListener("shared-ble-connection-sync-request"' in shared_ble
     assert 'window.addEventListener("shared-ble-connection-change", syncSharedBleConnection)' in app
+    assert 'readMqttConnection("protocol")' in app
+    assert 'readMqttConnection("consistency")' in (ROOT / "web" / "consistency.mjs").read_text(encoding="utf-8")
+    assert 'readMqttConnection("mqtt-blocking")' in (ROOT / "web" / "performance.mjs").read_text(encoding="utf-8")
+    assert 'BLE_FIELD_SELECTORS' in shared_parameters
+
+    mqtt_grid_start = index.index('aria-label="MQTT 连接参数"')
+    mqtt_grid_end = index.index('</div>', mqtt_grid_start)
+    assert 'consistencyOpenTimeoutSeconds' not in index[mqtt_grid_start:mqtt_grid_end]
+    assert index.index('id="consistencyOpenTimeoutSeconds"') > mqtt_grid_end
+
+    for field_ids in (
+        ("host", "port", "username", "password", "uuid", "mqttDeviceProfile", "timeout"),
+        ("consistencyBroker", "consistencyBrokerPort", "consistencyUsername", "consistencyPassword", "consistencyUuid", "consistencyDeviceProfile", "consistencyTimeout"),
+        ("wifiBlockingBroker", "wifiBlockingBrokerPort", "wifiBlockingUsername", "wifiBlockingPassword", "wifiBlockingUuid"),
+        ("wifiMqttBroker", "wifiMqttBrokerPort", "wifiMqttUsername", "wifiMqttPassword", "wifiMqttUuid"),
+        ("wifiStabilityBroker", "wifiStabilityBrokerPort", "wifiStabilityUsername", "wifiStabilityPassword", "wifiStabilityUuid"),
+    ):
+        positions = [index.index(f'id="{field_id}"') for field_id in field_ids]
+        assert positions == sorted(positions)
+    assert index.index('id="timeout"') < index.index('id="mqttPermissionCapacity"')
 
 
 def test_device_profile_is_the_only_runtime_capability_source():
@@ -106,3 +128,4 @@ def test_javascript_modules_have_browser_compatible_mime_types():
     assert static_content_type(Path("case-dependencies.mjs")) == "text/javascript; charset=utf-8"
     assert static_content_type(Path("mqtt-case-catalog.mjs")) == "text/javascript; charset=utf-8"
     assert static_content_type(Path("performance.mjs")) == "text/javascript; charset=utf-8"
+    assert static_content_type(Path("shared-connection-parameters.mjs")) == "text/javascript; charset=utf-8"

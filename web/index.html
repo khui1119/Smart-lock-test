@@ -278,7 +278,7 @@
           </div>
           <div class="mqtt-connection-fields">
             <label>MQTT 地址<input id="host" value="127.0.0.1" autocomplete="off" /></label>
-            <label>端口<input id="port" type="number" value="1883" /></label>
+            <label>MQTT 端口<input id="port" type="number" value="1883" /></label>
             <label>用户名<input id="username" autocomplete="off" /></label>
             <label>密码<input id="password" type="text" autocomplete="off" /></label>
             <label>设备 UUID<input id="uuid" value="1" autocomplete="off" /></label>
@@ -358,7 +358,7 @@
               <h4>MQTT 配置</h4>
               <div class="ble-mqtt-fields">
                 <label class="ble-mqtt-host">MQTT 地址<input id="bleMqttHost" value="127.0.0.1" autocomplete="off" /></label>
-                <label>端口<input id="bleMqttPort" type="number" min="1" max="65535" value="1883" /></label>
+                <label>MQTT 端口<input id="bleMqttPort" type="number" min="1" max="65535" value="1883" /></label>
                 <label>用户名<input id="bleMqttUsername" autocomplete="off" /></label>
                 <label>密码<input id="bleMqttPassword" type="text" autocomplete="off" /></label>
                 <label>QoS<select id="bleMqttQos"><option value="0">0</option><option value="1">1</option><option value="2">2</option></select></label>
@@ -367,32 +367,31 @@
               </div>
             </div>
           </div>
-          <div class="ble-connection-card">
+          <div class="ble-connection-card shared-ble-connection ble-connection-card-primary" data-shared-ble-connection>
             <div class="subsection-title ble-connection-title">
               <div>
-                <h3>设备连接 <span class="ble-connection-status" id="bleConnectionStatus">未连接</span></h3>
-                <p>支持按广播列表选择，也可按 SN 或名称搜索。</p>
+                <h3>设备连接 <span class="ble-connection-status" id="bleConnectionStatus" data-shared-ble-status>未连接</span></h3>
+                <p>输入设备 SN/名称可直接连接；也可先扫描，再从列表选择设备。</p>
               </div>
               <div class="ble-actions">
-                <button type="button" id="bleScan">扫描设备</button>
-                <button type="button" id="bleSearchConnect">搜索并连接</button>
-                <button type="button" id="bleConnect" class="primary">连接选中</button>
-                <button type="button" id="bleDisconnect" class="danger" disabled>断开连接</button>
+                <button type="button" id="bleScan" data-shared-ble-scan>扫描设备</button>
+                <button type="button" id="bleConnect" class="primary" data-shared-ble-connect>连接设备</button>
+                <button type="button" id="bleDisconnect" class="danger" data-shared-ble-disconnect disabled>断开连接</button>
               </div>
             </div>
             <div class="ble-connection-fields">
-              <label>搜索 SN/名称<input id="bleSearchSn" placeholder="输入 SN 后可搜索连接" autocomplete="off" /></label>
-              <label>扫描到的设备<select id="bleDeviceSelect"><option value="">未扫描</option></select></label>
-              <label>广播自动识别型号<output id="bleDetectedProfile">未识别</output></label>
+              <label>设备 SN/名称<input id="bleSearchSn" data-shared-ble-keyword placeholder="输入后可直接连接" autocomplete="off" /></label>
+              <label>扫描到的设备<select id="bleDeviceSelect" data-shared-ble-device><option value="">未扫描</option></select></label>
               <label class="ble-auth-key-field">认证秘钥
                 <div class="ble-auth-key-control">
-                  <input id="bleAuthKey" value="" placeholder="16字节 HEX 或 16 位文本" autocomplete="off" />
-                  <button id="bleAuthKeyHistoryToggle" class="ble-auth-key-history-toggle" type="button" aria-label="展开曾用认证秘钥" aria-expanded="false" aria-controls="bleAuthKeyHistory">⌄</button>
-                  <div id="bleAuthKeyHistory" class="ble-auth-key-history hidden" aria-label="曾用认证秘钥"></div>
+                  <input id="bleAuthKey" data-shared-ble-auth value="" placeholder="16字节 HEX 或 16 位文本" autocomplete="off" />
+                  <button id="bleAuthKeyHistoryToggle" data-shared-ble-auth-history-toggle class="ble-auth-key-history-toggle" type="button" aria-label="展开曾用认证秘钥" aria-expanded="false" aria-controls="bleAuthKeyHistory">⌄</button>
+                  <div id="bleAuthKeyHistory" data-shared-ble-auth-history class="ble-auth-key-history hidden" aria-label="曾用认证秘钥"></div>
                 </div>
               </label>
-              <label>等待回复秒数<input id="bleTimeout" type="number" min="1" max="60" value="5" /></label>
+              <label>等待回复秒数<input id="bleTimeout" data-shared-ble-timeout type="number" min="1" max="60" value="8" /></label>
             </div>
+            <div class="ble-connection-profile"><span>广播自动识别型号</span><output id="bleDetectedProfile">未识别</output></div>
           </div>
         </div>
       </section>
@@ -627,12 +626,13 @@
       <section id="consistencyWorkspace" class="consistency-workspace hidden" aria-labelledby="consistencyTitle">
         <section class="panel consistency-connection">
           <header class="consistency-panel-head"><div><span class="section-kicker">BLE + MQTT CONSISTENCY</span><h2 id="consistencyTitle">设备与 BLE/MQTT 连接</h2><p>复用 BLE 自动化页面当前已认证连接；MQTT 与 BLE 分别写入，再由两个协议同时回查最终值。</p></div><output id="consistencyState" class="performance-state">未运行</output></header>
-          <div class="performance-form-grid consistency-form-grid">
-            <label>设备 UUID<input id="consistencyUuid" autocomplete="off" /></label><label>MQTT 地址<input id="consistencyBroker" autocomplete="off" /></label><label>MQTT 端口<input id="consistencyBrokerPort" type="number" min="1" max="65535" value="1883" /></label><label>MQTT 用户名<input id="consistencyUsername" autocomplete="off" /></label><label>MQTT 密码<input id="consistencyPassword" type="password" autocomplete="off" /></label><label>已发布型号<select id="consistencyDeviceProfile"><option value="">请选择型号</option></select></label><label>单条超时（秒）<input id="consistencyTimeout" type="number" min="1" max="30" value="8" /></label><label>开门超时时间（秒）<input id="consistencyOpenTimeoutSeconds" type="number" min="1" max="65535" value="20" /></label>
+          <div class="performance-form-grid consistency-form-grid" aria-label="MQTT 连接参数">
+            <label>MQTT 地址<input id="consistencyBroker" autocomplete="off" /></label><label>MQTT 端口<input id="consistencyBrokerPort" type="number" min="1" max="65535" value="1883" /></label><label>用户名<input id="consistencyUsername" autocomplete="off" /></label><label>密码<input id="consistencyPassword" type="password" autocomplete="off" /></label><label>设备 UUID<input id="consistencyUuid" autocomplete="off" /></label><label>已发布型号<select id="consistencyDeviceProfile"><option value="">请选择型号</option></select></label><label>等待回复秒数<input id="consistencyTimeout" type="number" min="1" max="30" value="8" /></label>
           </div>
+          <fieldset class="consistency-test-parameters"><legend>一致性测试参数</legend><div class="performance-form-grid"><label>开门超时时间（秒）<input id="consistencyOpenTimeoutSeconds" type="number" min="1" max="65535" value="20" /></label></div><p>仅用于“配置开门超时时间”一致性用例，不属于 MQTT 连接参数。</p></fieldset>
           <div class="shared-ble-connection" data-shared-ble-connection>
-            <div class="subsection-title ble-connection-title"><div><h3>BLE 门锁连接 <span class="ble-connection-status" data-shared-ble-status>未连接</span></h3><p>扫描并认证门锁后，BLE/MQTT 一致性测试直接复用此连接。</p></div><div class="ble-actions"><button type="button" data-shared-ble-scan>扫描设备</button><button type="button" class="primary" data-shared-ble-connect>连接选中</button><button type="button" class="danger" data-shared-ble-disconnect disabled>断开连接</button></div></div>
-            <div class="ble-connection-fields"><label>搜索 SN/名称<input data-shared-ble-keyword autocomplete="off" /></label><label>扫描到的设备<select data-shared-ble-device><option value="">未扫描</option></select></label><label class="ble-auth-key-field">认证秘钥<div class="ble-auth-key-control"><input data-shared-ble-auth type="text" placeholder="16字节 HEX 或 16 位文本" autocomplete="off" /><button data-shared-ble-auth-history-toggle class="ble-auth-key-history-toggle" type="button" aria-label="展开曾用认证秘钥" aria-expanded="false">⌄</button><div data-shared-ble-auth-history class="ble-auth-key-history hidden" aria-label="曾用认证秘钥"></div></div></label><label>等待回复秒数<input data-shared-ble-timeout type="number" min="1" max="60" value="8" /></label></div>
+            <div class="subsection-title ble-connection-title"><div><h3>BLE 门锁连接 <span class="ble-connection-status" data-shared-ble-status>未连接</span></h3><p>输入设备 SN/名称可直接连接；也可先扫描，再从列表选择设备。</p></div><div class="ble-actions"><button type="button" data-shared-ble-scan>扫描设备</button><button type="button" class="primary" data-shared-ble-connect>连接设备</button><button type="button" class="danger" data-shared-ble-disconnect disabled>断开连接</button></div></div>
+            <div class="ble-connection-fields"><label>设备 SN/名称<input data-shared-ble-keyword placeholder="输入后可直接连接" autocomplete="off" /></label><label>扫描到的设备<select data-shared-ble-device><option value="">未扫描</option></select></label><label class="ble-auth-key-field">认证秘钥<div class="ble-auth-key-control"><input data-shared-ble-auth type="text" placeholder="16字节 HEX 或 16 位文本" autocomplete="off" /><button data-shared-ble-auth-history-toggle class="ble-auth-key-history-toggle" type="button" aria-label="展开曾用认证秘钥" aria-expanded="false">⌄</button><div data-shared-ble-auth-history class="ble-auth-key-history hidden" aria-label="曾用认证秘钥"></div></div></label><label>等待回复秒数<input data-shared-ble-timeout type="number" min="1" max="60" value="8" /></label></div>
           </div>
         </section>
         <section class="consistency-layout">
@@ -709,8 +709,8 @@
               <label>Ping 数据长度（字节）<input id="wifiStabilityPingSize" type="number" min="0" value="32" /></label>
             </div></fieldset>
             <fieldset class="performance-config-group"><legend>MQTT 连接参数</legend><div class="performance-form-grid">
-              <label>Broker 地址<input id="wifiStabilityBroker" /></label>
-              <label>Broker 端口<input id="wifiStabilityBrokerPort" type="number" value="1883" /></label>
+              <label>MQTT 地址<input id="wifiStabilityBroker" /></label>
+              <label>MQTT 端口<input id="wifiStabilityBrokerPort" type="number" value="1883" /></label>
               <label>用户名<input id="wifiStabilityUsername" /></label>
               <label>密码<input id="wifiStabilityPassword" type="password" /></label>
               <label>设备 UUID<input id="wifiStabilityUuid" /></label>
@@ -827,8 +827,8 @@
               <label>发送次数（随持续时长）<input id="wifiBlockingPingCount" type="number" min="1" max="100000" value="60" readonly /></label>
             </div></fieldset>
             <fieldset class="performance-config-group"><legend>MQTT 连接参数</legend><div class="performance-form-grid">
-              <label>Broker 地址<input id="wifiBlockingBroker" placeholder="broker.example.com" /></label>
-              <label>Broker 端口<input id="wifiBlockingBrokerPort" type="number" min="1" max="65535" value="1883" /></label>
+              <label>MQTT 地址<input id="wifiBlockingBroker" placeholder="broker.example.com" /></label>
+              <label>MQTT 端口<input id="wifiBlockingBrokerPort" type="number" min="1" max="65535" value="1883" /></label>
               <label>用户名<input id="wifiBlockingUsername" autocomplete="off" /></label>
               <label>密码<input id="wifiBlockingPassword" type="password" autocomplete="off" /></label>
               <label>设备 UUID<input id="wifiBlockingUuid" /></label>
@@ -858,8 +858,8 @@
           <header class="performance-panel-head"><div><span class="section-kicker">MQTT CONCURRENCY</span><h2>MQTT 业务并发压力测试</h2></div><output class="performance-state" data-performance-state>未运行</output></header>
           <div class="performance-config-groups">
             <fieldset class="performance-config-group"><legend>MQTT 连接参数</legend><div class="performance-form-grid">
-              <label>Broker 地址<input id="wifiMqttBroker" placeholder="broker.example.com" /></label>
-              <label>Broker 端口<input id="wifiMqttBrokerPort" type="number" min="1" max="65535" value="1883" /></label>
+              <label>MQTT 地址<input id="wifiMqttBroker" placeholder="broker.example.com" /></label>
+              <label>MQTT 端口<input id="wifiMqttBrokerPort" type="number" min="1" max="65535" value="1883" /></label>
               <label>用户名<input id="wifiMqttUsername" autocomplete="off" /></label>
               <label>密码<input id="wifiMqttPassword" type="password" autocomplete="off" /></label>
               <label>设备 UUID<input id="wifiMqttUuid" /></label>
@@ -894,8 +894,8 @@
             <header class="mqtt-case-dialog-head"><div><span class="section-kicker">LOCK-SIDE RSSI</span><h2>BLE 门锁连接</h2><p>连接并认证门锁，用于通过蓝牙扫描获取锁端看到的 WiFi RSSI。</p></div><button type="submit" class="dialog-close" aria-label="关闭 BLE 门锁连接弹窗">×</button></header>
             <div class="performance-dialog-scroll">
               <div class="shared-ble-connection" data-shared-ble-connection>
-                <div class="subsection-title ble-connection-title"><div><h3>连接状态 <span class="ble-connection-status" data-shared-ble-status>未连接</span></h3><p>也可直接输入设备 SN 后连接，不要求先扫描。</p></div><div class="ble-actions"><button type="button" data-shared-ble-scan>扫描设备</button><button type="button" class="primary" data-shared-ble-connect>连接选中</button><button type="button" class="danger" data-shared-ble-disconnect disabled>断开连接</button></div></div>
-                <div class="ble-connection-fields"><label>搜索 SN/名称<input data-shared-ble-keyword autocomplete="off" /></label><label>扫描到的设备<select data-shared-ble-device><option value="">未扫描</option></select></label><label class="ble-auth-key-field">认证秘钥<div class="ble-auth-key-control"><input data-shared-ble-auth type="text" placeholder="16字节 HEX 或 16 位文本" autocomplete="off" /><button data-shared-ble-auth-history-toggle class="ble-auth-key-history-toggle" type="button" aria-label="展开曾用认证秘钥" aria-expanded="false">⌄</button><div data-shared-ble-auth-history class="ble-auth-key-history hidden" aria-label="曾用认证秘钥"></div></div></label><label>等待回复秒数<input data-shared-ble-timeout type="number" min="1" max="60" value="8" /></label></div>
+                <div class="subsection-title ble-connection-title"><div><h3>连接状态 <span class="ble-connection-status" data-shared-ble-status>未连接</span></h3><p>输入设备 SN/名称可直接连接；也可先扫描，再从列表选择设备。</p></div><div class="ble-actions"><button type="button" data-shared-ble-scan>扫描设备</button><button type="button" class="primary" data-shared-ble-connect>连接设备</button><button type="button" class="danger" data-shared-ble-disconnect disabled>断开连接</button></div></div>
+                <div class="ble-connection-fields"><label>设备 SN/名称<input data-shared-ble-keyword placeholder="输入后可直接连接" autocomplete="off" /></label><label>扫描到的设备<select data-shared-ble-device><option value="">未扫描</option></select></label><label class="ble-auth-key-field">认证秘钥<div class="ble-auth-key-control"><input data-shared-ble-auth type="text" placeholder="16字节 HEX 或 16 位文本" autocomplete="off" /><button data-shared-ble-auth-history-toggle class="ble-auth-key-history-toggle" type="button" aria-label="展开曾用认证秘钥" aria-expanded="false">⌄</button><div data-shared-ble-auth-history class="ble-auth-key-history hidden" aria-label="曾用认证秘钥"></div></div></label><label>等待回复秒数<input data-shared-ble-timeout type="number" min="1" max="60" value="8" /></label></div>
               </div>
             </div>
             <footer class="mqtt-case-dialog-foot"><span>认证密钥不会写入日志或报告。</span><button type="submit">完成</button></footer>
@@ -1048,7 +1048,6 @@
     <script type="module" src="/app.js"></script>
     <script type="module" src="/shared-ble-connection.mjs"></script>
     <script type="module" src="/consistency.mjs"></script>
-    <script type="module" src="/ble-auth-key-history.mjs"></script>
     <script type="module" src="/performance.mjs"></script>
     <script type="module" src="/embedded-broker.mjs"></script>
   </body>

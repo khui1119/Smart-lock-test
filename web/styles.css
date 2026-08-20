@@ -98,8 +98,34 @@ body {
   background: #f8fafc;
 }
 
+.ble-connection-card-primary.shared-ble-connection {
+  margin-top: 0;
+  padding: 14px;
+}
+
 .shared-ble-connection .ble-connection-fields {
   margin-top: 12px;
+}
+
+.consistency-test-parameters {
+  margin: 16px 0 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 14px 14px;
+  background: #fbfcfe;
+}
+
+.consistency-test-parameters legend {
+  padding: 0 6px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.consistency-test-parameters p {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .consistency-panel-head {
@@ -1485,7 +1511,7 @@ span {
   align-items: center;
   flex: 0 1 auto;
   width: fit-content;
-  max-width: min(360px, 100%);
+  max-width: min(240px, 100%);
   min-height: 24px;
   overflow: hidden;
   border: 1px solid var(--line);
@@ -1526,8 +1552,29 @@ span {
 
 .ble-connection-fields {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
+}
+
+.ble-connection-profile {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 10px;
+  border-top: 1px dashed var(--line);
+  padding-top: 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.ble-connection-profile output {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ble-auth-key-control {
@@ -2352,7 +2399,6 @@ pre {
 
   .ble-config-body,
   .ble-resource-grid,
-  .ble-connection-fields,
   .ble-network-fields,
   .ble-mqtt-fields,
   .mqtt-connection-fields,
@@ -2363,6 +2409,10 @@ pre {
   .mqtt-case-fields,
   .workflow-step-grid {
     grid-template-columns: 1fr;
+  }
+
+  .ble-connection-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .mqtt-case-fields .json-field,
@@ -2560,6 +2610,10 @@ pre {
   }
 
   .consistency-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .ble-connection-fields {
     grid-template-columns: 1fr;
   }
 

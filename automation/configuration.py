@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from automation.connection_parameters import connection_parameter_schema
 from automation.runtime_paths import data_path, resource_path, seed_data_file
 
 
@@ -159,6 +160,7 @@ def browser_configuration(loaded: dict[str, Any]) -> dict[str, Any]:
     return {
         "environment": loaded["environment"],
         "fields": fields,
+        "parameterSchema": connection_parameter_schema(),
         "runtime": {
             "mqttKeepalive": mqtt.get("keepalive", 30),
             "mqttSessionReadyTimeout": mqtt.get("sessionReadyTimeout", 10),

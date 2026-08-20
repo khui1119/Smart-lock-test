@@ -999,10 +999,10 @@ def test_ble_page_uses_grouped_connection_collapsible_resources_and_shared_robot
     mqtt_config = index_html.split('<section class="mqtt-config panel" id="mqttConfig">', 1)[1].split("</section>", 1)[0]
 
     assert 'class="ble-config-body"' in index_html
-    assert 'class="ble-connection-card"' in index_html
+    assert 'class="ble-connection-card shared-ble-connection ble-connection-card-primary"' in index_html
     assert 'class="ble-network-card"' in index_html
-    assert index_html.index('class="ble-network-card"') < index_html.index('class="ble-connection-card"')
-    connection_card = index_html.split('class="ble-connection-card"', 1)[1].split("</div>\n        </div>", 1)[0]
+    assert index_html.index('class="ble-network-card"') < index_html.index('class="ble-connection-card shared-ble-connection ble-connection-card-primary"')
+    connection_card = index_html.split('class="ble-connection-card shared-ble-connection ble-connection-card-primary"', 1)[1].split("</div>\n        </div>", 1)[0]
     assert 'class="subsection-title ble-connection-title"' in connection_card
     assert 'class="ble-actions"' in connection_card
     assert 'id="bleScan"' in connection_card
