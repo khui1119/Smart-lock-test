@@ -177,6 +177,49 @@ body {
   font-size: 12px;
 }
 
+.wifi-performance-toolbar span {
+  margin-left: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.wifi-performance-toolbar .is-connected [data-wifi-ble-summary] {
+  color: #16794c;
+}
+
+.performance-dialog-source {
+  display: none !important;
+}
+
+.performance-config-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 58px;
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #f8fafc;
+}
+
+.performance-config-summary strong,
+.performance-config-summary span {
+  display: block;
+}
+
+.performance-config-summary span {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.performance-config-summary button {
+  flex: 0 0 auto;
+  min-height: 40px;
+  white-space: nowrap;
+}
+
 .check-field {
   display: flex !important;
   min-height: 42px;
@@ -656,6 +699,116 @@ span {
   width: min(1040px, calc(100vw - 32px));
 }
 
+.performance-dialog {
+  width: min(1040px, calc(100vw - 32px));
+}
+
+.performance-dialog-form {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 42px);
+}
+
+.performance-dialog-scroll {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.performance-dialog-scroll .shared-ble-connection {
+  margin-top: 0;
+}
+
+.performance-dialog [data-wifi-config-content] {
+  display: grid;
+  gap: 14px;
+}
+
+.performance-dialog [data-wifi-config-content] > .performance-form-grid,
+.performance-dialog #wifiCommonParameterGrid {
+  grid-template-columns: repeat(3, minmax(160px, 1fr));
+}
+
+.performance-dialog :is(button, input, select, textarea):focus-visible,
+.performance-config-summary button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.performance-dialog .dialog-close {
+  flex: 0 0 auto;
+  min-width: 42px;
+  min-height: 42px;
+  padding: 6px 12px;
+  font-size: 22px;
+  line-height: 1;
+}
+
+.performance-warning {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid #d8ad55;
+  border-radius: 9px;
+  background: #fff8e8;
+  color: #6b4b0f;
+}
+
+.performance-warning span {
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.wifi-multi-device-list {
+  display: grid;
+  gap: 9px;
+}
+
+.wifi-multi-device-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(160px, 1fr));
+  align-items: end;
+  gap: 9px;
+  padding: 11px 54px 11px 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.wifi-multi-device-row label {
+  min-width: 0;
+}
+
+.wifi-multi-device-row input {
+  width: 100%;
+}
+
+.wifi-multi-remove {
+  position: absolute;
+  top: 25px;
+  right: 10px;
+  min-width: 38px;
+  padding-inline: 10px;
+}
+
+.wifi-multi-device-status {
+  grid-column: 1 / -1;
+  min-height: 18px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.wifi-multi-device-row[data-state="completed"] {
+  border-color: color-mix(in srgb, #16794c 60%, var(--line));
+}
+
+.wifi-multi-device-row[data-state="failed"] {
+  border-color: #d55b5b;
+}
+
 .ble-multi-form {
   display: flex;
   flex-direction: column;
@@ -711,7 +864,7 @@ span {
 .ble-multi-device-row {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(105px, .75fr) minmax(150px, 1fr) minmax(145px, 1fr) minmax(220px, 1.45fr);
+  grid-template-columns: minmax(160px, .9fr) minmax(180px, 1fr) minmax(240px, 1.5fr);
   align-items: end;
   gap: 9px;
   padding: 11px 54px 11px 11px;
@@ -756,11 +909,21 @@ span {
 @media (max-width: 900px) {
   .ble-multi-summary { grid-template-columns: 1fr; }
   .ble-multi-device-row { grid-template-columns: 1fr 1fr; }
+  .wifi-multi-device-row,
+  .performance-dialog [data-wifi-config-content] > .performance-form-grid,
+  .performance-dialog #wifiCommonParameterGrid { grid-template-columns: 1fr 1fr; }
 }
 
 @media (max-width: 560px) {
   .ble-multi-device-row { grid-template-columns: 1fr; }
   .ble-multi-device-status { grid-column: 1; }
+  .wifi-multi-device-row,
+  .performance-dialog [data-wifi-config-content] > .performance-form-grid,
+  .performance-dialog #wifiCommonParameterGrid { grid-template-columns: 1fr; }
+  .wifi-multi-device-status { grid-column: 1; }
+  .performance-dialog { width: calc(100vw - 16px); }
+  .performance-dialog-scroll { padding: 12px; }
+  .performance-config-summary { align-items: stretch; flex-direction: column; }
 }
 
 .profile-manager-dialog {
@@ -2347,6 +2510,9 @@ pre {
   .performance-output {
     grid-column: 1;
     grid-row: auto;
+    min-width: 0;
+    width: 100%;
+    max-width: 100%;
   }
 
   .performance-output {
@@ -2394,6 +2560,9 @@ pre {
 
   .application-sidebar {
     position: static;
+    min-width: 0;
+    width: 100%;
+    max-width: 100%;
     height: auto;
     border-right: 0;
     border-bottom: 1px solid var(--line);
@@ -2401,6 +2570,40 @@ pre {
 
   .application-nav {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .application-nav button,
+  .application-brand,
+  .shell,
+  .topbar,
+  .performance-workspace {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .shell {
+    width: 100%;
+    padding: 12px;
+  }
+
+  .performance-common-head {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .performance-common-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .performance-panel-head {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .performance-panel-head .performance-actions {
+    flex-wrap: wrap;
+    justify-content: flex-start;
   }
 
   .performance-form-grid,

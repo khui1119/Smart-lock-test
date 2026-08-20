@@ -43,13 +43,9 @@ def build_ble_multi_device_config(
     prepared: list[dict[str, Any]] = []
     ports: set[str] = set()
     targets: set[str] = set()
-    names: set[str] = set()
     for index, raw in enumerate(devices, start=1):
         if not isinstance(raw, dict):
             raise protocol.ProtocolError(f"第 {index} 台设备配置格式错误")
-        name = str(raw.get("name") or f"设备 {index}").strip()
-        if not 1 <= len(name) <= 32:
-            raise protocol.ProtocolError(f"第 {index} 台设备名称长度必须为 1~32 个字符")
         merged = {
             **base,
             "port": raw.get("port"),
@@ -59,16 +55,13 @@ def build_ble_multi_device_config(
         command, public_config = build_ble_performance_command(merged)
         port_key = public_config["port"].casefold()
         target_key = public_config["target"].casefold()
-        name_key = name.casefold()
+        name = public_config["target"]
         if port_key in ports:
             raise protocol.ProtocolError(f"ESP32 串口重复：{public_config['port']}")
         if target_key in targets:
             raise protocol.ProtocolError(f"目标锁重复：{public_config['target']}")
-        if name_key in names:
-            raise protocol.ProtocolError(f"设备名称重复：{name}")
         ports.add(port_key)
         targets.add(target_key)
-        names.add(name_key)
         device_id = f"device-{index}"
         public_config.update({"deviceId": device_id, "deviceName": name})
         prepared.append({
@@ -91,7 +84,6 @@ def build_ble_multi_device_config(
         "devices": [
             {
                 "id": item["id"],
-                "name": item["name"],
                 "port": item["config"]["port"],
                 "target": item["config"]["target"],
             }

@@ -650,15 +650,13 @@
         <section class="panel performance-common-settings" aria-label="WiFi测试公共设置">
           <div class="performance-common-head">
             <div><span class="section-kicker">DA16200 / IPERF2</span><h2>测试环境</h2></div>
-            <div class="wifi-suite-actions"><button type="button" id="wifiExportAll" disabled>导出Ping/TCP/UDP总报告</button><output id="wifiAggregateMessage" aria-live="polite"></output></div>
+            <div class="performance-common-actions wifi-performance-toolbar">
+              <button type="button" id="openWifiBleDialog">BLE 门锁连接 <span data-wifi-ble-summary>未连接</span></button>
+              <button type="button" id="openWifiMultiDevice">多设备并行 <span data-wifi-multi-count>0/5</span></button>
+              <button type="button" id="wifiExportAll" disabled>导出 Ping/TCP/UDP 总报告</button>
+            </div>
           </div>
-          <div class="performance-form-grid">
-            <label>iperf2路径<input id="wifiIperfPath" value="D:\T\iperf2\iperf.exe" autocomplete="off" /></label>
-          </div>
-          <div class="shared-ble-connection" data-shared-ble-connection>
-            <div class="subsection-title ble-connection-title"><div><h3>BLE 门锁连接 <span class="ble-connection-status" data-shared-ble-status>未连接</span></h3><p>用于让门锁扫描目标 WiFi，并读取锁端看到的 WiFi RSSI。</p></div><div class="ble-actions"><button type="button" data-shared-ble-scan>扫描设备</button><button type="button" class="primary" data-shared-ble-connect>连接选中</button><button type="button" class="danger" data-shared-ble-disconnect disabled>断开连接</button></div></div>
-            <div class="ble-connection-fields"><label>搜索 SN/名称<input data-shared-ble-keyword autocomplete="off" /></label><label>扫描到的设备<select data-shared-ble-device><option value="">未扫描</option></select></label><label class="ble-auth-key-field">认证秘钥<div class="ble-auth-key-control"><input data-shared-ble-auth type="text" placeholder="16字节 HEX 或 16 位文本" autocomplete="off" /><button data-shared-ble-auth-history-toggle class="ble-auth-key-history-toggle" type="button" aria-label="展开曾用认证秘钥" aria-expanded="false">⌄</button><div data-shared-ble-auth-history class="ble-auth-key-history hidden" aria-label="曾用认证秘钥"></div></div></label><label>等待回复秒数<input data-shared-ble-timeout type="number" min="1" max="60" value="8" /></label></div>
-          </div>
+          <output id="wifiAggregateMessage" class="performance-action-message" aria-live="polite"></output>
           <div class="wifi-iperf-instructions" aria-label="DA16200 iperf服务启动步骤">
             <p>设备端执行 <code>dpm off</code> 关闭低功耗后进入 <code>NET</code> 目录，按需启动下面的 TCP 或 UDP 服务。</p>
             <div class="wifi-command-row">
@@ -889,6 +887,43 @@
           <div class="performance-output-head"><h2>实时输出</h2><button type="button" data-performance-clear>清空输出</button></div>
           <pre id="wifiPerformanceOutput">等待开始测试</pre>
         </section>
+
+        <dialog id="wifiBleConnectionDialog" class="mqtt-case-dialog performance-dialog wifi-ble-dialog">
+          <form method="dialog" class="performance-dialog-form">
+            <header class="mqtt-case-dialog-head"><div><span class="section-kicker">LOCK-SIDE RSSI</span><h2>BLE 门锁连接</h2><p>连接并认证门锁，用于通过蓝牙扫描获取锁端看到的 WiFi RSSI。</p></div><button type="submit" class="dialog-close" aria-label="关闭 BLE 门锁连接弹窗">×</button></header>
+            <div class="performance-dialog-scroll">
+              <div class="shared-ble-connection" data-shared-ble-connection>
+                <div class="subsection-title ble-connection-title"><div><h3>连接状态 <span class="ble-connection-status" data-shared-ble-status>未连接</span></h3><p>也可直接输入设备 SN 后连接，不要求先扫描。</p></div><div class="ble-actions"><button type="button" data-shared-ble-scan>扫描设备</button><button type="button" class="primary" data-shared-ble-connect>连接选中</button><button type="button" class="danger" data-shared-ble-disconnect disabled>断开连接</button></div></div>
+                <div class="ble-connection-fields"><label>搜索 SN/名称<input data-shared-ble-keyword autocomplete="off" /></label><label>扫描到的设备<select data-shared-ble-device><option value="">未扫描</option></select></label><label class="ble-auth-key-field">认证秘钥<div class="ble-auth-key-control"><input data-shared-ble-auth type="text" placeholder="16字节 HEX 或 16 位文本" autocomplete="off" /><button data-shared-ble-auth-history-toggle class="ble-auth-key-history-toggle" type="button" aria-label="展开曾用认证秘钥" aria-expanded="false">⌄</button><div data-shared-ble-auth-history class="ble-auth-key-history hidden" aria-label="曾用认证秘钥"></div></div></label><label>等待回复秒数<input data-shared-ble-timeout type="number" min="1" max="60" value="8" /></label></div>
+              </div>
+            </div>
+            <footer class="mqtt-case-dialog-foot"><span>认证密钥不会写入日志或报告。</span><button type="submit">完成</button></footer>
+          </form>
+        </dialog>
+
+        <dialog id="wifiConfigDialog" class="mqtt-case-dialog performance-dialog wifi-config-dialog">
+          <form method="dialog" class="performance-dialog-form">
+            <header class="mqtt-case-dialog-head"><div><span class="section-kicker">TEST SETTINGS</span><h2 data-wifi-config-title>测试参数与结果判定</h2><p>仅收起页面配置，不改变原有测试逻辑和已填写内容。</p></div><button type="submit" class="dialog-close" aria-label="关闭测试参数弹窗">×</button></header>
+            <div class="performance-dialog-scroll">
+              <fieldset class="performance-config-group"><legend>公共参数</legend><div id="wifiCommonParameterGrid" class="performance-form-grid"><label>iperf2 路径<input id="wifiIperfPath" value="D:\T\iperf2\iperf.exe" autocomplete="off" /></label></div></fieldset>
+              <div data-wifi-config-content></div>
+            </div>
+            <footer class="mqtt-case-dialog-foot"><output data-wifi-config-message aria-live="polite">修改会自动保存。</output><button type="submit" class="primary" data-wifi-config-apply>应用并关闭</button></footer>
+          </form>
+        </dialog>
+
+        <dialog id="wifiMultiDeviceDialog" class="mqtt-case-dialog performance-dialog wifi-multi-dialog">
+          <form method="dialog" class="performance-dialog-form">
+            <header class="mqtt-case-dialog-head"><div><span class="section-kicker">MULTI LOCK · WIFI</span><h2>多锁 WiFi 性能并行测试</h2><p>所有锁复用当前测试项的公共参数与判定阈值，在集合点同步开始。</p></div><output class="performance-state" data-wifi-multi-state>未运行</output></header>
+            <div class="performance-dialog-scroll">
+              <aside class="performance-warning" role="note"><strong>同时测试多台可能会影响性能</strong><span>电脑、AP、Broker 和网络带宽会承受叠加负载；报告按每台锁分别统计。</span></aside>
+              <section class="ble-multi-summary"><div><span>当前测试项</span><strong data-wifi-multi-test>—</strong></div><p>多设备模式不复用单把锁的 BLE 会话，因此不采集锁端 WiFi RSSI。</p><div class="ble-multi-toolbar"><button type="button" data-wifi-multi-add>添加设备</button><span>最多 5 台</span></div></section>
+              <div class="wifi-multi-device-list" data-wifi-multi-devices></div>
+              <p class="performance-hint" data-wifi-multi-message>至少配置 1 台设备。纯网络测试无需填写 UUID；MQTT 类测试必须填写。</p>
+            </div>
+            <footer class="mqtt-case-dialog-foot"><div class="ble-multi-run-actions"><button type="button" class="primary" data-wifi-multi-run>开始并行测试</button><button type="button" class="danger" data-wifi-multi-stop disabled>停止全部</button><button type="button" data-wifi-multi-export disabled>导出汇总报告</button></div><button type="submit">关闭</button></footer>
+          </form>
+        </dialog>
       </section>
 
       <section id="blePerformanceWorkspace" class="performance-workspace hidden" aria-labelledby="blePerformanceTitle">

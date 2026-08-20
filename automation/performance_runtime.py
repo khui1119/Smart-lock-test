@@ -615,6 +615,8 @@ class WifiPerformanceSession:
     wifi_rssi_thread: threading.Thread | None = None
     wifi_rssi_stop: threading.Event = field(default_factory=threading.Event)
     wifi_rssi_sampling_started: bool = False
+    start_barrier: threading.Barrier | None = None
+    run_started_at: float | None = None
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     def start(self) -> None:
@@ -623,6 +625,9 @@ class WifiPerformanceSession:
     def _run(self) -> None:
         creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         try:
+            if self.start_barrier is not None:
+                self.start_barrier.wait(timeout=15.0)
+            self.run_started_at = time.time()
             test_type = self.config["testType"]
             if test_type == "mqtt-concurrency":
                 with self.lock:
@@ -1300,16 +1305,22 @@ class WifiPerformanceSession:
 
 _WIFI_SESSIONS: dict[str, WifiPerformanceSession] = {}
 _WIFI_SESSIONS_LOCK = threading.Lock()
+_WIFI_START_LOCK = threading.Lock()
 
 
 def start_wifi_performance(body: dict[str, Any]) -> dict[str, Any]:
     command, config = build_wifi_command(body)
     session_id = uuid.uuid4().hex
-    with _WIFI_SESSIONS_LOCK:
-        if any(item.state in {"starting", "running"} for item in _WIFI_SESSIONS.values()):
-            raise protocol.ProtocolError("已有WiFi性能测试正在运行，请先停止当前测试")
-        session = WifiPerformanceSession(session_id, command, config)
-        _WIFI_SESSIONS[session_id] = session
+    with _WIFI_START_LOCK:
+        from automation.wifi_multi_device_runtime import wifi_multi_device_active
+
+        if wifi_multi_device_active():
+            raise protocol.ProtocolError("已有多设备 WiFi 性能测试正在运行，请先停止当前测试")
+        with _WIFI_SESSIONS_LOCK:
+            if any(item.state in {"starting", "running"} for item in _WIFI_SESSIONS.values()):
+                raise protocol.ProtocolError("已有WiFi性能测试正在运行，请先停止当前测试")
+            session = WifiPerformanceSession(session_id, command, config)
+            _WIFI_SESSIONS[session_id] = session
     session.start()
     return {"ok": True, "sessionId": session_id, "command": subprocess.list2cmdline(command), "config": config}
 

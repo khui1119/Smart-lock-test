@@ -23,7 +23,6 @@ def _body(device_count: int = 2) -> dict:
         "thresholds": {"maxFailureRate": 1, "maxQueryRttMs": 1000},
         "devices": [
             {
-                "name": f"锁 {index}",
                 "port": f"COM{index}",
                 "target": f"LOCK-{index}",
                 "authKey": "01234567890123456789012345678901",
@@ -230,6 +229,6 @@ def test_multi_device_report_contains_summary_and_individual_reports(tmp_path, m
     html = (tmp_path / result["html"].split("\\")[-1]).read_text(encoding="utf-8")
     markdown = (tmp_path / result["markdown"].split("\\")[-1]).read_text(encoding="utf-8")
     assert "设备对比" in html
-    assert "锁 1" in html and "LOCK-2" in html
+    assert "LOCK-1" in html and "LOCK-2" in html
     assert "设备对比" in markdown
     assert "authKey" not in html

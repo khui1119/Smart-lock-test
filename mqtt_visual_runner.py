@@ -72,6 +72,11 @@ from automation.performance_runtime import (
     start_wifi_performance,
     stop_wifi_performance,
 )
+from automation.wifi_multi_device_runtime import (
+    poll_wifi_multi_device,
+    start_wifi_multi_device,
+    stop_wifi_multi_device,
+)
 from automation.ble_concurrency_runtime import start_ble_concurrency, poll_ble_concurrency, stop_ble_concurrency
 from automation.ble_multi_device_runtime import (
     poll_ble_multi_device,
@@ -495,6 +500,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/performance/wifi/start":
                 self.write_json(start_wifi_performance(body))
                 return
+            if self.path == "/api/performance/wifi-multi/start":
+                self.write_json(start_wifi_multi_device(body))
+                return
             if self.path == "/api/consistency/start":
                 self.write_json(start_consistency_session(body))
                 return
@@ -512,6 +520,12 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.path == "/api/performance/wifi/stop":
                 self.write_json(stop_wifi_performance(body))
+                return
+            if self.path == "/api/performance/wifi-multi/poll":
+                self.write_json(poll_wifi_multi_device(body))
+                return
+            if self.path == "/api/performance/wifi-multi/stop":
+                self.write_json(stop_wifi_multi_device(body))
                 return
             if self.path == "/api/performance/ble/start":
                 self.write_json(start_ble_performance(body))

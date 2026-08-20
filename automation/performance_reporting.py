@@ -366,6 +366,7 @@ _REPORT_TEST_TYPES = {
     "ble-concurrency": "BLE 三客户端并发压力测试",
     "parametersweep": "BLE 链路参数组合压力测试",
     "ble-multi": "多锁 BLE 性能并行测试",
+    "wifi-multi": "多锁 WiFi 性能并行测试",
 }
 
 
@@ -854,6 +855,7 @@ def _performance_report_title(record: dict[str, Any]) -> str:
         "timing": "蓝牙连接时长测试报告", "stability": "蓝牙连接稳定性测试报告",
         "cycle": "蓝牙循环连接断开测试报告", "stress": "蓝牙压力测试报告", "ble-concurrency": "BLE 三客户端并发压力测试报告",
         "ble-multi": "多锁 BLE 性能并行测试报告",
+        "wifi-multi": "多锁 WiFi 性能并行测试报告",
         "parametersweep": "BLE 链路参数组合压力测试报告",
     }
     return (ble_titles if record.get("kind") == "ble-performance" else wifi_titles).get(
@@ -1324,7 +1326,7 @@ def _safe_report_record(record: dict[str, Any]) -> dict[str, Any]:
         clean_summary["mqtt"] = clean_mqtt_summary
         clean["summary"] = clean_summary
     clean["config"] = clean_config
-    if clean.get("kind") == "ble-performance" and clean.get("testType") == "ble-multi":
+    if clean.get("testType") in {"ble-multi", "wifi-multi"}:
         clean["records"] = [
             _safe_report_record(item)
             for item in clean.get("records") or []
@@ -1337,7 +1339,7 @@ def _safe_report_record(record: dict[str, Any]) -> dict[str, Any]:
         )
         if not clean.get("evaluation"):
             clean["evaluation"] = evaluate_ble_result(clean.get("testType", ""), clean["summary"], clean_config.get("thresholds"))
-    if clean.get("kind") == "wifi-performance":
+    if clean.get("kind") == "wifi-performance" and clean.get("testType") != "wifi-multi":
         clean["evaluation"] = evaluate_wifi_result(clean.get("testType", ""), clean.get("summary") or {}, clean_config.get("thresholds"))
     return clean
 
@@ -1353,8 +1355,7 @@ def _ble_multi_device_values(record: dict[str, Any]) -> list[str]:
     if average_rtt is None:
         average_rtt = (summary.get("metrics") or summary.get("averageMetrics") or {}).get("totalMs")
     return [
-        _report_scalar(config.get("deviceName")),
-        _report_scalar(config.get("target")),
+        _report_scalar(config.get("deviceName") or config.get("target")),
         _report_scalar(config.get("port")),
         "通过" if evaluation.get("passed") and not record.get("error") else "失败",
         f"{_report_scalar(sent)} / {_report_scalar(succeeded)} / {_report_scalar(failed)}",
@@ -1367,7 +1368,7 @@ def _ble_multi_device_values(record: dict[str, Any]) -> list[str]:
 
 def _ble_multi_details_markdown(record: dict[str, Any]) -> list[str]:
     records = record.get("records") or []
-    headers = ["设备", "目标锁", "串口", "判定", "发送/成功/失败", "平均/峰值 RTT（ms）", "RSSI 最弱/平均/最强（dBm）", "断链", "说明"]
+    headers = ["设备 SN", "串口", "判定", "发送/成功/失败", "平均/峰值 RTT（ms）", "RSSI 最弱/平均/最强（dBm）", "断链", "说明"]
     lines = ["", "## 设备对比", "", "| " + " | ".join(headers) + " |", "|" + "|".join("---" for _ in headers) + "|"]
     lines.extend("| " + " | ".join(value.replace("\n", " / ") for value in _ble_multi_device_values(item)) + " |" for item in records)
     for item in records:
@@ -1379,7 +1380,7 @@ def _ble_multi_details_markdown(record: dict[str, Any]) -> list[str]:
 
 def _ble_multi_details_html(record: dict[str, Any]) -> str:
     records = record.get("records") or []
-    headers = ["设备", "目标锁", "串口", "判定", "发送/成功/失败", "平均/峰值 RTT（ms）", "RSSI 最弱/平均/最强（dBm）", "断链", "说明"]
+    headers = ["设备 SN", "串口", "判定", "发送/成功/失败", "平均/峰值 RTT（ms）", "RSSI 最弱/平均/最强（dBm）", "断链", "说明"]
     head = "".join(f"<th>{html.escape(value)}</th>" for value in headers)
     body = "".join(
         "<tr>" + "".join(f"<td>{html.escape(value)}</td>" for value in _ble_multi_device_values(item)) + "</tr>"
@@ -1395,6 +1396,52 @@ def _ble_multi_details_html(record: dict[str, Any]) -> str:
         label = config.get("deviceName") or config.get("target") or "设备"
         details.append(f'<details class="report-details"><summary>{html.escape(str(label))} 详细指标</summary><div class="table-wrap"><table><thead><tr><th>指标</th><th>数值</th></tr></thead><tbody>{rows}</tbody></table></div></details>')
     return f'<h2>设备对比</h2><div class="table-wrap"><table class="report-table--wide"><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>' + "".join(details)
+
+
+def _wifi_multi_device_values(record: dict[str, Any]) -> list[str]:
+    config = record.get("config") or {}
+    summary = record.get("summary") or {}
+    evaluation = record.get("evaluation") or {}
+    test_type = str(record.get("testType") or "")
+    primary = "-"
+    if test_type == "ping":
+        primary = f"平均 { _report_scalar(summary.get('averageMs')) } ms / 丢包 { _report_scalar(summary.get('lossPercent')) }%"
+    elif test_type in {"tcp", "stress", "mqtt-blocking"}:
+        primary = f"吞吐 { _report_scalar(summary.get('throughputMbps')) } Mbps"
+    elif test_type == "udp":
+        primary = f"吞吐 { _report_scalar(summary.get('throughputMbps')) } Mbps / 丢包 { _report_scalar(summary.get('lossPercent')) }%"
+    elif test_type in {"mqtt-concurrency", "wifi-stability"}:
+        mqtt = summary.get("mqtt") or {}
+        primary = f"成功 { _report_scalar(mqtt.get('received')) } / 超时 { _report_scalar(mqtt.get('timedOut')) }"
+    return [
+        _report_scalar(config.get("deviceSn")),
+        _report_scalar(config.get("host")),
+        _report_scalar((config.get("mqtt") or {}).get("uuid")),
+        "通过" if evaluation.get("passed") and not record.get("error") else "失败",
+        primary,
+        _report_scalar(record.get("elapsedSeconds")),
+        _report_scalar(record.get("error") or evaluation.get("message")),
+    ]
+
+
+def _wifi_multi_details_markdown(record: dict[str, Any]) -> list[str]:
+    headers = ["设备 SN", "目标 IP", "设备 UUID", "判定", "关键指标", "耗时（s）", "说明"]
+    rows = [_wifi_multi_device_values(item) for item in record.get("records") or []]
+    lines = ["", "## 设备对比", "", "| " + " | ".join(headers) + " |", "|" + "|".join("---" for _ in headers) + "|"]
+    lines.extend("| " + " | ".join(value.replace("\n", " / ") for value in row) + " |" for row in rows)
+    lines.extend(["", "> 同时测试多台可能会影响性能。多设备模式未绑定每台锁的独立 BLE 会话，因此未采集锁端 WiFi RSSI。"])
+    return lines
+
+
+def _wifi_multi_details_html(record: dict[str, Any]) -> str:
+    headers = ["设备 SN", "目标 IP", "设备 UUID", "判定", "关键指标", "耗时（s）", "说明"]
+    head = "".join(f"<th>{html.escape(value)}</th>" for value in headers)
+    body = "".join(
+        "<tr>" + "".join(f"<td>{html.escape(value)}</td>" for value in _wifi_multi_device_values(item)) + "</tr>"
+        for item in record.get("records") or []
+    )
+    note = '<p class="report-note">同时测试多台可能会影响性能。多设备模式未绑定每台锁的独立 BLE 会话，因此未采集锁端 WiFi RSSI。</p>'
+    return f'<h2>设备对比</h2>{note}<div class="table-wrap"><table class="report-table--wide"><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>'
 
 
 _safe_record = _safe_report_record
@@ -1653,6 +1700,8 @@ def _markdown(payload: dict[str, Any]) -> str:
         lines.extend(_ble_stress_details_markdown(record))
     if record.get("kind") == "ble-performance" and record.get("testType") == "ble-multi":
         lines.extend(_ble_multi_details_markdown(record))
+    if record.get("kind") == "wifi-performance" and record.get("testType") == "wifi-multi":
+        lines.extend(_wifi_multi_details_markdown(record))
     if record.get("testType") in {"mqtt-concurrency", "ble-concurrency"}:
         lines.extend(_concurrency_details_markdown(record))
     if record.get("testType") in {"mqtt-blocking", "mqtt-concurrency"}:
@@ -1697,6 +1746,8 @@ def _html(payload: dict[str, Any]) -> str:
                 sections += _ble_stress_details_html(record)
             if record.get("testType") == "ble-multi":
                 sections += _ble_multi_details_html(record)
+            if record.get("testType") == "wifi-multi":
+                sections += _wifi_multi_details_html(record)
             if record.get("testType") in {"mqtt-concurrency", "ble-concurrency"}:
                 sections += _concurrency_details_html(record)
             if record.get("testType") in {"mqtt-blocking", "mqtt-concurrency"}:
@@ -1768,22 +1819,23 @@ def save_performance_report(body: dict[str, Any]) -> dict[str, Any]:
     REPORT_ROOT.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     payload = {"generatedAt": datetime.now().isoformat(timespec="seconds"), "record": clean}
-    prefix = "wifi_performance_suite" if clean.get("kind") == "wifi-performance-suite" else ("ble_multi_device" if clean.get("testType") == "ble-multi" else "ble_performance" if clean.get("kind") == "ble-performance" else "wifi_performance")
+    prefix = "wifi_performance_suite" if clean.get("kind") == "wifi-performance-suite" else ("wifi_multi_device" if clean.get("testType") == "wifi-multi" else "ble_multi_device" if clean.get("testType") == "ble-multi" else "ble_performance" if clean.get("kind") == "ble-performance" else "wifi_performance")
     paths = {ext: REPORT_ROOT / f"{prefix}_{stamp}.{ext}" for ext in ("json", "md", "html")}
     paths["json"].write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     paths["md"].write_text(_markdown(payload), encoding="utf-8")
     paths["html"].write_text(_html(payload), encoding="utf-8")
     response = {"ok": True, "json": str(paths["json"]), "markdown": str(paths["md"]), "html": str(paths["html"]), "viewUrl": f"/reports/{paths['html'].name}", "readOnly": True}
-    if clean.get("testType") == "ble-multi":
+    if clean.get("testType") in {"ble-multi", "wifi-multi"}:
         device_reports = []
         for index, item in enumerate(clean.get("records") or [], start=1):
             device_payload = {"generatedAt": payload["generatedAt"], "record": item}
-            device_paths = {ext: REPORT_ROOT / f"ble_performance_{stamp}_device_{index}.{ext}" for ext in ("json", "md", "html")}
+            device_prefix = "ble_performance" if clean.get("testType") == "ble-multi" else "wifi_performance"
+            device_paths = {ext: REPORT_ROOT / f"{device_prefix}_{stamp}_device_{index}.{ext}" for ext in ("json", "md", "html")}
             device_paths["json"].write_text(json.dumps(device_payload, ensure_ascii=False, indent=2), encoding="utf-8")
             device_paths["md"].write_text(_markdown(device_payload), encoding="utf-8")
             device_paths["html"].write_text(_html(device_payload), encoding="utf-8")
             device_reports.append({
-                "device": (item.get("config") or {}).get("deviceName") or f"设备 {index}",
+                "device": (item.get("config") or {}).get("deviceName") or (item.get("config") or {}).get("deviceSn") or f"设备 {index}",
                 "json": str(device_paths["json"]),
                 "markdown": str(device_paths["md"]),
                 "html": str(device_paths["html"]),

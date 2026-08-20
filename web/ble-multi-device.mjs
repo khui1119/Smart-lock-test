@@ -13,8 +13,7 @@ function safeStoredDevices() {
   try {
     const value = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
     if (!Array.isArray(value)) return [];
-    return value.slice(0, MAX_DEVICES).map((item, index) => ({
-      name: String(item?.name || `设备 ${index + 1}`),
+    return value.slice(0, MAX_DEVICES).map((item) => ({
       port: String(item?.port || ""),
       target: String(item?.target || ""),
     }));
@@ -59,7 +58,6 @@ export function initBleMultiDevice({ postJson, getActiveConfig, appendOutput, ge
   function saveRows() {
     try {
       const safe = rows().map((row) => ({
-        name: row.querySelector("[data-field=name]").value,
         port: row.querySelector("[data-field=port]").value,
         target: row.querySelector("[data-field=target]").value,
       }));
@@ -88,9 +86,8 @@ export function initBleMultiDevice({ postJson, getActiveConfig, appendOutput, ge
     row.dataset.deviceId = `device-${index}`;
 
     const fields = [
-      ["设备名称", "name", "input"],
       ["ESP32 串口", "port", "select"],
-      ["目标 SN/名称", "target", "input"],
+      ["设备 SN", "target", "input"],
       ["认证密钥", "authKey", "input"],
     ];
     fields.forEach(([labelText, fieldName, tag]) => {
@@ -99,7 +96,6 @@ export function initBleMultiDevice({ postJson, getActiveConfig, appendOutput, ge
       const field = document.createElement(tag);
       field.dataset.field = fieldName;
       field.autocomplete = "off";
-      if (fieldName === "name") field.value = data.name || `设备 ${index}`;
       if (fieldName === "target") field.value = data.target || "";
       if (fieldName === "authKey") field.value = getDefaultAuthKey() || "";
       if (fieldName === "port") fillPortSelect(field, data.port || "");
@@ -144,7 +140,6 @@ export function initBleMultiDevice({ postJson, getActiveConfig, appendOutput, ge
 
   function currentDevices() {
     return rows().map((row) => ({
-      name: row.querySelector("[data-field=name]").value.trim(),
       port: row.querySelector("[data-field=port]").value,
       target: row.querySelector("[data-field=target]").value.trim(),
       authKey: row.querySelector("[data-field=authKey]").value,
@@ -235,8 +230,8 @@ export function initBleMultiDevice({ postJson, getActiveConfig, appendOutput, ge
       return;
     }
     const devices = currentDevices();
-    if (!devices.length || devices.some((item) => !item.name || !item.port || !item.target || !item.authKey)) {
-      message.textContent = "请完整填写每台设备的名称、ESP32 串口、目标 SN/名称和认证密钥。";
+    if (!devices.length || devices.some((item) => !item.port || !item.target || !item.authKey)) {
+      message.textContent = "请完整填写每台设备的 ESP32 串口、设备 SN 和认证密钥。";
       return;
     }
     Object.assign(session, { id: "", cursor: 0, record: null });
@@ -298,7 +293,7 @@ export function initBleMultiDevice({ postJson, getActiveConfig, appendOutput, ge
   }
 
   const stored = safeStoredDevices();
-  (stored.length ? stored : [{ name: "设备 1" }, { name: "设备 2" }]).forEach(addRow);
+  (stored.length ? stored : [{}, {}]).forEach(addRow);
   openButton.addEventListener("click", () => {
     refreshCurrentTest();
     dialog.showModal();

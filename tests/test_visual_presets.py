@@ -1434,3 +1434,27 @@ def test_ble_multi_device_ui_uses_compact_dialog_and_five_device_limit():
     assert '"/api/performance/ble-multi/stop"' in multi
     assert "authKey:" in multi
     assert "localStorage.setItem(STORAGE_KEY, JSON.stringify(safe))" in multi
+    assert '"设备名称"' not in multi
+    assert '["设备 SN", "target", "input"]' in multi
+
+
+def test_wifi_performance_uses_compact_dialogs_and_multi_device_entry():
+    root = Path(__file__).resolve().parents[1]
+    index = (root / "web" / "index.html").read_text(encoding="utf-8")
+    performance = (root / "web" / "performance.mjs").read_text(encoding="utf-8")
+    dialogs = (root / "web" / "wifi-performance-dialogs.mjs").read_text(encoding="utf-8")
+    multi = (root / "web" / "wifi-multi-device.mjs").read_text(encoding="utf-8")
+    styles = (root / "web" / "styles.css").read_text(encoding="utf-8")
+
+    assert 'id="wifiBleConnectionDialog"' in index
+    assert 'id="wifiConfigDialog"' in index
+    assert 'id="wifiMultiDeviceDialog"' in index
+    assert "同时测试多台可能会影响性能" in index
+    assert 'import { initWifiPerformanceDialogs } from "./wifi-performance-dialogs.mjs"' in performance
+    assert 'import { initWifiMultiDevice } from "./wifi-multi-device.mjs"' in performance
+    assert "performance-dialog-source" in dialogs
+    assert "const MAX_DEVICES = 5" in multi
+    assert '"/api/performance/wifi-multi/start"' in multi
+    assert '"/api/performance/wifi-multi/poll"' in multi
+    assert '"/api/performance/wifi-multi/stop"' in multi
+    assert ":focus-visible" in styles
