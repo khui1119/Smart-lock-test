@@ -1443,7 +1443,7 @@ def test_ble_multi_device_ui_uses_compact_dialog_and_five_device_limit():
 
     assert 'id="openBleMultiDevice"' in index
     assert 'id="bleMultiDeviceDialog"' in index
-    assert "多锁 BLE 性能并行测试" in index
+    assert "多锁 BLE 并行配置" in index
     assert "data-performance-panel=\"bleMultiDevice" not in index
     assert 'import { initBleMultiDevice } from "./ble-multi-device.mjs"' in performance
     assert "const MAX_DEVICES = 5" in multi
@@ -1451,10 +1451,23 @@ def test_ble_multi_device_ui_uses_compact_dialog_and_five_device_limit():
     assert '"/api/performance/ble-multi/poll"' in multi
     assert '"/api/performance/ble-multi/stop"' in multi
     assert "authKey:" in multi
-    assert "localStorage.setItem(STORAGE_KEY, JSON.stringify(safe))" in multi
+    assert "localStorage.setItem(STORAGE_KEY, JSON.stringify(savedDevices))" in multi
     assert '"设备名称"' not in multi
     assert '["设备 SN", "target", "input"]' in multi
     assert 'remove.setAttribute("aria-label", `删除第 ${index} 台设备`)' in multi
+    multi_dialog = index[index.index('id="bleMultiDeviceDialog"'):index.index('</dialog>', index.index('id="bleMultiDeviceDialog"'))]
+    assert "开始并行测试" not in multi_dialog
+    assert "停止全部" not in multi_dialog
+    assert "导出汇总报告" not in multi_dialog
+    assert 'data-ble-multi-cancel aria-label="不保存并关闭蓝牙多设备并行配置弹窗"' in multi_dialog
+    assert "data-ble-multi-save" in multi_dialog
+    assert "let savedDevices = safeStoredDevices()" in multi
+    assert 'cancelButton.addEventListener("click", () => dialog.close())' in multi
+    assert 'saveButton.addEventListener("click", () => { saveRows(); dialog.close(); })' in multi
+    assert 'dialog.addEventListener("close", () => { renderDevices(savedDevices)' in multi
+    assert "hasConfiguredDevices" in multi
+    assert "bleMultiController.start(bleConfig(type))" in performance
+    assert 'bleSession.mode === "multi"' in performance
     remove_style = styles[styles.index(".ble-multi-device-row .ble-multi-remove {"):]
     remove_style = remove_style[:remove_style.index("}")]
     assert "top: 36px" in remove_style

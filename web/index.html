@@ -1025,21 +1025,19 @@
       <dialog id="bleMultiDeviceDialog" class="mqtt-case-dialog ble-multi-dialog">
         <form method="dialog" class="ble-multi-form">
           <header class="mqtt-case-dialog-head">
-            <div><span class="section-kicker">MULTI LOCK · MULTI ESP32</span><h2>多锁 BLE 性能并行测试</h2><p>每台锁使用独立 ESP32；全部就绪后同步执行当前蓝牙性能测试项。</p></div>
-            <output class="performance-state" data-ble-multi-state>未运行</output>
+            <div><span class="section-kicker">MULTI LOCK · MULTI ESP32</span><h2>多锁 BLE 并行配置</h2><p>添加需要一起运行的锁和独立 ESP32。保存后回到测试页面，通过当前测试项的“开始”按钮统一启动。</p></div>
+            <button type="button" class="dialog-close" data-ble-multi-cancel aria-label="不保存并关闭蓝牙多设备并行配置弹窗">×</button>
           </header>
           <div class="ble-multi-scroll">
             <section class="ble-multi-summary">
-              <div><span>当前测试项</span><strong data-ble-multi-test>—</strong></div>
-              <p>测试参数、阈值、场景沿用当前测试页；设备连接信息在下方独立配置。</p>
+              <p>配置存在时，页面上的蓝牙性能“开始”按钮会运行这些设备；清空设备后恢复单设备运行。测试参数、阈值和场景沿用当前测试页。</p>
               <div class="ble-multi-toolbar"><button type="button" data-ble-multi-refresh>刷新串口</button><button type="button" data-ble-multi-add>添加设备</button><span>最多 5 台</span></div>
             </section>
             <div class="ble-multi-device-list" data-ble-multi-devices></div>
-            <p class="performance-hint" data-ble-multi-message>至少配置 1 台设备。认证密钥仅发送到对应 ESP32 内存，不保存到浏览器、日志或报告。</p>
+            <p class="performance-hint" data-ble-multi-message aria-live="polite">修改后点击“保存并关闭”提交。认证密钥仅发送到对应 ESP32 内存，不保存到浏览器、日志或报告。</p>
           </div>
           <footer class="mqtt-case-dialog-foot">
-            <div class="ble-multi-run-actions"><button type="button" class="primary" data-ble-multi-run>开始并行测试</button><button type="button" class="danger" data-ble-multi-stop disabled>停止全部</button><button type="button" data-ble-multi-export disabled>导出汇总报告</button></div>
-            <button type="submit">关闭</button>
+            <button type="button" class="primary" data-ble-multi-save>保存并关闭</button>
           </footer>
         </form>
       </dialog>
