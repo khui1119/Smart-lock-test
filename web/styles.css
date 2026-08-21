@@ -822,7 +822,7 @@ span {
 
 .wifi-multi-remove {
   position: absolute;
-  top: 25px;
+  top: 36px;
   right: 10px;
   min-width: 38px;
   padding-inline: 10px;
@@ -918,7 +918,7 @@ span {
 
 .ble-multi-device-row .ble-multi-remove {
   position: absolute;
-  top: 25px;
+  top: 36px;
   right: 10px;
   min-width: 38px;
   padding-inline: 10px;

@@ -108,6 +108,7 @@ export function initBleMultiDevice({ postJson, getActiveConfig, appendOutput, ge
     remove.type = "button";
     remove.className = "ble-multi-remove";
     remove.title = "删除该设备";
+    remove.setAttribute("aria-label", `删除第 ${index} 台设备`);
     remove.textContent = "×";
     remove.addEventListener("click", () => {
       if (session.running) return;

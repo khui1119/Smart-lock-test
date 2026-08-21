@@ -1439,6 +1439,7 @@ def test_ble_multi_device_ui_uses_compact_dialog_and_five_device_limit():
     index = (root / "web" / "index.html").read_text(encoding="utf-8")
     performance = (root / "web" / "performance.mjs").read_text(encoding="utf-8")
     multi = (root / "web" / "ble-multi-device.mjs").read_text(encoding="utf-8")
+    styles = (root / "web" / "styles.css").read_text(encoding="utf-8")
 
     assert 'id="openBleMultiDevice"' in index
     assert 'id="bleMultiDeviceDialog"' in index
@@ -1453,6 +1454,10 @@ def test_ble_multi_device_ui_uses_compact_dialog_and_five_device_limit():
     assert "localStorage.setItem(STORAGE_KEY, JSON.stringify(safe))" in multi
     assert '"设备名称"' not in multi
     assert '["设备 SN", "target", "input"]' in multi
+    assert 'remove.setAttribute("aria-label", `删除第 ${index} 台设备`)' in multi
+    remove_style = styles[styles.index(".ble-multi-device-row .ble-multi-remove {"):]
+    remove_style = remove_style[:remove_style.index("}")]
+    assert "top: 36px" in remove_style
 
 
 def test_wifi_performance_uses_compact_dialogs_and_multi_device_entry():
@@ -1480,6 +1485,9 @@ def test_wifi_performance_uses_compact_dialogs_and_multi_device_entry():
     assert '"/api/performance/wifi-multi/start"' in multi
     assert '"/api/performance/wifi-multi/poll"' in multi
     assert '"/api/performance/wifi-multi/stop"' in multi
+    remove_style = styles[styles.index(".wifi-multi-remove {"):]
+    remove_style = remove_style[:remove_style.index("}")]
+    assert "top: 36px" in remove_style
     assert ":focus-visible" in styles
     assert "flex: 0 1 auto" in styles
     assert "text-overflow: ellipsis" in styles
