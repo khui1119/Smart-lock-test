@@ -828,21 +828,6 @@ span {
   padding-inline: 10px;
 }
 
-.wifi-multi-device-status {
-  grid-column: 1 / -1;
-  min-height: 18px;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.wifi-multi-device-row[data-state="completed"] {
-  border-color: color-mix(in srgb, #16794c 60%, var(--line));
-}
-
-.wifi-multi-device-row[data-state="failed"] {
-  border-color: #d55b5b;
-}
-
 .ble-multi-form {
   display: flex;
   flex-direction: column;
@@ -954,7 +939,6 @@ span {
   .wifi-multi-device-row,
   .performance-dialog [data-wifi-config-content] > .performance-form-grid,
   .performance-dialog #wifiCommonParameterGrid { grid-template-columns: 1fr; }
-  .wifi-multi-device-status { grid-column: 1; }
   .performance-dialog { width: calc(100vw - 16px); }
   .performance-dialog-scroll { padding: 12px; }
   .performance-config-summary { align-items: stretch; flex-direction: column; }

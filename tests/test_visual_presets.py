@@ -1419,7 +1419,7 @@ def test_wifi_start_failure_is_visible_and_validates_rssi_ssid_before_request():
     assert 'const message = `启动失败：${error}`' in performance
     assert "wifiOutput.textContent = message" in performance
     assert "if (controls.message) controls.message.textContent = message" in performance
-    assert 'if (config.bleSessionId && !String(config.lockWifiSsid || "").trim())' in performance
+    assert 'if (!useMultiDevice && config.bleSessionId && !String(config.lockWifiSsid || "").trim())' in performance
     assert 'showWifiStartError(panel, "请填写锁端 WiFi SSID，用于 BLE 扫描采集 RSSI")' in performance
     assert 'byId("wifiLockRssiSsid")?.focus()' in performance
     assert 'intervalInput.id = "wifiLockRssiInterval"' in performance
@@ -1485,10 +1485,20 @@ def test_wifi_performance_uses_compact_dialogs_and_multi_device_entry():
     assert '"/api/performance/wifi-multi/start"' in multi
     assert '"/api/performance/wifi-multi/poll"' in multi
     assert '"/api/performance/wifi-multi/stop"' in multi
-    assert '[["设备 SN / UUID", "sn", data.sn], ["目标 IP", "host", data.host]]' in multi
+    assert '[["设备 SN / UUID", "sn", data.sn], ["目标 IP（MQTT 并发可留空）", "host", data.host]]' in multi
     assert 'data-field=uuid' not in multi
     assert 'sn: String(item?.sn || item?.uuid || "")' in multi
     assert "设备 SN 同时作为 MQTT UUID" in index
+    multi_dialog = index[index.index('id="wifiMultiDeviceDialog"'):index.index('</dialog>', index.index('id="wifiMultiDeviceDialog"'))]
+    assert "多锁 WiFi 并行配置" in multi_dialog
+    assert "开始并行测试" not in multi_dialog
+    assert "停止全部" not in multi_dialog
+    assert "导出汇总报告" not in multi_dialog
+    assert "保存并关闭" in multi_dialog
+    assert "storedDevices().forEach(addRow)" in multi
+    assert "hasConfiguredDevices" in multi
+    assert "wifiMultiController.start(config)" in performance
+    assert 'wifiSession.mode === "multi"' in performance
     remove_style = styles[styles.index(".wifi-multi-remove {"):]
     remove_style = remove_style[:remove_style.index("}")]
     assert "top: 36px" in remove_style
