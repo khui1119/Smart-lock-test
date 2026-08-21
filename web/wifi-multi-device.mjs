@@ -27,9 +27,12 @@ export function initWifiMultiDevice({ postJson, appendOutput, onRunningChange, o
   if (!dialog || !openButton) return null;
   const list = dialog.querySelector("[data-wifi-multi-devices]");
   const addButton = dialog.querySelector("[data-wifi-multi-add]");
+  const cancelButton = dialog.querySelector("[data-wifi-multi-cancel]");
+  const saveButton = dialog.querySelector("[data-wifi-multi-save]");
   const message = dialog.querySelector("[data-wifi-multi-message]");
   const countOutput = openButton.querySelector("[data-wifi-multi-count]");
   const session = { id: "", cursor: 0, record: null, running: false };
+  let savedDevices = storedDevices();
 
   const rows = () => [...list.querySelectorAll("[data-wifi-multi-device]")];
   const currentDevices = () => rows().map((row) => ({
@@ -39,8 +42,15 @@ export function initWifiMultiDevice({ postJson, appendOutput, onRunningChange, o
   const configuredDevices = () => currentDevices().filter((device) => device.sn || device.host);
 
   function saveRows() {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(configuredDevices())); }
+    savedDevices = configuredDevices();
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(savedDevices)); }
     catch (_) { /* Browser storage is optional. */ }
+  }
+
+  function renderDevices(devices) {
+    list.replaceChildren();
+    devices.forEach(addRow);
+    updateCount();
   }
 
   function updateCount() {
@@ -61,7 +71,7 @@ export function initWifiMultiDevice({ postJson, appendOutput, onRunningChange, o
       input.dataset.field = name;
       input.value = value || "";
       input.autocomplete = "off";
-      input.addEventListener("input", () => { saveRows(); updateCount(); });
+      input.addEventListener("input", updateCount);
       label.append(input);
       row.append(label);
     });
@@ -76,11 +86,11 @@ export function initWifiMultiDevice({ postJson, appendOutput, onRunningChange, o
       rows().forEach((item, rowIndex) => {
         item.querySelector(".wifi-multi-remove")?.setAttribute("aria-label", `删除第 ${rowIndex + 1} 台设备`);
       });
-      saveRows();
       updateCount();
     });
     row.append(remove);
     list.append(row);
+    if (session.running) row.querySelectorAll("input,button").forEach((field) => { field.disabled = true; });
     updateCount();
   }
 
@@ -88,6 +98,7 @@ export function initWifiMultiDevice({ postJson, appendOutput, onRunningChange, o
     session.running = running;
     rows().forEach((row) => row.querySelectorAll("input,button").forEach((field) => { field.disabled = running; }));
     addButton.disabled = running || rows().length >= MAX_DEVICES;
+    saveButton.disabled = running;
     onRunningChange(running);
   }
 
@@ -145,14 +156,17 @@ export function initWifiMultiDevice({ postJson, appendOutput, onRunningChange, o
     await postJson("/api/performance/wifi-multi/stop", { sessionId: session.id });
   }
 
-  storedDevices().forEach(addRow);
+  renderDevices(savedDevices);
   openButton.addEventListener("click", () => {
-    message.textContent = "设备信息自动保存。关闭后在当前测试项点击“开始”，平台将按此配置并行运行。";
+    renderDevices(savedDevices);
+    message.textContent = "修改尚未保存。点击“保存并关闭”提交；右上角 × 或 Esc 将放弃本次修改。";
     dialog.showModal();
     requestAnimationFrame(() => dialog.querySelector("input, [data-wifi-multi-add]")?.focus());
   });
-  addButton.addEventListener("click", () => { addRow(); saveRows(); dialog.querySelector("[data-wifi-multi-device]:last-child input")?.focus(); });
-  dialog.addEventListener("close", () => openButton.focus());
+  addButton.addEventListener("click", () => { addRow(); dialog.querySelector("[data-wifi-multi-device]:last-child input")?.focus(); });
+  cancelButton.addEventListener("click", () => dialog.close());
+  saveButton.addEventListener("click", () => { saveRows(); dialog.close(); });
+  dialog.addEventListener("close", () => { renderDevices(savedDevices); openButton.focus(); });
   updateCount();
   return {
     hasConfiguredDevices: () => configuredDevices().length > 0,

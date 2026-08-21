@@ -914,14 +914,14 @@
 
         <dialog id="wifiMultiDeviceDialog" class="mqtt-case-dialog performance-dialog wifi-multi-dialog">
           <form method="dialog" class="performance-dialog-form">
-            <header class="mqtt-case-dialog-head"><div><span class="section-kicker">MULTI LOCK · WIFI</span><h2>多锁 WiFi 并行配置</h2><p>添加需要一起运行的设备。保存后回到测试页面，通过当前测试项的“开始”按钮统一启动。</p></div></header>
+            <header class="mqtt-case-dialog-head"><div><span class="section-kicker">MULTI LOCK · WIFI</span><h2>多锁 WiFi 并行配置</h2><p>添加需要一起运行的设备。保存后回到测试页面，通过当前测试项的“开始”按钮统一启动。</p></div><button type="button" class="dialog-close" data-wifi-multi-cancel aria-label="不保存并关闭多设备并行配置弹窗">×</button></header>
             <div class="performance-dialog-scroll">
               <aside class="performance-warning" role="note"><strong>同时测试多台可能会影响性能</strong><span>电脑、AP、Broker 和网络带宽会承受叠加负载；报告按每台锁分别统计。</span></aside>
               <section class="ble-multi-summary"><p>配置存在时，页面上的 WiFi 测试“开始”按钮会运行这些设备；清空设备后恢复单设备运行。多设备模式不采集锁端 WiFi RSSI。</p><div class="ble-multi-toolbar"><button type="button" data-wifi-multi-add>添加设备</button><span>最多 5 台</span></div></section>
               <div class="wifi-multi-device-list" data-wifi-multi-devices></div>
-          <p class="performance-hint" data-wifi-multi-message aria-live="polite">设备信息自动保存。设备 SN 同时作为 MQTT UUID；MQTT 并发无需填写目标 IP。</p>
+          <p class="performance-hint" data-wifi-multi-message aria-live="polite">修改后点击“保存并关闭”提交。设备 SN 同时作为 MQTT UUID；MQTT 并发无需填写目标 IP。</p>
             </div>
-            <footer class="mqtt-case-dialog-foot"><button type="submit" class="primary">保存并关闭</button></footer>
+            <footer class="mqtt-case-dialog-foot"><button type="button" class="primary" data-wifi-multi-save>保存并关闭</button></footer>
           </form>
         </dialog>
       </section>

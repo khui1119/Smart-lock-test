@@ -1495,7 +1495,13 @@ def test_wifi_performance_uses_compact_dialogs_and_multi_device_entry():
     assert "停止全部" not in multi_dialog
     assert "导出汇总报告" not in multi_dialog
     assert "保存并关闭" in multi_dialog
-    assert "storedDevices().forEach(addRow)" in multi
+    assert 'data-wifi-multi-cancel aria-label="不保存并关闭多设备并行配置弹窗"' in multi_dialog
+    assert "data-wifi-multi-save" in multi_dialog
+    assert "let savedDevices = storedDevices()" in multi
+    assert 'cancelButton.addEventListener("click", () => dialog.close())' in multi
+    assert 'saveButton.addEventListener("click", () => { saveRows(); dialog.close(); })' in multi
+    assert 'dialog.addEventListener("close", () => { renderDevices(savedDevices)' in multi
+    assert 'input.addEventListener("input", updateCount)' in multi
     assert "hasConfiguredDevices" in multi
     assert "wifiMultiController.start(config)" in performance
     assert 'wifiSession.mode === "multi"' in performance
