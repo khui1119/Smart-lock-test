@@ -1442,6 +1442,9 @@ def test_ble_multi_device_ui_uses_compact_dialog_and_five_device_limit():
     styles = (root / "web" / "styles.css").read_text(encoding="utf-8")
 
     assert 'id="openBleMultiDevice"' in index
+    ble_toolbar = index[index.index('aria-label="ESP32蓝牙测试公共设置"'):]
+    ble_toolbar = ble_toolbar[:ble_toolbar.index("</div></div>")]
+    assert ble_toolbar.index('id="openBleMultiDevice"') < ble_toolbar.index('id="refreshBlePorts"')
     assert 'id="bleMultiDeviceDialog"' in index
     assert "多锁 BLE 并行配置" in index
     assert "data-performance-panel=\"bleMultiDevice" not in index
@@ -1482,6 +1485,9 @@ def test_wifi_performance_uses_compact_dialogs_and_multi_device_entry():
     styles = (root / "web" / "styles.css").read_text(encoding="utf-8")
 
     assert 'id="wifiBleConnectionDialog"' in index
+    wifi_toolbar = index[index.index('class="performance-common-actions wifi-performance-toolbar"'):]
+    wifi_toolbar = wifi_toolbar[:wifi_toolbar.index("</div>")]
+    assert wifi_toolbar.index('id="openWifiMultiDevice"') < wifi_toolbar.index('id="openWifiBleDialog"')
     assert 'id="wifiConfigDialog"' in index
     assert 'id="wifiMultiDeviceDialog"' in index
     assert "同时测试多台可能会影响性能" in index
