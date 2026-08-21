@@ -803,7 +803,7 @@ span {
 .wifi-multi-device-row {
   position: relative;
   display: grid;
-  grid-template-columns: repeat(3, minmax(160px, 1fr));
+  grid-template-columns: repeat(2, minmax(160px, 1fr));
   align-items: end;
   gap: 9px;
   padding: 11px 54px 11px 11px;

@@ -56,33 +56,25 @@ def build_wifi_multi_device_config(
     prepared: list[dict[str, Any]] = []
     sns: set[str] = set()
     hosts: set[str] = set()
-    uuids: set[str] = set()
     for index, raw in enumerate(devices, start=1):
         if not isinstance(raw, dict):
             raise protocol.ProtocolError(f"第 {index} 台设备配置格式错误")
-        sn = str(raw.get("sn") or "").strip()
+        sn = str(raw.get("sn") or raw.get("uuid") or "").strip()
         host = str(raw.get("host") or "").strip()
-        device_uuid = str(raw.get("uuid") or "").strip()
         if not 1 <= len(sn) <= 64:
-            raise protocol.ProtocolError(f"第 {index} 台设备 SN 长度必须为 1~64 个字符")
+            raise protocol.ProtocolError(f"第 {index} 台设备 SN/UUID 长度必须为 1~64 个字符")
         if sn.casefold() in sns:
-            raise protocol.ProtocolError(f"设备 SN 重复：{sn}")
+            raise protocol.ProtocolError(f"设备 SN/UUID 重复：{sn}")
         if test_type != "mqtt-concurrency":
             if not host:
                 raise protocol.ProtocolError(f"{sn} 缺少目标 IP")
             if host.casefold() in hosts:
                 raise protocol.ProtocolError(f"目标 IP 重复：{host}")
-        if test_type in MQTT_TEST_TYPES:
-            if not device_uuid:
-                raise protocol.ProtocolError(f"{sn} 缺少设备 UUID")
-            if device_uuid.casefold() in uuids:
-                raise protocol.ProtocolError(f"设备 UUID 重复：{device_uuid}")
-
         merged = copy.deepcopy(base)
         if test_type != "mqtt-concurrency":
             merged["host"] = host
         if test_type in MQTT_TEST_TYPES:
-            merged.setdefault("mqtt", {})["uuid"] = device_uuid
+            merged.setdefault("mqtt", {})["uuid"] = sn
         command, config = build_wifi_command(merged)
         device_id = f"device-{index}"
         config.update({"deviceId": device_id, "deviceSn": sn})
@@ -90,15 +82,13 @@ def build_wifi_multi_device_config(
             "id": device_id,
             "sn": sn,
             "host": host,
-            "uuid": device_uuid,
+            "uuid": sn,
             "command": command,
             "config": config,
         })
         sns.add(sn.casefold())
         if host:
             hosts.add(host.casefold())
-        if device_uuid:
-            uuids.add(device_uuid.casefold())
 
     parent_config = {
         "testType": "wifi-multi",

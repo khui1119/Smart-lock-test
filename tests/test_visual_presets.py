@@ -1485,9 +1485,16 @@ def test_wifi_performance_uses_compact_dialogs_and_multi_device_entry():
     assert '"/api/performance/wifi-multi/start"' in multi
     assert '"/api/performance/wifi-multi/poll"' in multi
     assert '"/api/performance/wifi-multi/stop"' in multi
+    assert '[["设备 SN / UUID", "sn", data.sn], ["目标 IP", "host", data.host]]' in multi
+    assert 'data-field=uuid' not in multi
+    assert 'sn: String(item?.sn || item?.uuid || "")' in multi
+    assert "设备 SN 同时作为 MQTT UUID" in index
     remove_style = styles[styles.index(".wifi-multi-remove {"):]
     remove_style = remove_style[:remove_style.index("}")]
     assert "top: 36px" in remove_style
+    row_style = styles[styles.index(".wifi-multi-device-row {"):]
+    row_style = row_style[:row_style.index("}")]
+    assert "grid-template-columns: repeat(2" in row_style
     assert ":focus-visible" in styles
     assert "flex: 0 1 auto" in styles
     assert "text-overflow: ellipsis" in styles

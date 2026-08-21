@@ -919,7 +919,7 @@
               <aside class="performance-warning" role="note"><strong>同时测试多台可能会影响性能</strong><span>电脑、AP、Broker 和网络带宽会承受叠加负载；报告按每台锁分别统计。</span></aside>
               <section class="ble-multi-summary"><div><span>当前测试项</span><strong data-wifi-multi-test>—</strong></div><p>多设备模式不复用单把锁的 BLE 会话，因此不采集锁端 WiFi RSSI。</p><div class="ble-multi-toolbar"><button type="button" data-wifi-multi-add>添加设备</button><span>最多 5 台</span></div></section>
               <div class="wifi-multi-device-list" data-wifi-multi-devices></div>
-              <p class="performance-hint" data-wifi-multi-message>至少配置 1 台设备。纯网络测试无需填写 UUID；MQTT 类测试必须填写。</p>
+          <p class="performance-hint" data-wifi-multi-message>至少配置 1 台设备。设备 SN 同时作为 MQTT UUID；MQTT 并发无需填写目标 IP。</p>
             </div>
             <footer class="mqtt-case-dialog-foot"><div class="ble-multi-run-actions"><button type="button" class="primary" data-wifi-multi-run>开始并行测试</button><button type="button" class="danger" data-wifi-multi-stop disabled>停止全部</button><button type="button" data-wifi-multi-export disabled>导出汇总报告</button></div><button type="submit">关闭</button></footer>
           </form>

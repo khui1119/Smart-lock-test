@@ -20,7 +20,7 @@ def _body(count: int = 2, test_type: str = "ping") -> dict:
         "scenario": "多锁同步网络性能测试",
         "thresholds": {"maxAverageMs": 100, "maxLossPercent": 1},
         "devices": [
-            {"sn": f"LOCK-{index}", "host": f"192.168.1.{index + 10}", "uuid": f"uuid-{index}"}
+            {"sn": f"LOCK-{index}", "host": f"192.168.1.{index + 10}"}
             for index in range(1, count + 1)
         ],
     }
@@ -52,7 +52,7 @@ def test_build_wifi_multi_rejects_six_and_duplicate_device_fields():
 
     body = _body(2)
     body["devices"][1]["sn"] = "lock-1"
-    with pytest.raises(protocol.ProtocolError, match="SN 重复"):
+    with pytest.raises(protocol.ProtocolError, match="SN/UUID 重复"):
         wifi_multi_device_runtime.build_wifi_multi_device_config(body)
 
     body = _body(2)
@@ -61,11 +61,23 @@ def test_build_wifi_multi_rejects_six_and_duplicate_device_fields():
         wifi_multi_device_runtime.build_wifi_multi_device_config(body)
 
 
-def test_mqtt_wifi_multi_uses_each_device_uuid_and_redacts_parent_password():
+def test_mqtt_wifi_multi_uses_each_device_sn_as_uuid_and_redacts_parent_password():
     prepared, config = wifi_multi_device_runtime.build_wifi_multi_device_config(_body(2, "mqtt-concurrency"))
-    assert [item["config"]["mqtt"]["uuid"] for item in prepared] == ["uuid-1", "uuid-2"]
+    assert [item["config"]["mqtt"]["uuid"] for item in prepared] == ["LOCK-1", "LOCK-2"]
+    assert [item["uuid"] for item in prepared] == ["LOCK-1", "LOCK-2"]
     assert "password" not in wifi_multi_device_runtime._public_config(prepared[0]["config"])["mqtt"]
     assert "password" not in str(config)
+
+    legacy = _body(1, "mqtt-concurrency")
+    legacy["devices"][0] = {"uuid": "LEGACY-LOCK"}
+    legacy_prepared, _ = wifi_multi_device_runtime.build_wifi_multi_device_config(legacy)
+    assert legacy_prepared[0]["sn"] == "LEGACY-LOCK"
+    assert legacy_prepared[0]["config"]["mqtt"]["uuid"] == "LEGACY-LOCK"
+
+    mismatched = _body(1, "mqtt-concurrency")
+    mismatched["devices"][0]["uuid"] = "OLD-SEPARATE-UUID"
+    mismatched_prepared, _ = wifi_multi_device_runtime.build_wifi_multi_device_config(mismatched)
+    assert mismatched_prepared[0]["config"]["mqtt"]["uuid"] == "LOCK-1"
 
 
 def test_wifi_multi_session_releases_children_at_shared_barrier(monkeypatch):
@@ -143,4 +155,6 @@ def test_wifi_multi_report_contains_comparison_and_individual_reports(tmp_path, 
     html = (tmp_path / result["html"].split("\\")[-1]).read_text(encoding="utf-8")
     assert "设备对比" in html
     assert "LOCK-1" in html and "LOCK-2" in html
+    assert "设备 SN / UUID" in html
+    assert "设备 UUID" not in html
     assert "同时测试多台可能会影响性能" in html

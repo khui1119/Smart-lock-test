@@ -1,7 +1,6 @@
 const MAX_DEVICES = 5;
 const STORAGE_KEY = "mqtt-protocol-automation.wifi-multi-devices.v1";
 const TERMINAL = new Set(["completed", "failed", "stopped"]);
-const MQTT_TYPES = new Set(["mqtt-blocking", "mqtt-concurrency", "wifi-stability"]);
 const TEST_LABELS = {
   ping: "Ping 时延与丢包",
   tcp: "TCP 吞吐量",
@@ -17,7 +16,7 @@ function storedDevices() {
     const value = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
     if (!Array.isArray(value)) return [];
     return value.slice(0, MAX_DEVICES).map((item) => ({
-      sn: String(item?.sn || ""), host: String(item?.host || ""), uuid: String(item?.uuid || ""),
+      sn: String(item?.sn || item?.uuid || ""), host: String(item?.host || ""),
     }));
   } catch (_) { return []; }
 }
@@ -48,7 +47,6 @@ export function initWifiMultiDevice({ postJson, getActiveConfig, appendOutput, e
       const safe = rows().map((row) => ({
         sn: row.querySelector("[data-field=sn]").value,
         host: row.querySelector("[data-field=host]").value,
-        uuid: row.querySelector("[data-field=uuid]").value,
       }));
       localStorage.setItem(STORAGE_KEY, JSON.stringify(safe));
     } catch (_) { /* Browser storage is optional. */ }
@@ -61,7 +59,6 @@ export function initWifiMultiDevice({ postJson, getActiveConfig, appendOutput, e
 
   function applyFieldVisibility(row) {
     row.querySelector("[data-field-wrap=host]").classList.toggle("hidden", activeType === "mqtt-concurrency");
-    row.querySelector("[data-field-wrap=uuid]").classList.toggle("hidden", !MQTT_TYPES.has(activeType));
   }
 
   function addRow(data = {}) {
@@ -71,7 +68,7 @@ export function initWifiMultiDevice({ postJson, getActiveConfig, appendOutput, e
     row.className = "wifi-multi-device-row";
     row.dataset.wifiMultiDevice = "";
     row.dataset.deviceId = `device-${index}`;
-    [["设备 SN", "sn", data.sn], ["目标 IP", "host", data.host], ["设备 UUID", "uuid", data.uuid]].forEach(([labelText, name, value]) => {
+    [["设备 SN / UUID", "sn", data.sn], ["目标 IP", "host", data.host]].forEach(([labelText, name, value]) => {
       const label = document.createElement("label");
       label.dataset.fieldWrap = name;
       label.textContent = labelText;
@@ -132,7 +129,6 @@ export function initWifiMultiDevice({ postJson, getActiveConfig, appendOutput, e
     return rows().map((row) => ({
       sn: row.querySelector("[data-field=sn]").value.trim(),
       host: row.querySelector("[data-field=host]").value.trim(),
-      uuid: row.querySelector("[data-field=uuid]").value.trim(),
     }));
   }
 
@@ -179,11 +175,11 @@ export function initWifiMultiDevice({ postJson, getActiveConfig, appendOutput, e
     const config = refreshCurrentTest();
     if (!config) return;
     const devices = currentDevices();
-    const missing = devices.some((device) => !device.sn || (activeType !== "mqtt-concurrency" && !device.host) || (MQTT_TYPES.has(activeType) && !device.uuid));
+    const missing = devices.some((device) => !device.sn || (activeType !== "mqtt-concurrency" && !device.host));
     if (!devices.length || missing) {
-      message.textContent = MQTT_TYPES.has(activeType)
-        ? "请完整填写每台设备的 SN、目标 IP（MQTT 并发除外）和设备 UUID。"
-        : "请完整填写每台设备的 SN 和目标 IP。";
+      message.textContent = activeType === "mqtt-concurrency"
+        ? "请填写每台设备的 SN / UUID。"
+        : "请完整填写每台设备的 SN / UUID 和目标 IP。";
       return;
     }
     Object.assign(session, { id: "", cursor: 0, record: null });

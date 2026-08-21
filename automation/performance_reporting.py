@@ -1416,7 +1416,6 @@ def _wifi_multi_device_values(record: dict[str, Any]) -> list[str]:
     return [
         _report_scalar(config.get("deviceSn")),
         _report_scalar(config.get("host")),
-        _report_scalar((config.get("mqtt") or {}).get("uuid")),
         "通过" if evaluation.get("passed") and not record.get("error") else "失败",
         primary,
         _report_scalar(record.get("elapsedSeconds")),
@@ -1425,7 +1424,7 @@ def _wifi_multi_device_values(record: dict[str, Any]) -> list[str]:
 
 
 def _wifi_multi_details_markdown(record: dict[str, Any]) -> list[str]:
-    headers = ["设备 SN", "目标 IP", "设备 UUID", "判定", "关键指标", "耗时（s）", "说明"]
+    headers = ["设备 SN / UUID", "目标 IP", "判定", "关键指标", "耗时（s）", "说明"]
     rows = [_wifi_multi_device_values(item) for item in record.get("records") or []]
     lines = ["", "## 设备对比", "", "| " + " | ".join(headers) + " |", "|" + "|".join("---" for _ in headers) + "|"]
     lines.extend("| " + " | ".join(value.replace("\n", " / ") for value in row) + " |" for row in rows)
@@ -1434,7 +1433,7 @@ def _wifi_multi_details_markdown(record: dict[str, Any]) -> list[str]:
 
 
 def _wifi_multi_details_html(record: dict[str, Any]) -> str:
-    headers = ["设备 SN", "目标 IP", "设备 UUID", "判定", "关键指标", "耗时（s）", "说明"]
+    headers = ["设备 SN / UUID", "目标 IP", "判定", "关键指标", "耗时（s）", "说明"]
     head = "".join(f"<th>{html.escape(value)}</th>" for value in headers)
     body = "".join(
         "<tr>" + "".join(f"<td>{html.escape(value)}</td>" for value in _wifi_multi_device_values(item)) + "</tr>"
