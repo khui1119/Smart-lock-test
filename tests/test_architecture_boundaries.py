@@ -78,7 +78,8 @@ def test_consistency_page_reuses_protocol_automation_layout():
     shared_ble = (ROOT / "web" / "shared-ble-connection.mjs").read_text(encoding="utf-8")
     shared_parameters = (ROOT / "web" / "shared-connection-parameters.mjs").read_text(encoding="utf-8")
     app = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
-    assert 'scanSn: values.address ? "" : values.keyword' in shared_ble
+    assert 'scanSn: values.keyword' in shared_ble
+    assert 'matchedDevice: status.matchedDevice || null, profile: status.profile || null' in shared_ble
     assert 'window.addEventListener("ble-automation-connection-change"' not in shared_ble
     assert 'window.addEventListener("shared-ble-connection-sync-request"' in shared_ble
     assert 'window.addEventListener("shared-ble-connection-change", syncSharedBleConnection)' in app
