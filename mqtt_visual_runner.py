@@ -362,13 +362,16 @@ class Handler(BaseHTTPRequestHandler):
             return
         if parsed.path == "/api/ble/presets":
             cases = list_ble_cases()
-            case_ids = {item["id"] for item in cases}
             safe_batch = [
                 item["id"]
                 for item in cases
                 if item["direction"] == "command" and item["defaultSelected"]
             ]
-            presets = {key: value for key, value in BLE_PRESETS.items() if key in case_ids}
+            presets = {
+                key: value
+                for key, value in BLE_PRESETS.items()
+                if not value.get("physicalScenario")
+            }
             self.write_json({
                 "presets": presets,
                 "safeBatch": safe_batch,

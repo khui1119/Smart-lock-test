@@ -52,6 +52,26 @@ def test_integrated_automation_cases_are_in_existing_protocol_catalogs():
     assert ble["advanced.bleResource"]["allowInvalid"] is True
 
 
+def test_ble_presets_endpoint_includes_internal_protocol_helpers_only():
+    payload = {}
+    handler = object.__new__(visual_runner.Handler)
+    handler.path = "/api/ble/presets"
+    handler.write_json = lambda value: payload.update(value)
+
+    handler.do_GET()
+
+    assert "whitelist.queryReplacedPassword" in payload["presets"]
+    assert "whitelist.replacePassword" in {item["id"] for item in payload["cases"]}
+    assert all(not preset.get("physicalScenario") for preset in payload["presets"].values())
+
+
+def test_advanced_mqtt_request_does_not_read_removed_robot_fields():
+    app = (Path(__file__).resolve().parents[1] / "web" / "app.js").read_text(encoding="utf-8")
+
+    assert "eventTimeout: Number(request.eventTimeout || 10)" in app
+    assert "eventTimeout: Number(fields.robotEventTimeout.value || 10)" not in app
+
+
 def test_integrated_workflow_report_uses_real_commands_and_skips_empty_abort_record():
     app = (Path(__file__).resolve().parents[1] / "web" / "app.js").read_text(encoding="utf-8")
 

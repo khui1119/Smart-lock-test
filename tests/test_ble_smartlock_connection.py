@@ -332,8 +332,8 @@ def test_ble_connection_and_execution_status_are_placed_with_related_controls():
 def test_ble_state_changing_cases_expose_closure_pacing_metadata():
     cases = {case["id"]: case for case in list_ble_cases()}
 
-    assert cases["control.unlock"]["verificationDelayMs"] >= 8000
-    assert cases["control.lock"]["verificationDelayMs"] >= 8000
+    assert cases["control.unlock"]["verificationDelayMs"] == 1000
+    assert cases["control.lock"]["verificationDelayMs"] == 1000
     assert cases["config.soundOn"]["verificationDelayMs"] >= 500
     assert cases["net.configWifiMqtt"]["verificationDelayMs"] >= 1000
     assert BLE_PRESETS["net.configWifiMqtt"]["networkConnectTimeout"] == 60

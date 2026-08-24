@@ -1900,7 +1900,7 @@ async function executeCaseWithClosure(caseId, item, context, sharedPhysicalBatch
       modelId: deviceProfileManager.selectedMqttProfile()?.modelId || "",
       bleSessionId: state.bleSessionId,
       mqttSessionId: state.mqttSessionId,
-      eventTimeout: Number(fields.robotEventTimeout.value || 10),
+      eventTimeout: Number(request.eventTimeout || 10),
     }, { abortable: true });
     context.result = result;
     context.built = { ok: true, topic: result.published?.topic, payload: result.published?.payload };
