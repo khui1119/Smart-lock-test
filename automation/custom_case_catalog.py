@@ -111,8 +111,7 @@ def _normalize_case(protocol_name: str, item: Any) -> dict[str, Any]:
         "allowInvalid": bool(item.get("allowInvalid")),
         "runOrder": int(item.get("runOrder") or 90000),
     }
-    suites = [value for value in item.get("suites") or [] if value in {"protocol", "full"}]
-    normalized["suites"] = list(dict.fromkeys(suites)) or ["protocol", "full"]
+    normalized["suites"] = ["protocol"]
     if protocol_name == "mqtt":
         if normalized["caseType"] == "workflow":
             steps = [_mqtt_step(step) for step in item.get("workflowSteps") or []]

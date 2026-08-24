@@ -81,7 +81,6 @@ export function createBleCaseManager({ isBusy, notify, onChanged }) {
     byId("bleCustomCategory").value = "自定义协议";
     byId("bleCustomExpectedStatus").value = "00";
     byId("bleCustomProtocolSuite").checked = true;
-    byId("bleCustomFullSuite").checked = false;
     byId("bleCustomDangerous").checked = false;
     type.value = "single";
     steps.replaceChildren(stepCard("main", { label: "主流程步骤 1" }), stepCard("main", { label: "主流程步骤 2" }));
@@ -116,7 +115,7 @@ export function createBleCaseManager({ isBusy, notify, onChanged }) {
     try {
       const title = byId("bleCustomTitle").value.trim();
       if (!title) throw new Error("请填写用例名称");
-      const suites = [byId("bleCustomProtocolSuite").checked ? "protocol" : "", byId("bleCustomFullSuite").checked ? "full" : ""].filter(Boolean);
+      const suites = [byId("bleCustomProtocolSuite").checked ? "protocol" : ""].filter(Boolean);
       if (!suites.length) throw new Error("请至少选择一套 BLE 自动化方案");
       const capabilities = byId("bleCustomCapabilities").value.split(/[,，\n]/).map((value) => value.trim()).filter(Boolean);
       const caseType = type.value === "workflow" ? "workflow" : "single";

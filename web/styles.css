@@ -1270,46 +1270,6 @@ span {
   gap: 10px;
 }
 
-.physical-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 14px;
-}
-
-.physical-heading h2 {
-  margin-bottom: 0;
-}
-
-.physical-heading p {
-  margin: 0;
-  color: var(--muted);
-  font-size: 12px;
-  text-align: right;
-}
-
-.physical-group {
-  max-width: 1480px;
-  margin: 0 auto 14px;
-  padding: 16px;
-}
-
-.robot-preflight-alert {
-  margin-bottom: 10px;
-  padding: 10px 12px;
-  border: 1px solid #e1aaa6;
-  border-radius: 5px;
-  color: var(--bad);
-  background: #fff3f2;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.physical-fields {
-  grid-template-columns: minmax(260px, 1.4fr) repeat(2, minmax(150px, 0.8fr)) repeat(4, minmax(135px, 0.7fr));
-}
-
 .upgrade-heading {
   display: flex;
   align-items: end;
@@ -2021,11 +1981,6 @@ button:disabled {
   gap: 4px;
 }
 
-.case-row em.physical {
-  border-color: rgba(11, 116, 165, 0.28);
-  color: var(--accent);
-}
-
 .case-row em.custom-tag {
   border-color: rgba(18, 132, 74, 0.3);
   color: var(--ok);
@@ -2429,7 +2384,6 @@ pre {
   .mqtt-upgrade-summary,
   .ble-resource-summary,
   .upgrade-heading,
-  .physical-heading,
   .mqtt-case-dialog-head,
   .mqtt-case-dialog-foot,
   .workflow-builder-head,
@@ -2482,10 +2436,6 @@ pre {
 
   .ble-actions button {
     width: 100%;
-  }
-
-  .physical-heading p {
-    text-align: left;
   }
 
   .upgrade-heading label {

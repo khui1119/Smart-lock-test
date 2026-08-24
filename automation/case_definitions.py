@@ -29,18 +29,6 @@ from automation.case_templates import build_ble_switch_cases, build_mqtt_alarm_c
 from automation.capability_catalog import required_capabilities_for_case
 
 BLE_SUITE_PROTOCOL = "protocol"
-BLE_SUITE_FULL = "full"
-BLE_FULL_FLOW_REPLACEMENTS = {
-    "control.unlock": "control.door.physical",
-    "control.lock": "control.door.physical",
-    "whitelist.addPassword": "whitelist.addPassword.physical",
-    "whitelist.deletePassword": "whitelist.deletePassword.physical",
-    "config.autoLockOn": "config.autoLockOn.physical",
-    "config.autoLockOff": "config.autoLockOff.physical",
-    "config.keyboardOn": "config.keyboardOn.physical",
-    "config.keyboardOff": "config.keyboardOff.physical",
-    "config.openTimeout15s": "config.openTimeout15s.physical",
-}
 
 BLE_RESOURCE_FILE_TYPES: dict[int, str] = {
     0: "0x00 主设备固件",
@@ -1109,39 +1097,8 @@ DANGEROUS_PRESETS.update(
 )
 
 MQTT_SUITE_PROTOCOL = "protocol"
-MQTT_SUITE_FULL = "full"
-MQTT_FULL_FLOW_REPLACEMENTS: dict[str, set[str]] = {
-    "setConfig.autoLockOn.physical": {"setConfig.lock"},
-    "setConfig.autoLockOff.physical": {"setConfig.lockOff"},
-    "setConfig.openTimeout.physical": {"setConfig.openTimeout"},
-    "setConfig.openTimeout15.physical": {"setConfig.openTimeout"},
-    "setConfig.keyboard.physical": {"setConfig.keyboard"},
-    "setConfig.keyboardOff.physical": {"setConfig.keyboardOff"},
-    "insertPermission.password.physical": {"insertPermission.password"},
-    "insertPermission.password.physical.789000": {"insertPermission.password"},
-    "insertPermission.password.effectiveTime.physical": {"insertPermission.password.effectiveTime"},
-    "insertPermission.password.count.physical": {"insertPermission.password.count"},
-    "insertPermission.password.period.physical": {"insertPermission.password.period"},
-    "insertPermission.password.period2.physical": {"insertPermission.password.period2"},
-    "insertPermission.password.period3.physical": {"insertPermission.password.period3"},
-    "insertPermission.password.week.physical": {"insertPermission.password.week"},
-    "insertPermission.password.combined.physical": {"insertPermission.password.combined"},
-    "delPermission.password.physical": {"delPermission"},
-    "control.open.physical": {"control.open", "control.close"},
-}
-MQTT_FULL_FLOW_SUPERSEDED_PRESETS = frozenset(
-    case_id
-    for replaced_ids in MQTT_FULL_FLOW_REPLACEMENTS.values()
-    for case_id in replaced_ids
-)
-
-
 def mqtt_case_suites(key: str, preset: dict[str, Any]) -> list[str]:
-    if preset.get("physicalScenario"):
-        return [MQTT_SUITE_FULL]
-    if key in MQTT_FULL_FLOW_SUPERSEDED_PRESETS:
-        return [MQTT_SUITE_PROTOCOL]
-    return [MQTT_SUITE_PROTOCOL, MQTT_SUITE_FULL]
+    return [MQTT_SUITE_PROTOCOL]
 
 CASE_DEPENDENCIES = {
     "setConfig.sound": ["setConfig.soundOff"],
@@ -1423,16 +1380,17 @@ for _suffix, _description in UPGRADE_ABNORMAL_TYPE_VARIANTS.items():
 def list_cases() -> list[dict[str, Any]]:
     cases = []
     for key, preset in COMMAND_PRESETS.items():
+        if preset.get("physicalScenario"):
+            continue
         category, title = CASE_META.get(key, ("其他", key))
         dangerous = key in DANGEROUS_PRESETS
-        physical = bool(preset.get("physicalScenario"))
         cases.append(
             {
                 "id": key,
                 "title": title,
                 "category": category,
                 "dangerous": dangerous,
-                "defaultSelected": bool(preset.get("defaultSelected", not dangerous and not physical)),
+                "defaultSelected": bool(preset.get("defaultSelected", not dangerous)),
                 "dependencies": CASE_DEPENDENCIES.get(key, []),
                 "runOrder": CASE_RUN_ORDER.get(key, len(cases) * 10),
                 "direction": preset.get("direction", "command"),
@@ -1445,7 +1403,7 @@ def list_cases() -> list[dict[str, Any]]:
                 "physicalPermissionKind": preset.get("physicalPermissionKind"),
                 "physicalPermissionBoundary": preset.get("physicalPermissionBoundary"),
                 "suites": mqtt_case_suites(key, preset),
-                "replaces": sorted(MQTT_FULL_FLOW_REPLACEMENTS.get(key, set())),
+                "replaces": [],
                 "requiredCapabilities": list(preset.get("requiredCapabilities") or []),
                 "allowInvalid": bool(preset.get("allowInvalid") or preset.get("caseVariant") == "abnormal"),
                 "advancedGroup": preset.get("advancedGroup"),
@@ -1455,18 +1413,14 @@ def list_cases() -> list[dict[str, Any]]:
 
 
 def ble_case_suites(key: str, preset: dict[str, Any]) -> list[str]:
-    if preset.get("physicalScenario"):
-        return [BLE_SUITE_FULL]
-    if key in BLE_FULL_FLOW_REPLACEMENTS:
-        return [BLE_SUITE_PROTOCOL]
-    return [BLE_SUITE_PROTOCOL, BLE_SUITE_FULL]
+    return [BLE_SUITE_PROTOCOL]
 
 
 def list_ble_cases() -> list[dict[str, Any]]:
     visible_presets = [
         (key, preset)
         for key, preset in {**BLE_PRESETS, **BLE_EVENT_PRESETS}.items()
-        if not preset.get("internal")
+        if not preset.get("internal") and not preset.get("physicalScenario")
     ]
     default_run_orders = {key: index * 100 for index, (key, _preset) in enumerate(visible_presets)}
     visible_by_key = {key: preset for key, preset in visible_presets}

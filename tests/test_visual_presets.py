@@ -94,7 +94,7 @@ def test_custom_mqtt_command_rejects_empty_or_event_direction():
 def test_mqtt_report_names_the_selected_automation_suite():
     report = {
         "protocol": "mqtt",
-        "suite": "MQTT 全流程自动化",
+        "suite": "MQTT 纯协议自动化",
         "summary": {"total": 0, "passed": 0, "failed": 0, "noReply": 0},
         "records": [],
     }
@@ -102,10 +102,10 @@ def test_mqtt_report_names_the_selected_automation_suite():
     markdown = render_markdown_report(report)
     html = render_html_report(report)
 
-    assert "# MQTT 全流程自动化测试报告" in markdown
-    assert "测试方案：MQTT 全流程自动化" in markdown
-    assert "<h1>MQTT 全流程自动化测试报告</h1>" in html
-    assert "测试方案：MQTT 全流程自动化" in html
+    assert "# MQTT 纯协议自动化测试报告" in markdown
+    assert "测试方案：MQTT 纯协议自动化" in markdown
+    assert "<h1>MQTT 纯协议自动化测试报告</h1>" in html
+    assert "测试方案：MQTT 纯协议自动化" in html
 
 
 def test_set_config_presets_only_use_writable_keys():
@@ -153,15 +153,13 @@ def test_switch_configuration_cases_run_off_before_on_and_finish_enabled():
         ("setConfig.unlockOff", "setConfig.unlock"),
         ("setConfig.lockOff", "setConfig.lock"),
         ("setConfig.keyboardOff", "setConfig.keyboard"),
-        ("setConfig.keyboardOff.physical", "setConfig.keyboard.physical"),
         ("setConfig.multiSwitchOff", "setConfig.multiSwitch"),
     ]
 
     for off_case, on_case in pairs:
         assert listed[off_case]["runOrder"] < listed[on_case]["runOrder"]
 
-    assert listed["setConfig.autoLockOn.physical"]["runOrder"] < listed["setConfig.autoLockOff.physical"]["runOrder"]
-    assert listed["setConfig.autoLockOff.physical"]["runOrder"] < listed["setConfig.openTimeout.physical"]["runOrder"]
+    assert not any(case_id.endswith(".physical") for case_id in listed)
 
 
 def test_mqtt_alarm_presets_cover_lock_open_and_lock_closed_reports():
@@ -952,7 +950,7 @@ def test_robot_preflight_failure_is_visible_in_exported_reports():
     report = {
         "generatedAt": "2026-07-22 15:00:00",
         "protocol": "mqtt",
-        "suite": "MQTT 全流程自动化",
+        "suite": "MQTT 纯协议自动化",
         "summary": {"total": 1, "passed": 0, "failed": 1, "noReply": 0},
         "records": [{
             "category": "权限",
@@ -1009,7 +1007,7 @@ def test_wifi_credentials_are_in_ble_config_not_mqtt_config():
     assert "mqttUsername: fields.bleMqttUsername.value.trim()" in app_js
 
 
-def test_ble_page_uses_grouped_connection_collapsible_resources_and_shared_robot_panel():
+def test_ble_page_uses_grouped_connection_and_collapsible_resources_without_full_flow_panel():
     root = Path(__file__).resolve().parents[1]
     index_html = (root / "web" / "index.html").read_text(encoding="utf-8")
     styles = (root / "web" / "styles.css").read_text(encoding="utf-8")
@@ -1028,7 +1026,7 @@ def test_ble_page_uses_grouped_connection_collapsible_resources_and_shared_robot
     assert ".ble-connection-title .ble-actions" in styles
     assert '<details class="ble-resource-panel panel hidden" id="bleResourcePanel">' in index_html
     assert 'class="ble-resource-grid"' in index_html
-    assert '<section class="panel physical-group hidden" id="robotConfigGroup">' in index_html
+    assert 'id="robotConfigGroup"' not in index_html
     assert 'id="robotConfigGroup"' not in mqtt_config
     assert ".ble-config-body" in styles
     assert ".ble-resource-panel[open]" in styles
@@ -1308,9 +1306,9 @@ def test_ble_case_manager_supports_single_workflow_and_platform_storage():
         "bleRestoreCaseSelect",
     }:
         assert f'id="{field_id}"' in index
-    assert 'id="mqttCustomFullSuite" type="checkbox" />' in index
+    assert 'id="mqttCustomFullSuite"' not in index
     assert 'id="mqttCustomDangerous" type="checkbox" />' in index
-    assert 'id="bleCustomFullSuite" type="checkbox" />' in index
+    assert 'id="bleCustomFullSuite"' not in index
     assert 'id="bleCustomDangerous" type="checkbox" />' in index
     assert 'requestCatalog("/api/custom-cases/save"' in catalog
     assert "BLE 逻辑闭环至少需要两个主流程步骤" in manager

@@ -27,7 +27,7 @@ def test_default_configuration_is_valid_and_maps_to_page_fields():
     assert loaded["environment"] == "default"
     assert browser["fields"]["host"] == "127.0.0.1"
     assert browser["fields"]["port"] == 1883
-    assert browser["fields"]["robotBaseUrl"] == "http://127.0.0.1:8877"
+    assert "robotBaseUrl" not in browser["fields"]
     assert browser["runtime"] == {
         "mqttKeepalive": 30,
         "mqttSessionReadyTimeout": 10,
@@ -70,7 +70,6 @@ def test_environment_and_local_configuration_merge_in_priority_order(tmp_path, m
     write_json(default_path, base)
     write_json(config_root / "environments" / "lab.json", {
         "mqtt": {"host": "10.0.0.10", "timeout": 20},
-        "robot": {"eventTimeout": 40},
     })
     write_json(local_path, {
         "mqtt": {"host": "10.0.0.20", "password": "local-secret"},
@@ -86,7 +85,6 @@ def test_environment_and_local_configuration_merge_in_priority_order(tmp_path, m
     assert values["mqtt"]["host"] == "10.0.0.20"
     assert values["mqtt"]["timeout"] == 20
     assert values["mqtt"]["password"] == "local-secret"
-    assert values["robot"]["eventTimeout"] == 40
     assert values["ble"]["network"]["wifiSsid"] == "Lab-WiFi"
     assert len(loaded["sources"]) == 3
 

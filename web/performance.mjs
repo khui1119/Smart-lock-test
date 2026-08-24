@@ -69,7 +69,7 @@ function setWorkspace(workspace) {
   }
   if (workspace === "ble-performance") { pageTitle.textContent = "蓝牙性能测试"; subtitle.textContent = "ESP32执行连接计时、稳定性、循环连接和压测"; }
   if (workspace === "consistency") { pageTitle.textContent = "BLE/MQTT 一致性验证"; subtitle.textContent = "仅执行可自动回查的正向一致性项目"; }
-  if (workspace === "embedded-broker") { pageTitle.textContent = "内嵌 MQTT Broker"; subtitle.textContent = "Mosquitto 运行管理、客户端状态与原生链路耗时追踪"; }
+  if (workspace === "embedded-broker") { pageTitle.textContent = "MQTT Broker"; subtitle.textContent = "Mosquitto 运行管理、客户端状态与原生链路耗时追踪"; }
   window.dispatchEvent(new CustomEvent("platform-workspace-change", { detail: { workspace } }));
 }
 navButtons.forEach((button) => button.addEventListener("click", () => setWorkspace(button.dataset.workspace)));

@@ -82,7 +82,7 @@ export function customMqttCaseMetadata(record) {
     cmd: workflow ? `闭环 ${record.workflowSteps.length} 步` : String(record.cmd),
     allowInvalid: Boolean(record.allowInvalid),
     physicalScenario: "",
-    suites: Array.isArray(record.suites) ? record.suites : ["protocol", "full"],
+    suites: ["protocol"],
     replaces: [],
     custom: true,
     caseType: workflow ? "workflow" : "single",

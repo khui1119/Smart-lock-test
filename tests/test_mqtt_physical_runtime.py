@@ -11,8 +11,6 @@ import mqtt_protocol as protocol
 from automation.cases import (
     COMMAND_PRESETS,
     DANGEROUS_PRESETS,
-    MQTT_FULL_FLOW_REPLACEMENTS,
-    MQTT_SUITE_FULL,
     MQTT_SUITE_PROTOCOL,
     list_cases,
 )
@@ -1527,10 +1525,7 @@ def test_split_keypad_cases_have_only_robot_label_and_are_not_selected_by_defaul
         assert COMMAND_PRESETS[case_id]["physicalScenario"] == "mqttPasswordDoor"
         assert COMMAND_PRESETS[case_id]["physicalPasswords"] == [password]
         assert case_id not in DANGEROUS_PRESETS
-        assert listed[case_id]["dangerous"] is False
-        assert listed[case_id]["defaultSelected"] is False
-        assert listed[case_id]["physicalScenario"] == "mqttPasswordDoor"
-        assert listed[case_id]["physicalPasswords"] == [password]
+        assert case_id not in listed
 
     assert set("".join(cases.values())) == set("0123456789")
 
@@ -1538,13 +1533,7 @@ def test_split_keypad_cases_have_only_robot_label_and_are_not_selected_by_defaul
 def test_physical_case_titles_rely_on_robot_badge():
     physical_cases = [item for item in list_cases() if item["physicalScenario"]]
 
-    assert physical_cases
-    assert all("机械臂" not in item["title"] for item in physical_cases)
-    assert all("闭环" not in item["title"] for item in physical_cases)
-    assert {item["title"] for item in physical_cases if item["id"].startswith("insertPermission.password.physical")} == {
-        "新增密码 123456",
-        "新增密码 789000",
-    }
+    assert physical_cases == []
 
 
 def test_additional_mqtt_physical_closures_have_only_robot_label_and_are_not_default_selected():
@@ -1576,8 +1565,7 @@ def test_additional_mqtt_physical_closures_have_only_robot_label_and_are_not_def
     for case_id, scenario in expected.items():
         assert COMMAND_PRESETS[case_id]["physicalScenario"] == scenario
         assert case_id not in DANGEROUS_PRESETS
-        assert listed[case_id]["dangerous"] is False
-        assert listed[case_id]["defaultSelected"] is False
+        assert case_id not in listed
 
     assert COMMAND_PRESETS["setConfig.openTimeout.physical"]["data"] == {"doorInfo": {"openTimeout": 5}}
     assert COMMAND_PRESETS["setConfig.openTimeout15.physical"]["data"] == {"doorInfo": {"openTimeout": 15}}
@@ -1590,8 +1578,8 @@ def test_additional_mqtt_physical_closures_have_only_robot_label_and_are_not_def
     assert "silencePolicy" not in COMMAND_PRESETS["delPermission.password.physical"]
     assert COMMAND_PRESETS["control.open.physical"]["data"] == {"command": 1}
     assert not any(case_id.startswith("setConfig.unlock.physical.digit") for case_id in COMMAND_PRESETS)
-    assert listed["setConfig.unlock"]["suites"] == [MQTT_SUITE_PROTOCOL, MQTT_SUITE_FULL]
-    assert listed["setConfig.unlockOff"]["suites"] == [MQTT_SUITE_PROTOCOL, MQTT_SUITE_FULL]
+    assert listed["setConfig.unlock"]["suites"] == [MQTT_SUITE_PROTOCOL]
+    assert listed["setConfig.unlockOff"]["suites"] == [MQTT_SUITE_PROTOCOL]
 
     periodic_ids = {
         "insertPermission.password.effectiveTime.physical": ("effectiveTime", "valid", "insertPermission.password.effectiveTime"),
@@ -1612,34 +1600,20 @@ def test_additional_mqtt_physical_closures_have_only_robot_label_and_are_not_def
         assert COMMAND_PRESETS[case_id]["physicalPermissionBoundary"] == boundary
         assert COMMAND_PRESETS[case_id]["data"] == COMMAND_PRESETS[source_id]["data"]
         assert COMMAND_PRESETS[case_id]["physicalPasswords"] == [COMMAND_PRESETS[source_id]["data"]["code"]]
-        assert listed[case_id]["physicalPermissionKind"] == kind
-        assert listed[case_id]["physicalPermissionBoundary"] == boundary
+        assert case_id not in listed
 
 
-def test_mqtt_protocol_and_full_flow_suites_replace_duplicate_happy_paths():
+def test_mqtt_catalog_exposes_only_protocol_automation_cases():
     listed = {item["id"]: item for item in list_cases()}
-    physical_ids = set(MQTT_FULL_FLOW_REPLACEMENTS)
+    physical_ids = {case_id for case_id, preset in COMMAND_PRESETS.items() if preset.get("physicalScenario")}
 
-    for case_id in physical_ids:
-        assert listed[case_id]["suites"] == [MQTT_SUITE_FULL]
-        assert set(listed[case_id]["replaces"]) == MQTT_FULL_FLOW_REPLACEMENTS[case_id]
-
-    for replaced_ids in MQTT_FULL_FLOW_REPLACEMENTS.values():
-        for case_id in replaced_ids:
-            assert listed[case_id]["suites"] == [MQTT_SUITE_PROTOCOL]
-
-    assert listed["getConfig"]["suites"] == [MQTT_SUITE_PROTOCOL, MQTT_SUITE_FULL]
-    assert listed["control.invalidCommand"]["suites"] == [MQTT_SUITE_PROTOCOL, MQTT_SUITE_FULL]
+    assert physical_ids.isdisjoint(listed)
+    assert all(item["suites"] == [MQTT_SUITE_PROTOCOL] for item in listed.values())
+    assert all(item["replaces"] == [] for item in listed.values())
+    assert listed["getConfig"]["suites"] == [MQTT_SUITE_PROTOCOL]
+    assert listed["control.invalidCommand"]["suites"] == [MQTT_SUITE_PROTOCOL]
     assert listed["control.open"]["suites"] == [MQTT_SUITE_PROTOCOL]
     assert listed["control.close"]["suites"] == [MQTT_SUITE_PROTOCOL]
-    assert listed["control.open.physical"]["suites"] == [MQTT_SUITE_FULL]
-
-    command_cases = [item for item in listed.values() if item["direction"] == "command"]
-    protocol_cases = [item for item in command_cases if MQTT_SUITE_PROTOCOL in item["suites"]]
-    full_cases = [item for item in command_cases if MQTT_SUITE_FULL in item["suites"]]
-    assert len(protocol_cases) == 108
-    assert len(full_cases) == 114
-    assert sum(bool(item["physicalScenario"]) for item in full_cases) == 22
 
 
 def test_time_permission_cases_alternate_valid_and_invalid_keyboard_attempts():
@@ -1652,32 +1626,19 @@ def test_time_permission_cases_alternate_valid_and_invalid_keyboard_attempts():
         ("insertPermission.password.week.physical", "insertPermission.password.week.outside.physical"),
     ]
 
-    for valid_id, invalid_id in pairs:
-        assert listed[valid_id]["physicalPermissionBoundary"] == "valid"
-        assert listed[invalid_id]["physicalPermissionBoundary"] == "invalid"
-        assert listed[valid_id]["runOrder"] < listed[invalid_id]["runOrder"]
-
-    ordered = sorted(
-        [case_id for pair in pairs for case_id in pair],
-        key=lambda case_id: listed[case_id]["runOrder"],
-    )
-    assert [listed[case_id]["physicalPermissionBoundary"] for case_id in ordered] == [
-        "valid", "invalid", "valid", "invalid", "valid", "invalid", "valid", "invalid", "valid", "invalid",
-    ]
+    assert all(case_id not in listed for pair in pairs for case_id in pair)
 
 
-def test_physical_runtime_stays_out_of_http_entrypoint():
+def test_http_entrypoint_does_not_expose_full_flow_routes():
     runner = (ROOT / "mqtt_visual_runner.py").read_text(encoding="utf-8")
 
-    assert "from automation.physical_runtime import" in runner
+    assert "from automation.physical_runtime import" not in runner
     assert "class RobotHttpClient" not in runner
     assert "class MqttPasswordDoorSession" not in runner
-    assert "/api/physical/mqtt/password-door/start" in runner
-    assert "/api/physical/mqtt/start" in runner
-    assert "/api/physical/mqtt/listener/start" in runner
+    assert "/api/physical/" not in runner
 
 
-def test_frontend_orchestrates_physical_stage_and_password_cleanup():
+def test_frontend_does_not_expose_full_flow_controls():
     app = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
     index = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
 
@@ -1689,41 +1650,10 @@ def test_frontend_orchestrates_physical_stage_and_password_cleanup():
         "robotStepTimeout",
         "robotWorkflowTimeout",
     }:
-        assert f'id="{field_id}"' in index
-    assert 'id="robotPreflightAlert"' in index
-    assert 'role="alert"' in index
-    assert 'await runMqttPasswordDoorCoverage(request)' in app
-    assert 'await runSingleMqttPhysicalCoverage(request)' in app
-    assert 'result.restorations.push(...await runMqttPhysicalCleanup(request))' in app
-    assert 'runMqttPasswordDoorScenario(physicalRequest)' in app
-    assert 'postJson("/api/physical/mqtt/start"' in app
-    assert 'postJson("/api/physical/mqtt/listener/start"' in app
-    assert "await ensureSharedPhysicalMqttListener(commandIds)" in app
-    assert "physicalPermissionValidationPlan," in app
-    assert "await prepareMqttPhysicalPermissionPlan(request, buildUrl, runUrl, preparations)" in app
-    assert "await runMqttPermissionRuleCoverage(request)" in app
-    assert 'kind: "permissionMatches"' in app
-    assert "runMqttPermissionReconfiguration(request, configuration)" in app
-    assert 'runMqttPhysicalConfigRestoration(request)' in app
-    assert 'insertAndVerifyPhysicalPassword(request, password)' in app
-    assert 'buildPhysicalMqttRequest(request, "delPermission", { type, code })' in app
-    assert "physicalPasswordPreflightPlan(" in app
-    assert "await runPhysicalPasswordPreflight(request, buildUrl, runUrl, preparations)" in app
-    assert "await executeMqttPreparationStep(" in app
-    assert "runMqttReadOnlyStepWithRetry(step.request, label)" in app
-    assert "const query = { ...plan.query, page }" in app
-    assert 'kind: "physicalPasswordPreflightDelete"' in app
-    assert "if (!deletions.length)" in app
-    assert 'kind: "permissionNotContains"' in app
-    assert 'await postJson("/api/physical/stop"' in app
-    assert 'postJsonWithRetry(' in app
-    assert 'attempts: 31' in app
-    assert '本地自动化服务暂时无响应，正在恢复机械臂状态轮询' in app
-    assert 'record.message = String(record?.message' in app
-    assert 'current.safetyRecovery.status !== "passed"' in app
-    assert "机械臂安全恢复未完整确认，已停止后续测试" in app
-    assert "showRobotPreflightFailure(current)" in app
-    assert "机械臂未动作" in app
+        assert f'id="{field_id}"' not in index
+    assert 'id="robotPreflightAlert"' not in index
+    assert "全流程自动化" not in index
+    assert "function switchAutomationSuite(" not in app
 
 
 def test_new_results_do_not_steal_manual_detail_selection_or_scroll_to_top():
@@ -1735,8 +1665,8 @@ def test_new_results_do_not_steal_manual_detail_selection_or_scroll_to_top():
     assert "appendResultRecord(record);" in app
 
 
-def test_configuration_physical_cases_share_one_batch_credential_environment():
-    app = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+def test_configuration_physical_cases_are_not_exposed():
+    listed = {item["id"] for item in list_cases()}
 
     for case_id in {
         "setConfig.autoLockOn.physical",
@@ -1746,24 +1676,7 @@ def test_configuration_physical_cases_share_one_batch_credential_environment():
         "setConfig.keyboard.physical",
         "setConfig.keyboardOff.physical",
     }:
-        assert f'"{case_id}"' in app
-    assert "createSharedPhysicalCredentialBatch(commandIds)" in app
-    assert 'state.mqttSuite !== "full"' in app
-    assert "sharedPhysicalCredentialWindow(" in app
-    assert "resolveCaseExecutionPlan(uniqueIds, state.cases" in app
-    assert "orderMqttFullFlowCaseIds(" in app
-    assert 'const MQTT_TERMINAL_CASE_ORDER = Object.freeze(["control.reboot", "control.reset"]);' in app
-    assert "request.preparesSharedPhysicalCredential || request.usesSharedPhysicalCredential" in app
-    assert "isSharedPhysicalCredentialCleanupBoundary(id, sharedPhysicalBatch)" in app
-    assert "prepareSharedPhysicalCredentialBatch(request, buildUrl, runUrl, preparations, sharedPhysicalBatch)" in app
-    assert "复用配置设置共享测试密码" in app
-    assert "!request.usesSharedPhysicalCredential" in app
-    assert "cleanupSharedPhysicalCredentialBatch(sharedPhysicalBatch)" in app
-    assert "batch.cleanupCompleted" in app
-    assert "sharedPhysicalCredentialPlan(entries, batch.password, batch.permissionType)" in app
-    assert "配置设置完成：删除共享测试密码" in app
-    assert "配置设置完成：查询确认共享测试密码" in app
-    assert "恢复配置设置执行前原权限" in app
+        assert case_id not in listed
 
 
 def test_open_timeout_physical_cases_use_case_data_without_page_override():
@@ -1797,28 +1710,25 @@ def test_ble_physical_page_reuses_current_authenticated_session():
     assert 'eventTransport: request.eventTransport || "mqtt"' in app
 
 
-def test_frontend_exposes_protocol_and_full_flow_suites_for_mqtt_and_ble():
+def test_frontend_exposes_only_protocol_suites_for_mqtt_and_ble():
     app = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
     index = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
 
     for field_id in {
         "automationSuiteSwitch",
         "protocolSuite",
-        "fullSuite",
         "suiteDescription",
-        "robotConfigGroup",
         "commandPanelTitle",
         "commandPanelDescription",
     }:
         assert f'id="{field_id}"' in index
     assert "MQTT 纯协议自动化" in index
-    assert "MQTT 全流程自动化" in index
-    assert 'mqttSuite: "protocol"' in app
-    assert 'bleSuite: "protocol"' in app
+    assert "全流程自动化" not in index
+    assert 'id="fullSuite"' not in index
+    assert 'id="robotConfigGroup"' not in index
     assert 'id="protocolSuite" class="active"' in index
     assert "执行 MQTT 纯协议测试，不调用机械臂" in index
-    assert "function switchAutomationSuite(suite)" in app
+    assert "function switchAutomationSuite(" not in app
     assert "function caseSupportsActiveSuite(item)" in app
     assert "function activeSuite()" in app
     assert "function suiteLabel(" in app
-    assert 'fields.robotConfigGroup.classList.toggle("hidden"' in app

@@ -89,7 +89,7 @@ def load_configuration(
 
 
 def validate_configuration(config: dict[str, Any]) -> None:
-    for section in ("server", "mqtt", "ble", "robot", "firmware"):
+    for section in ("server", "mqtt", "ble", "firmware"):
         if not isinstance(config.get(section), dict):
             raise ConfigurationError(f"配置项 {section} 必须是对象")
 
@@ -102,9 +102,6 @@ def validate_configuration(config: dict[str, Any]) -> None:
         ("mqtt.keepalive", config["mqtt"].get("keepalive")),
         ("ble.timeout", config["ble"].get("timeout")),
         ("ble.scanTimeout", config["ble"].get("scanTimeout")),
-        ("robot.eventTimeout", config["robot"].get("eventTimeout")),
-        ("robot.stepTimeout", config["robot"].get("stepTimeout")),
-        ("robot.workflowTimeout", config["robot"].get("workflowTimeout")),
         ("firmware.reconnectTimeout", config["firmware"].get("reconnectTimeout")),
     ):
         if not isinstance(value, (int, float)) or value <= 0:
@@ -122,7 +119,6 @@ def browser_configuration(loaded: dict[str, Any]) -> dict[str, Any]:
     ble = config["ble"]
     ble_network = ble["network"]
     ble_mqtt = ble["mqtt"]
-    robot = config["robot"]
     firmware = config["firmware"]
     fields = {
         "host": mqtt.get("host", ""),
@@ -150,12 +146,6 @@ def browser_configuration(loaded: dict[str, Any]) -> dict[str, Any]:
         "bleSearchSn": ble.get("searchSn", ""),
         "bleAuthKey": ble.get("authKey", ""),
         "bleTimeout": ble.get("timeout", 5),
-        "robotBaseUrl": robot.get("baseUrl", ""),
-        "robotOpenWorkflow": robot.get("openWorkflow", ""),
-        "robotCloseWorkflow": robot.get("closeWorkflow", ""),
-        "robotEventTimeout": robot.get("eventTimeout", 30),
-        "robotStepTimeout": robot.get("stepTimeout", 45),
-        "robotWorkflowTimeout": robot.get("workflowTimeout", 180),
     }
     return {
         "environment": loaded["environment"],

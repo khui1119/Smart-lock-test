@@ -80,17 +80,6 @@ python mqtt_visual_runner.py
 | `ble.mqtt.keepAlive` | 整数 / `60` | Keep Alive | 下发给门锁的 MQTT Keep Alive 秒数。 |
 | `ble.mqtt.tls` | 整数 / `0` | TLS | `0` 关闭、`1` 开启，以设备协议支持为准。 |
 
-### 机械臂 `robot`
-
-| 字段 | 类型 / 默认值 | 页面对应 | 用途 |
-|---|---|---|---|
-| `robot.baseUrl` | 字符串 / `http://127.0.0.1:8877` | 机械臂服务地址 | 机械臂调试服务 HTTP 地址。安全限制为本机回环地址。 |
-| `robot.openWorkflow` | 字符串 / `开门轨迹` | 开门流程 | 机械臂服务中已保存的开门流程名。 |
-| `robot.closeWorkflow` | 字符串 / `关门轨迹` | 关门流程 | 机械臂服务中已保存的关门流程名。 |
-| `robot.eventTimeout` | 数字 / `30` | 通行上报超时 | 物理闭环等待 MQTT/BLE 设备事件的秒数。 |
-| `robot.stepTimeout` | 数字 / `45` | 单键动作超时 | 单个键盘按压动作最长等待秒数。 |
-| `robot.workflowTimeout` | 数字 / `180` | 轨迹动作超时 | 开门、关门等保存流程最长等待秒数。 |
-
 ### 固件升级 `firmware`
 
 | 字段 | 类型 / 默认值 | 页面对应 | 用途 |

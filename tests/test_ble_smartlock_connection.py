@@ -229,18 +229,11 @@ def test_ble_case_metadata_matches_mqtt_style_partitions():
         for case in cases.values()
         if case["id"] not in {"restore.reboot", "restore.factoryConfig"}
     ) < cases["restore.reboot"]["runOrder"]
-    for digit in range(10):
-        physical = cases[f"control.oneKeyUnlock.digit{digit}.physical"]
-        assert physical["physicalScenario"] == "mqttBleOneKeyUnlock"
-        assert physical["defaultSelected"] is False
-        assert physical["dangerous"] is False
-        assert physical["suites"] == ["full"]
+    assert not any(case_id.endswith(".physical") for case_id in cases)
     assert cases["control.unlock"]["suites"] == ["protocol"]
     assert cases["control.lock"]["suites"] == ["protocol"]
-    assert cases["control.door.physical"]["suites"] == ["full"]
     assert cases["whitelist.addPassword"]["suites"] == ["protocol"]
-    assert cases["whitelist.addPassword.physical"]["suites"] == ["full"]
-    assert cases["config.soundOn"]["suites"] == ["protocol", "full"]
+    assert cases["config.soundOn"]["suites"] == ["protocol"]
     assert cases["event.any"]["direction"] == "event"
     assert cases["event.any"]["cmd"] == "*"
 
@@ -268,9 +261,9 @@ def test_ble_catalog_adds_mqtt_style_query_and_boundary_coverage():
         assert cases[case_id]["category"] == category
         assert cases[case_id]["cmd"] == cmd
         assert cases[case_id]["title"] == title
-        assert cases[case_id]["suites"] == ["protocol", "full"]
+        assert cases[case_id]["suites"] == ["protocol"]
 
-    assert len(cases) >= 105
+    assert len(cases) == 95
     assert cases["whitelist.queryPasswordNotFound"]["allowInvalid"] is True
 
 
@@ -366,38 +359,10 @@ def test_ble_state_changing_cases_expose_closure_pacing_metadata():
         assert removed_id not in cases
 
 
-def test_ble_physical_cases_cover_remote_password_configuration_and_digits():
+def test_ble_full_flow_physical_cases_are_not_exposed():
     cases = {case["id"]: case for case in list_ble_cases()}
-    expected = {
-        "control.door.physical": ("bleRemoteDoor", "远程控制"),
-        "whitelist.addPassword.physical": ("mqttPasswordDoor", "白名单"),
-        "whitelist.deletePassword.physical": ("mqttPasswordRejected", "白名单"),
-        "config.autoLockOn.physical": ("mqttAutoLock", "设备配置"),
-        "config.autoLockOff.physical": ("mqttAutoLock", "设备配置"),
-        "config.keyboardOff.physical": ("mqttPasswordSilent", "设备配置"),
-        "config.keyboardOn.physical": ("mqttPasswordDoor", "设备配置"),
-        "config.openTimeout15s.physical": ("mqttOpenTimeout", "设备配置"),
-    }
-    for case_id, (scenario, category) in expected.items():
-        assert cases[case_id]["physicalScenario"] == scenario
-        assert cases[case_id]["category"] == category
-        assert cases[case_id]["defaultSelected"] is False
-        assert cases[case_id]["dangerous"] is False
-    assert all(case["category"] != "机械臂物理闭环" for case in cases.values())
-    digit_orders = [cases[f"control.oneKeyUnlock.digit{digit}.physical"]["runOrder"] for digit in range(10)]
-    assert digit_orders == sorted(digit_orders)
-    assert cases["control.lock"]["runOrder"] < digit_orders[0]
-    following_order = min(
-        case["runOrder"]
-        for case in cases.values()
-        if case["runOrder"] > cases["control.lock"]["runOrder"]
-        and not case.get("physicalScenario")
-    )
-    assert digit_orders[-1] < following_order
-    assert all(
-        cases[f"control.oneKeyUnlock.digit{digit}.physical"]["category"] == "远程控制"
-        for digit in range(10)
-    )
+    assert not any(case.get("physicalScenario") for case in cases.values())
+    assert not any(case_id.endswith(".physical") for case_id in cases)
 
 
 def test_ble_frontend_defines_closure_for_state_changing_operations():
@@ -458,8 +423,6 @@ def test_ble_switch_pairs_run_off_before_on():
         ("config.autoLockOff", "config.autoLockOn"),
         ("config.keyboardOff", "config.keyboardOn"),
         ("config.alertsOff", "config.alertsOn"),
-        ("config.autoLockOff.physical", "config.autoLockOn.physical"),
-        ("config.keyboardOff.physical", "config.keyboardOn.physical"),
     ]
 
     for off_case, on_case in pairs:
@@ -494,8 +457,6 @@ def test_ble_dependencies_never_cross_automation_suites():
 
     assert cases["config.autoLockOn"]["dependencies"] == ["config.autoLockOff"]
     assert cases["config.keyboardOn"]["dependencies"] == ["config.keyboardOff"]
-    assert cases["config.autoLockOn.physical"]["dependencies"] == ["config.autoLockOff.physical"]
-    assert cases["config.keyboardOn.physical"]["dependencies"] == ["config.keyboardOff.physical"]
 
 
 def test_ble_resource_start_uses_fast_update_start_metadata():
@@ -1388,7 +1349,7 @@ def test_ble_password_whitelist_limit_variants_are_explicit_cases():
         assert case_id in cases
         assert cases[case_id]["category"] == "白名单"
         assert cases[case_id]["title"] == title
-        assert cases[case_id]["suites"] == ["protocol", "full"]
+        assert cases[case_id]["suites"] == ["protocol"]
         payload = ble_runtime.build_ble_message({"caseId": case_id, "ble": {"headerMode": "none"}})["payload"]["dataHex"]
         query = ble_runtime.build_ble_message({"caseId": f"{case_id}.query", "ble": {"headerMode": "none"}})["payload"]["dataHex"]
         assert password.encode().hex(" ").upper() in payload

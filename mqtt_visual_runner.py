@@ -24,7 +24,6 @@ from automation.ble_runtime import (
 from automation.cases import (
     BLE_PRESETS,
     COMMAND_PRESETS,
-    is_dangerous_ble_preset,
     list_ble_cases,
     list_cases,
 )
@@ -35,7 +34,6 @@ from automation.device_profile_service import (
     publish_device_profile as service_publish_device_profile,
     run_mqtt_case_with_profile as execute_mqtt_case_with_profile,
     save_device_profile_draft as service_save_device_profile_draft,
-    start_physical_case_with_profile,
 )
 from automation.mqtt_runtime import (
     command_reply_succeeded,
@@ -50,13 +48,6 @@ from automation.mqtt_runtime import (
 )
 from automation.ble_profiles import ble_firmware_profiles_payload
 from automation.configuration import browser_configuration, load_configuration
-from automation.physical_runtime import (
-    physical_session_status,
-    start_shared_physical_mqtt_listener,
-    start_mqtt_physical_session,
-    start_mqtt_password_door_session,
-    stop_physical_session,
-)
 from automation.device_profile_service import mqtt_case_eligibility
 from automation.performance_reporting import save_performance_report
 from automation.ble_performance_runtime import (
@@ -364,15 +355,24 @@ class Handler(BaseHTTPRequestHandler):
             return
         if parsed.path == "/api/presets":
             cases = list_cases()
+            case_ids = {item["id"] for item in cases}
             safe_batch = [item["id"] for item in cases if item["defaultSelected"]]
-            self.write_json({"presets": COMMAND_PRESETS, "safeBatch": safe_batch, "cases": cases})
+            presets = {key: value for key, value in COMMAND_PRESETS.items() if key in case_ids}
+            self.write_json({"presets": presets, "safeBatch": safe_batch, "cases": cases})
             return
         if parsed.path == "/api/ble/presets":
-            safe_batch = [key for key, value in BLE_PRESETS.items() if not is_dangerous_ble_preset(key, value) and not value.get("allowInvalid")]
+            cases = list_ble_cases()
+            case_ids = {item["id"] for item in cases}
+            safe_batch = [
+                item["id"]
+                for item in cases
+                if item["direction"] == "command" and item["defaultSelected"]
+            ]
+            presets = {key: value for key, value in BLE_PRESETS.items() if key in case_ids}
             self.write_json({
-                "presets": BLE_PRESETS,
+                "presets": presets,
                 "safeBatch": safe_batch,
-                "cases": list_ble_cases(),
+                "cases": cases,
                 "firmwareProfiles": ble_firmware_profiles_payload(),
             })
             return
@@ -471,31 +471,6 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.path == "/api/listen/stop":
                 self.write_json(stop_listen_session(body))
-                return
-            if self.path == "/api/physical/mqtt/password-door/start":
-                self.write_json(
-                    start_physical_case_with_profile(
-                        body,
-                        start_mqtt_password_door_session,
-                    )
-                )
-                return
-            if self.path == "/api/physical/mqtt/start":
-                self.write_json(
-                    start_physical_case_with_profile(
-                        body,
-                        start_mqtt_physical_session,
-                    )
-                )
-                return
-            if self.path == "/api/physical/mqtt/listener/start":
-                self.write_json(start_shared_physical_mqtt_listener(body))
-                return
-            if self.path == "/api/physical/status":
-                self.write_json(physical_session_status(body))
-                return
-            if self.path == "/api/physical/stop":
-                self.write_json(stop_physical_session(body))
                 return
             if self.path == "/api/performance/wifi/start":
                 self.write_json(start_wifi_performance(body))

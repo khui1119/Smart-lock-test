@@ -88,7 +88,7 @@ function renderStatus(payload, { announce = false } = {}) {
   if ([...select.options].some((option) => option.value === previous)) select.value = previous;
   setText("embeddedBrokerLocalAddress", `${select.value || payload.platformHost || "127.0.0.1"}:${payload.port || 1883}`);
   if (payload.loopbackConflict) {
-    setText("embeddedBrokerFirewallHint", `检测到其他 Mosquitto 占用 127.0.0.1:${payload.port}（PID ${payload.loopbackConflictPids.join(", ")}）。平台和锁必须统一使用下方局域网 IP，否则请求会进入不同 Broker。`);
+    setText("embeddedBrokerFirewallHint", `检测到其他Broker占用 127.0.0.1:${payload.port}（PID ${payload.loopbackConflictPids.join(", ")}）。平台和锁必须统一使用下方局域网 IP，否则请求会进入不同 Broker。`);
   }
   renderClients(payload.clients || []);
   if (payload.lastError) setText("embeddedBrokerMessage", payload.lastError);

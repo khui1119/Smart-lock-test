@@ -57,8 +57,6 @@ import { blePlainText, bleTagName, formatBleStructuredPlain, hexToBytes } from "
 
 const state = {
   protocol: "mqtt",
-  mqttSuite: "protocol",
-  bleSuite: "protocol",
   reportSuite: "",
   presets: {},
   cases: [],
@@ -120,13 +118,6 @@ const SHARED_PHYSICAL_CREDENTIAL_CASE_IDS = new Set([
   "setConfig.keyboard.physical",
   "setConfig.keyboardOff.physical",
 ]);
-const MQTT_FULL_FLOW_CATEGORY_ORDER = Object.freeze({
-  配置查询: 0,
-  配置设置: 1,
-  权限: 2,
-  远程控制: 3,
-  远程升级: 4,
-});
 const MQTT_TERMINAL_CASE_ORDER = Object.freeze(["control.reboot", "control.reset"]);
 const MQTT_WRITE_SETTLE_MS = 500;
 const CONFIG_REQUIRED_FIELDS = Object.freeze({
@@ -140,7 +131,6 @@ const fields = {
   bleTab: el("bleTab"),
   automationSuiteSwitch: el("automationSuiteSwitch"),
   protocolSuite: el("protocolSuite"),
-  fullSuite: el("fullSuite"),
   suiteDescription: el("suiteDescription"),
   mqttOpenCustomCaseDialog: el("mqttOpenCustomCaseDialog"),
   bleOpenCustomCaseDialog: el("bleOpenCustomCaseDialog"),
@@ -161,7 +151,6 @@ const fields = {
   mqttCustomData: el("mqttCustomData"),
   mqttCustomExpectedData: el("mqttCustomExpectedData"),
   mqttCustomProtocolSuite: el("mqttCustomProtocolSuite"),
-  mqttCustomFullSuite: el("mqttCustomFullSuite"),
   mqttCustomAllowInvalid: el("mqttCustomAllowInvalid"),
   mqttCustomDangerous: el("mqttCustomDangerous"),
   mqttDeleteCaseSelect: el("mqttDeleteCaseSelect"),
@@ -204,7 +193,6 @@ const fields = {
   mqttFirmwareType2Label: el("mqttFirmwareType2Label"),
   uuid: el("uuid"),
   robotBaseUrl: el("robotBaseUrl"),
-  robotConfigGroup: el("robotConfigGroup"),
   robotPreflightAlert: el("robotPreflightAlert"),
   robotOpenWorkflow: el("robotOpenWorkflow"),
   robotCloseWorkflow: el("robotCloseWorkflow"),
@@ -287,8 +275,6 @@ async function init() {
 function bindActions() {
   fields.mqttTab.addEventListener("click", () => switchProtocol("mqtt"));
   fields.bleTab.addEventListener("click", () => switchProtocol("ble"));
-  fields.protocolSuite.addEventListener("click", () => switchAutomationSuite("protocol"));
-  fields.fullSuite.addEventListener("click", () => switchAutomationSuite("full"));
   fields.selectAll.addEventListener("click", () => setCaseSelection(() => true));
   fields.selectNormal.addEventListener("click", () => setCaseSelection((item) => !item.allowInvalid && !item.dangerous));
   fields.selectAbnormal.addEventListener("click", () => setCaseSelection((item) => item.allowInvalid && !item.dangerous));
@@ -485,7 +471,6 @@ function resetCustomMqttCaseForm() {
   fields.mqttCustomCategory.value = "自定义协议";
   fields.mqttCustomExpectedCode.value = "000000";
   fields.mqttCustomProtocolSuite.checked = true;
-  fields.mqttCustomFullSuite.checked = false;
   fields.mqttCustomDangerous.checked = false;
   fields.mqttCustomCaseType.value = "single";
   fields.mqttWorkflowSteps.innerHTML = "";
@@ -644,10 +629,7 @@ async function addCustomMqttCase(event) {
     const title = fields.mqttCustomTitle.value.trim();
     const category = fields.mqttCustomCategory.value.trim() || "自定义协议";
     if (!title) throw new Error("请填写用例名称");
-    const suites = [
-      fields.mqttCustomProtocolSuite.checked ? "protocol" : "",
-      fields.mqttCustomFullSuite.checked ? "full" : "",
-    ].filter(Boolean);
+    const suites = [fields.mqttCustomProtocolSuite.checked ? "protocol" : ""].filter(Boolean);
     if (!suites.length) throw new Error("请至少选择一套 MQTT 自动化方案");
     const caseType = fields.mqttCustomCaseType.value === "workflow" ? "workflow" : "single";
     let commandFields;
@@ -791,49 +773,25 @@ async function switchProtocol(protocol) {
 }
 
 function activeSuite() {
-  return state.protocol === "ble" ? state.bleSuite : state.mqttSuite;
+  return "protocol";
 }
 
-function switchAutomationSuite(suite) {
-  if (state.running || state.liveListenSessionId) {
-    setStatus(`请先停止当前任务再切换 ${state.protocol.toUpperCase()} 测试方案`, "warn");
-    return;
-  }
-  if (!["protocol", "full"].includes(suite) || activeSuite() === suite) return;
-  if (state.protocol === "ble") {
-    state.bleSuite = suite;
-  } else {
-    state.mqttSuite = suite;
-  }
-  resetExecutionLog();
-  updateAutomationModeUi();
-  renderCases();
-  setStatus(`已切换到${suiteLabel(state.protocol, suite)}`, "ok");
-}
-
-function suiteLabel(protocol = state.protocol, suite = activeSuite()) {
+function suiteLabel(protocol = state.protocol) {
   const protocolName = protocol === "ble" ? "BLE" : "MQTT";
-  return suite === "full" ? `${protocolName} 全流程自动化` : `${protocolName} 纯协议自动化`;
+  return `${protocolName} 纯协议自动化`;
 }
 
-function suiteDescription(protocol = state.protocol, suite = activeSuite()) {
-  if (suite === "full") {
-    return `执行全部非重复 ${protocol.toUpperCase()} 协议测试，并整合机械臂物理闭环。`;
-  }
+function suiteDescription(protocol = state.protocol) {
   return `执行 ${protocol.toUpperCase()} 纯协议测试，不调用机械臂。`;
 }
 
 function updateAutomationModeUi() {
   const mqttMode = state.protocol === "mqtt";
-  const suite = activeSuite();
   fields.automationSuiteSwitch.classList.remove("hidden");
   fields.protocolSuite.textContent = `${state.protocol.toUpperCase()} 纯协议自动化`;
-  fields.fullSuite.textContent = `${state.protocol.toUpperCase()} 全流程自动化`;
-  fields.protocolSuite.classList.toggle("active", suite === "protocol");
-  fields.fullSuite.classList.toggle("active", suite === "full");
+  fields.protocolSuite.classList.add("active");
   fields.mqttOpenCustomCaseDialog.classList.toggle("hidden", !mqttMode);
   fields.bleOpenCustomCaseDialog.classList.toggle("hidden", mqttMode);
-  fields.robotConfigGroup.classList.toggle("hidden", suite !== "full");
   const label = suiteLabel();
   const description = suiteDescription();
   const visibleCases = state.cases.filter(
@@ -841,15 +799,12 @@ function updateAutomationModeUi() {
       && caseSupportsActiveSuite(item),
   );
   const executableCount = visibleCases.filter((item) => deviceProfileManager.evaluateCase(item).sendAllowed).length;
-  const physicalCount = visibleCases.filter((item) => item.physicalScenario).length;
   fields.pageTitle.textContent = label;
   fields.subtitle.textContent = description;
   fields.commandPanelTitle.textContent = label;
-  fields.commandPanelDescription.textContent = suite === "full"
-    ? `共 ${visibleCases.length} 项，当前型号可执行 ${executableCount} 项，其中 ${physicalCount} 项调用机械臂。`
-    : `共 ${visibleCases.length} 项，当前型号可执行 ${executableCount} 项，全部不调用机械臂。`;
+  fields.commandPanelDescription.textContent = `共 ${visibleCases.length} 项，当前型号可执行 ${executableCount} 项，全部不调用机械臂。`;
   fields.suiteDescription.textContent = fields.commandPanelDescription.textContent;
-  fields.runSelected.textContent = suite === "full" ? "执行选中全流程测试" : "执行选中纯协议测试";
+  fields.runSelected.textContent = "执行选中纯协议测试";
 }
 
 function syncSharedBleConnection(event) {
@@ -1089,7 +1044,7 @@ function renderCases() {
 function caseSupportsActiveSuite(item) {
   const suites = Array.isArray(item?.suites) && item.suites.length
     ? item.suites
-    : ["protocol", "full"];
+    : ["protocol"];
   return suites.includes(activeSuite());
 }
 
@@ -1343,7 +1298,6 @@ async function runSelectedCases() {
     return;
   }
 
-  clearRobotPreflightAlert();
   state.records = [];
   state.plannedTotal = 0;
   state.selectedRecordId = "";
@@ -1559,7 +1513,7 @@ async function ensureSharedPhysicalMqttListener(commandIds) {
 }
 
 function createSharedPhysicalCredentialBatch(commandIds) {
-  if (state.protocol !== "mqtt" || state.mqttSuite !== "full") return null;
+  if (state.protocol !== "mqtt") return null;
   const window = sharedPhysicalCredentialWindow(
     commandIds,
     state.cases,
@@ -1619,7 +1573,7 @@ function normalizeSelectedCaseIds(ids) {
     ? orderMqttFullFlowCaseIds(
         state.cases.map((item) => item.id),
         state.cases,
-        state.mqttSuite === "full" ? MQTT_FULL_FLOW_CATEGORY_ORDER : {},
+        {},
         MQTT_TERMINAL_CASE_ORDER,
       )
     : state.cases.map((item) => item.id).sort((left, right) => caseRunOrder(left) - caseRunOrder(right));
@@ -5609,7 +5563,6 @@ function setBusy(busy) {
     button.disabled = busy;
   });
   fields.protocolSuite.disabled = busy;
-  fields.fullSuite.disabled = busy;
   fields.mqttOpenCustomCaseDialog.disabled = busy || state.protocol !== "mqtt";
   fields.mqttDeleteCase.disabled = busy || !fields.mqttDeleteCaseSelect.value;
   fields.mqttRestoreCase.disabled = busy || !fields.mqttRestoreCaseSelect.value;

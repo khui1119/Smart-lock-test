@@ -46,7 +46,7 @@ export function normalizeBleCase(record) {
     caseType: record.caseType === "workflow" ? "workflow" : "single",
     dangerous: Boolean(record.dangerous),
     allowInvalid: Boolean(record.allowInvalid),
-    suites: [...new Set((record.suites || []).filter((value) => ["protocol", "full"].includes(value)))],
+    suites: ["protocol"],
     requiredCapabilities: [...new Set((record.requiredCapabilities || []).map((value) => String(value || "").trim()).filter(Boolean))],
     runOrder: Number(record.runOrder || 90000),
   };

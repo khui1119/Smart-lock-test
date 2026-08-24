@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "mqtt": {
+    "cases": [],
+    "hiddenCaseIds": []
+  },
+  "ble": {
+    "cases": [],
+    "hiddenCaseIds": []
+  }
+}
