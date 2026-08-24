@@ -312,8 +312,13 @@ class AdvancedAutomationSession:
                 if overflow_status == "000000":
                     created.append(overflow_code)
                 full_reached = len(before) + len(created) >= capacity
-                passed = full_reached and overflow_status == "300008"
-                self.add(group, "容量上限", passed, f"配置容量={capacity}，测试前={len(before)}，本次新增={len(created)}，溢出返回={overflow_status}", {"overflow": overflow, "fullReached": full_reached})
+                passed = full_reached and overflow_status in {"000000", "300008"}
+                capacity_result = (
+                    f"设备在第 {capacity + 1} 条返回数据已存满"
+                    if overflow_status == "300008"
+                    else f"设备容量高于填写值，已确认至少 {len(before) + len(created)} 条"
+                )
+                self.add(group, "容量目标与上限响应", passed, f"填写容量={capacity}，测试前={len(before)}，本次新增={len(created)}，溢出返回={overflow_status}；{capacity_result}", {"overflow": overflow, "fullReached": full_reached})
             else:
                 self.add(group, "容量上限", True, "未填写型号容量，跳过填满操作；分页和存量已完成", {"skipped": True})
         finally:
@@ -336,18 +341,25 @@ class AdvancedAutomationSession:
             ("setConfig.soundInvalidValue", "doorInfo", {"doorInfo": {"sound": 2}}),
             ("setConfig.unlockInvalidValue", "doorInfo", {"doorInfo": {"unlock": -1}}),
             ("setConfig.keyboardInvalidType", "doorInfo", {"doorInfo": {"keyboard": "1"}}),
-            ("setConfig.sysTimeString", "sysInfo", {"sysInfo": {"sysTime": "1783653977"}}),
         ]
         for case_id, section, invalid_data in cases:
-            before_result = self.mqtt("getConfig.doorInfo" if section == "doorInfo" else "getConfig.sysInfo", "getConfig", section)
+            query_case_id = "getConfig.doorInfo" if section == "doorInfo" else "getConfig.sysInfo"
+            before_result = self.mqtt(query_case_id, "getConfig", section)
             before = _section(before_result, section)
             write = self.mqtt(case_id, "setConfig", invalid_data, allowInvalid=True)
             time.sleep(0.2)
-            after_result = self.mqtt("getConfig.doorInfo" if section == "doorInfo" else "getConfig.sysInfo", "getConfig", section)
+            after_result = self.mqtt(query_case_id, "getConfig", section)
             after = _section(after_result, section)
+            if not after:
+                time.sleep(1)
+                after_result = self.mqtt(query_case_id, "getConfig", section)
+                after = _section(after_result, section)
             unchanged = bool(before) and before == after
             code = str(_reply_payload(write).get("code") or "")
-            self.add(group, case_id, unchanged and bool(code), f"设备返回 code={code}；配置{'未被改写' if unchanged else '发生变化'}", {"before": before, "write": write, "after": after_result})
+            disconnected = bool(_event_items(write, "breakLink", str(self.body["uuid"])))
+            rejected = bool(code) or disconnected
+            response = f"code={code}" if code else "breakLink 后已重连回查"
+            self.add(group, case_id, unchanged and rejected, f"设备返回 {response}；配置{'未被改写' if unchanged else '发生变化'}", {"before": before, "write": write, "after": after_result})
 
     def _ble_session_robustness(self) -> None:
         group = "BLE 会话健壮性"
@@ -483,22 +495,34 @@ class AdvancedAutomationSession:
 
     def _idempotency(self) -> None:
         group = "命令幂等性"
-        for title, case_id, cmd, data, query_section, query_field in (
-            ("已开锁再次开锁", "control.open", "control", {"command": 1}, "doorInfo", "lockStatus"),
-            ("已落锁再次落锁", "control.close", "control", {"command": 2}, "doorInfo", "lockStatus"),
-            ("相同配置重复设置", "setConfig.sound", "setConfig", None, "doorInfo", "sound"),
+        for title, case_id, cmd, data, query_section, query_field, expected_value in (
+            ("已开锁再次开锁", "control.open", "control", {"command": 1}, "doorInfo", "lockStatus", 0),
+            ("已落锁再次落锁", "control.close", "control", {"command": 2}, "doorInfo", "lockStatus", 1),
+            ("相同配置重复设置", "setConfig.sound", "setConfig", None, "doorInfo", "sound", None),
         ):
             baseline = self.mqtt("getConfig.doorInfo", "getConfig", query_section)
             if data is None:
                 data = {"doorInfo": {"sound": _section(baseline, query_section).get(query_field)}}
             first = self.mqtt(case_id, cmd, data)
+            if cmd == "control":
+                time.sleep(1)
             first_query = self.mqtt("getConfig.doorInfo", "getConfig", query_section)
             second = self.mqtt(case_id, cmd, data)
+            if cmd == "control":
+                time.sleep(1)
             query = self.mqtt("getConfig.doorInfo", "getConfig", query_section)
             first_value = _section(first_query, query_section).get(query_field)
             final_value = _section(query, query_section).get(query_field)
-            passed = _mqtt_ok(first) and _mqtt_ok(second) and _mqtt_ok(first_query) and _mqtt_ok(query) and first_value == final_value
-            self.add(group, title, passed, f"两次回复={_reply_payload(first).get('code')}/{_reply_payload(second).get('code')}，两次状态={first_value}/{final_value}", {"first": first, "firstQuery": first_query, "second": second, "query": query})
+            first_code = str(_reply_payload(first).get("code") or "")
+            second_code = str(_reply_payload(second).get("code") or "")
+            if cmd == "control":
+                replies_accepted = first_code in {"000000", "300012"} and second_code in {"000000", "300012"}
+                state_stable = _integer(first_value) == expected_value and _integer(final_value) == expected_value
+            else:
+                replies_accepted = _mqtt_ok(first) and _mqtt_ok(second)
+                state_stable = first_value == final_value
+            passed = replies_accepted and _mqtt_ok(first_query) and _mqtt_ok(query) and state_stable
+            self.add(group, title, passed, f"两次回复={first_code}/{second_code}，两次状态={first_value}/{final_value}", {"first": first, "firstQuery": first_query, "second": second, "query": query})
 
     def payload(self) -> dict[str, Any]:
         with self.lock:

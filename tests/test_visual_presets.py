@@ -72,6 +72,29 @@ def test_advanced_mqtt_request_does_not_read_removed_robot_fields():
     assert "eventTimeout: Number(fields.robotEventTimeout.value || 10)" not in app
 
 
+def test_protocol_switch_preserves_each_protocol_result_until_clear_or_new_run():
+    app = (Path(__file__).resolve().parents[1] / "web" / "app.js").read_text(encoding="utf-8")
+    switch = app.split("async function switchProtocol(protocol)", 1)[1].split("function activeSuite()", 1)[0]
+    run = app.split("async function runSelectedCases()", 1)[1].split("async function", 1)[0]
+    clear = app.split("function clearReport()", 1)[1].split("function reportSummary()", 1)[0]
+
+    assert "protocolResults: { mqtt: null, ble: null }" in app
+    assert "state.protocolResults[state.protocol]" in switch
+    assert "const savedResults = state.protocolResults[protocol]" in switch
+    assert "state.records = []" not in switch
+    assert "state.records = []" in run
+    assert "state.records = []" in clear
+
+
+def test_ble_profile_change_immediately_refreshes_case_badges():
+    app = (Path(__file__).resolve().parents[1] / "web" / "app.js").read_text(encoding="utf-8")
+    sync = app.split("function syncSharedBleConnection(event)", 1)[1].split("function updateBleConnectionUi()", 1)[0]
+
+    assert "deviceProfileManager.setConnectedBleProfile(detail.profile)" in sync
+    assert "renderCases();" in sync
+    assert "updateAutomationModeUi();" in sync
+
+
 def test_integrated_workflow_report_uses_real_commands_and_skips_empty_abort_record():
     app = (Path(__file__).resolve().parents[1] / "web" / "app.js").read_text(encoding="utf-8")
 

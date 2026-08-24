@@ -82,6 +82,7 @@ const state = {
   bleResources: {},
   bleFirmwareProfiles: {},
   executionLog: [],
+  protocolResults: { mqtt: null, ble: null },
   runtimeConfig: {
     mqttKeepalive: 30,
     mqttSessionReadyTimeout: 10,
@@ -292,6 +293,8 @@ function bindActions() {
   window.addEventListener("shared-ble-connection-change", syncSharedBleConnection);
   fields.bleDeviceSelect.addEventListener("change", () => {
     deviceProfileManager.clearConnectedBleProfile();
+    renderCases();
+    updateAutomationModeUi();
     updateBleUpgradeUi();
     deviceProfileManager.updateExecutionUi();
   });
@@ -746,14 +749,22 @@ async function switchProtocol(protocol) {
     setStatus("请先断开 BLE 设备再切换协议", "warn");
     return;
   }
+  state.protocolResults[state.protocol] = {
+    records: state.records,
+    plannedTotal: state.plannedTotal,
+    selectedRecordId: state.selectedRecordId,
+    reportSuite: state.reportSuite,
+    executionLog: state.executionLog,
+  };
   state.protocol = protocol;
-  state.records = [];
-  state.plannedTotal = 0;
-  state.selectedRecordId = "";
-  state.reportSuite = "";
+  const savedResults = state.protocolResults[protocol];
+  state.records = savedResults?.records || [];
+  state.plannedTotal = savedResults?.plannedTotal || 0;
+  state.selectedRecordId = savedResults?.selectedRecordId || "";
+  state.reportSuite = savedResults?.reportSuite || "";
+  state.executionLog = savedResults?.executionLog || [];
   state.presets = {};
   state.cases = [];
-  resetExecutionLog();
   fields.mqttTab.classList.toggle("active", protocol === "mqtt");
   fields.bleTab.classList.toggle("active", protocol === "ble");
   fields.mqttConfig.classList.toggle("hidden", protocol !== "mqtt");
@@ -767,7 +778,8 @@ async function switchProtocol(protocol) {
   updateAutomationModeUi();
   renderCases();
   renderSummary();
-  renderDetail(null);
+  renderDetail(state.records.find((record) => record.id === state.selectedRecordId) || null);
+  renderExecutionLog();
   setStatus(`已切换到${suiteLabel()}`, "ok");
   updateBleConnectionUi();
 }
@@ -816,7 +828,9 @@ function syncSharedBleConnection(event) {
     fields.bleDeviceSelect.value = detail.matchedDevice.address;
   }
   if (detail.profile) deviceProfileManager.setConnectedBleProfile(detail.profile);
-  else if (!detail.connected) deviceProfileManager.clearConnectedBleProfile();
+  else deviceProfileManager.clearConnectedBleProfile();
+  renderCases();
+  updateAutomationModeUi();
   updateBleConnectionUi();
   updateBleUpgradeUi();
 }

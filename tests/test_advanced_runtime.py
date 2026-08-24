@@ -6,6 +6,15 @@ import mqtt_protocol as protocol
 from automation import advanced_runtime
 
 
+def mqtt_result(request, code="000000", data=None, received=None):
+    serial = f"serial-{request['caseId']}"
+    return {
+        "ok": True,
+        "published": {"topic": "cmd", "payload": {"serialNo": serial, "cmd": request["cmd"], "data": request["data"]}},
+        "received": received if received is not None else [{"topic": "reply", "payload": {"serialNo": serial, "cmd": request["cmd"], "code": code, "data": data}}],
+    }
+
+
 def test_permission_entries_supports_protocol_content_field():
     result = {"published": {"payload": {"serialNo": "abc"}}, "received": [{"payload": {"serialNo": "abc", "code": "000000", "data": {"content": [{"type": 0, "code": "123456"}], "total": 1}}}]}
     assert advanced_runtime._permission_entries(result) == [{"type": 0, "code": "123456"}]
@@ -68,6 +77,76 @@ def test_permission_workflow_reuses_normal_page_size():
 
     assert session._all_permissions() == []
     assert seen[0]["data"] == {"page": 0, "size": 5}
+
+
+def test_permission_capacity_is_a_target_and_allows_larger_device_capacity(monkeypatch):
+    def executor(request):
+        data = request.get("data") or {}
+        reply_data = {"content": [{"type": 0, "code": data["code"]}], "total": 1} if request["cmd"] == "getPermission" and data.get("code") else None
+        return mqtt_result(request, data=reply_data)
+
+    session = advanced_runtime.AdvancedAutomationSession(
+        "test", {"uuid": "LOCK001", "permissionCapacity": 1}, executor,
+    )
+    monkeypatch.setattr(session, "_all_permissions", lambda: [])
+
+    session._permission_boundaries()
+
+    capacity = next(item for item in session.records if item["name"] == "容量目标与上限响应")
+    assert capacity["status"] == "成功"
+    assert "设备容量高于填写值" in capacity["message"]
+
+
+def test_config_boundaries_retry_after_break_link_and_skip_accepted_time_string(monkeypatch):
+    seen = []
+    offline_queries = 0
+
+    def executor(request):
+        nonlocal offline_queries
+        seen.append(request["caseId"])
+        if request["cmd"] == "getConfig":
+            if offline_queries:
+                offline_queries -= 1
+                return mqtt_result(request, received=[])
+            return mqtt_result(request, data={"doorInfo": {"sound": 1, "lockStatus": 1}})
+        if request["caseId"] == "setConfig.invalidType":
+            offline_queries = 1
+            serial = f"serial-{request['caseId']}"
+            return mqtt_result(request, received=[{"topic": "event", "payload": {"serialNo": serial, "uuid": "LOCK001", "cmd": "breakLink"}}])
+        return mqtt_result(request)
+
+    monkeypatch.setattr(advanced_runtime.time, "sleep", lambda _seconds: None)
+    session = advanced_runtime.AdvancedAutomationSession("test", {"uuid": "LOCK001"}, executor)
+
+    session._config_boundaries()
+
+    assert all(item["status"] == "成功" for item in session.records)
+    assert "setConfig.sysTimeString" not in seen
+    assert "breakLink 后已重连回查" in session.records[0]["message"]
+
+
+def test_control_idempotency_accepts_already_in_target_reply_and_checks_state(monkeypatch):
+    lock_status = 1
+    control_counts = {1: 0, 2: 0}
+
+    def executor(request):
+        nonlocal lock_status
+        if request["cmd"] == "getConfig":
+            return mqtt_result(request, data={"doorInfo": {"lockStatus": lock_status, "sound": 2}})
+        if request["cmd"] == "control":
+            command = request["data"]["command"]
+            control_counts[command] += 1
+            lock_status = 0 if command == 1 else 1
+            codes = {1: ["000000", "300012"], 2: ["300012", "000000"]}
+            return mqtt_result(request, code=codes[command][control_counts[command] - 1])
+        return mqtt_result(request)
+
+    monkeypatch.setattr(advanced_runtime.time, "sleep", lambda _seconds: None)
+    session = advanced_runtime.AdvancedAutomationSession("test", {"uuid": "LOCK001"}, executor)
+
+    session._idempotency()
+
+    assert [item["status"] for item in session.records] == ["成功", "成功", "成功"]
 
 
 def test_integrated_workflow_reports_real_transport_commands(monkeypatch):
