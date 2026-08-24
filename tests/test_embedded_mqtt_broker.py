@@ -217,6 +217,8 @@ def test_broker_api_routes_ui_module_and_portable_build_are_wired():
     assert "payload.running" in module and "可一键应用到全部 MQTT 页面" in module
     assert "目标 IP 属于 Ping/iperf 测试对象，不会修改" in module
     assert "统一连接地址" in index
+    assert '监听范围<input value="本机全部 IPv4 地址" disabled />' in index
+    assert '监听地址<input value="0.0.0.0"' not in index
     assert "align-items: start" in styles
     assert ".embedded-broker-status-list dd" in styles
     assert "#embeddedBrokerMessage" in styles
