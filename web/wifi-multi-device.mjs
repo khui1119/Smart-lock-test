@@ -21,7 +21,7 @@ function storedDevices() {
   } catch (_) { return []; }
 }
 
-export function initWifiMultiDevice({ postJson, appendOutput, onRunningChange, onStateChange, onComplete }) {
+export function initWifiMultiDevice({ postJson, appendOutput, onStateChange, onComplete }) {
   const dialog = document.getElementById("wifiMultiDeviceDialog");
   const openButton = document.getElementById("openWifiMultiDevice");
   if (!dialog || !openButton) return null;
@@ -31,7 +31,7 @@ export function initWifiMultiDevice({ postJson, appendOutput, onRunningChange, o
   const saveButton = dialog.querySelector("[data-wifi-multi-save]");
   const message = dialog.querySelector("[data-wifi-multi-message]");
   const countOutput = openButton.querySelector("[data-wifi-multi-count]");
-  const session = { id: "", cursor: 0, record: null, running: false };
+  const session = { id: "", cursor: 0, running: false };
   let savedDevices = storedDevices();
 
   const rows = () => [...list.querySelectorAll("[data-wifi-multi-device]")];
@@ -99,7 +99,6 @@ export function initWifiMultiDevice({ postJson, appendOutput, onRunningChange, o
     rows().forEach((row) => row.querySelectorAll("input,button").forEach((field) => { field.disabled = running; }));
     addButton.disabled = running || rows().length >= MAX_DEVICES;
     saveButton.disabled = running;
-    onRunningChange(running);
   }
 
   function renderEvent(event) {
@@ -114,9 +113,8 @@ export function initWifiMultiDevice({ postJson, appendOutput, onRunningChange, o
       (payload.events || []).forEach(renderEvent);
       onStateChange(payload.state, payload.error || "");
       if (TERMINAL.has(payload.state)) {
-        session.record = payload.record || null;
         setRunning(false);
-        onComplete(session.record, payload);
+        onComplete(payload.record || null, payload);
         return;
       }
       setTimeout(poll, 400);
@@ -135,7 +133,7 @@ export function initWifiMultiDevice({ postJson, appendOutput, onRunningChange, o
         ? "请填写每台设备的 SN / UUID。"
         : "请完整填写每台设备的 SN / UUID 和目标 IP。");
     }
-    Object.assign(session, { id: "", cursor: 0, record: null });
+    Object.assign(session, { id: "", cursor: 0 });
     setRunning(true);
     onStateChange("starting", "");
     appendOutput(`[多设备并行] ${devices.length} 台锁准备同步执行：${TEST_LABELS[config.testType] || config.testType}`);

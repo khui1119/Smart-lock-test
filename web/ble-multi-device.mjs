@@ -30,7 +30,7 @@ function compactEvent(event) {
   return Object.keys(compact).length ? compact : { type: event?.type || "event" };
 }
 
-export function initBleMultiDevice({ postJson, appendOutput, getDefaultAuthKey, onSerialReleased, onRunningChange, onStateChange, onComplete }) {
+export function initBleMultiDevice({ postJson, appendOutput, getDefaultAuthKey, onSerialReleased, onStateChange, onComplete }) {
   const dialog = document.getElementById("bleMultiDeviceDialog");
   const openButton = document.getElementById("openBleMultiDevice");
   if (!dialog || !openButton) return null;
@@ -41,7 +41,7 @@ export function initBleMultiDevice({ postJson, appendOutput, getDefaultAuthKey, 
   const saveButton = dialog.querySelector("[data-ble-multi-save]");
   const message = dialog.querySelector("[data-ble-multi-message]");
   const countOutput = openButton.querySelector("[data-ble-multi-count]");
-  const session = { id: "", cursor: 0, record: null, running: false };
+  const session = { id: "", cursor: 0, running: false };
   let ports = [];
   let savedDevices = safeStoredDevices();
 
@@ -128,7 +128,6 @@ export function initBleMultiDevice({ postJson, appendOutput, getDefaultAuthKey, 
     saveButton.disabled = running;
     rows().forEach((row) => row.querySelectorAll("input,select,button").forEach((field) => { field.disabled = running; }));
     addButton.disabled = running || rows().length >= MAX_DEVICES;
-    onRunningChange(running);
   }
 
   function renderEvent(event) {
@@ -146,9 +145,8 @@ export function initBleMultiDevice({ postJson, appendOutput, getDefaultAuthKey, 
       (payload.events || []).forEach(renderEvent);
       onStateChange(payload.state, payload.error || "");
       if (TERMINAL.has(payload.state)) {
-        session.record = payload.record || null;
         setRunning(false);
-        onComplete(session.record, payload);
+        onComplete(payload.record || null, payload);
         return;
       }
       setTimeout(poll, 300);
@@ -181,7 +179,7 @@ export function initBleMultiDevice({ postJson, appendOutput, getDefaultAuthKey, 
     if (!devices.length || devices.some((item) => !item.port || !item.target || !item.authKey)) {
       throw new Error("请完整填写每台设备的 ESP32 串口、设备 SN 和认证密钥。");
     }
-    Object.assign(session, { id: "", cursor: 0, record: null });
+    Object.assign(session, { id: "", cursor: 0 });
     setRunning(true);
     onStateChange("starting", "");
     appendOutput(`[多设备并行] 开始准备 ${devices.length} 台锁，测试项：${TEST_LABELS[config.testType] || config.testType}`);
@@ -221,6 +219,5 @@ export function initBleMultiDevice({ postJson, appendOutput, getDefaultAuthKey, 
     hasConfiguredDevices: () => configuredDevices().length > 0,
     start,
     stop,
-    refreshPorts,
   };
 }
