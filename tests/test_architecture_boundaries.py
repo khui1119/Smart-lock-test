@@ -78,7 +78,8 @@ def test_consistency_page_reuses_protocol_automation_layout():
     shared_ble = (ROOT / "web" / "shared-ble-connection.mjs").read_text(encoding="utf-8")
     shared_parameters = (ROOT / "web" / "shared-connection-parameters.mjs").read_text(encoding="utf-8")
     app = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
-    assert 'scanSn: values.address ? "" : values.keyword' in shared_ble
+    assert 'scanSn: values.keyword' in shared_ble
+    assert 'matchedDevice: status.matchedDevice || null, profile: status.profile || null' in shared_ble
     assert 'window.addEventListener("ble-automation-connection-change"' not in shared_ble
     assert 'window.addEventListener("shared-ble-connection-sync-request"' in shared_ble
     assert 'window.addEventListener("shared-ble-connection-change", syncSharedBleConnection)' in app
@@ -102,6 +103,8 @@ def test_consistency_page_reuses_protocol_automation_layout():
         positions = [index.index(f'id="{field_id}"') for field_id in field_ids]
         assert positions == sorted(positions)
     assert index.index('id="timeout"') < index.index('id="mqttPermissionCapacity"')
+    assert '密码目标容量（0=本次跳过，允许实际容量更大）<input id="mqttPermissionCapacity" type="number" min="0" max="500" value="300"' in index
+    assert "fields.mqttPermissionCapacity," not in app[app.index("function persistentPageFields()"):app.index("async function loadServerConfiguration()")]
 
 
 def test_device_profile_is_the_only_runtime_capability_source():

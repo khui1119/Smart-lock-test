@@ -489,8 +489,8 @@ for _case_id, _error_case in BLE_RESOURCE_ERROR_CASES.items():
     }
 
 BLE_CASE_TIMING: dict[str, dict[str, int]] = {
-    "control.unlock": {"verificationDelayMs": 8000, "postDelayMs": 1000},
-    "control.lock": {"verificationDelayMs": 8000, "postDelayMs": 1000},
+    "control.unlock": {"verificationDelayMs": 1000, "postDelayMs": 1000},
+    "control.lock": {"verificationDelayMs": 1000, "postDelayMs": 1000},
     "control.cancel": {"verificationDelayMs": 1000, "postDelayMs": 500},
     "calibrate.startBolt": {"verificationDelayMs": 3000, "postDelayMs": 1000},
     "calibrate.timeout10s": {"verificationDelayMs": 500, "postDelayMs": 500},

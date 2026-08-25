@@ -429,8 +429,26 @@ def resolve_ble_address_from_sn(config: dict[str, Any]) -> dict[str, Any]:
     if not keyword:
         config = dict(config)
         if config.get("address"):
-            config["device"] = cached_ble_device(config["address"])
-            config["matchedDevice"] = cached_ble_summary(config["address"])
+            address = str(config["address"])
+            device = cached_ble_device(address)
+            matched = cached_ble_summary(address)
+            if not matched:
+                scan_result = scan_ble_devices({
+                    "timeout": config.get("scanTimeout") or DEFAULT_BLE_SCAN_TIMEOUT,
+                })
+                devices = scan_result.get("devices") or []
+                matched = next(
+                    (
+                        item for item in devices
+                        if str(item.get("address") or "").casefold() == address.casefold()
+                    ),
+                    None,
+                )
+                if matched:
+                    config["address"] = matched["address"]
+                    device = cached_ble_device(matched["address"])
+            config["device"] = device
+            config["matchedDevice"] = matched
         else:
             config.pop("matchedDevice", None)
         config.pop("deviceType", None)
@@ -459,6 +477,7 @@ class BleConnectionSession:
         self.device = config.get("device")
         self.scan_sn = config.get("scanSn") or config.get("snSearch") or ""
         matched_device = config.get("matchedDevice") if isinstance(config.get("matchedDevice"), dict) else {}
+        self.connection_metadata = {"matchedDevice": dict(matched_device)} if matched_device else {}
         self.device_type = str(matched_device.get("deviceType") or "")
         self.manufacturer_id = matched_device.get("manufacturerId")
         self.auth_key = parse_auth_key(config.get("authKey") or "")
@@ -1189,6 +1208,11 @@ def connect_ble_session(request: dict[str, Any]) -> dict[str, Any]:
             "reason": str(exc),
             "candidates": [],
         }
+    session.connection_metadata.update({
+        key: status[key]
+        for key in ("profile", "profileResolution")
+        if key in status
+    })
     return status
 
 
@@ -1207,7 +1231,7 @@ def ble_session_status(request: dict[str, Any]) -> dict[str, Any]:
         session = BLE_SESSIONS.get(session_id)
     if not session:
         return {"ok": False, "connected": False, "error": "BLE 未连接"}
-    return session.status()
+    return session.status() | dict(getattr(session, "connection_metadata", {}))
 
 
 def require_ble_session(session_id: str) -> BleConnectionSession:

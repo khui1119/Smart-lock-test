@@ -78,7 +78,7 @@ async function connect(card) {
   setStatus("正在连接并认证", "warn");
   cards.forEach((item) => { field(item, "connect").disabled = true; field(item, "scan").disabled = true; });
   try {
-    const result = await postJson("/api/ble/connect", { ble: { address: values.address, scanSn: values.address ? "" : values.keyword, authKey: values.authKey, timeout: values.timeout, scanTimeout: values.timeout, headerMode: "none", writeWithResponse: true } });
+    const result = await postJson("/api/ble/connect", { ble: { address: values.address, scanSn: values.keyword, authKey: values.authKey, timeout: values.timeout, scanTimeout: values.timeout, headerMode: "none", writeWithResponse: true } });
     rememberSession(result.sessionId);
     if (result.matchedDevice?.address) {
       const index = devices.findIndex((item) => item.address === result.matchedDevice.address);
@@ -131,13 +131,13 @@ async function restoreSession() {
     rememberSession(sessionId);
     if (status.address) {
       const index = devices.findIndex((item) => item.address === status.address);
-      const restoredDevice = { address: status.address, name: "已连接设备" };
+      const restoredDevice = status.matchedDevice || { address: status.address, name: "已连接设备" };
       if (index >= 0) devices[index] = { ...devices[index], ...restoredDevice };
       else devices.unshift(restoredDevice);
       renderDevices(status.address);
       writeSharedBleConnection({ ...readSharedBleConnection(), address: status.address });
     }
-    setConnected(true, { address: status.address || "" });
+    setConnected(true, { address: status.address || "", matchedDevice: status.matchedDevice || null, profile: status.profile || null });
     setStatus(`已连接：${status.address || "已认证设备"}`, "ok");
   } catch (_) {
     rememberSession("");

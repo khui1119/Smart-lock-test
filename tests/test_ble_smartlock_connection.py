@@ -339,8 +339,8 @@ def test_ble_connection_and_execution_status_are_placed_with_related_controls():
 def test_ble_state_changing_cases_expose_closure_pacing_metadata():
     cases = {case["id"]: case for case in list_ble_cases()}
 
-    assert cases["control.unlock"]["verificationDelayMs"] >= 8000
-    assert cases["control.lock"]["verificationDelayMs"] >= 8000
+    assert cases["control.unlock"]["verificationDelayMs"] == 1000
+    assert cases["control.lock"]["verificationDelayMs"] == 1000
     assert cases["config.soundOn"]["verificationDelayMs"] >= 500
     assert cases["net.configWifiMqtt"]["verificationDelayMs"] >= 1000
     assert BLE_PRESETS["net.configWifiMqtt"]["networkConnectTimeout"] == 60
@@ -1832,13 +1832,73 @@ def test_require_ble_session_rejects_missing_batch_session():
         ble_runtime.require_ble_session("missing-session")
 
 
-def test_ble_connect_uses_cached_scanned_device_without_sn():
+def test_ble_connect_uses_cached_scanned_device_without_sn(monkeypatch):
     device = object()
-    ble_runtime.cache_ble_device("D8:5F:77:EA:8B:D8", device)
+    summary = {
+        "address": "D8:5F:77:EA:8B:D8",
+        "deviceType": "L002",
+        "manufacturerId": 4,
+    }
+    ble_runtime.cache_ble_device("D8:5F:77:EA:8B:D8", device, summary)
+    monkeypatch.setattr(
+        ble_runtime,
+        "scan_ble_devices",
+        lambda _request: (_ for _ in ()).throw(AssertionError("unexpected scan")),
+    )
 
     resolved = ble_runtime.resolve_ble_address_from_sn({"address": "D8:5F:77:EA:8B:D8"})
 
     assert resolved["device"] is device
+    assert resolved["matchedDevice"] == summary
+
+
+def test_ble_connect_rescans_stored_address_when_scan_cache_is_empty(monkeypatch):
+    address = "D8:5F:77:EA:8B:D8"
+    with ble_runtime.BLE_SCAN_CACHE_LOCK:
+        ble_runtime.BLE_SCAN_CACHE.pop(address, None)
+        ble_runtime.BLE_SCAN_SUMMARIES.pop(address, None)
+    calls = []
+
+    def fake_scan(request):
+        calls.append(request)
+        return {
+            "devices": [{
+                "address": address.lower(),
+                "deviceType": "L002",
+                "manufacturerId": 4,
+                "isSmartLock": True,
+            }]
+        }
+
+    monkeypatch.setattr(ble_runtime, "scan_ble_devices", fake_scan)
+
+    resolved = ble_runtime.resolve_ble_address_from_sn({"address": address, "scanTimeout": 8})
+
+    assert calls == [{"timeout": 8}]
+    assert resolved["address"] == address.lower()
+    assert resolved["matchedDevice"]["manufacturerId"] == 4
+
+
+def test_ble_session_status_preserves_detected_model_metadata():
+    class FakeSession:
+        connection_metadata = {
+            "matchedDevice": {"address": "D8:5F:77:EA:8B:D8", "manufacturerId": 4},
+            "profile": {"modelId": "002", "manufacturerIds": [4]},
+        }
+
+        def status(self):
+            return {"ok": True, "connected": True, "authenticated": True}
+
+    with ble_runtime.BLE_SESSIONS_LOCK:
+        ble_runtime.BLE_SESSIONS["model-session"] = FakeSession()
+    try:
+        status = ble_runtime.ble_session_status({"sessionId": "model-session"})
+    finally:
+        with ble_runtime.BLE_SESSIONS_LOCK:
+            ble_runtime.BLE_SESSIONS.pop("model-session", None)
+
+    assert status["matchedDevice"]["manufacturerId"] == 4
+    assert status["profile"]["modelId"] == "002"
 
 
 def test_ble_initial_connect_wait_covers_connect_and_two_step_authentication():
