@@ -263,7 +263,7 @@ def test_ble_catalog_adds_mqtt_style_query_and_boundary_coverage():
         assert cases[case_id]["title"] == title
         assert cases[case_id]["suites"] == ["protocol"]
 
-    assert len(cases) == 95
+    assert len(cases) == 93
     assert cases["whitelist.queryPasswordNotFound"]["allowInvalid"] is True
 
 

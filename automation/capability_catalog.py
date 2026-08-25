@@ -222,14 +222,6 @@ def required_capabilities_for_case(protocol: str, case_id: str) -> list[str]:
 
 
 def _mqtt_capabilities(case_id: str) -> list[str]:
-    advanced = {
-        "advanced.permission": ["credential.password.query", "credential.password.create", "credential.password.delete"],
-        "advanced.config": ["configuration.read", "configuration.door.read"],
-        "advanced.report": ["remote_control.unlock", "remote_control.lock", "event.lock_state"],
-        "advanced.idempotency": ["remote_control.unlock", "remote_control.lock", "configuration.sound"],
-    }
-    if case_id in advanced:
-        return advanced[case_id]
     if case_id.startswith("getConfig"):
         exact = {
             "getConfig.sysInfo": ["configuration.system.read"],
@@ -338,12 +330,6 @@ def _mqtt_capabilities(case_id: str) -> list[str]:
 
 
 def _ble_capabilities(case_id: str) -> list[str]:
-    advanced = {
-        "advanced.bleSession": ["device.status.read", "configuration.sound"],
-        "advanced.bleResource": ["firmware.main.upgrade"],
-    }
-    if case_id in advanced:
-        return advanced[case_id]
     if case_id == "nfc.protocol.reserved":
         return ["credential.nfc"]
     device_info = {

@@ -33,23 +33,16 @@ def flatten_config_data(data):
     return items
 
 
-def test_integrated_automation_cases_are_in_existing_protocol_catalogs():
-    mqtt = {item["id"]: item for item in list_cases()}
-    ble = {item["id"]: item for item in list_ble_cases()}
-    assert mqtt["advanced.permission"]["category"] == "权限"
-    assert mqtt["advanced.config"]["category"] == "配置设置"
-    assert mqtt["advanced.report"]["category"] == "事件上报"
-    assert mqtt["advanced.idempotency"]["category"] == "远程控制"
-    assert "advanced.concurrentQuery" not in mqtt
-    assert ble["advanced.bleSession"]["category"] == "会话健壮性"
-    assert ble["advanced.bleResource"]["category"] == "资源传输异常"
-    assert all(mqtt[case_id]["defaultSelected"] is False for case_id in (
-        "advanced.permission", "advanced.config", "advanced.report", "advanced.idempotency",
-    ))
-    assert ble["advanced.bleSession"]["defaultSelected"] is False
-    assert ble["advanced.bleResource"]["defaultSelected"] is False
-    assert ble["advanced.bleSession"]["allowInvalid"] is True
-    assert ble["advanced.bleResource"]["allowInvalid"] is True
+def test_advanced_automation_cases_are_removed_from_protocol_catalogs():
+    case_ids = {item["id"] for item in [*list_cases(), *list_ble_cases()]}
+    assert not {
+        "advanced.permission",
+        "advanced.config",
+        "advanced.report",
+        "advanced.idempotency",
+        "advanced.bleSession",
+        "advanced.bleResource",
+    } & case_ids
 
 
 def test_ble_presets_endpoint_includes_internal_protocol_helpers_only():
@@ -63,13 +56,6 @@ def test_ble_presets_endpoint_includes_internal_protocol_helpers_only():
     assert "whitelist.queryReplacedPassword" in payload["presets"]
     assert "whitelist.replacePassword" in {item["id"] for item in payload["cases"]}
     assert all(not preset.get("physicalScenario") for preset in payload["presets"].values())
-
-
-def test_advanced_mqtt_request_does_not_read_removed_robot_fields():
-    app = (Path(__file__).resolve().parents[1] / "web" / "app.js").read_text(encoding="utf-8")
-
-    assert "eventTimeout: Number(request.eventTimeout || 10)" in app
-    assert "eventTimeout: Number(fields.robotEventTimeout.value || 10)" not in app
 
 
 def test_protocol_switch_preserves_each_protocol_result_until_clear_or_new_run():
@@ -95,11 +81,12 @@ def test_ble_profile_change_immediately_refreshes_case_badges():
     assert "updateAutomationModeUi();" in sync
 
 
-def test_integrated_workflow_report_uses_real_commands_and_skips_empty_abort_record():
+def test_frontend_has_no_advanced_automation_execution_branch():
     app = (Path(__file__).resolve().parents[1] / "web" / "app.js").read_text(encoding="utf-8")
 
-    assert '(result.actualCommands || []).join(" / ") || "未发送设备指令"' in app
-    assert "advancedSteps: result.advancedSteps || []" in app
+    assert "/api/advanced/run-case" not in app
+    assert "advancedGroup" not in app
+    assert "advancedSteps" not in app
     assert "const hasExecutionEvidence = result.mainRequestExecuted !== false" in app
 
 

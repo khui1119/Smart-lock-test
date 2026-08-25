@@ -41,7 +41,7 @@ def test_frontend_loads_pure_rule_modules():
     assert "function readMqttCaseCatalog" not in app
     assert "function resolveCaseExecutionPlan" not in app
     assert (ROOT / "web" / "ble-plain-format.mjs").is_file()
-    assert (ROOT / "automation" / "advanced_runtime.py").is_file()
+    assert not (ROOT / "automation" / "advanced_runtime.py").exists()
 
 
 def test_large_runtime_files_keep_extracted_boundaries():
@@ -53,12 +53,12 @@ def test_large_runtime_files_keep_extracted_boundaries():
     assert "class RobotHttpClient" not in physical_runtime
 
 
-def test_advanced_automation_uses_existing_protocol_pages():
+def test_advanced_automation_is_removed():
     app = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
     index = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
     assert 'id="advancedTab"' not in index
     assert 'id="advancedWorkspace"' not in index
-    assert "/api/advanced/run-case" in app
+    assert "/api/advanced/run-case" not in app
     assert not (ROOT / "web" / "advanced-automation.mjs").exists()
     assert len(app.splitlines()) < 5850
 
@@ -102,9 +102,7 @@ def test_consistency_page_reuses_protocol_automation_layout():
     ):
         positions = [index.index(f'id="{field_id}"') for field_id in field_ids]
         assert positions == sorted(positions)
-    assert index.index('id="timeout"') < index.index('id="mqttPermissionCapacity"')
-    assert '密码目标容量（0=本次跳过，允许实际容量更大）<input id="mqttPermissionCapacity" type="number" min="0" max="500" value="300"' in index
-    assert "fields.mqttPermissionCapacity," not in app[app.index("function persistentPageFields()"):app.index("async function loadServerConfiguration()")]
+    assert 'id="mqttPermissionCapacity"' not in index
 
 
 def test_device_profile_is_the_only_runtime_capability_source():
