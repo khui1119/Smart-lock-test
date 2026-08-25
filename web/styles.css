@@ -11,6 +11,7 @@
   --bad: #bd2c22;
   --warn: #9a6100;
   --shadow: 0 8px 24px rgba(25, 42, 70, 0.06);
+  --control-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='m2 2 4 4 4-4' fill='none' stroke='%23647286' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
 * {
@@ -1523,6 +1524,15 @@ span {
   gap: 10px;
 }
 
+.shared-ble-connection [data-shared-ble-device] {
+  appearance: none;
+  padding-right: 44px;
+  background-image: linear-gradient(var(--line), var(--line)), var(--control-chevron);
+  background-repeat: no-repeat;
+  background-position: right 40px center, right 14px center;
+  background-size: 1px calc(100% - 12px), 12px 8px;
+}
+
 .ble-connection-profile {
   display: flex;
   align-items: center;
@@ -1550,29 +1560,46 @@ span {
 
 .ble-auth-key-control input {
   width: 100%;
-  padding-right: 38px;
+  padding-right: 44px;
 }
 
 .ble-auth-key-history-toggle {
   position: absolute;
-  top: calc(50% - 2px);
-  right: 4px;
-  width: 30px;
-  height: 30px;
+  top: 1px;
+  right: 1px;
+  bottom: 1px;
+  width: 40px;
+  height: auto;
+  min-height: 0;
   padding: 0;
-  transform: translateY(-50%);
   border: 0;
+  border-left: 1px solid var(--line);
+  border-radius: 0 7px 7px 0;
   background: transparent;
   color: var(--muted);
-  font-size: 18px;
-  line-height: 1;
+  font-size: 0;
+}
+
+.ble-auth-key-history-toggle::before {
+  display: block;
+  width: 12px;
+  height: 8px;
+  margin: auto;
+  background: var(--control-chevron) center / contain no-repeat;
+  content: "";
+  transition: transform 120ms ease;
+}
+
+.ble-auth-key-history-toggle[aria-expanded="true"]::before {
+  transform: rotate(180deg);
 }
 
 .ble-auth-key-history-toggle:hover,
 .ble-auth-key-history-toggle:focus-visible,
 .ble-auth-key-history-toggle[aria-expanded="true"] {
-  color: var(--primary);
+  border-left-color: var(--line);
   background: #edf5ff;
+  box-shadow: none;
 }
 
 .ble-auth-key-history {
