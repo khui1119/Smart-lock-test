@@ -332,7 +332,6 @@ function persistentPageFields() {
     fields.uuid,
     deviceProfileManager.mqttProfileField,
     fields.timeout,
-    fields.mqttPermissionCapacity,
     fields.firmwareReconnectTimeout,
     fields.firmwareType0Url,
     fields.firmwareType0Md5,
@@ -1720,7 +1719,7 @@ function buildRequest(caseId) {
     timeout: Number(fields.timeout.value || 15),
     broker: protocolMqttConnection(),
     advancedGroup: preset.advancedGroup || "",
-    permissionCapacity: Number(fields.mqttPermissionCapacity.value || 0),
+    permissionCapacity: Number(fields.mqttPermissionCapacity.value || 300),
   };
 }
 

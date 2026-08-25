@@ -262,6 +262,7 @@ class AdvancedAutomationSession:
         group = "MQTT 权限自动化边界"
         started = time.time()
         before = self._all_permissions()
+        before_passwords = [item for item in before if _integer(item.get("type")) == 0]
         self.add(group, "分页完整性", True, f"分页查询完成，共 {len(before)} 条", {"count": len(before)}, int((time.time() - started) * 1000))
         seed = f"9{int(time.time()) % 100000:05d}"
         created: list[str] = []
@@ -296,11 +297,11 @@ class AdvancedAutomationSession:
 
             capacity = max(0, min(500, int(self.body.get("permissionCapacity") or 0)))
             if capacity:
-                remaining = max(0, capacity - len(before) - len(created))
+                remaining = max(0, capacity - len(before_passwords) - len(created))
                 limit = min(remaining, max(0, int(self.body.get("permissionFillLimit") or capacity)))
                 for index in range(limit):
                     code = f"8{index:05d}"
-                    if any(str(item.get("code")) == code for item in before):
+                    if any(str(item.get("code")) == code for item in before_passwords):
                         continue
                     result = self.mqtt("insertPermission.password", "insertPermission", {"type": 0, "code": code, "repeat": 0})
                     if _reply_payload(result).get("code") != "000000":
@@ -311,14 +312,14 @@ class AdvancedAutomationSession:
                 overflow_status = str(_reply_payload(overflow).get("code") or "")
                 if overflow_status == "000000":
                     created.append(overflow_code)
-                full_reached = len(before) + len(created) >= capacity
+                full_reached = len(before_passwords) + len(created) >= capacity
                 passed = full_reached and overflow_status in {"000000", "300008"}
                 capacity_result = (
                     f"设备在第 {capacity + 1} 条返回数据已存满"
                     if overflow_status == "300008"
-                    else f"设备容量高于填写值，已确认至少 {len(before) + len(created)} 条"
+                    else f"设备密码容量高于填写值，已确认至少 {len(before_passwords) + len(created)} 条"
                 )
-                self.add(group, "容量目标与上限响应", passed, f"填写容量={capacity}，测试前={len(before)}，本次新增={len(created)}，溢出返回={overflow_status}；{capacity_result}", {"overflow": overflow, "fullReached": full_reached})
+                self.add(group, "容量目标与上限响应", passed, f"密码目标容量={capacity}，测试前密码={len(before_passwords)}，本次新增={len(created)}，溢出返回={overflow_status}；{capacity_result}", {"overflow": overflow, "fullReached": full_reached})
             else:
                 self.add(group, "容量上限", True, "未填写型号容量，跳过填满操作；分页和存量已完成", {"skipped": True})
         finally:

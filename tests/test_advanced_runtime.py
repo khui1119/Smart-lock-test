@@ -94,7 +94,32 @@ def test_permission_capacity_is_a_target_and_allows_larger_device_capacity(monke
 
     capacity = next(item for item in session.records if item["name"] == "容量目标与上限响应")
     assert capacity["status"] == "成功"
-    assert "设备容量高于填写值" in capacity["message"]
+    assert "设备密码容量高于填写值" in capacity["message"]
+
+
+def test_password_capacity_does_not_count_other_permission_types(monkeypatch):
+    seen = []
+
+    def executor(request):
+        seen.append(request)
+        data = request.get("data") or {}
+        reply_data = {"content": [{"type": 0, "code": data["code"]}], "total": 1} if request["cmd"] == "getPermission" and data.get("code") else None
+        return mqtt_result(request, data=reply_data)
+
+    existing = [{"type": 1, "code": "fingerprint-1"}]
+    session = advanced_runtime.AdvancedAutomationSession(
+        "test", {"uuid": "LOCK001", "permissionCapacity": 2}, executor,
+    )
+    monkeypatch.setattr(session, "_all_permissions", lambda: existing)
+
+    session._permission_boundaries()
+
+    inserted_codes = [
+        request["data"].get("code")
+        for request in seen
+        if request["cmd"] == "insertPermission"
+    ]
+    assert "800000" in inserted_codes
 
 
 def test_config_boundaries_retry_after_break_link_and_skip_accepted_time_string(monkeypatch):
