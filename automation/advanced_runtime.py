@@ -165,6 +165,21 @@ class AdvancedAutomationSession:
         })
         return result
 
+    def _query_config_section(
+        self,
+        section: str,
+        attempts: int = 3,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        result: dict[str, Any] = {}
+        for attempt in range(attempts):
+            result = self.mqtt(f"getConfig.{section}", "getConfig", section)
+            values = _section(result, section)
+            if _mqtt_ok(result) and values:
+                return result, values
+            if attempt + 1 < attempts:
+                time.sleep(1)
+        return result, {}
+
     def _concurrent_query(self) -> None:
         messages = [
             protocol.cmd_request("getConfig", self.body["uuid"], "doorInfo"),
@@ -332,6 +347,7 @@ class AdvancedAutomationSession:
             original = {(str(item.get("type")), str(item.get("code"))) for item in before}
             final = {(str(item.get("type")), str(item.get("code"))) for item in after}
             self.add(group, "测试数据清理与回查", not cleanup_failures and original == final, f"清理失败 {len(cleanup_failures)} 条；测试前/后 {len(before)}/{len(after)} 条", {"failures": cleanup_failures})
+            time.sleep(1)
 
     def _config_boundaries(self) -> None:
         group = "MQTT 配置值边界"
@@ -344,18 +360,14 @@ class AdvancedAutomationSession:
             ("setConfig.keyboardInvalidType", "doorInfo", {"doorInfo": {"keyboard": "1"}}),
         ]
         for case_id, section, invalid_data in cases:
-            query_case_id = "getConfig.doorInfo" if section == "doorInfo" else "getConfig.sysInfo"
-            before_result = self.mqtt(query_case_id, "getConfig", section)
-            before = _section(before_result, section)
+            before_result, before = self._query_config_section(section)
             write = self.mqtt(case_id, "setConfig", invalid_data, allowInvalid=True)
             time.sleep(0.2)
-            after_result = self.mqtt(query_case_id, "getConfig", section)
-            after = _section(after_result, section)
-            if not after:
-                time.sleep(1)
-                after_result = self.mqtt(query_case_id, "getConfig", section)
-                after = _section(after_result, section)
-            unchanged = bool(before) and before == after
+            after_result, after = self._query_config_section(section)
+            ignored = {"lockStatus", "doorStatus"} if section == "doorInfo" else set()
+            stable_before = {key: value for key, value in before.items() if key not in ignored}
+            stable_after = {key: value for key, value in after.items() if key not in ignored}
+            unchanged = bool(stable_before) and stable_before == stable_after
             code = str(_reply_payload(write).get("code") or "")
             disconnected = bool(_event_items(write, "breakLink", str(self.body["uuid"])))
             rejected = bool(code) or disconnected
@@ -465,7 +477,13 @@ class AdvancedAutomationSession:
 
     def _report_validation(self) -> None:
         group = "上报自动校验"
-        for title, command, expected_value in (("开锁状态上报", 1, "1"), ("落锁状态上报", 2, "0")):
+        time.sleep(1)
+        _ready_result, ready = self._query_config_section("doorInfo")
+        if not ready:
+            for title in ("开锁状态上报", "落锁状态上报"):
+                self.add(group, title, False, "设备未完成重连或忙状态恢复，未发送控制命令")
+            return
+        for title, command, expected_value in (("开锁状态上报", 1, "0"), ("落锁状态上报", 2, "1")):
             started = time.time()
             expected = {"cmd": "alarm", "data": {"type": 1, "value": expected_value}}
             result = self.mqtt(
@@ -473,7 +491,7 @@ class AdvancedAutomationSession:
                 "control",
                 {"command": command},
                 waitForEvent=expected,
-                eventTimeout=self.body.get("eventTimeout", 10),
+                eventTimeout=self.body.get("eventTimeout") or self.body.get("timeout", 10),
             )
             events = [
                 item for item in _event_items(result, "alarm", str(self.body["uuid"]))
@@ -501,19 +519,34 @@ class AdvancedAutomationSession:
             ("已落锁再次落锁", "control.close", "control", {"command": 2}, "doorInfo", "lockStatus", 1),
             ("相同配置重复设置", "setConfig.sound", "setConfig", None, "doorInfo", "sound", None),
         ):
-            baseline = self.mqtt("getConfig.doorInfo", "getConfig", query_section)
+            baseline, baseline_values = self._query_config_section(query_section)
             if data is None:
-                data = {"doorInfo": {"sound": _section(baseline, query_section).get(query_field)}}
-            first = self.mqtt(case_id, cmd, data)
-            if cmd == "control":
-                time.sleep(1)
-            first_query = self.mqtt("getConfig.doorInfo", "getConfig", query_section)
-            second = self.mqtt(case_id, cmd, data)
-            if cmd == "control":
-                time.sleep(1)
-            query = self.mqtt("getConfig.doorInfo", "getConfig", query_section)
-            first_value = _section(first_query, query_section).get(query_field)
-            final_value = _section(query, query_section).get(query_field)
+                data = {"doorInfo": {"sound": baseline_values.get(query_field)}}
+            auto_lock = _integer(baseline_values.get("lock")) if case_id == "control.open" else None
+            prepared = True
+            restored = True
+            if auto_lock == 1:
+                prepare = self.mqtt("setConfig.autoLockOff", "setConfig", {"doorInfo": {"lock": 0}})
+                time.sleep(0.2)
+                _prepare_query, prepare_values = self._query_config_section("doorInfo")
+                prepared = _mqtt_ok(prepare) and _integer(prepare_values.get("lock")) == 0
+            try:
+                first = self.mqtt(case_id, cmd, data)
+                if cmd == "control":
+                    time.sleep(1)
+                first_query, first_values = self._query_config_section(query_section)
+                second = self.mqtt(case_id, cmd, data)
+                if cmd == "control":
+                    time.sleep(1)
+                query, final_values = self._query_config_section(query_section)
+            finally:
+                if auto_lock == 1:
+                    restore = self.mqtt("setConfig.autoLockOn", "setConfig", {"doorInfo": {"lock": 1}})
+                    time.sleep(0.2)
+                    _restore_query, restore_values = self._query_config_section("doorInfo")
+                    restored = _mqtt_ok(restore) and _integer(restore_values.get("lock")) == 1
+            first_value = first_values.get(query_field)
+            final_value = final_values.get(query_field)
             first_code = str(_reply_payload(first).get("code") or "")
             second_code = str(_reply_payload(second).get("code") or "")
             if cmd == "control":
@@ -522,8 +555,8 @@ class AdvancedAutomationSession:
             else:
                 replies_accepted = _mqtt_ok(first) and _mqtt_ok(second)
                 state_stable = first_value == final_value
-            passed = replies_accepted and _mqtt_ok(first_query) and _mqtt_ok(query) and state_stable
-            self.add(group, title, passed, f"两次回复={first_code}/{second_code}，两次状态={first_value}/{final_value}", {"first": first, "firstQuery": first_query, "second": second, "query": query})
+            passed = prepared and restored and replies_accepted and _mqtt_ok(first_query) and _mqtt_ok(query) and state_stable
+            self.add(group, title, passed, f"两次回复={first_code}/{second_code}，两次状态={first_value}/{final_value}", {"first": first, "firstQuery": first_query, "second": second, "query": query, "autoLockPrepared": prepared, "autoLockRestored": restored})
 
     def payload(self) -> dict[str, Any]:
         with self.lock:

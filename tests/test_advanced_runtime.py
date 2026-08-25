@@ -80,6 +80,8 @@ def test_permission_workflow_reuses_normal_page_size():
 
 
 def test_permission_capacity_is_a_target_and_allows_larger_device_capacity(monkeypatch):
+    monkeypatch.setattr(advanced_runtime.time, "sleep", lambda _seconds: None)
+
     def executor(request):
         data = request.get("data") or {}
         reply_data = {"content": [{"type": 0, "code": data["code"]}], "total": 1} if request["cmd"] == "getPermission" and data.get("code") else None
@@ -98,6 +100,7 @@ def test_permission_capacity_is_a_target_and_allows_larger_device_capacity(monke
 
 
 def test_password_capacity_does_not_count_other_permission_types(monkeypatch):
+    monkeypatch.setattr(advanced_runtime.time, "sleep", lambda _seconds: None)
     seen = []
 
     def executor(request):
@@ -125,17 +128,19 @@ def test_password_capacity_does_not_count_other_permission_types(monkeypatch):
 def test_config_boundaries_retry_after_break_link_and_skip_accepted_time_string(monkeypatch):
     seen = []
     offline_queries = 0
+    lock_status = 1
 
     def executor(request):
-        nonlocal offline_queries
+        nonlocal offline_queries, lock_status
         seen.append(request["caseId"])
         if request["cmd"] == "getConfig":
             if offline_queries:
                 offline_queries -= 1
                 return mqtt_result(request, received=[])
-            return mqtt_result(request, data={"doorInfo": {"sound": 1, "lockStatus": 1}})
+            return mqtt_result(request, data={"doorInfo": {"sound": 1, "lockStatus": lock_status}})
         if request["caseId"] == "setConfig.invalidType":
             offline_queries = 1
+            lock_status = 0
             serial = f"serial-{request['caseId']}"
             return mqtt_result(request, received=[{"topic": "event", "payload": {"serialNo": serial, "uuid": "LOCK001", "cmd": "breakLink"}}])
         return mqtt_result(request)
@@ -150,14 +155,43 @@ def test_config_boundaries_retry_after_break_link_and_skip_accepted_time_string(
     assert "breakLink 后已重连回查" in session.records[0]["message"]
 
 
-def test_control_idempotency_accepts_already_in_target_reply_and_checks_state(monkeypatch):
-    lock_status = 1
-    control_counts = {1: 0, 2: 0}
+def test_report_validation_uses_actual_lock_state_event_values(monkeypatch):
+    seen = []
 
     def executor(request):
-        nonlocal lock_status
         if request["cmd"] == "getConfig":
-            return mqtt_result(request, data={"doorInfo": {"lockStatus": lock_status, "sound": 2}})
+            return mqtt_result(request, data={"doorInfo": {"lockStatus": 1}})
+        expected = request["waitForEvent"]
+        seen.append((request["data"]["command"], expected["data"]["value"]))
+        serial = f"serial-{request['caseId']}"
+        return mqtt_result(request, received=[
+            {"topic": "reply", "payload": {"serialNo": serial, "cmd": "control", "code": "000000"}},
+            {"topic": "event", "payload": {"serialNo": "event", "uuid": "LOCK001", **expected}},
+        ])
+
+    monkeypatch.setattr(advanced_runtime.time, "sleep", lambda _seconds: None)
+    session = advanced_runtime.AdvancedAutomationSession("test", {"uuid": "LOCK001"}, executor)
+
+    session._report_validation()
+
+    assert seen == [(1, "0"), (2, "1")]
+    assert all(item["status"] == "成功" for item in session.records)
+
+
+def test_control_idempotency_accepts_already_in_target_reply_and_checks_state(monkeypatch):
+    lock_status = 1
+    auto_lock = 1
+    control_counts = {1: 0, 2: 0}
+    auto_lock_changes = []
+
+    def executor(request):
+        nonlocal lock_status, auto_lock
+        if request["cmd"] == "getConfig":
+            return mqtt_result(request, data={"doorInfo": {"lockStatus": lock_status, "sound": 2, "lock": auto_lock}})
+        if request["cmd"] == "setConfig" and "lock" in (request.get("data") or {}).get("doorInfo", {}):
+            auto_lock = request["data"]["doorInfo"]["lock"]
+            auto_lock_changes.append(auto_lock)
+            return mqtt_result(request)
         if request["cmd"] == "control":
             command = request["data"]["command"]
             control_counts[command] += 1
@@ -172,6 +206,7 @@ def test_control_idempotency_accepts_already_in_target_reply_and_checks_state(mo
     session._idempotency()
 
     assert [item["status"] for item in session.records] == ["成功", "成功", "成功"]
+    assert auto_lock_changes == [0, 1]
 
 
 def test_integrated_workflow_reports_real_transport_commands(monkeypatch):
