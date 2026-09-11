@@ -231,23 +231,10 @@ class AdvancedAutomationSession:
         try:
             self.state = "running"
             selected = self.body.get("items") or {}
-            needs_mqtt = any(selected.get(key, True) for key in ("permission", "config", "report", "idempotency"))
-            if needs_mqtt:
-                import paho.mqtt.client as mqtt
-                started = start_mqtt_batch_session({"broker": self.body["broker"], "timeout": self.body.get("timeout", 8)}, mqtt)
-                self.mqtt_session_id = str(started["sessionId"])
-            if selected.get("permission", True):
-                self._permission_boundaries()
-            if selected.get("config", True):
-                self._config_boundaries()
             if selected.get("bleSession", True):
                 self._ble_session_robustness()
             if selected.get("bleResource", True):
                 self._ble_resource_errors()
-            if selected.get("report", True):
-                self._report_validation()
-            if selected.get("idempotency", True):
-                self._idempotency()
             self.state = "completed"
         except Exception as exc:
             self.error = str(exc)
@@ -590,43 +577,20 @@ def run_integrated_advanced_case(
     """Run one advanced group from the normal MQTT/BLE case list."""
     group = str(body.get("advancedGroup") or "")
     methods = {
-        "permission": "_permission_boundaries",
-        "config": "_config_boundaries",
-        "report": "_report_validation",
-        "idempotency": "_idempotency",
         "bleSession": "_ble_session_robustness",
         "bleResource": "_ble_resource_errors",
     }
     method_name = methods.get(group)
     if not method_name:
         raise protocol.ProtocolError("未知的集成自动化测试项")
-    needs_mqtt = group in {"permission", "config", "report", "idempotency"}
-    if needs_mqtt:
-        body = {**body, "broker": normalize_mqtt_connection(body.get("broker"), require_host=True)}
-        if not str(body.get("uuid") or "").strip():
-            raise protocol.ProtocolError("请填写设备 UUID")
-    else:
-        require_ble_session(str(body.get("bleSessionId") or ""))
+    require_ble_session(str(body.get("bleSessionId") or ""))
 
     session = AdvancedAutomationSession(uuid.uuid4().hex[:8], body, mqtt_executor)
     started = time.time()
-    owns_mqtt_session = False
     try:
-        session.mqtt_session_id = str(body.get("mqttSessionId") or "")
-        if needs_mqtt and not session.mqtt_session_id:
-            import paho.mqtt.client as mqtt
-            created = start_mqtt_batch_session(
-                {"broker": body["broker"], "timeout": body.get("timeout", 8)},
-                mqtt,
-            )
-            session.mqtt_session_id = str(created["sessionId"])
-            owns_mqtt_session = True
         getattr(session, method_name)()
     except Exception as exc:
         session.error = str(exc)
-    finally:
-        if owns_mqtt_session and session.mqtt_session_id:
-            stop_mqtt_batch_session({"sessionId": session.mqtt_session_id})
 
     passed = sum(item["status"] == "成功" for item in session.records)
     failed = len(session.records) - passed

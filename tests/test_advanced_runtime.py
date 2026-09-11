@@ -52,12 +52,6 @@ def test_start_without_ble_when_ble_groups_unselected(monkeypatch):
     assert created[0].body["uuid"] == "LOCK001"
 
 
-def test_integrated_mqtt_group_uses_existing_batch_session(monkeypatch):
-    seen = []
-    monkeypatch.setattr(advanced_runtime.AdvancedAutomationSession, "_config_boundaries", lambda self: self.add("配置", "异常值", True, "通过"))
-    result = advanced_runtime.run_integrated_advanced_case({"advancedGroup": "config", "uuid": "LOCK001", "broker": {"host": "broker"}, "mqttSessionId": "existing", "timeout": 1}, lambda request: seen.append(request) or {})
-    assert result["advancedOk"] is True
-    assert result["advancedSummary"] == {"total": 1, "passed": 1, "failed": 0}
 
 
 def test_permission_workflow_reuses_normal_page_size():
@@ -209,32 +203,12 @@ def test_control_idempotency_accepts_already_in_target_reply_and_checks_state(mo
     assert auto_lock_changes == [0, 1]
 
 
-def test_integrated_workflow_reports_real_transport_commands(monkeypatch):
-    def run_config(self):
-        result = self.mqtt("getConfig.doorInfo", "getConfig", "doorInfo")
-        self.add("配置", "查询", True, "通过", result)
-
-    def executor(request):
-        return {
-            "ok": True,
-            "elapsedMs": 18,
-            "published": {"topic": "access_device/v1/cmd/LOCK001", "payload": {"serialNo": "1234567890", "cmd": request["cmd"], "data": request["data"]}},
-            "received": [{"topic": "access_device/v1/cmd/reply", "payload": {"serialNo": "1234567890", "cmd": request["cmd"], "code": "000000"}}],
-        }
-
-    monkeypatch.setattr(advanced_runtime.AdvancedAutomationSession, "_config_boundaries", run_config)
-    result = advanced_runtime.run_integrated_advanced_case({"advancedGroup": "config", "uuid": "LOCK001", "broker": {"host": "broker"}, "mqttSessionId": "existing", "timeout": 1}, executor)
-
-    assert result["actualCommands"] == ["getConfig"]
-    assert result["published"]["payload"]["workflowId"] == "advanced.config"
-    assert result["published"]["payload"]["requests"][0]["payload"]["cmd"] == "getConfig"
-    assert result["received"][0]["payload"]["cmd"] == "getConfig"
-    assert result["advancedSteps"][0]["caseId"] == "getConfig.doorInfo"
 
 
-def test_integrated_concurrent_query_is_removed_from_protocol_automation():
+@pytest.mark.parametrize("group", ["concurrentQuery", "config", "permission", "report", "idempotency"])
+def test_removed_integrated_groups_are_rejected_before_device_access(group):
     with pytest.raises(protocol.ProtocolError, match="未知的集成自动化测试项"):
-        advanced_runtime.run_integrated_advanced_case({"advancedGroup": "concurrentQuery", "uuid": "LOCK001", "broker": {"host": "broker"}}, lambda request: {})
+        advanced_runtime.run_integrated_advanced_case({"advancedGroup": group, "uuid": "LOCK001", "broker": {"host": "broker"}}, lambda request: pytest.fail("removed group must not send requests"))
 
 
 def test_integrated_ble_group_requires_existing_session(monkeypatch):

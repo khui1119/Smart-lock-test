@@ -102,9 +102,9 @@ def test_consistency_page_reuses_protocol_automation_layout():
     ):
         positions = [index.index(f'id="{field_id}"') for field_id in field_ids]
         assert positions == sorted(positions)
-    assert index.index('id="timeout"') < index.index('id="mqttPermissionCapacity"')
-    assert '密码目标容量（0=本次跳过，允许实际容量更大）<input id="mqttPermissionCapacity" type="number" min="0" max="500" value="300"' in index
-    assert "fields.mqttPermissionCapacity," not in app[app.index("function persistentPageFields()"):app.index("async function loadServerConfiguration()")]
+    assert "mqttPermissionCapacity" not in index
+    assert "mqttPermissionCapacity" not in app
+    assert "permissionCapacity:" not in app
 
 
 def test_device_profile_is_the_only_runtime_capability_source():

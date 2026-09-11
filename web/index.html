@@ -19,6 +19,7 @@
           <button type="button" id="consistencyTab" data-workspace="consistency">BLE/MQTT 一致性</button>
           <button type="button" id="wifiPerformanceTab" data-workspace="wifi-performance">WiFi 性能</button>
           <button type="button" id="blePerformanceTab" data-workspace="ble-performance">蓝牙性能</button>
+          <button type="button" id="reportAggregateTab" data-workspace="report-aggregate">报告汇总</button>
           <button type="button" id="embeddedBrokerTab" data-workspace="embedded-broker">MQTT Broker</button>
         </nav>
       </aside>
@@ -288,7 +289,6 @@
               </select>
             </label>
             <label>等待回复秒数<input id="timeout" type="number" min="1" max="60" value="15" /></label>
-            <label>密码目标容量（0=本次跳过，允许实际容量更大）<input id="mqttPermissionCapacity" type="number" min="0" max="500" value="300" /></label>
           </div>
         </div>
       </section>
@@ -365,6 +365,13 @@
                 <label>Keep Alive 秒数<input id="bleMqttKeepAlive" type="number" min="1" max="65535" value="60" /></label>
                 <label>TLS<select id="bleMqttTls"><option value="0">关闭</option><option value="1">开启</option></select></label>
               </div>
+            </div>
+          </div>
+          <div class="ble-network-card ble-advertise-card hidden" id="bleAdvertisePanel">
+            <div class="subsection-title"><div><h3>蓝牙广播间隔</h3><p>最小值不能大于最大值。</p></div><span>ms</span></div>
+            <div class="ble-network-fields">
+              <label>最小间隔（毫秒）<input id="bleAdvertiseMin" type="number" min="1" max="65535" step="1" value="1000" /></label>
+              <label>最大间隔（毫秒）<input id="bleAdvertiseMax" type="number" min="1" max="65535" step="1" value="2000" /></label>
             </div>
           </div>
           <div class="ble-connection-card shared-ble-connection ble-connection-card-primary" data-shared-ble-connection>
@@ -651,7 +658,14 @@
           <div class="performance-common-head">
             <div><span class="section-kicker">DA16200 / IPERF2</span><h2>测试环境</h2></div>
             <div class="performance-common-actions wifi-performance-toolbar">
-              <button type="button" id="openWifiMultiDevice">多设备并行 <span data-wifi-multi-count>0/5</span></button>
+              <div id="wifiMultiDeviceControl" class="multi-device-mode-control">
+                <button type="button" id="openWifiMultiDevice" class="multi-device-config-button" aria-haspopup="dialog" aria-controls="wifiMultiDeviceDialog" aria-label="打开 WiFi 多设备并行配置" disabled>
+                  <span class="multi-device-mode-title">多设备并行</span><span class="multi-device-mode-state" data-wifi-multi-count>单设备 · 0/50</span>
+                </button>
+                <label class="multi-device-mode-toggle" aria-label="启用 WiFi 多设备模式">
+                  <input id="wifiMultiDeviceEnabled" type="checkbox" role="switch" /><span class="multi-device-mode-track" aria-hidden="true"></span>
+                </label>
+              </div>
               <button type="button" id="openWifiBleDialog">BLE 门锁连接 <span data-wifi-ble-summary>未连接</span></button>
               <button type="button" id="wifiExportAll" disabled>导出 Ping/TCP/UDP 总报告</button>
             </div>
@@ -703,10 +717,8 @@
         <article class="panel performance-panel hidden" id="wifiStabilityPanel" data-performance-page>
           <header class="performance-panel-head"><div><span class="section-kicker">WIFI + MQTT STABILITY</span><h2>WiFi 稳定性与 MQTT 长连接</h2></div><output class="performance-state" data-performance-state>未运行</output></header>
           <div class="performance-config-groups">
-            <fieldset class="performance-config-group"><legend>测试周期与 Ping 监测</legend><div class="performance-form-grid">
-              <label>目标 IP<input id="wifiStabilityHost" value="192.168.1.1" /></label>
+            <fieldset class="performance-config-group"><legend>测试周期</legend><div class="performance-form-grid">
               <label>持续时长（分钟）<input id="wifiStabilityDuration" type="number" min="1" max="10080" value="60" /></label>
-              <label>Ping 数据长度（字节）<input id="wifiStabilityPingSize" type="number" min="0" value="32" /></label>
             </div></fieldset>
             <fieldset class="performance-config-group"><legend>MQTT 连接参数</legend><div class="performance-form-grid">
               <label>MQTT 地址<input id="wifiStabilityBroker" /></label>
@@ -715,23 +727,18 @@
               <label>密码<input id="wifiStabilityPassword" type="password" /></label>
               <label>设备 UUID<input id="wifiStabilityUuid" /></label>
             </div></fieldset>
-            <fieldset class="performance-config-group"><legend>随机业务参数</legend><div class="performance-form-grid">
-              <label>最小间隔（分钟）<input id="wifiStabilityBusinessMinInterval" type="number" min="1" max="10080" value="30" /></label>
-              <label>最大间隔（分钟）<input id="wifiStabilityBusinessMaxInterval" type="number" min="1" max="10080" value="90" /></label>
+            <fieldset class="performance-config-group"><legend>定时探测参数</legend><div class="performance-form-grid">
+              <label>最小探测间隔（分钟）<input id="wifiStabilityBusinessMinInterval" type="number" min="1" max="10080" value="30" /></label>
+              <label>最大探测间隔（分钟）<input id="wifiStabilityBusinessMaxInterval" type="number" min="1" max="10080" value="90" /></label>
               <label>单条应答超时（毫秒）<input id="wifiStabilityProbeTimeoutMs" type="number" min="100" value="3000" /></label>
             </div></fieldset>
-            <fieldset class="performance-config-group performance-config-thresholds"><legend>Ping 结果判定阈值</legend><div class="performance-form-grid">
-              <label>最大平均时延（毫秒）<input id="wifiStabilityMaxAverage" type="number" min="0" value="100" /></label>
-              <label>最大 P95 时延（毫秒）<input id="wifiStabilityMaxP95" type="number" min="0" value="200" /></label>
-              <label>最大丢包率（%）<input id="wifiStabilityMaxLoss" type="number" min="0" max="100" step="0.1" value="1" /></label>
-            </div></fieldset>
             <fieldset class="performance-config-group performance-config-thresholds"><legend>MQTT 结果判定阈值</legend><div class="performance-form-grid">
-              <label>最大随机业务失败率（%）<input id="wifiStabilityMaxBusinessFailure" type="number" min="0" max="100" step="0.1" value="1" /></label>
-              <label>最大平均 RTT（毫秒）<input id="wifiStabilityMaxMqttRtt" type="number" min="0" value="1000" /></label>
+              <label>最大配置查询失败率（%）<input id="wifiStabilityMaxBusinessFailure" type="number" min="0" max="100" step="0.1" value="1" /></label>
+              <label>最大配置查询平均 RTT（毫秒）<input id="wifiStabilityMaxMqttRtt" type="number" min="0" value="1000" /></label>
               <label>最大锁与 Broker 断开次数<input id="wifiStabilityMaxDeviceDisconnects" type="number" min="0" value="0" /></label>
             </div></fieldset>
           </div>
-          <p class="performance-hint">持续 Ping 并保持电脑与 Broker 长连接；默认每隔随机 30～90 分钟向锁发送一次全部配置查询、开锁或落锁，统计锁端业务回复及锁与 Broker 断开上报。</p>
+          <p class="performance-hint">持续监听锁与 Broker 的连接事件；启动时发送一次全部配置查询，之后默认每隔随机 30～90 分钟再查询一次并校验回复。测试不会持续 Ping，也不会发送开锁或落锁。</p>
           <fieldset class="performance-config-group performance-config-records"><legend>测试记录</legend><div class="performance-form-grid">
             <label class="performance-scenario">测试场景<textarea id="wifiStabilityScenario" rows="4" placeholder="填写网络环境、持续时长和通过标准"></textarea></label>
           </div></fieldset>
@@ -908,7 +915,7 @@
             <div class="performance-dialog-scroll">
               <div data-wifi-config-content></div>
             </div>
-            <footer class="mqtt-case-dialog-foot"><output data-wifi-config-message aria-live="polite">修改会自动保存。</output><button type="submit" class="primary" data-wifi-config-apply>应用并关闭</button></footer>
+            <footer class="mqtt-case-dialog-foot"><output data-wifi-config-message aria-live="polite">修改会自动保存。</output><button type="submit" class="primary" data-wifi-config-apply>保存</button></footer>
           </form>
         </dialog>
 
@@ -916,19 +923,22 @@
           <form method="dialog" class="performance-dialog-form">
             <header class="mqtt-case-dialog-head"><div><span class="section-kicker">MULTI LOCK · WIFI</span><h2>多锁 WiFi 并行配置</h2><p>添加需要一起运行的设备。保存后回到测试页面，通过当前测试项的“开始”按钮统一启动。</p></div><button type="button" class="dialog-close" data-wifi-multi-cancel aria-label="不保存并关闭多设备并行配置弹窗">×</button></header>
             <div class="performance-dialog-scroll">
-              <aside class="performance-warning" role="note"><strong>同时测试多台可能会影响性能</strong><span>电脑、AP、Broker 和网络带宽会承受叠加负载；报告按每台锁分别统计。</span></aside>
-              <section class="ble-multi-summary"><p>配置存在时，页面上的 WiFi 测试“开始”按钮会运行这些设备；清空设备后恢复单设备运行。多设备模式不采集锁端 WiFi RSSI。</p><div class="ble-multi-toolbar"><button type="button" data-wifi-multi-add>添加设备</button><span>最多 5 台</span></div></section>
+              <aside class="performance-warning" role="note"><strong>同时测试多台可能会影响性能</strong><span>最多可配置 50 台；电脑、AP、Broker 和网络带宽会承受叠加负载，吞吐量和时延可能反映共享资源瓶颈；报告按每台锁分别统计。</span></aside>
+              <section class="ble-multi-summary"><p>开启多设备开关后，页面上的 WiFi 测试“开始”按钮会运行这些设备；关闭开关则按单设备运行，已保存的设备配置会保留。多设备模式不采集锁端 WiFi RSSI。</p><div class="ble-multi-toolbar"><button type="button" data-wifi-multi-add>添加设备</button><span>最多 50 台</span></div></section>
               <div class="wifi-multi-device-list" data-wifi-multi-devices></div>
-          <p class="performance-hint" data-wifi-multi-message aria-live="polite">修改后点击“保存并关闭”提交。设备 SN 同时作为 MQTT UUID；MQTT 并发无需填写目标 IP。</p>
+          <p class="performance-hint" data-wifi-multi-message aria-live="polite">修改后点击“保存”提交。设备 SN 同时作为 MQTT UUID；MQTT 并发无需填写目标 IP。</p>
             </div>
-            <footer class="mqtt-case-dialog-foot"><button type="button" class="primary" data-wifi-multi-save>保存并关闭</button></footer>
+            <footer class="mqtt-case-dialog-foot"><button type="button" class="primary" data-wifi-multi-save>保存</button></footer>
           </form>
         </dialog>
       </section>
 
       <section id="blePerformanceWorkspace" class="performance-workspace hidden" aria-labelledby="blePerformanceTitle">
+        <div id="bleMultiDeviceReservoir" class="hidden">
+          <div id="bleMultiDeviceControl" class="multi-device-mode-control"><button type="button" id="openBleMultiDevice" class="multi-device-config-button" aria-haspopup="dialog" aria-controls="bleMultiDeviceDialog" aria-label="打开蓝牙多设备并行配置" disabled><span class="multi-device-mode-title">多设备并行</span><span class="multi-device-mode-state" data-ble-multi-count>单设备 · 0/5</span></button><label class="multi-device-mode-toggle" aria-label="启用蓝牙多设备模式"><input id="bleMultiDeviceEnabled" type="checkbox" role="switch" /><span class="multi-device-mode-track" aria-hidden="true"></span></label></div>
+        </div>
         <section class="panel performance-common-settings" aria-label="ESP32蓝牙测试公共设置">
-          <div class="performance-common-head"><div><span class="section-kicker">ESP32-S3 N16R8</span><h2>右侧USB串口</h2></div><div class="performance-common-actions"><button type="button" id="openBleMultiDevice">多设备并行 <span data-ble-multi-count>0/5</span></button><button type="button" id="refreshBlePorts">刷新串口</button><button type="button" id="connectBlePerformance">连接ESP32</button><button type="button" id="disconnectBlePerformance">断开ESP32</button></div></div>
+          <div class="performance-common-head"><div><span class="section-kicker">ESP32-S3 N16R8</span><h2>右侧USB串口</h2></div><div class="performance-common-actions"><button type="button" id="refreshBlePorts">刷新串口</button><button type="button" id="connectBlePerformance">连接ESP32</button><button type="button" id="disconnectBlePerformance">断开ESP32</button></div></div>
           <div class="performance-form-grid">
             <label>USB串口<select id="blePerformancePort"><option value="">请选择ESP32串口</option></select></label>
             <label>波特率<input id="blePerformanceBaudrate" type="number" value="115200" min="1200" max="4000000" /></label>
@@ -940,6 +950,8 @@
           </div>
           <p class="performance-hint" id="blePerformanceConnectionState">未连接ESP32；请先选择串口并点击连接。认证秘钥只发送到ESP32内存，不写入页面日志或测试报告。</p>
         </section>
+
+        <div class="performance-main-column">
         <div class="performance-tabs" role="tablist" aria-label="蓝牙性能测试项">
           <button type="button" class="active" data-performance-panel="bleTimingPanel">连接建立时长测试</button>
           <button type="button" data-performance-panel="bleStabilityPanel">长时间连接稳定性</button>
@@ -952,7 +964,7 @@
         <article class="panel performance-panel" id="bleTimingPanel" data-performance-page>
           <header class="performance-panel-head"><div><span class="section-kicker">ESP32 BLE CENTRAL</span><h2 id="blePerformanceTitle">连接阶段计时</h2></div><output class="performance-state" data-ble-state>未运行</output></header>
           <div class="performance-form-grid">
-            <label>连续样本数（重复次数）<input id="bleTimingSamples" type="number" min="1" max="10000" value="1" /></label>
+            <label>连接样本数（重复次数）<input id="bleTimingSamples" type="number" min="1" max="10000" value="1" /></label>
           </div>
           <p class="performance-hint">连续样本数表示重复执行连接计时的轮数。测试完成后，页面和报告统一显示成功样本的平均值。</p>
           <div class="performance-thresholds">
@@ -961,25 +973,22 @@
             <label>最大样本失败率（%）<input id="bleTimingMaxFailure" type="number" min="0" max="100" step="0.1" value="0" /></label>
           </div>
           <label class="performance-scenario">测试场景<textarea id="bleTimingScenario" rows="5" placeholder="填写连接计时场景"></textarea></label>
-          <div class="ble-stage-grid">
-            <div><span>扫描发现</span><output data-ble-metric="scanMs">—</output></div><div><span>建立连接</span><output data-ble-metric="connectMs">—</output></div><div><span>服务发现</span><output data-ble-metric="serviceMs">—</output></div><div><span>订阅通知</span><output data-ble-metric="notifyMs">—</output></div><div><span>获取随机数并完成认证</span><output data-ble-metric="authMs">—</output></div><div><span>连接准备总时长</span><output data-ble-metric="totalMs">—</output></div>
-          </div>
-          <div class="performance-actions"><button type="button" class="primary" data-ble-run="timing">开始测试</button><button type="button" class="danger" data-ble-stop disabled>停止</button><button type="button" data-ble-export disabled>导出报告</button></div>
+          <div class="performance-actions"><button type="button" class="primary" data-ble-run="timing">开始测试</button><button type="button" class="danger" data-ble-stop disabled>停止</button><button type="button" data-ble-offline-open aria-haspopup="dialog" aria-controls="bleOfflineReportDialog">离线报告生成</button><button type="button" data-ble-export disabled>导出报告</button></div>
         </article>
 
         <article class="panel performance-panel hidden" id="bleConcurrencyPanel" data-performance-page>
-          <header class="performance-panel-head"><div><span class="section-kicker">MULTI ESP32</span><h2>BLE 三客户端并发压力测试</h2></div><output class="performance-state" data-ble-concurrency-state>未运行</output></header>
+          <header class="performance-panel-head"><div><span class="section-kicker">MULTI ESP32</span><h2>BLE 多客户端并发压力测试</h2></div><output class="performance-state" data-ble-concurrency-state>未运行</output></header>
           <div class="performance-form-grid">
             <label>ESP32 串口 1<select id="bleConcurrencyPort1" data-ble-concurrency-port><option value="">请选择串口</option></select></label>
             <label>ESP32 串口 2<select id="bleConcurrencyPort2" data-ble-concurrency-port><option value="">可选</option></select></label>
             <label>ESP32 串口 3<select id="bleConcurrencyPort3" data-ble-concurrency-port><option value="">可选</option></select></label>
-            <label>每档持续时长（秒）<input id="bleConcurrencyDuration" type="number" min="1" value="60" /></label>
+            <label>并发持续时长（秒）<input id="bleConcurrencyDuration" type="number" min="1" value="60" /></label>
             <label>查询间隔（毫秒）<input id="bleConcurrencyQueryInterval" type="number" min="100" value="1000" /></label>
           </div>
           <div class="performance-thresholds"><h3>结果判定阈值</h3><label>最大客户端失败数<input id="bleConcurrencyMaxFailures" type="number" min="0" value="0" /></label><label>最大查询丢包率（%）<input id="bleConcurrencyMaxLoss" type="number" min="0" max="100" value="1" /></label></div>
-          <p class="performance-hint">按已选择 ESP32 数量自动运行 1 → 2 → 3 → 4 客户端阶梯。每块 ESP32 独立连接同一把锁、认证、查询并采集 RSSI。</p>
-          <label class="performance-scenario">测试场景<textarea id="bleConcurrencyScenario" rows="5" placeholder="填写板卡、距离、并发档位和通过标准"></textarea></label>
-          <div class="performance-actions"><button type="button" class="primary" data-ble-concurrency-run>开始并发测试</button><button type="button" class="danger" data-ble-concurrency-stop disabled>停止</button><button type="button" data-ble-concurrency-export disabled>导出报告</button></div>
+          <p class="performance-hint">所有已选择 ESP32 将一次性同时启动，并独立连接同一把锁、认证、查询和采集 RSSI。</p>
+          <label class="performance-scenario">测试场景<textarea id="bleConcurrencyScenario" rows="5" placeholder="填写板卡、距离、并发客户端数和通过标准"></textarea></label>
+          <div class="performance-actions"><button type="button" class="primary" data-ble-concurrency-run>开始并发测试</button><button type="button" class="danger" data-ble-concurrency-stop disabled>停止</button><button type="button" data-ble-offline-open aria-haspopup="dialog" aria-controls="bleOfflineReportDialog">离线报告生成</button><button type="button" data-ble-concurrency-export disabled>导出报告</button></div>
         </article>
 
         <article class="panel performance-panel hidden" id="bleStabilityPanel" data-performance-page>
@@ -988,7 +997,7 @@
           <p class="performance-hint">保持 BLE 长连接并周期发送心跳；默认每隔随机 30～90 分钟穿插一次全部配置查询、开锁或落锁，适合持续数小时或数天的稳定性测试。</p>
           <label class="performance-scenario">测试场景<textarea id="bleStabilityScenario" rows="6" placeholder="填写距离、遮挡、运动方式、时长和通过标准"></textarea></label>
           <div class="performance-thresholds"><h3>结果判定阈值</h3><label>最大心跳失败率（%）<input id="bleStabilityMaxFailure" type="number" min="0" max="100" step="0.1" value="1" /></label><label>最大随机业务失败率（%）<input id="bleStabilityMaxBusinessFailure" type="number" min="0" max="100" step="0.1" value="1" /></label><label>最大断线次数<input id="bleStabilityMaxDisconnects" type="number" min="0" value="0" /></label><label>最大心跳RTT（毫秒）<input id="bleStabilityMaxRtt" type="number" min="0" step="1" value="1000" /></label></div>
-          <div class="performance-actions"><button type="button" class="primary" data-ble-run="stability">开始稳定性测试</button><button type="button" class="danger" data-ble-stop disabled>停止</button><button type="button" data-ble-export disabled>导出报告</button></div>
+          <div class="performance-actions"><button type="button" class="primary" data-ble-run="stability">开始稳定性测试</button><button type="button" class="danger" data-ble-stop disabled>停止</button><button type="button" data-ble-offline-open aria-haspopup="dialog" aria-controls="bleOfflineReportDialog">离线报告生成</button><button type="button" data-ble-export disabled>导出报告</button></div>
         </article>
 
         <article class="panel performance-panel hidden" id="bleCyclePanel" data-performance-page>
@@ -997,7 +1006,7 @@
           <p class="performance-hint">每轮固定执行：扫描 → 连接与参数协商 → 服务发现 → 订阅通知 → 获取随机数并完成认证 → 主动断开 → 冷却。</p>
           <label class="performance-scenario">测试场景<textarea id="bleCycleScenario" rows="6" placeholder="填写循环次数、位置、冷却时间和通过标准"></textarea></label>
           <div class="performance-thresholds"><h3>结果判定阈值</h3><label>最大循环失败率（%）<input id="bleCycleMaxFailure" type="number" min="0" max="100" step="0.1" value="1" /></label><label>最大平均连接时长（毫秒）<input id="bleCycleMaxAverage" type="number" min="0" step="1" value="10000" /></label></div>
-          <div class="performance-actions"><button type="button" class="primary" data-ble-run="cycle">开始循环测试</button><button type="button" class="danger" data-ble-stop disabled>停止</button><button type="button" data-ble-export disabled>导出报告</button></div>
+          <div class="performance-actions"><button type="button" class="primary" data-ble-run="cycle">开始循环测试</button><button type="button" class="danger" data-ble-stop disabled>停止</button><button type="button" data-ble-offline-open aria-haspopup="dialog" aria-controls="bleOfflineReportDialog">离线报告生成</button><button type="button" data-ble-export disabled>导出报告</button></div>
         </article>
 
         <article class="panel performance-panel hidden" id="bleStressPanel" data-performance-page>
@@ -1006,7 +1015,7 @@
           <p class="performance-hint">连续轮询：全配置 → 设备信息 → 白名单增/删/查 → 开锁 → 设备信息 → 落锁。每条完整应答后立即发送下一条，不固定等待间隔。</p>
           <label class="performance-scenario">测试场景<textarea id="bleStressScenario" rows="6" placeholder="填写距离、遮挡、持续时间和丢响应停止标准"></textarea></label>
           <div class="performance-thresholds"><h3>结果判定阈值</h3><label>最大指令失败率（%）<input id="bleStressMaxFailure" type="number" min="0" max="100" step="0.1" value="1" /></label><label>最大指令 RTT（毫秒）<input id="bleStressMaxRtt" type="number" min="0" step="1" value="1000" /></label></div>
-          <div class="performance-actions"><button type="button" class="primary" data-ble-run="stress">开始压测</button><button type="button" class="danger" data-ble-stop disabled>停止</button><button type="button" data-ble-export disabled>导出报告</button></div>
+          <div class="performance-actions"><button type="button" class="primary" data-ble-run="stress">开始压测</button><button type="button" class="danger" data-ble-stop disabled>停止</button><button type="button" data-ble-offline-open aria-haspopup="dialog" aria-controls="bleOfflineReportDialog">离线报告生成</button><button type="button" data-ble-export disabled>导出报告</button></div>
         </article>
 
         <article class="panel performance-panel hidden" id="bleParameterSweepPanel" data-performance-page>
@@ -1015,12 +1024,70 @@
           <p class="performance-hint">自动遍历 MTU 23/64/128/256/512 与连接间隔 20/50/100/200 ms，共 20 组；每组使用连续 Notify 应答驱动轮询：全配置 → 设备信息 → 白名单增/删/查 → 开锁 → 设备信息 → 落锁。</p>
           <label class="performance-scenario">测试场景<textarea id="bleSweepScenario" rows="6" placeholder="填写距离、遮挡、每组时长和通过标准"></textarea></label>
           <div class="performance-thresholds"><h3>结果判定阈值</h3><label>最大指令失败率（%）<input id="bleSweepMaxFailure" type="number" min="0" max="100" step="0.1" value="1" /></label><label>最大指令 RTT（毫秒）<input id="bleSweepMaxRtt" type="number" min="0" value="1000" /></label></div>
-          <div class="performance-actions"><button type="button" class="primary" data-ble-run="parametersweep">开始 20 组遍历</button><button type="button" class="danger" data-ble-stop disabled>停止</button><button type="button" data-ble-export disabled>导出报告</button></div>
+          <div class="performance-actions"><button type="button" class="primary" data-ble-run="parametersweep">开始 20 组遍历</button><button type="button" class="danger" data-ble-stop disabled>停止</button><button type="button" data-ble-offline-open aria-haspopup="dialog" aria-controls="bleOfflineReportDialog">离线报告生成</button><button type="button" data-ble-export disabled>导出报告</button></div>
         </article>
+        </div>
 
-
-        <section class="panel performance-output"><div class="performance-output-head"><h2>ESP32实时输出</h2><button type="button" id="clearBlePerformanceOutput">清空输出</button></div><pre id="blePerformanceOutput">等待开始测试</pre></section>
+        <div class="performance-side-column">
+          <section class="performance-task-list panel" id="blePerformanceTaskList" aria-label="蓝牙性能任务列表">
+            <div class="performance-output-head"><h2>并行任务</h2><span class="performance-field-hint">可同时启动不同测试类型，选择任务查看日志</span></div>
+            <div id="blePerformanceTasks" class="performance-task-items" aria-live="polite"><p class="performance-hint">暂无运行任务</p></div>
+          </section>
+          <section class="panel performance-output"><div class="performance-output-head"><h2>ESP32实时输出</h2><button type="button" id="clearBlePerformanceOutput">清空输出</button></div><pre id="blePerformanceOutput">等待开始测试</pre></section>
+        </div>
       </section>
+
+      <section id="reportAggregateWorkspace" class="report-aggregate-workspace hidden" aria-labelledby="reportAggregateTitle">
+        <article class="panel report-aggregate-panel">
+          <header class="performance-panel-head">
+            <div><span class="section-kicker">PERFORMANCE REPORTS</span><h2 id="reportAggregateTitle">报告汇总</h2></div>
+          </header>
+          <form id="reportAggregateForm" class="report-aggregate-form">
+            <fieldset class="report-aggregate-group">
+              <legend>选择报告</legend>
+              <label class="report-aggregate-file">报告数据文件<input id="reportAggregateFiles" type="file" accept=".json,.jsonl,.bleperf.jsonl" multiple aria-describedby="reportAggregateFileHint reportAggregateStatus" /></label>
+              <p id="reportAggregateFileHint" class="performance-hint">选择 2～50 个 BLE 或 WiFi 性能 JSON 报告，也支持 ESP32 导出的 JSONL。</p>
+            </fieldset>
+            <fieldset class="report-aggregate-group">
+              <legend>生成格式</legend>
+              <div class="report-format-options">
+                <label><input type="checkbox" value="xlsx" data-report-format checked />XLSX</label>
+                <label><input type="checkbox" value="html" data-report-format />HTML</label>
+                <label><input type="checkbox" value="md" data-report-format />Markdown</label>
+                <label><input type="checkbox" value="json" data-report-format />JSON</label>
+              </div>
+            </fieldset>
+            <fieldset class="report-aggregate-group report-detail-option">
+              <legend>数据范围</legend>
+              <label><input id="reportAggregateDetails" type="checkbox" />包含各报告详细数据</label>
+            </fieldset>
+            <output id="reportAggregateStatus" class="status" role="status" aria-live="polite" aria-atomic="true">请选择报告数据文件</output>
+            <nav id="reportAggregateLinks" class="report-aggregate-links" aria-label="生成的汇总报告" hidden></nav>
+            <div class="report-aggregate-actions"><button id="reportAggregateGenerate" type="submit" class="primary">生成汇总报告</button></div>
+          </form>
+        </article>
+      </section>
+
+      <dialog id="bleOfflineReportDialog" class="mqtt-case-dialog performance-dialog ble-offline-dialog" aria-labelledby="bleOfflineReportTitle" aria-describedby="bleOfflineReportHelp">
+        <form id="bleOfflineReportForm" class="performance-dialog-form">
+          <header class="mqtt-case-dialog-head">
+            <div><span class="section-kicker">OFFLINE BLE</span><h2 id="bleOfflineReportTitle">离线报告生成</h2></div>
+            <button type="button" class="dialog-close" data-ble-offline-close aria-label="关闭离线报告生成">×</button>
+          </header>
+          <div class="performance-dialog-scroll ble-offline-body">
+            <p id="bleOfflineReportHelp">单选生成单份报告，多选同时生成总 XLSX。</p>
+            <label class="ble-offline-file">测试数据文件<input id="bleOfflineReportFile" type="file" accept=".bleperf.jsonl,.jsonl" multiple aria-describedby="bleOfflineFileHint bleOfflineReportStatus" autofocus /></label>
+            <p id="bleOfflineFileHint" class="ble-offline-note">最多 50 个 .bleperf.jsonl 文件，合计不超过 16 MiB。</p>
+            <output id="bleOfflineReportStatus" role="status" aria-live="polite" aria-atomic="true">请选择测试数据文件</output>
+            <p id="bleOfflineReportSummary" class="ble-offline-summary"></p>
+            <nav id="bleOfflineReportLinks" aria-label="生成的离线报告" hidden></nav>
+          </div>
+          <footer class="mqtt-case-dialog-foot">
+            <button type="button" data-ble-offline-close>关闭</button>
+            <button type="submit" id="bleOfflineReportGenerate" class="primary">生成报告</button>
+          </footer>
+        </form>
+      </dialog>
 
       <dialog id="bleMultiDeviceDialog" class="mqtt-case-dialog ble-multi-dialog">
         <form method="dialog" class="ble-multi-form">
@@ -1030,14 +1097,14 @@
           </header>
           <div class="ble-multi-scroll">
             <section class="ble-multi-summary">
-              <p>配置存在时，页面上的蓝牙性能“开始”按钮会运行这些设备；清空设备后恢复单设备运行。测试参数、阈值和场景沿用当前测试页。</p>
+              <p>开启多设备开关后，页面上的蓝牙性能“开始”按钮会运行这些设备；关闭开关则按单设备运行，已保存的设备配置会保留。测试参数、阈值和场景沿用当前测试页。</p>
               <div class="ble-multi-toolbar"><button type="button" data-ble-multi-refresh>刷新串口</button><button type="button" data-ble-multi-add>添加设备</button><span>最多 5 台</span></div>
             </section>
             <div class="ble-multi-device-list" data-ble-multi-devices></div>
-            <p class="performance-hint" data-ble-multi-message aria-live="polite">修改后点击“保存并关闭”提交。认证密钥仅发送到对应 ESP32 内存，不保存到浏览器、日志或报告。</p>
+            <p class="performance-hint" data-ble-multi-message aria-live="polite">修改后点击“保存”提交。认证密钥仅发送到对应 ESP32 内存，不保存到浏览器、日志或报告。</p>
           </div>
           <footer class="mqtt-case-dialog-foot">
-            <button type="button" class="primary" data-ble-multi-save>保存并关闭</button>
+            <button type="button" class="primary" data-ble-multi-save>保存</button>
           </footer>
         </form>
       </dialog>
@@ -1047,6 +1114,8 @@
     <script type="module" src="/shared-ble-connection.mjs"></script>
     <script type="module" src="/consistency.mjs"></script>
     <script type="module" src="/performance.mjs"></script>
+    <script type="module" src="/ble-offline-import.mjs"></script>
+    <script type="module" src="/report-aggregate.mjs"></script>
     <script type="module" src="/embedded-broker.mjs"></script>
   </body>
 </html>

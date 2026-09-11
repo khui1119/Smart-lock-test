@@ -72,10 +72,9 @@ export function wifiResultSummary(record) {
   }
 
   if (record?.testType === "wifi-stability") {
-    const ping = summary.ping || {};
     const mqtt = summary.mqtt || {};
-    return `${verdict}：Ping 接收 ${ping.received ?? 0}/${ping.sent ?? 0}，丢包 ${ping.lossPercent ?? "未统计"}%；` +
-      `MQTT 应答 ${mqtt.received ?? 0}/${mqtt.sent ?? 0}，超时 ${mqtt.timedOut ?? 0}${rssi}`;
+    return `${verdict}：配置查询应答 ${mqtt.received ?? 0}/${mqtt.sent ?? 0}，超时 ${mqtt.timedOut ?? 0}；` +
+      `锁断开 ${mqtt.deviceDisconnectReports ?? 0} 次，Broker 异常断开 ${mqtt.brokerDisconnects ?? 0} 次${rssi}`;
   }
 
   return `${verdict}${rssi}`;

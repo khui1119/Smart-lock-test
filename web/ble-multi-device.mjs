@@ -1,5 +1,6 @@
 const MAX_DEVICES = 5;
 const STORAGE_KEY = "mqtt-protocol-automation.ble-multi-devices.v1";
+const ENABLED_STORAGE_KEY = `${STORAGE_KEY}.enabled`;
 const TERMINAL = new Set(["completed", "failed", "stopped"]);
 const TEST_LABELS = {
   timing: "连接建立时长测试",
@@ -22,6 +23,15 @@ function safeStoredDevices() {
   }
 }
 
+function safeStoredEnabled(hasDevices) {
+  try {
+    const value = localStorage.getItem(ENABLED_STORAGE_KEY);
+    return value === null ? hasDevices : value === "true";
+  } catch (_) {
+    return hasDevices;
+  }
+}
+
 function compactEvent(event) {
   const compact = {};
   ["type", "stage", "status", "operation", "value", "rttMs", "reason", "message", "code"].forEach((key) => {
@@ -30,10 +40,12 @@ function compactEvent(event) {
   return Object.keys(compact).length ? compact : { type: event?.type || "event" };
 }
 
-export function initBleMultiDevice({ postJson, appendOutput, getDefaultAuthKey, onSerialReleased, onStateChange, onComplete }) {
+export function initBleMultiDevice({ postJson, appendOutput, getDefaultAuthKey, onSerialReleased, onStateChange, onComplete, onPowerEvent }) {
   const dialog = document.getElementById("bleMultiDeviceDialog");
+  const control = document.getElementById("bleMultiDeviceControl");
   const openButton = document.getElementById("openBleMultiDevice");
-  if (!dialog || !openButton) return null;
+  const enabledInput = document.getElementById("bleMultiDeviceEnabled");
+  if (!dialog || !control || !openButton || !enabledInput) return null;
   const list = dialog.querySelector("[data-ble-multi-devices]");
   const addButton = dialog.querySelector("[data-ble-multi-add]");
   const refreshButton = dialog.querySelector("[data-ble-multi-refresh]");
@@ -44,6 +56,8 @@ export function initBleMultiDevice({ postJson, appendOutput, getDefaultAuthKey, 
   const session = { id: "", cursor: 0, running: false };
   let ports = [];
   let savedDevices = safeStoredDevices();
+  let enabled = savedDevices.length > 0 && safeStoredEnabled(true);
+  let enableAfterSave = false;
 
   const rows = () => [...list.querySelectorAll("[data-ble-multi-device]")];
   const currentDevices = () => rows().map((row) => ({
@@ -55,12 +69,26 @@ export function initBleMultiDevice({ postJson, appendOutput, getDefaultAuthKey, 
 
   function saveRows() {
     savedDevices = configuredDevices().map(({ port, target }) => ({ port, target }));
+    enabled = savedDevices.length > 0 && (enabled || enableAfterSave);
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(savedDevices)); }
+    catch (_) { /* Browser storage is optional. */ }
+    storeEnabled();
+  }
+
+  function storeEnabled() {
+    try { localStorage.setItem(ENABLED_STORAGE_KEY, String(enabled)); }
     catch (_) { /* Browser storage is optional. */ }
   }
 
   function updateCount() {
-    countOutput.textContent = `${configuredDevices().length}/${MAX_DEVICES}`;
+    const count = savedDevices.length;
+    const active = enabled && count > 0;
+    countOutput.textContent = active ? `多设备 · ${count}/${MAX_DEVICES}` : `单设备 · ${count}/${MAX_DEVICES}`;
+    control.classList.toggle("is-enabled", active);
+    enabledInput.checked = active;
+    openButton.disabled = !active || session.running;
+    enabledInput.setAttribute("aria-label", `${active ? "关闭" : "启用"}蓝牙多设备模式${count ? `，已配置 ${count} 台设备` : ""}`);
+    openButton.setAttribute("aria-label", `打开蓝牙多设备并行配置，当前为${active ? `多设备模式，共 ${count} 台` : `单设备模式，已配置 ${count} 台`}`);
     addButton.disabled = session.running || rows().length >= MAX_DEVICES;
   }
 
@@ -124,16 +152,21 @@ export function initBleMultiDevice({ postJson, appendOutput, getDefaultAuthKey, 
 
   function setRunning(running) {
     session.running = running;
+    enabledInput.disabled = running;
     refreshButton.disabled = running;
     saveButton.disabled = running;
     rows().forEach((row) => row.querySelectorAll("input,select,button").forEach((field) => { field.disabled = running; }));
     addButton.disabled = running || rows().length >= MAX_DEVICES;
+    updateCount();
   }
 
   function renderEvent(event) {
     const prefix = `[${event.name || event.deviceId || "设备"} · ${event.port || "-"}]`;
     if (event.type === "device-transmit") appendOutput(`${prefix} → ESP32 ${JSON.stringify(event.command)}`);
-    else if (event.type === "device-receive") appendOutput(`${prefix} ← ESP32 ${JSON.stringify(compactEvent(event.event))}`);
+    else if (event.type === "device-receive") {
+      appendOutput(`${prefix} ← ESP32 ${JSON.stringify(compactEvent(event.event))}`);
+      onPowerEvent?.(event.event, `${prefix} `);
+    }
     else appendOutput(`${prefix} ${event.state || "事件"}${event.error ? `：${event.error}` : ""}`);
   }
 
@@ -202,9 +235,33 @@ export function initBleMultiDevice({ postJson, appendOutput, getDefaultAuthKey, 
   }
 
   renderDevices(savedDevices);
-  openButton.addEventListener("click", () => {
+  enabledInput.addEventListener("change", () => {
+    if (!enabledInput.checked) {
+      enabled = false;
+      storeEnabled();
+      updateCount();
+      return;
+    }
+    if (savedDevices.length) {
+      enabled = true;
+      storeEnabled();
+      updateCount();
+      return;
+    }
+    enabled = false;
+    enableAfterSave = true;
+    updateCount();
     renderDevices(savedDevices);
-    message.textContent = "修改尚未保存。点击“保存并关闭”提交；右上角 × 或 Esc 将放弃本次修改。认证密钥不会保存。";
+    message.textContent = "请至少添加并保存一台设备，保存后将启用多设备模式。";
+    dialog.showModal();
+    refreshPorts({ announce: false });
+    requestAnimationFrame(() => dialog.querySelector("input,select,[data-ble-multi-add]")?.focus());
+  });
+  openButton.addEventListener("click", () => {
+    if (!enabled || !savedDevices.length || session.running) return;
+    enableAfterSave = false;
+    renderDevices(savedDevices);
+    message.textContent = "修改尚未保存。点击“保存”提交；右上角 × 或 Esc 将放弃本次修改。认证密钥不会保存。";
     dialog.showModal();
     refreshPorts({ announce: false });
     requestAnimationFrame(() => dialog.querySelector("input,select,[data-ble-multi-add]")?.focus());
@@ -213,10 +270,10 @@ export function initBleMultiDevice({ postJson, appendOutput, getDefaultAuthKey, 
   refreshButton.addEventListener("click", () => refreshPorts());
   cancelButton.addEventListener("click", () => dialog.close());
   saveButton.addEventListener("click", () => { saveRows(); dialog.close(); });
-  dialog.addEventListener("close", () => { renderDevices(savedDevices); openButton.focus(); });
+  dialog.addEventListener("close", () => { enableAfterSave = false; renderDevices(savedDevices); (openButton.disabled ? enabledInput : openButton).focus(); });
   updateCount();
   return {
-    hasConfiguredDevices: () => configuredDevices().length > 0,
+    hasConfiguredDevices: () => enabled && savedDevices.length > 0,
     start,
     stop,
   };

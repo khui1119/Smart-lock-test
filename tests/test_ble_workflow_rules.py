@@ -103,6 +103,16 @@ def test_ble_verification_supports_protocol_alias_and_multi_step_closure():
     assert values["replace"][0]["expected"]["valueText"] == "135790"
 
 
+def test_ble_advertise_verification_uses_requested_intervals():
+    verification = run_ble_workflow(
+        "workflow.buildBleVerificationRequests({id:'config.setBleAdvertise'},"
+        "{presets:{},buildRequest:(caseId)=>({caseId}),bleAdvertiseMin:1234,bleAdvertiseMax:5678})[0]"
+    )
+
+    assert verification["request"] == {"caseId": "config.queryBleAdvertise"}
+    assert verification["expected"]["valueHex"] == "D2042E16"
+
+
 def test_ble_password_whitelist_limit_variants_have_query_closure():
     values = run_ble_workflow(
         "['effectiveTime','count','period','period2','period3','week','combined'].map((suffix)=>"

@@ -192,7 +192,6 @@ const fields = {
   bleMqttKeepAlive: el("bleMqttKeepAlive"),
   bleMqttTls: el("bleMqttTls"),
   timeout: el("timeout"),
-  mqttPermissionCapacity: el("mqttPermissionCapacity"),
   firmwareReconnectTimeout: el("firmwareReconnectTimeout"),
   firmwareType0Url: el("firmwareType0Url"),
   firmwareType0Md5: el("firmwareType0Md5"),
@@ -217,6 +216,9 @@ const fields = {
   bleAuthKey: el("bleAuthKey"),
   bleAuthKeyHistory: el("bleAuthKeyHistory"),
   bleTimeout: el("bleTimeout"),
+  bleAdvertisePanel: el("bleAdvertisePanel"),
+  bleAdvertiseMin: el("bleAdvertiseMin"),
+  bleAdvertiseMax: el("bleAdvertiseMax"),
   bleResourcePanel: el("bleResourcePanel"),
   bleResourceType0FileField: el("bleResourceType0FileField"),
   bleResourceType1FileField: el("bleResourceType1FileField"),
@@ -295,6 +297,9 @@ function bindActions() {
   fields.selectAbnormal.addEventListener("click", () => setCaseSelection((item) => item.allowInvalid && !item.dangerous));
   fields.selectAllSafe.addEventListener("click", () => setCaseSelection((item) => item.defaultSelected));
   fields.selectNone.addEventListener("click", () => setCaseSelection(() => false));
+  fields.caseList.addEventListener("change", (event) => {
+    if (event.target?.matches?.("[data-case-id]")) updateBleAdvertiseUi();
+  });
   fields.selectAllReports.addEventListener("click", () => setReportCaseSelection(() => true));
   fields.selectNoReports.addEventListener("click", () => setReportCaseSelection(() => false));
   fields.runSelected.addEventListener("click", runSelectedCases);
@@ -365,6 +370,8 @@ function persistentPageFields() {
     fields.bleSearchSn,
     fields.bleAuthKey,
     fields.bleTimeout,
+    fields.bleAdvertiseMin,
+    fields.bleAdvertiseMax,
     fields.robotBaseUrl,
     fields.robotOpenWorkflow,
     fields.robotCloseWorkflow,
@@ -452,15 +459,8 @@ async function loadCases() {
 }
 
 function applyBleCaseCatalog() {
-  const catalog = readBleCaseCatalog();
-  const hidden = new Set(catalog.hiddenCaseIds);
-  state.presets = {
-    ...state.bleSourcePresets,
-    ...Object.fromEntries(catalog.cases.map((record) => [record.id, customBlePreset(record)])),
-  };
-  state.cases = [...state.bleSourceCases, ...catalog.cases.map(customBleCaseMetadata)]
-    .filter((item) => !hidden.has(item.id))
-    .map((item) => ({ ...item }));
+  state.presets = { ...state.bleSourcePresets };
+  state.cases = state.bleSourceCases.map((item) => ({ ...item }));
   bleCaseManager?.setSourceCases(state.bleSourceCases);
 }
 
@@ -843,7 +843,7 @@ function updateAutomationModeUi() {
   fields.protocolSuite.classList.toggle("active", suite === "protocol");
   fields.fullSuite.classList.toggle("active", suite === "full");
   fields.mqttOpenCustomCaseDialog.classList.toggle("hidden", !mqttMode);
-  fields.bleOpenCustomCaseDialog.classList.toggle("hidden", mqttMode);
+  fields.bleOpenCustomCaseDialog.classList.add("hidden");
   fields.robotConfigGroup.classList.toggle("hidden", suite !== "full");
   const label = suiteLabel();
   const description = suiteDescription();
@@ -973,7 +973,7 @@ function bleFirmwareLabels() {
 }
 
 function updateBleUpgradeUi() {
-  const labels = bleFirmwareLabels();
+  const labels = { ...bleFirmwareLabels(), type0: "蓝牙固件" };
   const type0Label = fields.bleResourceType0FileField?.querySelector("[data-ble-resource-label]");
   const type1Label = fields.bleResourceType1FileField?.querySelector("[data-ble-resource-label]");
   const type2Label = fields.bleResourceType2FileField?.querySelector("[data-ble-resource-label]");
@@ -993,7 +993,9 @@ function updateBleUpgradeUi() {
     "hidden",
     !type2Case || !deviceProfileManager.evaluateCase(type2Case).sendAllowed,
   );
-  if (type0Case) type0Case.title = `资源传输完整流程：0x00 ${labels.type0}`;
+  fields.bleResourceType1FileField?.classList.add("hidden");
+  fields.bleResourceType2FileField?.classList.add("hidden");
+  if (type0Case) type0Case.title = "升级蓝牙固件";
   if (type1Case) type1Case.title = `资源传输完整流程：0x01 ${labels.type1}`;
   if (type2Case) type2Case.title = `资源传输完整流程：0x02 ${labels.type2}`;
   if (state.protocol === "ble") renderCases();
@@ -1084,6 +1086,7 @@ function renderCases() {
       && caseSupportsActiveSuite(item),
   );
   renderCommandCaseGroups(fields.caseList, commandCases);
+  updateBleAdvertiseUi();
   if (state.protocol === "ble") {
     renderCaseGroups(
       fields.reportCaseList,
@@ -1205,6 +1208,7 @@ function setCaseSelection(predicate) {
     const item = state.cases.find((caseItem) => caseItem.id === checkbox.dataset.caseId);
     checkbox.checked = !checkbox.disabled && Boolean(item && predicate(item));
   });
+  updateBleAdvertiseUi();
 }
 
 function setReportCaseSelection(predicate) {
@@ -1224,6 +1228,14 @@ function setCategorySelection(category, kind, checked, variant = "all") {
       checkbox.checked = checked;
     }
   });
+  updateBleAdvertiseUi();
+}
+
+function updateBleAdvertiseUi() {
+  fields.bleAdvertisePanel?.classList.toggle(
+    "hidden",
+    state.protocol !== "ble" || !selectedCaseIds().includes("config.setBleAdvertise"),
+  );
 }
 
 function selectedCaseIds() {
@@ -1677,6 +1689,7 @@ function buildRequest(caseId) {
       ? cloneWithUuid(preset.physicalData)
       : physicalPasswords.length ? { code: String(physicalPasswords[0]) } : {};
     const device = connectedBleDevice();
+    const advertise = caseId === "config.setBleAdvertise" ? readBleAdvertiseIntervals() : null;
     return {
       caseId,
       direction: "ble",
@@ -1715,6 +1728,7 @@ function buildRequest(caseId) {
       physicalBle: preset.physicalScenario ? buildConnectedPhysicalBleConfig() : null,
       broker: protocolMqttConnection(),
       advancedGroup: preset.advancedGroup || "",
+      ...(advertise || {}),
     };
   }
   const cmd = preset.cmd || caseId;
@@ -1765,8 +1779,17 @@ function buildRequest(caseId) {
     timeout: Number(fields.timeout.value || 15),
     broker: protocolMqttConnection(),
     advancedGroup: preset.advancedGroup || "",
-    permissionCapacity: Number(fields.mqttPermissionCapacity.value || 300),
   };
+}
+
+function readBleAdvertiseIntervals() {
+  const minimum = Number(fields.bleAdvertiseMin?.value);
+  const maximum = Number(fields.bleAdvertiseMax?.value);
+  if (!Number.isInteger(minimum) || !Number.isInteger(maximum)
+    || minimum < 1 || maximum > 65535 || minimum > maximum) {
+    throw new Error("广播间隔须为 1~65535 的整数，且最小值不能大于最大值");
+  }
+  return { bleAdvertiseMin: minimum, bleAdvertiseMax: maximum };
 }
 
 function buildRobotConfig() {
@@ -2106,7 +2129,12 @@ async function executeCaseWithClosure(caseId, item, context, sharedPhysicalBatch
   if (primaryVerdict.passed && isSuccessExpectedCode(request.expectedCode) && !request.allowInvalid && expectedEventReceived) {
     if (!state.stopRequested) {
       const verificationRequests = state.protocol === "ble"
-        ? buildBleVerificationRequests(item, { presets: state.presets, buildRequest })
+        ? buildBleVerificationRequests(item, {
+          presets: state.presets,
+          buildRequest,
+          bleAdvertiseMin: context.request?.bleAdvertiseMin,
+          bleAdvertiseMax: context.request?.bleAdvertiseMax,
+        })
         : buildVerificationRequests(item, request);
       const verificationDelayMs = request.cmd === "upgradeFirmware"
         ? 1000

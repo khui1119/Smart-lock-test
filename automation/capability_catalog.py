@@ -84,13 +84,13 @@ _CAPABILITIES = (
         ("configuration.device_time.write", "设置设备系统时间", "shared"),
         ("configuration.timezone", "设备时区", "ble"),
         ("configuration.ble_advertising", "蓝牙广播间隔", "ble"),
-        ("configuration.alerts", "告警开关", "ble"),
+        ("configuration.alerts", "防拆报警开关", "ble"),
         ("configuration.open_timeout", "开门超时", "shared"),
     ),
     *_definitions(
         "credentials",
         ("credential.nfc", "NFC 凭证", "ble"),
-        ("credential.password.query", "查询密码权限", "shared"),
+        ("credential.password.query", "查询凭证权限", "shared"),
         ("credential.password.create", "新增密码权限", "shared"),
         ("credential.password.delete", "删除密码权限", "shared"),
         ("credential.password.clear", "批量清除密码权限", "shared"),
@@ -223,10 +223,6 @@ def required_capabilities_for_case(protocol: str, case_id: str) -> list[str]:
 
 def _mqtt_capabilities(case_id: str) -> list[str]:
     advanced = {
-        "advanced.permission": ["credential.password.query", "credential.password.create", "credential.password.delete"],
-        "advanced.config": ["configuration.read", "configuration.door.read"],
-        "advanced.report": ["remote_control.unlock", "remote_control.lock", "event.lock_state"],
-        "advanced.idempotency": ["remote_control.unlock", "remote_control.lock", "configuration.sound"],
     }
     if case_id in advanced:
         return advanced[case_id]
@@ -389,6 +385,9 @@ def _ble_capabilities(case_id: str) -> list[str]:
     }
     if case_id in device_info:
         return device_info[case_id]
+
+    if case_id in {"bind.bindApp", "bind.unbindApp"}:
+        return ["device.binding.read"]
 
     if case_id in {
         "calibrate.readLockedPosition",

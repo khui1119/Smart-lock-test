@@ -104,7 +104,9 @@ async function load() {
     cases = (await json("/api/consistency/cases")).cases || [];
     renderCases();
     const catalog = normalizeProfileCatalog(await json("/api/device-profiles"));
-    sortPublishedProfiles(catalog.publishedProfiles).forEach((item) => {
+    sortPublishedProfiles(catalog.publishedProfiles)
+      .filter((item) => ["001", "002"].includes(item.modelId))
+      .forEach((item) => {
       const option = document.createElement("option"); option.value = item.modelId; option.textContent = publishedProfileOptionLabel(item); byId("consistencyDeviceProfile").append(option);
     });
   } catch (error) { byId("consistencyMessage").textContent = error.message; }

@@ -1,0 +1,210 @@
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from openpyxl import load_workbook
+
+from mqtt_protocol import ProtocolError
+from automation import performance_aggregate_report as aggregate
+from automation import performance_reporting as reports
+
+
+def _ble_record(identity="ble-1"):
+    metrics = {"scanMs": 10, "connectMs": 20, "serviceMs": 30, "notifyMs": 5, "authMs": 10, "totalMs": 75}
+    return {
+        "id": identity, "kind": "ble-performance", "testType": "timing",
+        "config": {"scenario": "近距离", "target": "000004", "thresholds": {"maxFailureRate": 0}, "authKeyHex": "SECRET"},
+        "elapsedSeconds": 2, "summary": {"requested": 2, "succeeded": 2, "failed": 0, "metrics": metrics},
+        "evaluation": {"passed": True, "message": "通过", "checks": []},
+        "events": [{"type": "sample", "sample": 1, "metrics": {**metrics, "totalMs": 70}}, {"type": "sample", "sample": 2, "metrics": {**metrics, "totalMs": 80}}],
+        "transmitted": [{"command": "run"}],
+    }
+
+
+def _wifi_record(identity="wifi-1"):
+    return {
+        "id": identity, "kind": "wifi-performance", "testType": "ping",
+        "config": {"scenario": "隔墙", "target": "000005", "thresholds": {"maxAverageMs": 100, "maxLossPercent": 1}, "mqtt": {"password": "SECRET"}},
+        "elapsedSeconds": 3, "summary": {"sent": 10, "received": 9, "averageMs": 12.5, "p95Ms": 18, "maxMs": 20, "lossPercent": 10},
+        "evaluation": {"passed": False, "message": "未通过", "checks": []}, "events": [],
+    }
+
+
+def _source(record):
+    return {"name": f"{record['id']}.json", "content": json.dumps({"generatedAt": "2026-09-11T12:00:00", "record": record})}
+
+
+def test_mixed_ble_wifi_aggregate_exports_selected_formats_and_details(tmp_path, monkeypatch):
+    monkeypatch.setattr(reports, "REPORT_ROOT", tmp_path)
+    result = aggregate.generate_performance_aggregate_report({
+        "files": [_source(_ble_record()), _source(_wifi_record())],
+        "formats": ["xlsx", "html", "md", "json"], "includeDetails": True,
+    })
+
+    assert result["recordCount"] == 2 and result["includeDetails"] is True
+    assert all(Path(result[key]).is_file() for key in ("xlsx", "html", "markdown", "json"))
+    assert "近距离" in Path(result["html"]).read_text(encoding="utf-8")
+    assert "隔墙" in Path(result["markdown"]).read_text(encoding="utf-8")
+    saved = Path(result["json"]).read_text(encoding="utf-8")
+    assert "SECRET" not in saved
+    payload = json.loads(saved)
+    assert {item["kind"] for item in payload["records"]} == {"ble-performance", "wifi-performance"}
+
+    workbook = load_workbook(result["xlsx"], data_only=True)
+    assert workbook.sheetnames == ["性能汇总", "详细数据", "原始事件"]
+    summary = workbook["性能汇总"]
+    headers = [cell.value for cell in summary[1]]
+    assert headers.index("判定条件") < headers.index("判定")
+    assert "最短 / 平均 / 最长连接时长（ms）" in headers
+    assert "平均时延（ms）" in headers
+    assert all(cell.value not in {None, ""} for row in summary.iter_rows() for cell in row)
+    assert "近距离_隔墙" in Path(result["xlsx"]).name
+    assert "BLE 连接时长_Ping" in Path(result["xlsx"]).name
+    assert summary.max_row == 3 and summary.row_dimensions[1].height == 42
+    assert summary.column_dimensions["A"].width >= 12
+    assert workbook["原始事件"].max_row == 4
+    workbook.close()
+
+
+def test_ble_stress_type_verdict_and_metrics_are_not_duplicated(tmp_path, monkeypatch):
+    monkeypatch.setattr(reports, "REPORT_ROOT", tmp_path)
+    stress = _ble_record("ble-stress")
+    stress.update(
+        testType="stress",
+        summary={"commandSent": 10, "commandSucceeded": 9, "commandFailed": 1, "lossPercent": 10,
+                 "minRttMs": 10, "averageRttMs": 15, "maxRttMs": 20,
+                 "rssiMin": -70, "rssiAverage": -65, "rssiMax": -60},
+        evaluation={"passed": False, "message": "自定义失败消息", "checks": [
+            {"name": "指令失败率", "actual": 10, "operator": "<=", "limit": 1, "passed": False},
+        ]},
+        events=[{"type": "query-result", "success": True, "rttMs": 10}, {"type": "query-result", "success": True, "rttMs": 20}],
+    )
+    result = aggregate.generate_performance_aggregate_report({
+        "files": [_source(stress), _source(_wifi_record())], "formats": ["xlsx"], "includeDetails": False,
+    })
+    workbook = load_workbook(result["xlsx"], data_only=True)
+    sheet = workbook["性能汇总"]
+    headers = [cell.value for cell in sheet[1]]
+    row = {header: sheet.cell(2, index + 1).value for index, header in enumerate(headers)}
+    assert row["测试类型"] == "BLE 连续业务压力测试"
+    assert row["判定"] == "失败"
+    assert "指令失败率：10 <= 1（失败）" in row["判定条件"]
+    assert row["发送 / 成功 / 失败"] == "10 / 9 / 1"
+    assert row["最短 / 平均 / 最长 RTT（ms）"] == "10 / 15 / 20"
+    assert headers.count("最短 / 平均 / 最长 RTT（ms）") == 1
+    assert row["接收 RSSI 最弱 / 平均 / 最强（dBm）"] == "-70 / -65 / -60"
+    assert {"指令发送", "指令成功", "指令失败", "平均 RTT（ms）", "峰值 RTT（ms）"}.isdisjoint(headers)
+    assert sum("RSSI" in header for header in headers) == 1
+    assert "连续应答驱动" not in headers
+    assert sheet.sheet_view.showGridLines is True
+    workbook.close()
+
+
+def test_summary_only_writes_only_requested_format(tmp_path, monkeypatch):
+    monkeypatch.setattr(reports, "REPORT_ROOT", tmp_path)
+    result = aggregate.generate_performance_aggregate_report({
+        "files": [_source(_ble_record()), _source(_wifi_record())],
+        "formats": ["xlsx"], "includeDetails": False,
+    })
+    assert set(result["files"]) == {"xlsx"}
+    assert "html" not in result and "viewUrl" not in result
+    workbook = load_workbook(result["xlsx"], data_only=True)
+    assert workbook.sheetnames == ["性能汇总"]
+    workbook.close()
+
+
+@pytest.mark.parametrize("formats", [[], ["pdf"], "xlsx"])
+def test_invalid_format_does_not_write_files(tmp_path, monkeypatch, formats):
+    monkeypatch.setattr(reports, "REPORT_ROOT", tmp_path)
+    with pytest.raises(ProtocolError, match="格式"):
+        aggregate.generate_performance_aggregate_report({"files": [_source(_ble_record()), _source(_wifi_record())], "formats": formats})
+    assert not list(tmp_path.iterdir())
+
+
+def test_duplicate_and_unsupported_reports_are_rejected(tmp_path, monkeypatch):
+    monkeypatch.setattr(reports, "REPORT_ROOT", tmp_path)
+    source = _source(_ble_record())
+    with pytest.raises(ProtocolError, match="重复"):
+        aggregate.generate_performance_aggregate_report({"files": [source, source], "formats": ["xlsx"]})
+    bad = {"content": json.dumps({"record": {"id": "x", "kind": "mqtt-protocol"}})}
+    with pytest.raises(ProtocolError, match="蓝牙性能和 WiFi 性能"):
+        aggregate.generate_performance_aggregate_report({"files": [source, bad], "formats": ["xlsx"]})
+    assert not list(tmp_path.iterdir())
+
+
+def test_http_route_aggregates_without_hardware(monkeypatch):
+    from mqtt_visual_runner import Handler
+
+    calls = []
+    monkeypatch.setattr("mqtt_visual_runner.generate_performance_aggregate_report", lambda body: {"ok": True, "received": body})
+    body = {"files": [{}, {}], "formats": ["xlsx"]}
+    handler = SimpleNamespace(path="/api/performance/aggregate-report", read_json=lambda: body, write_json=lambda payload, **kwargs: calls.append(payload))
+    Handler.do_POST(handler)
+    assert calls == [{"ok": True, "received": body}]
+
+
+def test_http_body_limit_covers_aggregate_route():
+    from mqtt_visual_runner import Handler
+
+    handler = SimpleNamespace(path="/api/performance/aggregate-report", headers={"Content-Length": str(101 * 1024 * 1024)})
+    with pytest.raises(ProtocolError, match="请求过大"):
+        Handler.read_json(handler)
+    assert handler.close_connection
+
+
+def test_wifi_suite_recursively_removes_secrets(tmp_path, monkeypatch):
+    monkeypatch.setattr(reports, "REPORT_ROOT", tmp_path)
+    suite = {
+        "id": "suite-1", "kind": "wifi-performance-suite", "testType": "wifi-suite",
+        "config": {"scenario": "全套", "token": "TOP_SECRET"},
+        "records": [_wifi_record("suite-ping"), {**_wifi_record("suite-tcp"), "testType": "tcp", "summary": {"averageRate": 12}}],
+    }
+    result = aggregate.generate_performance_aggregate_report({
+        "files": [_source(_ble_record()), _source(suite)], "formats": ["json"], "includeDetails": True,
+    })
+    saved = Path(result["json"]).read_text(encoding="utf-8")
+    assert "TOP_SECRET" not in saved
+    assert "SECRET" not in saved
+
+
+def test_all_wifi_report_types_and_multi_records_are_aggregated(tmp_path, monkeypatch):
+    monkeypatch.setattr(reports, "REPORT_ROOT", tmp_path)
+    records = []
+    summaries = {
+        "ping": {"sent": 10, "received": 10, "averageMs": 8, "p95Ms": 12, "maxMs": 14, "lossPercent": 0},
+        "tcp": {"averageRate": 22, "peakRate": 25, "intervals": [{}], "exitCode": 0},
+        "udp": {"averageRate": 8, "peakRate": 9, "jitterMs": 2, "lossPercent": 0},
+        "stress": {"tcp": {"averageRate": 18, "peakRate": 20}, "ping": {"averageMs": 9, "lossPercent": 0}},
+        "mqtt-blocking": {"tcp": {"averageRate": 16, "peakRate": 18}, "ping": {"averageMs": 10, "lossPercent": 0}, "mqtt": {"sent": 5, "received": 5, "lossPercent": 0, "averageRttMs": 20, "p95RttMs": 25, "maxRttMs": 30}},
+        "mqtt-concurrency": {"mqtt": {"totalRequests": 20, "succeeded": 20, "timedOut": 0, "tps": 10, "averageRttMs": 15, "p95RttMs": 20, "maxRttMs": 25, "lossPercent": 0}},
+        "wifi-stability": {"mqtt": {"averageRttMs": 12, "deviceDisconnectReports": 0, "brokerDisconnects": 0, "business": {}}},
+    }
+    for index, (test_type, summary) in enumerate(summaries.items(), 1):
+        record = _wifi_record(f"wifi-{index}")
+        record.update(testType=test_type, summary=summary)
+        records.append(record)
+    multi = {
+        "id": "wifi-multi-1", "kind": "wifi-performance", "testType": "wifi-multi",
+        "config": {"scenario": "两台并行"}, "evaluation": {"passed": True, "message": "通过"},
+        "records": [{**_wifi_record("multi-a"), "config": {"target": "000004"}}, {**_wifi_record("multi-b"), "config": {"target": "000005"}}],
+    }
+    sources = [_source(record) for record in records] + [_source(multi)]
+    result = aggregate.generate_performance_aggregate_report({"files": sources, "formats": ["xlsx"], "includeDetails": False})
+    workbook = load_workbook(result["xlsx"], data_only=True)
+    sheet = workbook["性能汇总"]
+    headers = [cell.value for cell in sheet[1]]
+    assert sheet.max_row == 10
+    assert {"平均时延（ms）", "平均吞吐（Mbps）", "抖动（ms）", "MQTT 平均 RTT（ms）", "总请求量（条）"}.issubset(headers)
+    workbook.close()
+
+
+def test_xlsx_failure_leaves_no_partial_report_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(reports, "REPORT_ROOT", tmp_path)
+    monkeypatch.setattr(aggregate, "_write_xlsx", lambda *_args: (_ for _ in ()).throw(ProtocolError("xlsx failed")))
+    with pytest.raises(ProtocolError, match="xlsx failed"):
+        aggregate.generate_performance_aggregate_report({
+            "files": [_source(_ble_record()), _source(_wifi_record())],
+            "formats": ["html", "md", "json", "xlsx"], "includeDetails": True,
+        })
+    assert not list(tmp_path.iterdir())

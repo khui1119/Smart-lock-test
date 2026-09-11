@@ -65,7 +65,8 @@ const VERIFICATION_SPECS = {
     },
   ],
   "control.cancel": { id: "control.queryResult", kind: "bleTlvExists", tag: "0x03", label: "查询确认控制结果已更新" },
-  "bind.registerPassword": { id: "devInfo.queryBindStatus", kind: "bleStatusOnly", label: "查询确认绑定状态" },
+  "bind.bindApp": { id: "devInfo.queryBindStatus", kind: "bleStatusOnly", label: "查询确认绑定状态" },
+  "bind.unbindApp": { id: "devInfo.queryBindStatus", kind: "bleStatusOnly", label: "查询确认解绑状态" },
   "config.soundOn": { id: "config.querySound", tag: "0x02", valueHex: "01", label: "查询确认锁声音开启" },
   "config.soundOff": { id: "config.querySound", tag: "0x02", valueHex: "00", label: "查询确认锁声音关闭" },
   "config.autoUnlockOn": { id: "config.queryAutoUnlock", tag: "0x03", valueHex: "01", label: "查询确认自动开锁开启" },
@@ -75,6 +76,7 @@ const VERIFICATION_SPECS = {
   "config.autoLockDelay30s": { id: "config.queryAutoLock", tag: "0x04", valueHex: "0130750000", label: "查询确认自动落锁延时" },
   "config.keyboardOn": { id: "config.queryKeyboard", tag: "0x05", valueHex: "01", label: "查询确认键盘启用" },
   "config.keyboardOff": { id: "config.queryKeyboard", tag: "0x05", valueHex: "00", label: "查询确认键盘禁用" },
+  "config.setBleAdvertise": { id: "config.queryBleAdvertise", tag: "0x08", label: "查询确认蓝牙广播间隔" },
   "config.alertsOn": { id: "config.queryAlerts", tag: "0x14", valueHex: "01", label: "查询确认告警开启" },
   "config.alertsOff": { id: "config.queryAlerts", tag: "0x14", valueHex: "00", label: "查询确认告警关闭" },
   "config.openTimeout15s": { id: "config.queryOpenTimeout", tag: "0x15", valueHex: "0F00", label: "查询确认开门超时" },
@@ -171,6 +173,11 @@ export function buildBleVerificationRequests(item, options = {}) {
   if (!rawSpec) return [];
   return (Array.isArray(rawSpec) ? rawSpec : [rawSpec]).map((value) => {
     const spec = cloneSpec(value);
+    if (item?.id === "config.setBleAdvertise") {
+      const min = Number(options.bleAdvertiseMin || 1000);
+      const max = Number(options.bleAdvertiseMax || 2000);
+      spec.valueHex = [min, max].map((v) => v.toString(16).padStart(4, "0")).map((v) => v.slice(2) + v.slice(0, 2)).join("").toUpperCase();
+    }
     return {
       label: spec.label,
       kind: spec.kind || "bleTlvEquals",

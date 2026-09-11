@@ -1,0 +1,60 @@
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+
+ROOT = Path(__file__).parents[1]
+
+
+def test_report_aggregate_is_a_left_navigation_workspace():
+    html = (ROOT / "web/index.html").read_text(encoding="utf-8")
+    source = (ROOT / "web/performance.mjs").read_text(encoding="utf-8")
+    assert 'data-workspace="report-aggregate"' in html
+    assert 'id="reportAggregateWorkspace"' in html
+    assert 'value="xlsx" data-report-format checked' in html
+    assert 'id="reportAggregateDetails"' in html
+    assert 'accept=".json,.jsonl,.bleperf.jsonl"' in html
+    assert 'reportAggregateWorkspace.classList.toggle("hidden", workspace !== "report-aggregate")' in source
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is required")
+def test_report_aggregate_ui_sends_formats_and_detail_choice():
+    module = (ROOT / "web/report-aggregate.mjs").as_uri()
+    script = r"""
+import assert from 'node:assert/strict';
+const elements = new Map();
+class E {
+  constructor(id='') { this.id=id; this.listeners={}; this.children=[]; this.files=[]; this.disabled=false; this.checked=false; this.value=''; this.textContent=''; this.dataset={}; this.hidden=false; }
+  addEventListener(name, fn) { (this.listeners[name] ||= []).push(fn); }
+  dispatch(name) { return Promise.all((this.listeners[name] || []).map(fn => fn({preventDefault(){}}))); }
+  append(...items) { this.children.push(...items); }
+  replaceChildren(...items) { this.children=items; }
+  setAttribute(name, value) { this[name]=value; }
+  focus() { this.focused=true; }
+  querySelector(selector) { return selector === '[data-report-format]' ? formats[0] : null; }
+  querySelectorAll(selector) { return selector === '[data-report-format]:checked' ? formats.filter(x=>x.checked) : selector === '[data-report-format]' ? formats : []; }
+}
+for (const id of ['reportAggregateForm','reportAggregateFiles','reportAggregateDetails','reportAggregateGenerate','reportAggregateStatus','reportAggregateLinks']) elements.set(id,new E(id));
+const formats=['xlsx','html','md','json'].map(value=>{const e=new E();e.value=value;return e});
+formats[0].checked=true;formats[2].checked=true;
+elements.get('reportAggregateDetails').checked=true;
+globalThis.document={readyState:'complete',getElementById:id=>elements.get(id),createElement:()=>new E()};
+let call;
+globalThis.fetch=async(url, options)=>{call={url,body:JSON.parse(options.body)};return {ok:true,status:200,json:async()=>({ok:true,recordCount:2,includeDetails:true,xlsx:'C:\\reports\\all.xlsx',markdown:'C:\\reports\\all.md'})}};
+await import(%MODULE%);
+const input=elements.get('reportAggregateFiles'),form=elements.get('reportAggregateForm');
+input.files=[{name:'ble.json',size:10,text:async()=>'ble'},{name:'wifi.json',size:20,text:async()=>'wifi'}];
+await input.dispatch('change');
+await form.dispatch('submit');
+assert.equal(call.url,'/api/performance/aggregate-report');
+assert.deepEqual(call.body.formats,['xlsx','md']);
+assert.equal(call.body.includeDetails,true);
+assert.deepEqual(call.body.files,[{name:'ble.json',content:'ble'},{name:'wifi.json',content:'wifi'}]);
+assert.equal(elements.get('reportAggregateLinks').children.length,2);
+assert.ok(elements.get('reportAggregateStatus').textContent.includes('2 份'));
+""".replace("%MODULE%", json.dumps(module))
+    result = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr

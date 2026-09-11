@@ -9,7 +9,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 import mqtt_protocol as protocol
 from automation.ble_runtime import (
@@ -23,6 +23,7 @@ from automation.ble_runtime import (
 )
 from automation.cases import (
     BLE_PRESETS,
+    SUPPORTED_BLE_CASE_IDS,
     COMMAND_PRESETS,
     is_dangerous_ble_preset,
     list_ble_cases,
@@ -59,6 +60,8 @@ from automation.physical_runtime import (
 )
 from automation.device_profile_service import mqtt_case_eligibility
 from automation.performance_reporting import save_performance_report
+from automation.performance_aggregate_report import generate_performance_aggregate_report
+from automation.ble_offline_import import import_ble_record, generate_ble_offline_report
 from automation.ble_performance_runtime import (
     ble_performance_connection_status,
     connect_ble_performance,
@@ -105,8 +108,6 @@ from automation.embedded_mqtt_broker import (
     stop_embedded_broker,
 )
 from automation.custom_case_catalog import load_custom_case_catalog, save_custom_case_catalog
-
-
 ROOT = resource_path()
 WEB_ROOT = resource_path("web")
 LISTEN_SESSIONS: dict[str, "ListenSession"] = {}
@@ -125,7 +126,6 @@ def static_content_type(path: Path) -> str:
 
 def run_mqtt_case_with_profile(request: dict[str, Any]) -> dict[str, Any]:
     return execute_mqtt_case_with_profile(request, run_mqtt_case)
-
 
 def build_message(request: dict[str, Any]) -> protocol.MqttMessage:
     direction = request.get("direction", "command")
@@ -368,9 +368,10 @@ class Handler(BaseHTTPRequestHandler):
             self.write_json({"presets": COMMAND_PRESETS, "safeBatch": safe_batch, "cases": cases})
             return
         if parsed.path == "/api/ble/presets":
-            safe_batch = [key for key, value in BLE_PRESETS.items() if not is_dangerous_ble_preset(key, value) and not value.get("allowInvalid")]
+            presets = {key: BLE_PRESETS[key] for key in SUPPORTED_BLE_CASE_IDS}
+            safe_batch = [key for key, value in presets.items() if not is_dangerous_ble_preset(key, value) and not value.get("allowInvalid")]
             self.write_json({
-                "presets": BLE_PRESETS,
+                "presets": presets,
                 "safeBatch": safe_batch,
                 "cases": list_ble_cases(),
                 "firmwareProfiles": ble_firmware_profiles_payload(),
@@ -380,7 +381,7 @@ class Handler(BaseHTTPRequestHandler):
             self.write_json({"ok": True, "cases": list_consistency_cases()})
             return
         if parsed.path.startswith("/reports/"):
-            self.serve_file(REPORT_ROOT, parsed.path.removeprefix("/reports/"))
+            self.serve_file(REPORT_ROOT, unquote(parsed.path.removeprefix("/reports/")))
             return
         path = "index.html" if parsed.path in {"", "/"} else parsed.path.lstrip("/")
         self.serve_static(path)
@@ -563,8 +564,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/performance/ble/stop":
                 self.write_json(stop_ble_performance(body))
                 return
-            if self.path == "/api/performance/report":
-                self.write_json(save_performance_report(body))
+            if self.path in ("/api/performance/ble/import", "/api/performance/report", "/api/performance/ble/offline-report", "/api/performance/aggregate-report"):
+                handler = {"/api/performance/ble/import": import_ble_record, "/api/performance/report": save_performance_report, "/api/performance/ble/offline-report": generate_ble_offline_report, "/api/performance/aggregate-report": generate_performance_aggregate_report}[self.path]
+                self.write_json(handler(body))
                 return
             if self.path == "/api/report":
                 self.write_json(save_report(body))
@@ -594,6 +596,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def read_json(self) -> dict[str, Any]:
         length = int(self.headers.get("Content-Length", "0"))
+        if self.path in ("/api/performance/ble/import", "/api/performance/ble/offline-report", "/api/performance/aggregate-report") and length > 100 * 1024 * 1024:
+            self.close_connection = True
+            raise protocol.ProtocolError("离线文件请求过大")
         if length <= 0:
             return {}
         return json.loads(self.rfile.read(length).decode("utf-8"))

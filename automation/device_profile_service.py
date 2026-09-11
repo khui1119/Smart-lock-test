@@ -21,6 +21,7 @@ DEVICE_PROFILE_PUBLISH_PATH = re.compile(
     r"^/api/device-profiles/([^/]+)/publish$"
 )
 _PROFILE_WRITE_LOCK = threading.RLock()
+MQTT_PROTOCOL_MODEL_IDS = frozenset({"001", "002"})
 
 
 def device_profile_payload(profile: DeviceProfile) -> dict[str, Any]:
@@ -284,6 +285,17 @@ def mqtt_case_eligibility(request: dict[str, Any]) -> dict[str, Any]:
             "requiredCapabilities": [],
             "capabilityDecisions": [],
             "reasons": ["caseId 缺失，无法执行服务端 Capability 判定"],
+        }
+    if model_id and model_id not in MQTT_PROTOCOL_MODEL_IDS:
+        return {
+            "status": "blocked",
+            "sendAllowed": False,
+            "modelId": model_id,
+            "profileVersion": "",
+            "source": "server-allowlist",
+            "requiredCapabilities": [],
+            "capabilityDecisions": [],
+            "reasons": ["MQTT 协议自动化仅支持型号 001、002"],
         }
     preset = COMMAND_PRESETS.get(case_id) or {}
     required = list(preset.get("requiredCapabilities") or [])

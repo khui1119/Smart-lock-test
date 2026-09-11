@@ -20,10 +20,10 @@ def test_consistency_tlv_reader_supports_little_endian_multi_byte_values():
     assert consistency_runtime._ble_tlv_value(result, "0x15") == 20
 
 
-def test_open_timeout_ble_preset_uses_requested_seconds():
-    preset = ble_preset_for_request("config.openTimeout20s", {"openTimeoutSeconds": 37})
-
-    assert preset["tlv"] == [{"tag": 0x15, "valueHex": "2500"}]
+def test_removed_open_timeout_ble_preset_is_not_executable():
+    assert ble_preset_for_request(
+        "config.openTimeout20s", {"openTimeoutSeconds": 37}
+    ) is None
 
 
 def test_consistency_catalog_only_contains_positive_bidirectional_cases():

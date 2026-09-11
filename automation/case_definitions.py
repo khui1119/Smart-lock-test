@@ -60,15 +60,15 @@ BLE_PRESETS: dict[str, dict[str, Any]] = {
     "devInfo.queryVersion": {"command": 0x01, "dataHex": "0200", "category": "设备信息", "title": "查询设备版本"},
     "devInfo.queryBindStatus": {"command": 0x01, "dataHex": "0500", "category": "设备信息", "title": "查询绑定状态"},
     "devInfo.queryLockStatus": {"command": 0x01, "dataHex": "0600", "category": "设备信息", "title": "查询锁体状态"},
-    "devInfo.queryMac": {"command": 0x01, "dataHex": "0700", "category": "设备信息", "title": "查询 MAC"},
+    "devInfo.queryMac": {"command": 0x01, "dataHex": "0700", "category": "设备信息", "title": "查询蓝牙 MAC"},
     "devInfo.querySubVersion": {"command": 0x01, "dataHex": "0800", "category": "设备信息", "title": "查询子设备版本"},
     "devInfo.querySubVersion2": {"command": 0x01, "dataHex": "0900", "category": "设备信息", "title": "查询子设备版本 2"},
     "devInfo.queryBattery": {"command": 0x01, "dataHex": "0B00", "category": "设备信息", "title": "查询电池电量"},
     "devInfo.queryReleaseTime": {"command": 0x01, "dataHex": "1000", "category": "设备信息", "title": "查询固件发布时间"},
     "devInfo.queryDoorStatus": {"command": 0x01, "dataHex": "0D00", "category": "设备信息", "title": "查询门状态"},
     "devInfo.queryAll": {"command": 0x01, "dataHex": "0100020005000600070008000B000D00", "category": "设备信息", "title": "查询常用设备信息"},
-    "bind.unbindAll": {"command": 0x02, "tlv": [{"tag": 0x01, "value": 0x00}], "category": "设备绑定", "title": "解绑所有", "dangerous": True},
-    "bind.registerPassword": {"command": 0x02, "tlv": [{"tag": 0x02, "value": "666555"}], "category": "设备绑定", "title": "绑定注册密码", "dangerous": True},
+    "bind.bindApp": {"command": 0x02, "tlv": [{"tag": 0x01, "value": 0x11}], "category": "设备绑定", "title": "绑定", "dangerous": True},
+    "bind.unbindApp": {"command": 0x02, "tlv": [{"tag": 0x01, "value": 0x10}], "category": "设备绑定", "title": "解绑", "dangerous": True},
     "calibrate.startBolt": {"command": 0x05, "tlv": [{"tag": 0x02, "value": 0x01}], "category": "设备校准", "title": "开始锁舌校准", "dangerous": True},
     "calibrate.readLockedPosition": {"command": 0x05, "tlv": [{"tag": 0x02, "value": 0x02}], "category": "设备校准", "title": "读取关锁位置"},
     "calibrate.readUnlockedPosition": {"command": 0x05, "tlv": [{"tag": 0x02, "value": 0x03}], "category": "设备校准", "title": "读取开锁位置"},
@@ -77,11 +77,11 @@ BLE_PRESETS: dict[str, dict[str, Any]] = {
     "control.lock": {"command": 0x06, "tlv": [{"tag": 0x01, "value": 0x02}], "category": "远程控制", "title": "远程落锁", "dangerous": True},
     "control.cancel": {"command": 0x06, "tlv": [{"tag": 0x04, "value": 0x01}], "category": "远程控制", "title": "取消控制", "dangerous": True},
     "control.queryResult": {"command": 0x06, "tlv": [{"tag": 0x03, "valueHex": ""}], "category": "远程控制", "title": "查询控制结果"},
-    "config.querySound": {"command": 0x07, "tlv": [{"tag": 0x02, "valueHex": ""}], "category": "设备配置", "title": "查询锁声音"},
+    "config.querySound": {"command": 0x07, "tlv": [{"tag": 0x02, "valueHex": ""}], "category": "设备配置", "title": "查询设备声音"},
     "config.querySn": {"command": 0x07, "tlv": [{"tag": 0x01, "valueHex": ""}], "category": "设备配置", "title": "查询设备 SN"},
     **build_ble_switch_cases(
         [
-            {"name": "sound", "tag": 0x02, "offTitle": "关闭锁声音", "onTitle": "打开锁声音"},
+            {"name": "sound", "tag": 0x02, "offTitle": "关闭设备声音", "onTitle": "打开设备声音"},
         ]
     ),
     "config.queryAutoUnlock": {"command": 0x07, "tlv": [{"tag": 0x03, "valueHex": ""}], "category": "设备配置", "title": "查询自动开锁"},
@@ -92,7 +92,7 @@ BLE_PRESETS: dict[str, dict[str, Any]] = {
     **build_ble_switch_cases(
         [{"name": "autoLock", "tag": 0x04, "offTitle": "关闭自动落锁", "onTitle": "开启自动落锁"}]
     ),
-    "config.queryKeyboard": {"command": 0x07, "tlv": [{"tag": 0x05, "valueHex": ""}], "category": "设备配置", "title": "查询键盘启用"},
+    "config.queryKeyboard": {"command": 0x07, "tlv": [{"tag": 0x05, "valueHex": ""}], "category": "设备配置", "title": "查询键盘开关"},
     **build_ble_switch_cases(
         [{"name": "keyboard", "tag": 0x05, "offTitle": "禁用键盘", "onTitle": "启用键盘"}]
     ),
@@ -101,9 +101,11 @@ BLE_PRESETS: dict[str, dict[str, Any]] = {
     "config.setTimezoneEast8": {"command": 0x07, "tlv": [{"tag": 0x07, "value": 0x08}], "category": "设备配置", "title": "配置东八区", "dangerous": True},
     "config.queryTimezone": {"command": 0x07, "tlv": [{"tag": 0x07, "valueHex": ""}], "category": "设备配置", "title": "查询设备时区"},
     "config.queryBleAdvertise": {"command": 0x07, "tlv": [{"tag": 0x08, "valueHex": ""}], "category": "设备配置", "title": "查询蓝牙广播间隔"},
-    "config.queryAlerts": {"command": 0x07, "tlv": [{"tag": 0x14, "valueHex": ""}], "category": "设备配置", "title": "查询告警开关"},
+    "config.setBleAdvertise": {"command": 0x07, "tlv": [{"tag": 0x08, "valueHex": "E803D007"}], "category": "设备配置", "title": "设置蓝牙广播间隔", "dangerous": True},
+    "config.queryAuthKey": {"command": 0x07, "tlv": [{"tag": 0x0F, "valueHex": ""}], "category": "设备配置", "title": "查询设备密钥"},
+    "config.queryAlerts": {"command": 0x07, "tlv": [{"tag": 0x14, "valueHex": ""}], "category": "设备配置", "title": "查询防拆报警"},
     **build_ble_switch_cases(
-        [{"name": "alerts", "tag": 0x14, "offTitle": "关闭告警", "onTitle": "开启告警"}]
+        [{"name": "alerts", "tag": 0x14, "offTitle": "关闭防拆报警", "onTitle": "开启防拆报警"}]
     ),
     "config.queryOpenTimeout": {"command": 0x07, "tlv": [{"tag": 0x15, "valueHex": ""}], "category": "设备配置", "title": "查询开门超时时长"},
     "config.openTimeout15s": {"command": 0x07, "tlv": [{"tag": 0x15, "valueHex": "0F00"}], "category": "设备配置", "title": "配置开门超时 15 秒", "dangerous": True},
@@ -120,7 +122,7 @@ BLE_PRESETS: dict[str, dict[str, Any]] = {
     "whitelist.queryAll": {"command": 0x13, "dataHex": ble_query_credential("", 0xFF), "category": "白名单", "title": "查询全部白名单"},
     "whitelist.queryPassword": {"command": 0x13, "dataHex": ble_query_credential("123456", 0x00), "category": "白名单", "title": "查询密码白名单"},
     "whitelist.queryBluetooth": {"command": 0x13, "dataHex": ble_query_credential("1234567890", 0x02), "category": "白名单", "title": "查询蓝牙白名单"},
-    "whitelist.queryFingerprint": {"command": 0x13, "dataHex": ble_query_credential("", 0x03), "category": "白名单", "title": "查询指纹白名单"},
+    "whitelist.queryFingerprint": {"command": 0x13, "dataHex": ble_query_credential("", 0x03), "category": "权限", "title": "查询指纹权限"},
     "whitelist.replacePassword": {"command": 0x18, "dataHex": f"{len(hex_text('123456')) // 2:02X}{hex_text('123456')}{ble_whitelist_record('135790', 0x00, 0x00, 'Test')}", "category": "白名单", "title": "替换密码白名单", "dangerous": True},
     "whitelist.cancelEnroll": {"command": 0x1B, "dataHex": "", "category": "白名单", "title": "取消白名单录入", "dangerous": True},
     "access.queryRecords": {"command": 0x14, "dataHex": ble_access_record_filter(), "category": "通行记录", "title": "查询通行记录"},
@@ -169,7 +171,6 @@ for _removed_ble_case in (
     "whitelist.deleteAll",
     "whitelist.queryAll",
     "whitelist.queryBluetooth",
-    "whitelist.queryFingerprint",
     "whitelist.cancelEnroll",
     "access.queryBluetoothRecords",
     "net.configMqttHost",
@@ -436,8 +437,8 @@ BLE_PRESETS.update({
 for _resource_type, _resource_label in BLE_RESOURCE_FILE_TYPES.items():
     BLE_PRESETS[f"resource.type{_resource_type}.full"] = {
         "command": 0xA4,
-        "category": "资源传输",
-        "title": f"资源传输完整流程：{_resource_label}",
+        "category": "固件升级" if _resource_type == 0 else "资源传输",
+        "title": "升级蓝牙固件" if _resource_type == 0 else f"资源传输完整流程：{_resource_label}",
         "dangerous": True,
         "resourceFlow": True,
         "fileType": _resource_type,
@@ -505,6 +506,7 @@ BLE_CASE_TIMING: dict[str, dict[str, int]] = {
     "config.autoLockDelay30s": {"verificationDelayMs": 600, "postDelayMs": 300},
     "config.keyboardOn": {"verificationDelayMs": 600, "postDelayMs": 300},
     "config.keyboardOff": {"verificationDelayMs": 600, "postDelayMs": 300},
+    "config.setBleAdvertise": {"verificationDelayMs": 600, "postDelayMs": 300},
     "config.alertsOn": {"verificationDelayMs": 600, "postDelayMs": 300},
     "config.alertsOff": {"verificationDelayMs": 600, "postDelayMs": 300},
     "config.openTimeout15s": {"verificationDelayMs": 600, "postDelayMs": 300},
@@ -640,10 +642,6 @@ def physical_permission_preset(
 
 
 COMMAND_PRESETS: dict[str, dict[str, Any]] = {
-    "advanced.permission": {"direction": "command", "cmd": "advanced.permission", "data": None, "advancedGroup": "permission", "defaultSelected": False},
-    "advanced.config": {"direction": "command", "cmd": "advanced.config", "data": None, "advancedGroup": "config", "defaultSelected": False},
-    "advanced.report": {"direction": "command", "cmd": "advanced.report", "data": None, "advancedGroup": "report", "defaultSelected": False},
-    "advanced.idempotency": {"direction": "command", "cmd": "advanced.idempotency", "data": None, "advancedGroup": "idempotency", "defaultSelected": False},
     "getConfig": {"direction": "command", "data": None},
     "getConfig.sysInfo": {"direction": "command", "cmd": "getConfig", "data": "sysInfo"},
     "getConfig.netInfo": {"direction": "command", "cmd": "getConfig", "data": "netInfo"},
@@ -1163,10 +1161,6 @@ BLE_CASE_DEPENDENCIES = {
 }
 
 CASE_RUN_ORDER = {
-    "advanced.config": 9900,
-    "advanced.permission": 9910,
-    "advanced.report": 9920,
-    "advanced.idempotency": 9930,
     "setConfig.autoLockOn.physical": 100,
     "setConfig.autoLockOff.physical": 101,
     "setConfig.openTimeout": 110,
@@ -1252,6 +1246,36 @@ CASE_RUN_ORDER = {
     "control.reset": 999990,
 }
 
+# The BLE protocol page intentionally exposes only the device commands that
+# are confirmed for the current product scope.  Keep this server-owned set as
+# the single execution/catalog boundary so stale pages and saved custom cases
+# cannot reach removed commands.
+SUPPORTED_BLE_CASE_IDS = frozenset({
+    "devInfo.queryStatus",
+    "devInfo.queryBindStatus",
+    "devInfo.queryMac",
+    "devInfo.queryVersion",
+    "config.querySn",
+    "config.querySound",
+    "config.soundOff",
+    "config.soundOn",
+    "config.queryKeyboard",
+    "config.keyboardOff",
+    "config.keyboardOn",
+    "config.queryBleAdvertise",
+    "config.setBleAdvertise",
+    "config.queryAlerts",
+    "config.alertsOff",
+    "config.alertsOn",
+    "config.queryAuthKey",
+    "whitelist.queryFingerprint",
+    "resource.type0.full",
+    "bind.bindApp",
+    "bind.unbindApp",
+})
+
+BLE_FULL_FLOW_REPLACEMENTS.clear()
+
 for _case_id, _preset in COMMAND_PRESETS.items():
     _preset["requiredCapabilities"] = required_capabilities_for_case(
         "mqtt",
@@ -1265,10 +1289,6 @@ for _case_id, _preset in {**BLE_PRESETS, **BLE_EVENT_PRESETS}.items():
     )
 
 CASE_META = {
-    "advanced.permission": ("权限", "权限容量、分页与增删边界闭环"),
-    "advanced.config": ("配置设置", "配置异常值未改写闭环"),
-    "advanced.report": ("事件上报", "开锁/落锁状态上报自动校验"),
-    "advanced.idempotency": ("远程控制", "开锁、落锁与配置命令幂等性"),
     "getConfig": ("配置查询", "查询全部配置"),
     "getConfig.sysInfo": ("配置查询", "查询系统信息"),
     "getConfig.netInfo": ("配置查询", "查询网络信息"),
@@ -1466,7 +1486,7 @@ def list_ble_cases() -> list[dict[str, Any]]:
     visible_presets = [
         (key, preset)
         for key, preset in {**BLE_PRESETS, **BLE_EVENT_PRESETS}.items()
-        if not preset.get("internal")
+        if key in SUPPORTED_BLE_CASE_IDS and not preset.get("internal")
     ]
     default_run_orders = {key: index * 100 for index, (key, _preset) in enumerate(visible_presets)}
     visible_by_key = {key: preset for key, preset in visible_presets}

@@ -1,5 +1,6 @@
-const MAX_DEVICES = 5;
+const MAX_DEVICES = 50;
 const STORAGE_KEY = "mqtt-protocol-automation.wifi-multi-devices.v1";
+const ENABLED_STORAGE_KEY = `${STORAGE_KEY}.enabled`;
 const TERMINAL = new Set(["completed", "failed", "stopped"]);
 const TEST_LABELS = {
   ping: "Ping 时延与丢包",
@@ -21,10 +22,19 @@ function storedDevices() {
   } catch (_) { return []; }
 }
 
+function storedEnabled(hasDevices) {
+  try {
+    const value = localStorage.getItem(ENABLED_STORAGE_KEY);
+    return value === null ? hasDevices : value === "true";
+  } catch (_) { return hasDevices; }
+}
+
 export function initWifiMultiDevice({ postJson, appendOutput, onStateChange, onComplete }) {
   const dialog = document.getElementById("wifiMultiDeviceDialog");
+  const control = document.getElementById("wifiMultiDeviceControl");
   const openButton = document.getElementById("openWifiMultiDevice");
-  if (!dialog || !openButton) return null;
+  const enabledInput = document.getElementById("wifiMultiDeviceEnabled");
+  if (!dialog || !control || !openButton || !enabledInput) return null;
   const list = dialog.querySelector("[data-wifi-multi-devices]");
   const addButton = dialog.querySelector("[data-wifi-multi-add]");
   const cancelButton = dialog.querySelector("[data-wifi-multi-cancel]");
@@ -33,6 +43,8 @@ export function initWifiMultiDevice({ postJson, appendOutput, onStateChange, onC
   const countOutput = openButton.querySelector("[data-wifi-multi-count]");
   const session = { id: "", cursor: 0, running: false };
   let savedDevices = storedDevices();
+  let enabled = savedDevices.length > 0 && storedEnabled(true);
+  let enableAfterSave = false;
 
   const rows = () => [...list.querySelectorAll("[data-wifi-multi-device]")];
   const currentDevices = () => rows().map((row) => ({
@@ -43,7 +55,14 @@ export function initWifiMultiDevice({ postJson, appendOutput, onStateChange, onC
 
   function saveRows() {
     savedDevices = configuredDevices();
+    enabled = savedDevices.length > 0 && (enabled || enableAfterSave);
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(savedDevices)); }
+    catch (_) { /* Browser storage is optional. */ }
+    storeEnabled();
+  }
+
+  function storeEnabled() {
+    try { localStorage.setItem(ENABLED_STORAGE_KEY, String(enabled)); }
     catch (_) { /* Browser storage is optional. */ }
   }
 
@@ -54,7 +73,14 @@ export function initWifiMultiDevice({ postJson, appendOutput, onStateChange, onC
   }
 
   function updateCount() {
-    countOutput.textContent = `${configuredDevices().length}/${MAX_DEVICES}`;
+    const count = savedDevices.length;
+    const active = enabled && count > 0;
+    countOutput.textContent = active ? `多设备 · ${count}/${MAX_DEVICES}` : `单设备 · ${count}/${MAX_DEVICES}`;
+    control.classList.toggle("is-enabled", active);
+    enabledInput.checked = active;
+    openButton.disabled = !active || session.running;
+    enabledInput.setAttribute("aria-label", `${active ? "关闭" : "启用"} WiFi 多设备模式${count ? `，已配置 ${count} 台设备` : ""}`);
+    openButton.setAttribute("aria-label", `打开 WiFi 多设备并行配置，当前为${active ? `多设备模式，共 ${count} 台` : `单设备模式，已配置 ${count} 台`}`);
     addButton.disabled = session.running || rows().length >= MAX_DEVICES;
   }
 
@@ -64,7 +90,7 @@ export function initWifiMultiDevice({ postJson, appendOutput, onStateChange, onC
     const row = document.createElement("section");
     row.className = "wifi-multi-device-row";
     row.dataset.wifiMultiDevice = "";
-    [["设备 SN / UUID", "sn", data.sn], ["目标 IP（MQTT 并发可留空）", "host", data.host]].forEach(([labelText, name, value]) => {
+    [["设备 SN / UUID", "sn", data.sn], ["目标 IP（MQTT 并发/稳定性可留空）", "host", data.host]].forEach(([labelText, name, value]) => {
       const label = document.createElement("label");
       label.textContent = labelText;
       const input = document.createElement("input");
@@ -96,9 +122,11 @@ export function initWifiMultiDevice({ postJson, appendOutput, onStateChange, onC
 
   function setRunning(running) {
     session.running = running;
+    enabledInput.disabled = running;
     rows().forEach((row) => row.querySelectorAll("input,button").forEach((field) => { field.disabled = running; }));
     addButton.disabled = running || rows().length >= MAX_DEVICES;
     saveButton.disabled = running;
+    updateCount();
   }
 
   function renderEvent(event) {
@@ -127,9 +155,10 @@ export function initWifiMultiDevice({ postJson, appendOutput, onStateChange, onC
 
   async function start(config) {
     const devices = configuredDevices();
-    const missing = devices.some((device) => !device.sn || (config.testType !== "mqtt-concurrency" && !device.host));
+    const hostRequired = !["mqtt-concurrency", "wifi-stability"].includes(config.testType);
+    const missing = devices.some((device) => !device.sn || (hostRequired && !device.host));
     if (!devices.length || missing) {
-      throw new Error(config.testType === "mqtt-concurrency"
+      throw new Error(!hostRequired
         ? "请填写每台设备的 SN / UUID。"
         : "请完整填写每台设备的 SN / UUID 和目标 IP。");
     }
@@ -155,19 +184,42 @@ export function initWifiMultiDevice({ postJson, appendOutput, onStateChange, onC
   }
 
   renderDevices(savedDevices);
-  openButton.addEventListener("click", () => {
+  enabledInput.addEventListener("change", () => {
+    if (!enabledInput.checked) {
+      enabled = false;
+      storeEnabled();
+      updateCount();
+      return;
+    }
+    if (savedDevices.length) {
+      enabled = true;
+      storeEnabled();
+      updateCount();
+      return;
+    }
+    enabled = false;
+    enableAfterSave = true;
+    updateCount();
     renderDevices(savedDevices);
-    message.textContent = "修改尚未保存。点击“保存并关闭”提交；右上角 × 或 Esc 将放弃本次修改。";
+    message.textContent = "请至少添加并保存一台设备，保存后将启用多设备模式。";
+    dialog.showModal();
+    requestAnimationFrame(() => dialog.querySelector("input, [data-wifi-multi-add]")?.focus());
+  });
+  openButton.addEventListener("click", () => {
+    if (!enabled || !savedDevices.length || session.running) return;
+    enableAfterSave = false;
+    renderDevices(savedDevices);
+    message.textContent = "修改尚未保存。点击“保存”提交；右上角 × 或 Esc 将放弃本次修改。";
     dialog.showModal();
     requestAnimationFrame(() => dialog.querySelector("input, [data-wifi-multi-add]")?.focus());
   });
   addButton.addEventListener("click", () => { addRow(); dialog.querySelector("[data-wifi-multi-device]:last-child input")?.focus(); });
   cancelButton.addEventListener("click", () => dialog.close());
   saveButton.addEventListener("click", () => { saveRows(); dialog.close(); });
-  dialog.addEventListener("close", () => { renderDevices(savedDevices); openButton.focus(); });
+  dialog.addEventListener("close", () => { enableAfterSave = false; renderDevices(savedDevices); (openButton.disabled ? enabledInput : openButton).focus(); });
   updateCount();
   return {
-    hasConfiguredDevices: () => configuredDevices().length > 0,
+    hasConfiguredDevices: () => enabled && savedDevices.length > 0,
     start,
     stop,
   };

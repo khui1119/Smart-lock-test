@@ -48,7 +48,7 @@ def test_each_wifi_completion_type_avoids_placeholder_throughput():
         {"testType": "udp", "summary": {}},
         {"testType": "stress", "summary": {"tcp": {}, "ping": {}}},
         {"testType": "mqtt-blocking", "summary": {"tcp": {}, "mqtt": {"sent": 10, "received": 0, "timedOut": 10}}},
-        {"testType": "wifi-stability", "summary": {"ping": {}, "mqtt": {}}},
+        {"testType": "wifi-stability", "summary": {"mqtt": {}}},
         {"testType": "unknown", "summary": {}},
     ]
 
@@ -59,6 +59,23 @@ def test_each_wifi_completion_type_avoids_placeholder_throughput():
     assert "未解析到吞吐数据" in texts[2]
     assert "未解析到 TCP 吞吐数据" in texts[3]
     assert "未解析到 TCP 吞吐数据" in texts[4]
+
+
+def test_wifi_stability_completion_uses_config_probe_and_disconnect_metrics():
+    text = render_summary({
+        "testType": "wifi-stability",
+        "evaluation": {"message": "通过"},
+        "summary": {"mqtt": {
+            "sent": 3,
+            "received": 2,
+            "timedOut": 1,
+            "deviceDisconnectReports": 1,
+            "brokerDisconnects": 0,
+        }},
+    })
+
+    assert text == "通过：配置查询应答 2/3，超时 1；锁断开 1 次，Broker 异常断开 0 次"
+    assert "Ping" not in text
 
 
 def test_tcp_completion_uses_device_average_rate_when_pc_rate_is_missing():

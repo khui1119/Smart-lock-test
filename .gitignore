@@ -17,3 +17,5 @@ build/
 dist/
 runtime_data/
 *.spec
+/tmp/
+~$*

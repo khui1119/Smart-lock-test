@@ -4,3 +4,4 @@ bleak>=0.22
 pycryptodome>=3.20
 pyserial>=3.5
 pywebview>=6.2
+openpyxl>=3.1

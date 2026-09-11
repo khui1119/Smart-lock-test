@@ -9,7 +9,7 @@ from typing import Any, Callable
 import ble_protocol
 import mqtt_protocol as protocol
 from automation.connection_parameters import normalize_ble_connection
-from automation.cases import BLE_PRESETS, BLE_RESOURCE_FILE_TYPES
+from automation.cases import BLE_PRESETS, BLE_RESOURCE_FILE_TYPES, SUPPORTED_BLE_CASE_IDS
 from automation.ble_profiles import BLE_MANUFACTURER_MODELS, ble_firmware_target
 from automation.device_profiles import ProfileError, load_device_profile_catalog
 
@@ -71,15 +71,25 @@ def custom_ble_preset_for_request(case_id: str, request: dict[str, Any]) -> dict
 
 
 def ble_preset_for_request(case_id: str, request: dict[str, Any]) -> dict[str, Any] | None:
+    if case_id not in SUPPORTED_BLE_CASE_IDS:
+        return None
     preset = BLE_PRESETS.get(case_id)
     if not preset:
-        return custom_ble_preset_for_request(case_id, request)
+        return None
     preset = dict(preset)
     if case_id == "config.openTimeout20s" and request.get("openTimeoutSeconds") is not None:
         seconds = int(request["openTimeoutSeconds"])
         if not 1 <= seconds <= 65535:
             raise ble_protocol.ProtocolError("开门超时时间必须为 1~65535 秒")
         preset["tlv"] = [{"tag": 0x15, "valueHex": seconds.to_bytes(2, "little").hex().upper()}]
+    if case_id == "config.setBleAdvertise":
+        minimum = request.get("bleAdvertiseMin", 1000)
+        maximum = request.get("bleAdvertiseMax", 2000)
+        if not isinstance(minimum, int) or isinstance(minimum, bool) or not isinstance(maximum, int) or isinstance(maximum, bool):
+            raise ble_protocol.ProtocolError("广播间隔必须为整数")
+        if not 1 <= minimum <= 65535 or not 1 <= maximum <= 65535 or minimum > maximum:
+            raise ble_protocol.ProtocolError("广播间隔必须为 1~65535，且最小值不能大于最大值")
+        preset["tlv"] = [{"tag": 0x08, "valueHex": minimum.to_bytes(2, "little").hex().upper() + maximum.to_bytes(2, "little").hex().upper()}]
     if case_id == "net.configWifiMqtt":
         preset["tlv"] = build_ble_net_mqtt_tlv(request.get("netMqtt") or {})
     if preset.get("requiresDeviceSn"):
@@ -241,8 +251,7 @@ def build_ble_message(request: dict[str, Any]) -> dict[str, Any]:
     case_id = request.get("caseId") or request.get("id")
     preset = ble_preset_for_request(case_id, request)
     if not preset:
-        command = int(str(request.get("cmd", "0")).replace("0x", ""), 16)
-        preset = {"command": command, "dataHex": request.get("dataHex", "")}
+        raise ble_protocol.ProtocolError("BLE 测试项不受支持")
     if preset.get("resourceFlow"):
         frames = build_ble_resource_flow_frames(preset, request.get("resource") or {}, request.get("ble") or {})
         first_frame = frames[0][1]
@@ -1266,7 +1275,18 @@ def poll_ble_listen_session(request: dict[str, Any]) -> dict[str, Any]:
 
 def ble_case_eligibility(request: dict[str, Any]) -> dict[str, Any]:
     case_id = str(request.get("caseId") or "").strip()
-    preset = BLE_PRESETS.get(case_id) or custom_ble_preset_for_request(case_id, request) or {}
+    preset = BLE_PRESETS.get(case_id) if case_id in SUPPORTED_BLE_CASE_IDS else None
+    if not preset:
+        return {
+            "status": "blocked",
+            "sendAllowed": False,
+            "modelId": "",
+            "profileVersion": "",
+            "source": "server-allowlist",
+            "requiredCapabilities": [],
+            "capabilityDecisions": [],
+            "reasons": ["BLE 测试项不受支持，未发送设备命令"],
+        }
     required = list(preset.get("requiredCapabilities") or [])
     session_id = str(request.get("sessionId") or "")
     with BLE_SESSIONS_LOCK:

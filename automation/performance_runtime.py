@@ -119,7 +119,7 @@ def _iperf_executable(body: dict[str, Any]) -> str:
 def build_wifi_command(body: dict[str, Any]) -> tuple[list[str], dict[str, Any]]:
     test_type = str(body.get("testType") or "").strip().lower()
     scenario = str(body.get("scenario") or "").strip()
-    if test_type != "mqtt-concurrency":
+    if test_type not in {"mqtt-concurrency", "wifi-stability"}:
         host = _ipv4(body)
     lock_wifi_ssid = str(body.get("lockWifiSsid") or "").strip()
     ble_session_id = str(body.get("bleSessionId") or "").strip()
@@ -147,7 +147,6 @@ def build_wifi_command(body: dict[str, Any]) -> tuple[list[str], dict[str, Any]]
         config = {"host": host, "size": size, "count": count}
     elif test_type == "wifi-stability":
         duration = _integer(body, "duration", 10, 604_800)
-        ping_size = _integer(body, "pingSize", 0, 65_500)
         broker = normalize_mqtt_connection(body.get("mqtt"), require_host=True, require_uuid=True)
         broker_host = broker["host"]
         mqtt_config = {
@@ -163,11 +162,9 @@ def build_wifi_command(body: dict[str, Any]) -> tuple[list[str], dict[str, Any]]
             "timeoutMs": _integer(body, "mqttProbeTimeoutMs", 100, 60_000),
         }
         if mqtt_config["businessMaxIntervalMinutes"] < mqtt_config["businessMinIntervalMinutes"]:
-            raise protocol.ProtocolError("随机业务最大间隔不能小于最小间隔")
-        count = max(1, duration)
-        command = ["ping", host, "-l", str(ping_size), "-n", str(count)]
-        config = {"host": host, "duration": duration, "pingSize": ping_size, "pingCount": count,
-                  "pingCommand": command, "mqtt": mqtt_config}
+            raise protocol.ProtocolError("随机探测最大间隔不能小于最小间隔")
+        command = []
+        config = {"duration": duration, "mqtt": mqtt_config}
     elif test_type in {"tcp", "udp", "stress", "mqtt-blocking"}:
         port = _integer(body, "port", 1, 65535)
         duration = _integer(body, "duration", 1, 86400)
@@ -318,9 +315,9 @@ def _summarize_lock_wifi_rssi(samples: list[dict[str, Any]]) -> dict[str, Any]:
 
 def _empty_mqtt_stability_summary() -> dict[str, Any]:
     return {"sent": 0, "received": 0, "timedOut": 0, "lossPercent": 100.0,
-            "business": {name: {"succeeded": 0, "failed": 0, "averageRttMs": 0, "maxRttMs": 0} for name in ("config", "unlock", "lock")},
+            "business": {"config": {"succeeded": 0, "failed": 0, "averageRttMs": 0, "maxRttMs": 0}},
             "businessDetails": [],
-            "clientConnects": 0, "clientDisconnects": 0,
+            "clientConnects": 0, "clientDisconnects": 0, "brokerDisconnects": 0,
             "deviceConnectReports": 0, "deviceDisconnectReports": 0, "deviceReconnectReports": 0,
             "consecutiveFailures": 0, "maxConsecutiveFailures": 0,
             "averageReconnectMs": None, "maxReconnectMs": None,
@@ -425,12 +422,7 @@ def summarize_wifi_result(test_type: str, config: dict[str, Any], lines: list[st
             }
         return result
     if test_type == "wifi-stability":
-        # WiFi stability runs Ping as the primary process, so its output is not
-        # prefixed with [ping] (that prefix is only used by dual-process tests).
-        ping_lines = [line.removeprefix("[ping] ") for line in lines]
-        return {"exitCode": exit_code,
-                "ping": summarize_wifi_result("ping", {"count": config["pingCount"]}, ping_lines, exit_code),
-                "mqtt": config.get("mqttSummary") or _empty_mqtt_stability_summary()}
+        return {"exitCode": exit_code, "mqtt": config.get("mqttSummary") or _empty_mqtt_stability_summary()}
     if test_type == "tcp":
         samples = []
         for index, line in enumerate(lines):
@@ -657,6 +649,28 @@ class WifiPerformanceSession:
                     self.exit_code = 0
                     self.state = "stopped" if self.stop_requested else "completed"
                 return
+            if test_type == "wifi-stability":
+                mqtt_config = self.config.get("mqtt") or {}
+                with self.lock:
+                    self.state = "running"
+                    self.lines.extend([
+                        "========== WiFi 稳定性与 MQTT 长连接监控 ==========",
+                        mqtt_log(
+                            "启动",
+                            Broker=f"{mqtt_config.get('host')}:{mqtt_config.get('port')}",
+                            持续秒数=self.config.get("duration"),
+                            探测间隔=f"{mqtt_config.get('businessMinIntervalMinutes')}～{mqtt_config.get('businessMaxIntervalMinutes')}分钟",
+                            应答超时=f"{mqtt_config.get('timeoutMs')}ms",
+                        ),
+                    ])
+                self._start_lock_wifi_rssi_sampling()
+                self._start_mqtt_stability()
+                if self.mqtt_thread:
+                    self.mqtt_thread.join()
+                self.exit_code = 1 if self.error else 0
+                with self.lock:
+                    self.state = "stopped" if self.stop_requested else ("failed" if self.error else "completed")
+                return
             if test_type == "mqtt-blocking":
                 mqtt_config = self.config.get("mqtt") or {}
                 with self.lock:
@@ -685,8 +699,6 @@ class WifiPerformanceSession:
             self._start_lock_wifi_rssi_sampling()
             if test_type == "mqtt-blocking":
                 self._start_mqtt_blocking()
-            elif test_type == "wifi-stability":
-                self._start_mqtt_stability()
             if test_type in {"stress", "mqtt-blocking"}:
                 self.secondary_process = subprocess.Popen(
                     self.config["pingCommand"],
@@ -718,10 +730,6 @@ class WifiPerformanceSession:
                     self.mqtt_thread.join(timeout=drain_timeout)
                 self.mqtt_stop.set()
                 if self.mqtt_thread and self.mqtt_thread.is_alive():
-                    self.mqtt_thread.join(timeout=2)
-            elif test_type == "wifi-stability":
-                self.mqtt_stop.set()
-                if self.mqtt_thread:
                     self.mqtt_thread.join(timeout=2)
             with self.lock:
                 self.state = "stopped" if self.stop_requested else ("completed" if self.exit_code == 0 else "failed")
@@ -819,13 +827,14 @@ class WifiPerformanceSession:
         rtts: list[float] = []
         reconnect_times: list[float] = []
         pending: dict[str, dict[str, Any]] = {}
-        business_rtts: dict[str, list[float]] = {"config": [], "unlock": [], "lock": []}
+        business_rtts: dict[str, list[float]] = {"config": []}
         guard = threading.Lock()
         connected = threading.Event()
         subscribed = threading.Event()
         subscription_count = [0]
         device_was_disconnected = [False]
         initial_connection_failed = threading.Event()
+        shutting_down = threading.Event()
         last_disconnect = [None]
         try:
             with self.lock:
@@ -855,6 +864,8 @@ class WifiPerformanceSession:
                     self.lines.append("[mqtt] 已连接 MQTT，订阅命令应答主题")
             def on_disconnect(_client, _userdata, _flags, _reason_code, _properties=None):
                 result["clientDisconnects"] += 1
+                if not shutting_down.is_set():
+                    result["brokerDisconnects"] += 1
                 result["consecutiveFailures"] += 1
                 result["maxConsecutiveFailures"] = max(result["maxConsecutiveFailures"], result["consecutiveFailures"])
                 last_disconnect[0] = time.monotonic()
@@ -896,12 +907,6 @@ class WifiPerformanceSession:
                         device_was_disconnected[0] = True
                         with self.lock:
                             self.lines.append(f"[device] 锁上报与 Broker 断开 cmd={event_cmd}")
-                with self.lock:
-                    source = "[device]" if message.topic == protocol.EVENT_TOPIC and event_uuid == cfg["uuid"] else "[mqtt]"
-                    if source == "[mqtt]":
-                        self.lines.append(mqtt_log("消息", 指令=event_cmd or "-", cmd=event_cmd or "-", serialNo=reply_serial or "-"))
-                    else:
-                        self.lines.append(f"{source} 收到消息 cmd={event_cmd or '-'} serialNo={reply_serial or '-'}")
                 with guard:
                     request_serial = next((serial for serial in pending if protocol.serial_matches(serial, reply_serial)), None)
                     request = pending.pop(request_serial, None) if request_serial else None
@@ -944,34 +949,23 @@ class WifiPerformanceSession:
                 result["error"] = reason
                 result["lossPercent"] = 100.0
                 with self.lock:
-                    self.error = f"{reason}：未发送随机业务，测试已停止"
-                    self.lines.append(f"[mqtt] {reason}：未发送随机业务，停止本轮测试")
+                    self.error = f"{reason}：未发送配置查询，测试已停止"
+                    self.lines.append(f"[mqtt] {reason}：未发送配置查询，停止本轮测试")
                     self.mqtt_summary = result
                     self.config["mqttSummary"] = result
-                    process = self.process
                 self.mqtt_stop.set()
-                if process and process.poll() is None:
-                    process.terminate()
+                shutting_down.set()
                 client.disconnect()
                 client.loop_stop()
                 return
             deadline = time.monotonic() + self.config["duration"]
             minimum_seconds = cfg["businessMinIntervalMinutes"] * 60
             interval_span = (cfg["businessMaxIntervalMinutes"] - cfg["businessMinIntervalMinutes"]) * 60
-            next_business = time.monotonic() + minimum_seconds + (secrets.randbelow(interval_span + 1) if interval_span else 0)
-            operations = (
-                ("config", "getConfig", None),
-                ("unlock", "control", {"command": 1}),
-                ("lock", "control", {"command": 2}),
-            )
-            config_queries_since_actuator = 2
+            next_business = time.monotonic()
             while time.monotonic() < deadline and not self.mqtt_stop.is_set():
                 now = time.monotonic()
                 if connected.is_set() and now >= next_business:
-                    operation_index = secrets.randbelow(len(operations))
-                    if operation_index > 0 and config_queries_since_actuator < 2:
-                        operation_index = 0
-                    operation, command_name, command_data = operations[operation_index]
+                    operation, command_name, command_data = "config", "getConfig", None
                     message = protocol.cmd_request(command_name, cfg["uuid"], command_data)
                     serial_no = str(message.payload["serialNo"])
                     command_topic = protocol.command_topic(cfg["uuid"])
@@ -1007,18 +1001,16 @@ class WifiPerformanceSession:
                             with self.lock:
                                 instruction = _MQTT_STABILITY_INSTRUCTIONS.get(request["operation"], request["operation"])
                                 self.lines.append(mqtt_log("超时", 指令=instruction, cmd=request["cmd"], serialNo=serial_no))
-                    if operation == "config":
-                        config_queries_since_actuator = min(2, config_queries_since_actuator + 1)
-                    else:
-                        config_queries_since_actuator = 0
                     next_business = time.monotonic() + minimum_seconds + (secrets.randbelow(interval_span + 1) if interval_span else 0)
                 else:
                     self.mqtt_stop.wait(min(0.25, max(0.01, next_business - now)))
+            shutting_down.set()
             client.disconnect()
             client.loop_stop()
         except Exception as exc:
             result["error"] = str(exc)
             with self.lock:
+                self.error = f"MQTT 稳定性监控失败：{exc}"
                 self.lines.append(f"[mqtt] MQTT 工作线程失败：{exc}")
         result["lossPercent"] = round((result["sent"] - result["received"]) * 100 / result["sent"], 3) if result["sent"] else 0.0
         if rtts: result.update({"minRttMs": round(min(rtts), 3), "averageRttMs": round(sum(rtts) / len(rtts), 3), "maxRttMs": round(max(rtts), 3), "p95RttMs": _percentile(rtts, .95)})

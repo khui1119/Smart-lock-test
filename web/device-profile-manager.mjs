@@ -173,11 +173,15 @@ export function createDeviceProfileManager({
     )));
   }
 
+  function mqttPublishedProfiles() {
+    return publishedProfiles().filter((profile) => ["001", "002"].includes(profile.modelId));
+  }
+
   function renderSelectors() {
     const selectedModelId = fields.mqttProfile.value;
     const selectedTemplateId = fields.template.value;
     fields.mqttProfile.innerHTML = `<option value="">${loadError ? "型号加载失败，请重启服务" : "请选择型号"}</option>`;
-    publishedProfiles().forEach((profile) => {
+    mqttPublishedProfiles().forEach((profile) => {
       const option = document.createElement("option");
       option.value = profile.modelId;
       option.textContent = publishedProfileOptionLabel(profile);
@@ -239,7 +243,7 @@ export function createDeviceProfileManager({
   }
 
   function selectedMqttProfile() {
-    return publishedProfiles().find((profile) => profile.modelId === fields.mqttProfile.value) || null;
+    return mqttPublishedProfiles().find((profile) => profile.modelId === fields.mqttProfile.value) || null;
   }
 
   function selectedBleProfile() {

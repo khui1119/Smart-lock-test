@@ -5,6 +5,8 @@ import json
 import re
 from datetime import datetime
 from typing import Any
+from urllib.parse import quote
+from uuid import uuid4
 
 import mqtt_protocol as protocol
 from automation.reporting import REPORT_ROOT
@@ -53,11 +55,10 @@ def evaluate_wifi_result(test_type: str, summary: dict[str, Any], thresholds: di
             _check("串包数量", mqtt.get("crossedReplies"), "<=", t.get("maxCrossedReplies", 0)),
         ])
     if test_type == "ping":
-        checks.extend([
-            _check("平均时延", summary.get("averageMs"), "<=", t.get("maxAverageMs", 100)),
-            _check("P95时延", summary.get("p95Ms"), "<=", t.get("maxP95Ms", 200)),
-            _check("丢包率", summary.get("lossPercent"), "<=", t.get("maxLossPercent", 1)),
-        ])
+        checks.append(_check("平均时延", summary.get("averageMs"), "<=", t.get("maxAverageMs", 100)))
+        if "maxP95Ms" in t:
+            checks.append(_check("P95时延", summary.get("p95Ms"), "<=", t["maxP95Ms"]))
+        checks.append(_check("丢包率", summary.get("lossPercent"), "<=", t.get("maxLossPercent", 1)))
     elif test_type == "tcp":
         checks.append(_check("平均吞吐量(Mbps)", _rate_mbps(summary.get("averageRate") or summary.get("lastRate") or summary.get("deviceAverageRate")), ">=", t.get("minThroughput", 0)))
         if "minPeakThroughput" in t:
@@ -78,15 +79,15 @@ def evaluate_wifi_result(test_type: str, summary: dict[str, Any], thresholds: di
                 _check("MQTT丢失率", mqtt.get("lossPercent"), "<=", t.get("maxMqttLossPercent", 1)),
             ])
     if test_type == "wifi-stability":
-        checks.extend(evaluate_wifi_result("ping", summary.get("ping") or {}, t)["checks"])
         mqtt = summary.get("mqtt") or {}
         business = mqtt.get("business") or {}
         business_total = sum(float((item or {}).get("succeeded", 0) or 0) + float((item or {}).get("failed", 0) or 0) for item in business.values())
         business_failed = sum(float((item or {}).get("failed", 0) or 0) for item in business.values())
         business_failure_rate = business_failed * 100 / business_total if business_total else 0
-        checks.extend([_check("MQTT 平均 RTT", mqtt.get("averageRttMs"), "<=", t.get("maxMqttRttMs", 1000)),
-                       _check("随机业务失败率", business_failure_rate, "<=", t.get("maxBusinessFailureRate", 1)),
-                        _check("锁与 Broker 断开次数", mqtt.get("deviceDisconnectReports"), "<=", t.get("maxDeviceDisconnects", 0))])
+        disconnects = float(mqtt.get("deviceDisconnectReports") or 0) + float(mqtt.get("brokerDisconnects") or 0)
+        checks.extend([_check("配置查询平均 RTT", mqtt.get("averageRttMs"), "<=", t.get("maxMqttRttMs", 1000)),
+                       _check("配置查询失败率", business_failure_rate, "<=", t.get("maxBusinessFailureRate", 1)),
+                        _check("锁与 Broker 断开次数", disconnects, "<=", t.get("maxDeviceDisconnects", 0))])
     return _result(checks)
 
 
@@ -94,14 +95,20 @@ def evaluate_ble_result(test_type: str, summary: dict[str, Any], thresholds: dic
     t = thresholds or {}
     metrics = summary.get("metrics") or {}
     checks: list[dict[str, Any]] = []
+    if summary.get("connectionTxPowerRequired"):
+        checks.append(_check("连接发射功率已验证", int(summary.get("txPowerVerified") is True), ">=", 1))
     if test_type == "ble-concurrency":
         return _result([
             _check("客户端失败数", summary.get("clientsFailed"), "<=", t.get("maxClientFailures", 0)),
             _check("查询丢包率", summary.get("lossPercent"), "<=", t.get("maxFailureRate", 1)),
         ])
     if test_type == "timing":
+        requested = float(summary.get("requested", 0) or 0)
+        failed = float(summary.get("failed", 0) or 0)
+        failure_rate = failed * 100 / requested if requested else 100
         checks.extend([
             _check("总连接时长", metrics.get("totalMs"), "<=", t.get("maxTotalMs", 10000)),
+            _check("连接失败率", failure_rate, "<=", t.get("maxFailureRate", 0)),
         ])
     elif test_type == "stability":
         total = float(summary.get("querySucceeded", 0) or 0) + float(summary.get("queryFailed", 0) or 0)
@@ -112,6 +119,7 @@ def evaluate_ble_result(test_type: str, summary: dict[str, Any], thresholds: dic
         business_failure_rate = business_failed * 100 / business_total if business_total else 0
         checks.extend([
             _check("心跳失败率", failure_rate, "<=", t.get("maxFailureRate", 1)),
+            _check("最大查询 RTT", summary.get("maxRttMs"), "<=", t.get("maxQueryRttMs", 1000)),
             _check("随机业务失败率", business_failure_rate, "<=", t.get("maxBusinessFailureRate", 1)),
             _check("断线次数", summary.get("disconnects"), "<=", t.get("maxDisconnects", 0)),
         ])
@@ -192,6 +200,25 @@ def summarize_ble_performance_events(test_type: str, firmware_summary: dict[str,
     implementation used by UI, JSON, Markdown and HTML reports.
     """
     summary = dict(firmware_summary)
+    power_events = [item for item in events if item.get("type") == "tx-power" and item.get("scope") == "connection"]
+    if power_events:
+        latest = power_events[-1]
+        summary["requestedTxPowerDbm"] = latest.get("requestedTxPowerDbm")
+        summary["actualTxPowerDbm"] = latest.get("actualTxPowerDbm")
+        summary["txPowerVerified"] = all(
+            item.get("success") is True
+            and type(item.get("actualTxPowerDbm")) in (int, float)
+            and -24 <= item["actualTxPowerDbm"] <= 20
+            and item.get("requestedTxPowerDbm") == latest.get("requestedTxPowerDbm")
+            for item in power_events
+        )
+        summary["txPowerApplications"] = power_events
+    actual_power = summary.get("actualTxPowerDbm")
+    if ("actualTxPowerDbm" in summary or "txPowerVerified" in summary) and (
+        summary.get("txPowerVerified") is not True or type(actual_power) not in (int, float) or not -24 <= actual_power <= 20
+    ):
+        summary["actualTxPowerDbm"] = None
+        summary["txPowerVerified"] = False
     samples: list[dict[str, Any]] = []
     repaired_events = 0
     for item in events:
@@ -363,11 +390,38 @@ _REPORT_TEST_TYPES = {
     "timing": "连接时长",
     "stability": "连接稳定性",
     "cycle": "循环连接断开",
-    "ble-concurrency": "BLE 三客户端并发压力测试",
+    "ble-concurrency": "BLE 多客户端并发压力测试",
     "parametersweep": "BLE 链路参数组合压力测试",
     "ble-multi": "多锁 BLE 性能并行测试",
     "wifi-multi": "多锁 WiFi 性能并行测试",
 }
+
+_BLE_REPORT_TEST_TYPES = {
+    "timing": "BLE 连接时长",
+    "stability": "BLE 连接稳定性",
+    "cycle": "BLE 循环连接断开",
+    "stress": "BLE 连续业务压力测试",
+    "parametersweep": "BLE 链路参数组合压力测试",
+    "ble-concurrency": "BLE 多客户端并发压力测试",
+}
+
+
+def _report_test_type_name(record: dict[str, Any]) -> str:
+    test_type = str(record.get("testType") or "")
+    config = record.get("config") or {}
+    if record.get("kind") == "wifi-performance-suite":
+        return "WiFi Ping、TCP、UDP 综合测试"
+    if record.get("kind") == "ble-performance":
+        if test_type == "ble-multi":
+            source = str(config.get("sourceTestType") or "")
+            detail = _BLE_REPORT_TEST_TYPES.get(source, _REPORT_TEST_TYPES.get(source, source))
+            return f"多锁 BLE 性能并行测试 · {detail}" if detail else _REPORT_TEST_TYPES[test_type]
+        return _BLE_REPORT_TEST_TYPES.get(test_type, _REPORT_TEST_TYPES.get(test_type, test_type or "-"))
+    if test_type == "wifi-multi":
+        source = str(config.get("sourceTestType") or "")
+        detail = _REPORT_TEST_TYPES.get(source, source)
+        return f"多锁 WiFi 性能并行测试 · {detail}" if detail else _REPORT_TEST_TYPES[test_type]
+    return _REPORT_TEST_TYPES.get(test_type, test_type or "-")
 
 
 def _report_number(value: Any) -> str:
@@ -486,7 +540,7 @@ def _rows(summary: dict[str, Any], test_type: str) -> list[tuple[str, Any]]:
             ("设备总数（台）", summary.get("devicesTotal")),
             ("通过设备（台）", summary.get("devicesPassed")),
             ("失败设备（台）", summary.get("devicesFailed")),
-            ("同步启动时间差（ms）", summary.get("syncStartSpreadMs")),
+            *([("同步启动时间差（ms）", summary.get("syncStartSpreadMs"))] if "syncStartSpreadMs" in summary else []),
         ]
     if test_type == "ble-concurrency":
         rows = [("完成阶梯（档）", summary.get("stagesCompleted")), ("客户端成功/失败（次）", f"{summary.get('clientsSucceeded', 0)} / {summary.get('clientsFailed', 0)}"),
@@ -497,8 +551,6 @@ def _rows(summary: dict[str, Any], test_type: str) -> list[tuple[str, Any]]:
     rows = _base_rows(summary, test_type)
     if "wifiRssi" in summary:
         rows.extend(_wifi_rssi_rows(summary))
-    if test_type in {"timing", "cycle", "stability", "stress", "parametersweep", "ble-concurrency"}:
-        rows.append(("ESP32 发射功率 请求/实际（dBm）", f"{summary.get('requestedTxPowerDbm', summary.get('txPowerDbm', '-'))} / {summary.get('txPowerDbm', '-')}"))
     if test_type in {"timing", "cycle"}:
         rows.append(("BLE RSSI 最弱/平均/最强（dBm）", f"{summary.get('rssiMin', '-')} / {summary.get('rssiAverage', '-')} / {summary.get('rssiMax', '-')}"))
     return rows
@@ -522,7 +574,7 @@ def _markdown(payload: dict[str, Any]) -> str:
     record = payload["record"]
     config, summary, evaluation = record.get("config") or {}, record.get("summary") or {}, record.get("evaluation") or {}
     title = _performance_report_title(record)
-    test_type = _REPORT_TEST_TYPES.get(record.get("testType"), str(record.get("testType") or "-"))
+    test_type = _report_test_type_name(record)
     lines = [f"# {title}", "", f"生成时间：{payload['generatedAt']}", f"测试类型：{test_type}", f"测试场景：{config.get('scenario') or ''}", f"判定：{evaluation.get('message', '失败')}", "", "## 统计信息", "", "| 指标 | 数值 |", "|---|---:|"]
     lines.extend("| " + " | ".join(str(item if item is not None else "-") for item in row) + " |" for row in _rows(summary, record.get("testType", "")))
     is_ble = record.get("kind") == "ble-performance"
@@ -535,7 +587,7 @@ def _html(payload: dict[str, Any]) -> str:
     record = _safe_record(payload["record"])
     config, summary, evaluation = record.get("config") or {}, record.get("summary") or {}, record.get("evaluation") or {}
     title = _performance_report_title(record)
-    test_type = _REPORT_TEST_TYPES.get(record.get("testType"), str(record.get("testType") or "-"))
+    test_type = _report_test_type_name(record)
     rows = "".join(f"<tr><td>{html.escape(str(a))}</td><td>{html.escape(str(b if b is not None else '-'))}</td></tr>" for a, b in _rows(summary, record.get("testType", "")))
     is_ble = record.get("kind") == "ble-performance"
     checks = "".join(f"<tr><td>{html.escape(str(item['name']))}</td><td>{html.escape(_report_check_value(item, 'actual', is_ble))}</td><td>{item['operator']}</td><td>{html.escape(_report_check_value(item, 'limit', is_ble))}</td><td class={'ok' if item['passed'] else 'bad'}>{'通过' if item['passed'] else '失败'}</td></tr>" for item in evaluation.get("checks", []))
@@ -546,6 +598,8 @@ def _html(payload: dict[str, Any]) -> str:
 def _report_scalar(value: Any) -> str:
     if value is None or value == "":
         return "-"
+    if isinstance(value, str):
+        return value
     number = _number(value)
     if number is None:
         return str(value)
@@ -698,6 +752,8 @@ def _report_rate_range(summary: dict[str, Any]) -> str:
 
 
 def _wifi_command_lines(record: dict[str, Any]) -> list[str]:
+    if record.get("testType") == "wifi-stability":
+        return ["MQTT 长连接监控；启动时及后续随机探测间隔发送配置查询并校验回复"]
     values = [record.get("command"), record.get("secondaryCommand")]
     lines: list[str] = []
     for value in values:
@@ -853,7 +909,7 @@ def _performance_report_title(record: dict[str, Any]) -> str:
     }
     ble_titles = {
         "timing": "蓝牙连接时长测试报告", "stability": "蓝牙连接稳定性测试报告",
-        "cycle": "蓝牙循环连接断开测试报告", "stress": "蓝牙压力测试报告", "ble-concurrency": "BLE 三客户端并发压力测试报告",
+        "cycle": "蓝牙循环连接断开测试报告", "stress": "蓝牙压力测试报告", "ble-concurrency": "BLE 多客户端并发压力测试报告",
         "ble-multi": "多锁 BLE 性能并行测试报告",
         "wifi-multi": "多锁 WiFi 性能并行测试报告",
         "parametersweep": "BLE 链路参数组合压力测试报告",
@@ -994,11 +1050,10 @@ def _wifi_precondition_rows(record: dict[str, Any]) -> tuple[list[str], list[lis
     elif test_type == "wifi-stability":
         timeout_ms = mqtt.get("timeoutMs")
         items = [
-            ("Ping · 目标 IP", config.get("host")), ("Ping · 数据长度（Bytes）", config.get("pingSize")),
-            ("Ping · 发送次数", config.get("pingCount")), ("通用 · 测试持续时长（s）", config.get("duration")),
+            ("通用 · 测试持续时长（s）", config.get("duration")),
             ("MQTT · Broker", f"{mqtt.get('host') or '-'}:{mqtt.get('port') or '-'}"),
             ("MQTT · 设备 UUID", mqtt.get("uuid")),
-            ("MQTT · 随机业务间隔（分钟）", f"{mqtt.get('businessMinIntervalMinutes') or '-'}～{mqtt.get('businessMaxIntervalMinutes') or '-'}"),
+            ("MQTT · 随机探测间隔（分钟）", f"{mqtt.get('businessMinIntervalMinutes') or '-'}～{mqtt.get('businessMaxIntervalMinutes') or '-'}"),
             ("MQTT · 单条应答超时（s）", round(float(timeout_ms) / 1000, 3) if timeout_ms is not None else None),
         ]
     elif test_type == "mqtt-concurrency":
@@ -1028,14 +1083,18 @@ def _ble_precondition_rows(record: dict[str, Any]) -> tuple[list[str], list[list
     if test_type == "ble-multi":
         source_test_type = str(config.get("sourceTestType") or "")
         items = [
-            ("并行测试 · 原测试项", _REPORT_TEST_TYPES.get(source_test_type, source_test_type or None)),
+            ("并行测试 · 测试项", _REPORT_TEST_TYPES.get(source_test_type, source_test_type or None)),
             ("并行测试 · 设备数量", config.get("deviceCount")),
             ("ESP32 · 波特率", config.get("baudrate")),
             ("BLE · 扫描超时（s）", _scaled_number(config.get("scanTimeoutMs"), 1000)),
             ("BLE · 阶段超时（s）", _scaled_number(config.get("stageTimeoutMs"), 1000)),
             ("BLE · RSSI 采集间隔（s）", _scaled_number(config.get("rssiIntervalMs"), 1000)),
-            ("ESP32 · 请求发射功率（dBm）", config.get("txPowerDbm")),
         ]
+        if config.get("source") == "offline":
+            items = [(name, value) for name, value in items if not name.startswith("ESP32 · ")]
+            items.append(("并行测试 · 模式", "单板共享射频"))
+        if source_test_type == "timing":
+            items.append(("连接样本数 · 样本数", config.get("samples")))
         return [name for name, _value in items], [[_report_scalar(value) for _name, value in items]]
     ports = config.get("ports") if test_type == "ble-concurrency" else [config.get("port")]
     port_text = " / ".join(str(value) for value in ports or [] if value)
@@ -1046,10 +1105,11 @@ def _ble_precondition_rows(record: dict[str, Any]) -> tuple[list[str], list[list
         ("BLE · 扫描超时（s）", _scaled_number(config.get("scanTimeoutMs"), 1000)),
         ("BLE · 阶段超时（s）", _scaled_number(config.get("stageTimeoutMs"), 1000)),
         ("BLE · RSSI 采集间隔（s）", _scaled_number(config.get("rssiIntervalMs"), 1000)),
-        ("ESP32 · 请求发射功率（dBm）", config.get("txPowerDbm")),
     ]
+    if config.get("source") == "offline":
+        items = [(name, value) for name, value in items if name not in {"ESP32 · 串口", "ESP32 · 波特率"}]
     if test_type == "timing":
-        items.append(("连接计时 · 样本数", config.get("samples")))
+        items.append(("连接样本数 · 样本数", config.get("samples")))
     elif test_type == "stability":
         items.extend([
             ("长连接 · 持续时长（分钟）", _scaled_number(config.get("durationSeconds"), 60)),
@@ -1079,8 +1139,8 @@ def _ble_precondition_rows(record: dict[str, Any]) -> tuple[list[str], list[list
     elif test_type == "ble-concurrency":
         items.extend([
             ("并发压测 · ESP32 数量", len(config.get("ports") or [])),
-            ("并发压测 · 并发阶梯", " → ".join(str(value) for value in config.get("stages") or [])),
-            ("并发压测 · 每档持续时长（s）", config.get("stageDurationSeconds")),
+            ("并发压测 · 并发客户端数", (config.get("stages") or [None])[-1]),
+            ("并发压测 · 持续时长（s）", config.get("stageDurationSeconds")),
             ("并发压测 · 查询间隔（ms）", config.get("queryIntervalMs")),
         ])
     return [name for name, _value in items], [[_report_scalar(value) for _name, value in items]]
@@ -1155,13 +1215,11 @@ def _wifi_sections_html(records: list[dict[str, Any]]) -> str:
 
 def _wifi_stability_rows(record: dict[str, Any]) -> tuple[list[str], list[list[str]]]:
     summary = record.get("summary") or {}
-    ping, mqtt = summary.get("ping") or {}, summary.get("mqtt") or {}
-    return ["Ping 数据包（个）", "Ping 丢包率", "Ping RTT", "MQTT RTT", "锁与 Broker 连接事件（次）"], [[
-        f"发送 {_report_scalar(ping.get('sent'))} · 接收 {_report_scalar(ping.get('received'))}",
-        f"{_report_scalar(ping.get('lossPercent'))}%",
-        f"平均 {_report_ms(ping.get('averageMs'))}\nP95 {_report_ms(ping.get('p95Ms'))}",
-        f"平均 {_report_ms(mqtt.get('averageRttMs'))}\nP95 {_report_ms(mqtt.get('p95RttMs'))}",
-        f"断开 {_report_scalar(mqtt.get('deviceDisconnectReports'))} · 重连 {_report_scalar(mqtt.get('deviceReconnectReports'))}",
+    mqtt = summary.get("mqtt") or {}
+    return ["配置查询（次）", "配置查询 RTT", "锁与 Broker 连接事件（次）"], [[
+        f"发送 {_report_scalar(mqtt.get('sent'))} · 应答 {_report_scalar(mqtt.get('received'))} · 超时 {_report_scalar(mqtt.get('timedOut'))}",
+        f"最短 {_report_ms(mqtt.get('minRttMs'))}\n平均 {_report_ms(mqtt.get('averageRttMs'))}\nP95 {_report_ms(mqtt.get('p95RttMs'))}\n峰值 {_report_ms(mqtt.get('maxRttMs'))}",
+        f"锁断开 {_report_scalar(mqtt.get('deviceDisconnectReports'))} · 锁重连 {_report_scalar(mqtt.get('deviceReconnectReports'))}\nBroker 异常断开 {_report_scalar(mqtt.get('brokerDisconnects'))}",
     ]]
 
 
@@ -1169,14 +1227,15 @@ def _wifi_stability_business_html(record: dict[str, Any]) -> str:
     mqtt = ((record.get("summary") or {}).get("mqtt") or {})
     business = mqtt.get("business") or {}
     details = mqtt.get("businessDetails") or []
-    section = _metric_grid_html("MQTT 随机业务汇总", ["发送（次）", "应答（次）", "超时（次）", "丢失率"], [[
+    section = _metric_grid_html("MQTT 定时探测汇总", ["发送（次）", "应答（次）", "超时（次）", "丢失率"], [[
         _report_scalar(mqtt.get("sent")),
         _report_scalar(mqtt.get("received")),
         _report_scalar(mqtt.get("timedOut")),
         f"{_report_scalar(mqtt.get('lossPercent'))}%",
     ]])
     operation_names = {"config": "配置查询", "unlock": "开锁", "lock": "落锁"}
-    for operation in ("config", "unlock", "lock"):
+    operations = [name for name in ("config", "unlock", "lock") if name in business or any(item.get("operation") == name for item in details)]
+    for operation in operations:
         stats = business.get(operation) or {}
         operation_details = [item for item in details if item.get("operation") == operation]
         entries: list[str] = []
@@ -1207,13 +1266,14 @@ def _wifi_stability_business_markdown(record: dict[str, Any]) -> list[str]:
     mqtt = ((record.get("summary") or {}).get("mqtt") or {})
     business = mqtt.get("business") or {}
     details = mqtt.get("businessDetails") or []
-    lines = ["", "## MQTT 随机业务", ""]
+    lines = ["", "## MQTT 定时探测", ""]
     lines.extend(_metric_grid_markdown(
         ["发送（次）", "应答（次）", "超时（次）", "丢失率"],
         [[_report_scalar(mqtt.get("sent")), _report_scalar(mqtt.get("received")), _report_scalar(mqtt.get("timedOut")), f"{_report_scalar(mqtt.get('lossPercent'))}%"]],
     ))
     operation_names = {"config": "配置查询", "unlock": "开锁", "lock": "落锁"}
-    for operation in ("config", "unlock", "lock"):
+    operations = [name for name in ("config", "unlock", "lock") if name in business or any(item.get("operation") == name for item in details)]
+    for operation in operations:
         stats = business.get(operation) or {}
         lines.extend(["", f"### {operation_names[operation]}：成功 {_report_scalar(stats.get('succeeded'))} · 失败 {_report_scalar(stats.get('failed'))}", ""])
         operation_details = [item for item in details if item.get("operation") == operation]
@@ -1238,9 +1298,28 @@ def _wifi_stability_business_markdown(record: dict[str, Any]) -> list[str]:
 def _threshold_sections(record: dict[str, Any]) -> tuple[str, list[str]]:
     evaluation = record.get("evaluation") or {}
     checks = evaluation.get("checks") or []
+    if record.get("testType") in {"ble-multi", "wifi-multi"}:
+        device_checks = []
+        for child in record.get("records") or []:
+            if not isinstance(child, dict):
+                continue
+            config = child.get("config") or {}
+            device = config.get("deviceName") or config.get("deviceSn") or config.get("target") or "设备"
+            for check in (child.get("evaluation") or {}).get("checks") or []:
+                if not isinstance(check, dict):
+                    continue
+                device_check = dict(check)
+                device_check["name"] = f"{device} · {check.get('name') or '判定阈值'}"
+                device_checks.append(device_check)
+        if device_checks:
+            checks = device_checks
+    is_ble = record.get("kind") == "ble-performance"
+    if is_ble:
+        # Validity gates still affect the verdict and JSON, not the threshold table.
+        internal_checks = {"连接发射功率已验证", "脱机测试完整完成", "批次完整完成"}
+        checks = [item for item in checks if str(item.get("name", "")).rsplit(" · ", 1)[-1] not in internal_checks]
     if not checks:
         return "<p>未配置判定阈值。</p>", ["未配置判定阈值。"]
-    is_ble = record.get("kind") == "ble-performance"
     rows = "".join(
         f"<tr><td>{html.escape(str(item.get('name', '-')))}</td><td>{html.escape(_report_check_value(item, 'actual', is_ble))}</td><td>{html.escape(str(item.get('operator', '-')))}</td><td>{html.escape(_report_check_value(item, 'limit', is_ble))}</td><td class={'pass' if item.get('passed') else 'fail'}>{'通过' if item.get('passed') else '失败'}</td></tr>"
         for item in checks
@@ -1354,23 +1433,61 @@ def _ble_multi_device_values(record: dict[str, Any]) -> list[str]:
     average_rtt = summary.get("averageRttMs")
     if average_rtt is None:
         average_rtt = (summary.get("metrics") or summary.get("averageMetrics") or {}).get("totalMs")
+    minimum_rtt = None
+    peak_rtt = summary.get("maxRttMs")
+    timing_test = record.get("testType") in {"timing", "cycle"}
+    if timing_test:
+        totals = [
+            _number((event.get("metrics") or {}).get("totalMs"))
+            for event in record.get("events") or []
+            if isinstance(event, dict) and event.get("type") == "sample"
+        ]
+        totals = [value for value in totals if value is not None]
+        minimum_rtt = min(totals, default=None)
+        peak_rtt = max(totals, default=None)
+    latency = (
+        f"{_report_scalar(minimum_rtt)} / {_report_scalar(average_rtt)} / {_report_scalar(peak_rtt)}"
+        if timing_test else f"{_report_scalar(average_rtt)} / {_report_scalar(peak_rtt)}"
+    )
     return [
         _report_scalar(config.get("deviceName") or config.get("target")),
-        _report_scalar(config.get("port")),
+        *([_report_scalar(config.get("port"))] if config.get("source") != "offline" else []),
         "通过" if evaluation.get("passed") and not record.get("error") else "失败",
         f"{_report_scalar(sent)} / {_report_scalar(succeeded)} / {_report_scalar(failed)}",
-        f"{_report_scalar(average_rtt)} / {_report_scalar(summary.get('maxRttMs'))}",
+        latency,
         f"{_report_scalar(summary.get('rssiMin'))} / {_report_scalar(summary.get('rssiAverage'))} / {_report_scalar(summary.get('rssiMax'))}",
         _report_scalar(summary.get("disconnects", 0)),
         _report_scalar(record.get("error") or evaluation.get("message")),
     ]
 
 
+def _ble_multi_timing_rows(record: dict[str, Any]) -> tuple[list[str], list[list[str]]]:
+    headers: list[str] = []
+    rows: list[list[str]] = []
+    for child in record.get("records") or []:
+        if not isinstance(child, dict) or child.get("testType") not in {"timing", "cycle"}:
+            continue
+        child_headers, child_rows = _ble_timing_detail_rows(child)
+        config = child.get("config") or {}
+        if not headers:
+            headers = ["设备 SN", *(["串口"] if config.get("source") != "offline" else []), *child_headers]
+        device = _report_scalar(config.get("deviceName") or config.get("target"))
+        port = _report_scalar(config.get("port"))
+        rows.extend([[device, *([port] if config.get("source") != "offline" else []), *row] for row in child_rows])
+    return headers, rows
+
+
 def _ble_multi_details_markdown(record: dict[str, Any]) -> list[str]:
     records = record.get("records") or []
-    headers = ["设备 SN", "串口", "判定", "发送/成功/失败", "平均/峰值 RTT（ms）", "RSSI 最弱/平均/最强（dBm）", "断链", "说明"]
+    source_test_type = str((record.get("config") or {}).get("sourceTestType") or "")
+    latency_header = "最低/平均/峰值连接时长（ms）" if source_test_type in {"timing", "cycle"} else "平均/峰值 RTT（ms）"
+    headers = ["设备 SN", *(["串口"] if (record.get("config") or {}).get("source") != "offline" else []), "判定", "发送/成功/失败", latency_header, "接收 RSSI 最弱/平均/最强（dBm）", "断链", "说明"]
     lines = ["", "## 设备对比", "", "| " + " | ".join(headers) + " |", "|" + "|".join("---" for _ in headers) + "|"]
     lines.extend("| " + " | ".join(value.replace("\n", " / ") for value in _ble_multi_device_values(item)) + " |" for item in records)
+    timing_headers, timing_rows = _ble_multi_timing_rows(record)
+    if timing_rows:
+        lines.extend(["", "## 每轮详细数据对比", "", "| " + " | ".join(timing_headers) + " |", "|" + "|".join("---" for _ in timing_headers) + "|"])
+        lines.extend("| " + " | ".join(row) + " |" for row in timing_rows)
     for item in records:
         config = item.get("config") or {}
         lines.extend(["", f"### {config.get('deviceName') or config.get('target') or '设备'} 详细指标", "", "| 指标 | 数值 |", "|---|---:|"])
@@ -1380,7 +1497,9 @@ def _ble_multi_details_markdown(record: dict[str, Any]) -> list[str]:
 
 def _ble_multi_details_html(record: dict[str, Any]) -> str:
     records = record.get("records") or []
-    headers = ["设备 SN", "串口", "判定", "发送/成功/失败", "平均/峰值 RTT（ms）", "RSSI 最弱/平均/最强（dBm）", "断链", "说明"]
+    source_test_type = str((record.get("config") or {}).get("sourceTestType") or "")
+    latency_header = "最低/平均/峰值连接时长（ms）" if source_test_type in {"timing", "cycle"} else "平均/峰值 RTT（ms）"
+    headers = ["设备 SN", *(["串口"] if (record.get("config") or {}).get("source") != "offline" else []), "判定", "发送/成功/失败", latency_header, "接收 RSSI 最弱/平均/最强（dBm）", "断链", "说明"]
     head = "".join(f"<th>{html.escape(value)}</th>" for value in headers)
     body = "".join(
         "<tr>" + "".join(f"<td>{html.escape(value)}</td>" for value in _ble_multi_device_values(item)) + "</tr>"
@@ -1395,7 +1514,9 @@ def _ble_multi_details_html(record: dict[str, Any]) -> str:
         )
         label = config.get("deviceName") or config.get("target") or "设备"
         details.append(f'<details class="report-details"><summary>{html.escape(str(label))} 详细指标</summary><div class="table-wrap"><table><thead><tr><th>指标</th><th>数值</th></tr></thead><tbody>{rows}</tbody></table></div></details>')
-    return f'<h2>设备对比</h2><div class="table-wrap"><table class="report-table--wide"><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>' + "".join(details)
+    timing_headers, timing_rows = _ble_multi_timing_rows(record)
+    timing_details = _wifi_table_html("每轮详细数据对比", timing_headers, timing_rows) if timing_rows else ""
+    return f'<h2>设备对比</h2><div class="table-wrap"><table class="report-table--wide"><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>{timing_details}' + "".join(details)
 
 
 def _wifi_multi_device_values(record: dict[str, Any]) -> list[str]:
@@ -1520,8 +1641,8 @@ def _concurrency_details_markdown(record: dict[str, Any]) -> list[str]:
         return lines
     else:
         headers = ["BLE 客户端数", "客户端成功/失败", "查询成功/失败", "丢包率(%)", "RSSI 最弱/平均/最强(dBm)"]
-        rows = [[stage.get("concurrency"), f"{stage.get('clientsSucceeded', 0)} / {stage.get('clientsFailed', 0)}", f"{stage.get('querySucceeded', 0)} / {stage.get('queryFailed', 0)}", stage.get("lossPercent"), f"{stage.get('rssiMin', '-')} / {stage.get('rssiAverage', '-')} / {stage.get('rssiMax', '-')}"] for stage in stages]
-    lines = ["", "## 阶梯对比表", "", "| " + " | ".join(headers) + " |", "|" + "|".join("---" for _ in headers) + "|"]
+        rows = [[stage.get("concurrency"), f"{stage.get('clientsSucceeded', 0)} / {stage.get('clientsFailed', 0)}", f"{stage.get('querySucceeded', 0)} / {stage.get('queryFailed', 0)}", stage.get("lossPercent"), f"{stage.get('rssiMin', '-')} / {stage.get('rssiAverage', '-')} / {stage.get('rssiMax', '-')}" ] for stage in stages]
+    lines = ["", "## 并发结果", "", "| " + " | ".join(headers) + " |", "|" + "|".join("---" for _ in headers) + "|"]
     lines.extend("| " + " | ".join(str(value) for value in row) + " |" for row in rows)
     return lines
 
@@ -1540,8 +1661,8 @@ def _concurrency_details_html(record: dict[str, Any]) -> str:
         )
     else:
         headers = ["BLE 客户端数", "客户端成功/失败", "查询成功/失败", "丢包率(%)", "RSSI 最弱/平均/最强(dBm)"]
-        rows = [[stage.get("concurrency"), f"{stage.get('clientsSucceeded', 0)} / {stage.get('clientsFailed', 0)}", f"{stage.get('querySucceeded', 0)} / {stage.get('queryFailed', 0)}", stage.get("lossPercent"), f"{stage.get('rssiMin', '-')} / {stage.get('rssiAverage', '-')} / {stage.get('rssiMax', '-')}"] for stage in stages]
-    return _wifi_table_html("阶梯对比表", headers, [[str(value) for value in row] for row in rows])
+        rows = [[stage.get("concurrency"), f"{stage.get('clientsSucceeded', 0)} / {stage.get('clientsFailed', 0)}", f"{stage.get('querySucceeded', 0)} / {stage.get('queryFailed', 0)}", stage.get("lossPercent"), f"{stage.get('rssiMin', '-')} / {stage.get('rssiAverage', '-')} / {stage.get('rssiMax', '-')}" ] for stage in stages]
+    return _wifi_table_html("并发结果", headers, [[str(value) for value in row] for row in rows])
 
 
 def _broker_trace(record: dict[str, Any]) -> dict[str, Any]:
@@ -1644,7 +1765,7 @@ def _markdown(payload: dict[str, Any]) -> str:
     config, summary, evaluation = record.get("config") or {}, record.get("summary") or {}, record.get("evaluation") or {}
     title = _performance_report_title(record)
     test_type_key = str(record.get("testType") or "")
-    test_type = _REPORT_TEST_TYPES.get(test_type_key, test_type_key or "-")
+    test_type = _report_test_type_name(record)
     lines = [f"# {title}", "", f"生成时间：{payload['generatedAt']}", f"测试类型：{test_type}", f"测试场景：{config.get('scenario') or '-'}"]
     if record.get("kind") == "wifi-performance":
         condition_headers, condition_rows = _wifi_precondition_rows(record)
@@ -1726,7 +1847,7 @@ def _html(payload: dict[str, Any]) -> str:
         title = _performance_report_title(record)
         scenario = str(config.get("scenario") or "-")
         test_type_key = str(record.get("testType") or "")
-        test_type = _REPORT_TEST_TYPES.get(test_type_key, test_type_key or "-")
+        test_type = _report_test_type_name(record)
         if record.get("kind") == "wifi-performance" and record.get("testType") in {"ping", "tcp", "udp", "stress", "mqtt-blocking", "wifi-stability"}:
             sections = _wifi_sections_html([record])
         else:
@@ -1810,7 +1931,7 @@ def save_performance_report(body: dict[str, Any]) -> dict[str, Any]:
     else:
         if not str((record.get("config") or {}).get("scenario") or "").strip():
             raise protocol.ProtocolError("导出报告前必须填写测试场景")
-        if record.get("testType") in {"tcp", "stress", "mqtt-blocking"} and _parse_tcp_device_output((record.get("config") or {}).get("deviceOutput")) is None:
+        if record.get("kind") == "wifi-performance" and record.get("testType") in {"tcp", "stress", "mqtt-blocking"} and _parse_tcp_device_output((record.get("config") or {}).get("deviceOutput")) is None:
             raise protocol.ProtocolError("请填写设备端结果")
         if record.get("testType") == "udp" and _parse_udp_device_output((record.get("config") or {}).get("deviceOutput")) is None:
             raise protocol.ProtocolError("请填写设备端结果")
@@ -1818,27 +1939,25 @@ def save_performance_report(body: dict[str, Any]) -> dict[str, Any]:
     REPORT_ROOT.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     payload = {"generatedAt": datetime.now().isoformat(timespec="seconds"), "record": clean}
-    prefix = "wifi_performance_suite" if clean.get("kind") == "wifi-performance-suite" else ("wifi_multi_device" if clean.get("testType") == "wifi-multi" else "ble_multi_device" if clean.get("testType") == "ble-multi" else "ble_performance" if clean.get("kind") == "ble-performance" else "wifi_performance")
+    if clean.get("kind") == "wifi-performance-suite":
+        scenarios = list(dict.fromkeys(
+            str((item.get("config") or {}).get("scenario") or "").strip()
+            for item in clean.get("records") or []
+        ))
+        scenario = "_".join(scenarios)
+    else:
+        scenario = str((clean.get("config") or {}).get("scenario") or "")
+    scene = re.sub(r'[<>:"/\\|?*\x00-\x1f\x7f.]+', "_", scenario).strip(" _")[:80] or "未命名场景"
+    report_type = re.sub(r'[<>:"/\\|?*\x00-\x1f\x7f.]+', "_", _report_test_type_name(clean)).strip(" _")[:80] or "未命名类型"
+    prefix = f"{scene}_{report_type}"
+    if clean.get("kind") == "ble-performance" and (clean.get("config") or {}).get("source") == "offline":
+        prefix = f"{scene[:40]}_{report_type[:40]}"
+        if clean["config"].get("batchId"):
+            target = re.sub(r'[^\w-]', "_", str(clean["config"].get("target") or ""))[:20]
+            prefix += "_" + target
+        stamp += "_" + uuid4().hex[:12]
     paths = {ext: REPORT_ROOT / f"{prefix}_{stamp}.{ext}" for ext in ("json", "md", "html")}
     paths["json"].write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     paths["md"].write_text(_markdown(payload), encoding="utf-8")
     paths["html"].write_text(_html(payload), encoding="utf-8")
-    response = {"ok": True, "json": str(paths["json"]), "markdown": str(paths["md"]), "html": str(paths["html"]), "viewUrl": f"/reports/{paths['html'].name}", "readOnly": True}
-    if clean.get("testType") in {"ble-multi", "wifi-multi"}:
-        device_reports = []
-        for index, item in enumerate(clean.get("records") or [], start=1):
-            device_payload = {"generatedAt": payload["generatedAt"], "record": item}
-            device_prefix = "ble_performance" if clean.get("testType") == "ble-multi" else "wifi_performance"
-            device_paths = {ext: REPORT_ROOT / f"{device_prefix}_{stamp}_device_{index}.{ext}" for ext in ("json", "md", "html")}
-            device_paths["json"].write_text(json.dumps(device_payload, ensure_ascii=False, indent=2), encoding="utf-8")
-            device_paths["md"].write_text(_markdown(device_payload), encoding="utf-8")
-            device_paths["html"].write_text(_html(device_payload), encoding="utf-8")
-            device_reports.append({
-                "device": (item.get("config") or {}).get("deviceName") or (item.get("config") or {}).get("deviceSn") or f"设备 {index}",
-                "json": str(device_paths["json"]),
-                "markdown": str(device_paths["md"]),
-                "html": str(device_paths["html"]),
-                "viewUrl": f"/reports/{device_paths['html'].name}",
-            })
-        response["deviceReports"] = device_reports
-    return response
+    return {"ok": True, "json": str(paths["json"]), "markdown": str(paths["md"]), "html": str(paths["html"]), "viewUrl": f"/reports/{quote(paths['html'].name)}", "readOnly": True}

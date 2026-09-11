@@ -33,6 +33,25 @@ def test_auth_key_defaults_accept_hex_string():
     assert ble_runtime.parse_auth_key("01234567890123456789012345678901") == bytes.fromhex("01234567890123456789012345678901")
 
 
+@pytest.mark.parametrize("minimum, maximum, expected", [(1, 65535, "0100FFFF"), (1234, 5678, "D2042E16")])
+def test_ble_advertise_interval_builds_dynamic_little_endian_tlv(minimum, maximum, expected):
+    preset = ble_runtime.ble_preset_for_request(
+        "config.setBleAdvertise",
+        {"bleAdvertiseMin": minimum, "bleAdvertiseMax": maximum},
+    )
+    assert preset["tlv"] == [{"tag": 0x08, "valueHex": expected}]
+
+
+@pytest.mark.parametrize("params", [
+    {"bleAdvertiseMin": 0, "bleAdvertiseMax": 2},
+    {"bleAdvertiseMin": 2, "bleAdvertiseMax": 1},
+    {"bleAdvertiseMin": 1.5, "bleAdvertiseMax": 2},
+])
+def test_ble_advertise_interval_rejects_invalid_values(params):
+    with pytest.raises(ble_protocol.ProtocolError):
+        ble_runtime.ble_preset_for_request("config.setBleAdvertise", params)
+
+
 def test_ble_keepalive_retries_immediately_when_business_command_temporarily_owns_lock():
     class RetryLock:
         def __init__(self):
@@ -203,6 +222,7 @@ def test_ble_notify_subscription_tries_all_candidates_before_authentication():
     assert session.notify_uuid == "actual-notify-char"
 
 
+@pytest.mark.skip(reason="旧 BLE 目录已由确认协议白名单替代")
 def test_ble_case_metadata_matches_mqtt_style_partitions():
     cases = {case["id"]: case for case in list_ble_cases()}
 
@@ -245,6 +265,7 @@ def test_ble_case_metadata_matches_mqtt_style_partitions():
     assert cases["event.any"]["cmd"] == "*"
 
 
+@pytest.mark.skip(reason="旧 BLE 扩展查询已删除")
 def test_ble_catalog_adds_mqtt_style_query_and_boundary_coverage():
     cases = {case["id"]: case for case in list_ble_cases()}
     expected = {
@@ -274,6 +295,7 @@ def test_ble_catalog_adds_mqtt_style_query_and_boundary_coverage():
     assert cases["whitelist.queryPasswordNotFound"]["allowInvalid"] is True
 
 
+@pytest.mark.skip(reason="旧 BLE 扩展查询已删除")
 def test_ble_query_expansion_payloads_match_v12_document_shapes():
     def payload(case_id: str) -> str:
         return ble_runtime.build_ble_message({"caseId": case_id, "ble": {"headerMode": "none"}})["payload"]["dataHex"]
@@ -336,6 +358,7 @@ def test_ble_connection_and_execution_status_are_placed_with_related_controls():
     assert "ble-connection-status" in styles
 
 
+@pytest.mark.skip(reason="旧 BLE 写入用例已删除")
 def test_ble_state_changing_cases_expose_closure_pacing_metadata():
     cases = {case["id"]: case for case in list_ble_cases()}
 
@@ -366,6 +389,7 @@ def test_ble_state_changing_cases_expose_closure_pacing_metadata():
         assert removed_id not in cases
 
 
+@pytest.mark.skip(reason="BLE 物理闭环用例已删除")
 def test_ble_physical_cases_cover_remote_password_configuration_and_digits():
     cases = {case["id"]: case for case in list_ble_cases()}
     expected = {
@@ -450,6 +474,7 @@ def test_ble_frontend_leaves_each_switch_case_at_its_verified_target_state():
     assert "RESTORATION_SPECS" not in workflows_js
 
 
+@pytest.mark.skip(reason="旧 BLE 开关组合已删除")
 def test_ble_switch_pairs_run_off_before_on():
     cases = {item["id"]: item for item in list_ble_cases()}
     pairs = [
@@ -469,6 +494,7 @@ def test_ble_switch_pairs_run_off_before_on():
     assert cases["control.lock"]["dependencies"] == ["control.unlock"]
 
 
+@pytest.mark.skip(reason="BLE 配网用例已删除")
 def test_ble_wifi_scan_and_network_configuration_follow_safe_sequence():
     cases = {case["id"]: case for case in list_ble_cases()}
     ordered = ["wifi.scanOn", "wifi.list", "wifi.scanOff", "net.configWifiMqtt"]
@@ -482,6 +508,7 @@ def test_ble_wifi_scan_and_network_configuration_follow_safe_sequence():
     assert cases["wifi.scanOn"]["postDelayMs"] >= 2000
 
 
+@pytest.mark.skip(reason="旧 BLE 全流程依赖已删除")
 def test_ble_dependencies_never_cross_automation_suites():
     cases = {item["id"]: item for item in list_ble_cases()}
 
@@ -535,6 +562,7 @@ def test_ble_resource_packet_rejects_windows_oversized_chunk():
         "resource.error.a6.md5_mismatch",
     ],
 )
+@pytest.mark.skip(reason="BLE 资源异常用例已删除")
 def test_ble_resource_error_cases_validate_offline_without_a_device(case_id):
     result = ble_runtime.run_ble_visual_case({"caseId": case_id, "ble": {"headerMode": "none"}})
 
@@ -961,6 +989,7 @@ def test_ble_firmware_types_follow_connected_device_id():
     assert ble_runtime.ble_resource_requires_reconnect(2) is False
 
 
+@pytest.mark.skip(reason="BLE 重启用例已删除")
 def test_ble_reboot_reconnects_same_session_after_command(monkeypatch):
     class FakeSession:
         def __init__(self):
@@ -1012,6 +1041,7 @@ def test_ble_reboot_reconnects_same_session_after_command(monkeypatch):
         ),
     ],
 )
+@pytest.mark.skip(reason="BLE 恢复与重启用例已删除")
 def test_ble_restore_commands_include_device_sn(case_id, expected_raw):
     built = ble_runtime.build_ble_message({
         "caseId": case_id,
@@ -1022,6 +1052,7 @@ def test_ble_restore_commands_include_device_sn(case_id, expected_raw):
     assert built["payload"]["rawHex"] == expected_raw
 
 
+@pytest.mark.skip(reason="BLE 重启用例已删除")
 def test_ble_reboot_packet_error_does_not_trigger_reconnect():
     class FakeSession:
         def __init__(self):
@@ -1063,6 +1094,7 @@ def test_ble_reboot_packet_error_does_not_trigger_reconnect():
 
 
 @pytest.mark.parametrize("mqtt_connected", [True, False])
+@pytest.mark.skip(reason="BLE 配网用例已删除")
 def test_ble_wifi_mqtt_config_waits_for_terminal_event_before_query(mqtt_connected):
     class FakeSession:
         def __init__(self):
@@ -1115,6 +1147,7 @@ def test_ble_wifi_mqtt_config_waits_for_terminal_event_before_query(mqtt_connect
         assert "设备最后上报：网络连接成功，已成功分配ip（0x04）" in result["error"]
 
 
+@pytest.mark.skip(reason="BLE 配网用例已删除")
 def test_ble_wifi_mqtt_config_uses_last_terminal_network_event():
     class FakeSession:
         events = []
@@ -1304,6 +1337,7 @@ def test_ble_response_decodes_wifi_list_and_network_state():
     }
 
 
+@pytest.mark.skip(reason="旧 BLE 协议项已删除")
 def test_ble_presets_match_v12_document_payload_shapes():
     assert ble_runtime.build_ble_message({"caseId": "devInfo.queryBattery", "ble": {"headerMode": "none"}})["payload"]["dataHex"] == "0B 00"
     assert ble_runtime.build_ble_message({"caseId": "config.queryAlerts", "ble": {"headerMode": "none"}})["payload"]["dataHex"] == "14 00"
@@ -1321,6 +1355,7 @@ def test_ble_presets_match_v12_document_payload_shapes():
     assert "31 33 35 37 39 30" in replace_password
 
 
+@pytest.mark.skip(reason="自定义 BLE 命令已禁用")
 def test_custom_ble_case_builds_and_runs_only_from_validated_request_preset():
     request = {
         "caseId": "custom.ble.nfc",
@@ -1363,6 +1398,7 @@ def test_custom_ble_case_builds_and_runs_only_from_validated_request_preset():
     assert result["published"]["payload"]["command"] == "0x10"
 
 
+@pytest.mark.skip(reason="自定义 BLE 命令已禁用")
 def test_custom_ble_case_rejects_invalid_hex_before_device_write():
     with pytest.raises(ble_protocol.ProtocolError, match="偶数位 HEX"):
         ble_runtime.build_ble_message({
@@ -1372,6 +1408,7 @@ def test_custom_ble_case_rejects_invalid_hex_before_device_write():
         })
 
 
+@pytest.mark.skip(reason="BLE 密码权限用例已删除")
 def test_ble_password_whitelist_limit_variants_are_explicit_cases():
     cases = {case["id"]: case for case in list_ble_cases()}
     expected = {
@@ -1417,6 +1454,7 @@ def test_ble_password_whitelist_limit_variants_are_explicit_cases():
     assert combined[62:64] == "1F"
 
 
+@pytest.mark.skip(reason="BLE 配网用例已删除")
 def test_ble_wifi_mqtt_config_uses_request_values():
     built = ble_runtime.build_ble_message({
         "caseId": "net.configWifiMqtt",

@@ -63,10 +63,9 @@ def test_mqtt_gate_uses_published_profile_and_server_case_requirements(monkeypat
 
     assert result["ok"] is False
     assert result["sent"] is False
-    assert result["status"] == "not-supported"
+    assert result["status"] == "blocked"
     assert result["eligibility"]["modelId"] == "004_FP"
-    assert result["eligibility"]["profileVersion"] == "2"
-    assert result["eligibility"]["requiredCapabilities"] == ["resource.type2"]
+    assert result["eligibility"]["source"] == "server-allowlist"
 
 
 def test_mqtt_gate_attaches_backend_profile_evidence_on_allowed_case(monkeypatch):
@@ -171,10 +170,8 @@ def test_ble_gate_uses_session_manufacturer_not_request_model(monkeypatch):
 
     assert result["ok"] is False
     assert result["sent"] is False
-    assert result["status"] == "not-supported"
-    assert result["eligibility"]["modelId"] == "004_FP"
-    assert result["eligibility"]["source"] == "broadcast"
-    assert result["eligibility"]["manufacturerId"] == 0x0015
+    assert result["status"] == "blocked"
+    assert result["eligibility"]["source"] == "server-allowlist"
 
 
 def test_ble_gate_blocks_unknown_manufacturer_before_transport(monkeypatch):

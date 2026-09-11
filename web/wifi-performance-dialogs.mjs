@@ -16,6 +16,7 @@ export function initWifiPerformanceDialogs({ workspace, saveForm }) {
   const configContent = configDialog?.querySelector("[data-wifi-config-content]");
   const configTitle = configDialog?.querySelector("[data-wifi-config-title]");
   const configMessage = configDialog?.querySelector("[data-wifi-config-message]");
+  const multiControl = document.getElementById("wifiMultiDeviceControl");
   if (!workspace || !bleDialog || !bleOpen || !configDialog || !configContent) return null;
 
   const entries = new Map();
@@ -38,9 +39,22 @@ export function initWifiPerformanceDialogs({ workspace, saveForm }) {
     button.type = "button";
     button.textContent = "打开设置";
     button.addEventListener("click", () => openConfig(panel));
-    summary.append(button);
-    anchors[0].anchor.before(summary);
+    const summaryActions = document.createElement("div");
+    summaryActions.className = "performance-config-summary-actions";
+    summaryActions.append(button);
+    summary.append(summaryActions);
+    const summaryTarget = nodes[0].parentElement?.classList.contains("performance-config-groups") ? nodes[0].parentElement : nodes[0];
+    summaryTarget.before(summary);
   });
+
+  function placeMultiControl(panel = visiblePanel(workspace)) {
+    const actions = panel?.querySelector(":scope > .performance-config-summary .performance-config-summary-actions");
+    if (actions && multiControl) actions.append(multiControl);
+  }
+  workspace.querySelectorAll("[data-performance-panel]").forEach((button) => {
+    button.addEventListener("click", () => placeMultiControl(document.getElementById(button.dataset.performancePanel)));
+  });
+  placeMultiControl();
 
   let openedPanel = null;
   function restoreNodes() {
@@ -71,7 +85,7 @@ export function initWifiPerformanceDialogs({ workspace, saveForm }) {
     restoreNodes();
   });
   configDialog.querySelector("[data-wifi-config-apply]")?.addEventListener("click", () => {
-    configMessage.textContent = "已应用并保存。";
+    configMessage.textContent = "已保存。";
   });
 
   bleOpen.addEventListener("click", () => {

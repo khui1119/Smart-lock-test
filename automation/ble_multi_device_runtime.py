@@ -14,8 +14,10 @@ from automation.ble_performance_runtime import (
     _wait_for_hello,
     build_ble_performance_command,
     prepare_ble_performance_for_multi_device,
+    require_connection_tx_power,
 )
 from automation.serial_support import serial_modules
+from automation.ble_serial_resources import reserve as reserve_ble_resources, release as release_ble_resources
 
 
 TERMINAL_STATES = {"completed", "failed", "stopped"}
@@ -145,7 +147,9 @@ class BleMultiDeviceSession:
                 connection.reset_input_buffer()
                 hello = _wait_for_hello(connection, 8.0)
                 if hello is None:
-                    raise protocol.ProtocolError("8秒内未收到 ESP32 固件 hello")
+                    raise protocol.ProtocolError("8秒内未确认ESP32串口命令接收就绪，请检查固件启动日志和USB串口")
+                require_connection_tx_power(hello)
+                item["hello"] = hello
                 item["connection"] = connection
                 with self.lock:
                     self.connections.append(connection)
@@ -171,6 +175,7 @@ class BleMultiDeviceSession:
                     config=item["config"],
                     connection=item["connection"],
                     firmware_ready=True,
+                    firmware_info=item["hello"],
                     start_barrier=barrier,
                     close_connection_on_finish=True,
                 )
@@ -229,6 +234,7 @@ class BleMultiDeviceSession:
                     child.thread.join(timeout=6.0)
             self._close_connections()
             self.finished_at = time.time()
+            release_ble_resources(self.session_id)
 
     def _close_connections(self) -> None:
         with self.lock:
@@ -348,14 +354,24 @@ class BleMultiDeviceSession:
 
 def start_ble_multi_device(body: dict[str, Any]) -> dict[str, Any]:
     prepared, config = build_ble_multi_device_config(body)
+    session_id = _new_id()
+    owner = session_id
+    try:
+        reserve_ble_resources(owner, [item["config"]["port"] for item in prepared], [item["config"]["target"] for item in prepared])
+    except RuntimeError as exc:
+        raise protocol.ProtocolError(str(exc)) from exc
     with SESSIONS_LOCK:
-        if any(session.state not in TERMINAL_STATES for session in SESSIONS.values()):
-            raise protocol.ProtocolError("已有多设备 BLE 性能测试正在运行")
-        prepare_ble_performance_for_multi_device()
-        session_id = _new_id()
+        # Keep unrelated single-device sessions alive; the common lease table
+        # already rejects overlapping ports and targets.
         session = BleMultiDeviceSession(session_id, prepared, config)
         SESSIONS[session_id] = session
-    session.start()
+    try:
+        session.start()
+    except Exception:
+        release_ble_resources(session_id)
+        with SESSIONS_LOCK:
+            SESSIONS.pop(session_id, None)
+        raise
     return {"ok": True, "sessionId": session_id, "config": config}
 
 

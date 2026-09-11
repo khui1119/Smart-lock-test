@@ -9,6 +9,7 @@ from automation.cases import (
     CASE_RUN_ORDER,
     COMMAND_PRESETS,
     DANGEROUS_PRESETS,
+    SUPPORTED_BLE_CASE_IDS,
     list_cases,
     list_ble_cases,
 )
@@ -36,23 +37,18 @@ def flatten_config_data(data):
 def test_integrated_automation_cases_are_in_existing_protocol_catalogs():
     mqtt = {item["id"]: item for item in list_cases()}
     ble = {item["id"]: item for item in list_ble_cases()}
-    assert mqtt["advanced.permission"]["category"] == "权限"
-    assert mqtt["advanced.config"]["category"] == "配置设置"
-    assert mqtt["advanced.report"]["category"] == "事件上报"
-    assert mqtt["advanced.idempotency"]["category"] == "远程控制"
+    for case_id in ("advanced.config", "advanced.permission", "advanced.report", "advanced.idempotency"):
+        assert case_id not in mqtt
+        assert case_id not in COMMAND_PRESETS
+        assert case_id not in CASE_RUN_ORDER
+    assert "setConfig.openTimeoutNegative" in mqtt
     assert "advanced.concurrentQuery" not in mqtt
-    assert ble["advanced.bleSession"]["category"] == "会话健壮性"
-    assert ble["advanced.bleResource"]["category"] == "资源传输异常"
-    assert all(mqtt[case_id]["defaultSelected"] is False for case_id in (
-        "advanced.permission", "advanced.config", "advanced.report", "advanced.idempotency",
-    ))
-    assert ble["advanced.bleSession"]["defaultSelected"] is False
-    assert ble["advanced.bleResource"]["defaultSelected"] is False
-    assert ble["advanced.bleSession"]["allowInvalid"] is True
-    assert ble["advanced.bleResource"]["allowInvalid"] is True
+    assert set(ble) == set(SUPPORTED_BLE_CASE_IDS)
+    assert "advanced.bleSession" not in ble
+    assert "advanced.bleResource" not in ble
 
 
-def test_ble_presets_endpoint_includes_internal_helpers_and_full_flow_cases():
+def test_ble_presets_endpoint_only_returns_supported_cases():
     payload = {}
     handler = object.__new__(visual_runner.Handler)
     handler.path = "/api/ble/presets"
@@ -60,9 +56,9 @@ def test_ble_presets_endpoint_includes_internal_helpers_and_full_flow_cases():
 
     handler.do_GET()
 
-    assert "whitelist.queryReplacedPassword" in payload["presets"]
-    assert "whitelist.replacePassword" in {item["id"] for item in payload["cases"]}
-    assert any(preset.get("physicalScenario") for preset in payload["presets"].values())
+    assert set(payload["presets"]) == set(SUPPORTED_BLE_CASE_IDS)
+    assert {item["id"] for item in payload["cases"]} == set(SUPPORTED_BLE_CASE_IDS)
+    assert not any(preset.get("physicalScenario") for preset in payload["presets"].values())
 
 
 def test_advanced_mqtt_request_does_not_reuse_robot_event_timeout():
@@ -1422,7 +1418,9 @@ def test_wifi_combined_performance_pages_group_configuration_by_purpose():
     assert all(title in stress for title in ["测试目标与周期", "TCP 满载参数", "Ping 探测参数", "结果判定阈值", "测试记录"])
     assert all(title in blocking for title in ["TCP 满载参数", "Ping 探测参数", "MQTT 连接参数", "MQTT 灌入参数", "测试记录"])
     assert all(title in concurrency for title in ["MQTT 连接参数", "并发模型参数", "结果判定阈值", "测试记录"])
-    assert all(title in stability for title in ["测试周期与 Ping 监测", "MQTT 连接参数", "随机业务参数", "Ping 结果判定阈值", "MQTT 结果判定阈值", "测试记录"])
+    assert all(title in stability for title in ["测试周期", "MQTT 连接参数", "定时探测参数", "MQTT 结果判定阈值", "测试记录"])
+    assert all(value not in stability for value in ["wifiStabilityHost", "wifiStabilityPingSize", "Ping 结果判定阈值"])
+    assert "测试不会持续 Ping，也不会发送开锁或落锁" in stability
     assert ".performance-config-groups" in styles
     assert ".performance-config-group legend" in styles
 
@@ -1474,7 +1472,7 @@ def test_ble_concurrency_page_exposes_only_three_esp32_ports():
     index = (root / "web" / "index.html").read_text(encoding="utf-8")
 
     assert index.count("data-ble-concurrency-port") == 3
-    assert "BLE 三客户端并发压力测试" in index
+    assert "BLE 多客户端并发压力测试" in index
 
 
 def test_ble_multi_device_ui_uses_compact_dialog_and_five_device_limit():
@@ -1487,7 +1485,19 @@ def test_ble_multi_device_ui_uses_compact_dialog_and_five_device_limit():
     assert 'id="openBleMultiDevice"' in index
     ble_toolbar = index[index.index('aria-label="ESP32蓝牙测试公共设置"'):]
     ble_toolbar = ble_toolbar[:ble_toolbar.index("</div></div>")]
-    assert ble_toolbar.index('id="openBleMultiDevice"') < ble_toolbar.index('id="refreshBlePorts"')
+    assert 'id="openBleMultiDevice"' not in ble_toolbar
+    assert 'id="bleMultiDeviceReservoir" class="hidden"' in index
+    ble_control = index[index.index('id="bleMultiDeviceControl"'):index.index("</div>", index.index('id="bleMultiDeviceControl"'))]
+    assert 'id="openBleMultiDevice"' in ble_control
+    assert 'id="bleMultiDeviceEnabled" type="checkbox" role="switch"' in ble_control
+    assert ble_control.index('id="bleMultiDeviceEnabled"') > ble_control.index('id="openBleMultiDevice"')
+    assert 'id="openBleMultiDevice" class="multi-device-config-button"' in ble_control
+    assert "disabled" in ble_control
+    assert "function initBleMultiDevicePlacement()" in performance
+    assert 'summary.className = "performance-config-summary ble-multi-mode-summary"' in performance
+    assert 'panel.querySelector(":scope > .performance-panel-head")?.after(summary)' in performance
+    assert 'if (!panel.querySelector("[data-ble-run]")) return;' in performance
+    assert "initBleMultiDevicePlacement();" in performance
     assert 'id="bleMultiDeviceDialog"' in index
     assert "多锁 BLE 并行配置" in index
     assert "data-performance-panel=\"bleMultiDevice" not in index
@@ -1506,14 +1516,30 @@ def test_ble_multi_device_ui_uses_compact_dialog_and_five_device_limit():
     assert "停止全部" not in multi_dialog
     assert "导出汇总报告" not in multi_dialog
     assert 'data-ble-multi-cancel aria-label="不保存并关闭蓝牙多设备并行配置弹窗"' in multi_dialog
-    assert "data-ble-multi-save" in multi_dialog
+    assert "data-ble-multi-save>保存</button>" in multi_dialog
+    assert ".ble-multi-dialog .mqtt-case-dialog-foot" in styles
+    assert "justify-content: flex-end" in styles
     assert "let savedDevices = safeStoredDevices()" in multi
     assert 'cancelButton.addEventListener("click", () => dialog.close())' in multi
     assert 'saveButton.addEventListener("click", () => { saveRows(); dialog.close(); })' in multi
-    assert 'dialog.addEventListener("close", () => { renderDevices(savedDevices)' in multi
-    assert "hasConfiguredDevices" in multi
+    assert 'dialog.addEventListener("close", () => { enableAfterSave = false; renderDevices(savedDevices)' in multi
+    assert "openButton.disabled = !active || session.running" in multi
+    assert "if (!enabled || !savedDevices.length || session.running) return" in multi
+    assert "hasConfiguredDevices: () => enabled && savedDevices.length > 0" in multi
     assert "bleMultiController.start(bleConfig(type))" in performance
     assert 'bleSession.mode === "multi"' in performance
+    assert "function renderBleMultiResult(panel, record)" in performance
+    assert "const completedRecord = record || payload.record || null" in performance
+    assert "renderBleMultiResult(bleSession.panel, completedRecord)" in performance
+    assert "已保存 ${completedRecord.records?.length || completedRecord.summary?.devicesTotal || 0} 台设备结果" in performance
+    assert 'record?.config?.sourceTestType' in performance
+    assert "汇总报告已导出" in performance
+    assert "deviceReports" not in performance
+    assert 'class="ble-stage-grid"' not in index
+    assert 'data-ble-metric="scanMs"' not in index
+    assert ".ble-stage-grid" not in styles
+    assert ".ble-multi-result-stats" in styles
+    assert ".ble-multi-result-device" in styles
     remove_style = styles[styles.index(".ble-multi-device-row .ble-multi-remove {"):]
     remove_style = remove_style[:remove_style.index("}")]
     assert "top: 36px" in remove_style
@@ -1528,43 +1554,57 @@ def test_wifi_performance_uses_compact_dialogs_and_multi_device_entry():
     styles = (root / "web" / "styles.css").read_text(encoding="utf-8")
 
     assert 'id="wifiBleConnectionDialog"' in index
-    wifi_toolbar = index[index.index('class="performance-common-actions wifi-performance-toolbar"'):]
-    wifi_toolbar = wifi_toolbar[:wifi_toolbar.index("</div>")]
-    assert wifi_toolbar.index('id="openWifiMultiDevice"') < wifi_toolbar.index('id="openWifiBleDialog"')
+    assert 'id="wifiMultiDeviceControl" class="multi-device-mode-control"' in index
+    assert 'id="wifiMultiDeviceEnabled" type="checkbox" role="switch"' in index
+    wifi_control = index[index.index('id="wifiMultiDeviceControl"'):index.index("</div>", index.index('id="wifiMultiDeviceControl"'))]
+    assert wifi_control.index('id="wifiMultiDeviceEnabled"') > wifi_control.index('id="openWifiMultiDevice"')
+    assert 'data-wifi-multi-count>单设备 · 0/50</span>' in index
     assert 'id="wifiConfigDialog"' in index
     assert 'id="wifiMultiDeviceDialog"' in index
     assert "同时测试多台可能会影响性能" in index
     assert 'import { initWifiPerformanceDialogs } from "./wifi-performance-dialogs.mjs"' in performance
     assert 'import { initWifiMultiDevice } from "./wifi-multi-device.mjs"' in performance
     assert "performance-dialog-source" in dialogs
+    assert 'summaryActions.className = "performance-config-summary-actions"' in dialogs
+    assert 'nodes[0].parentElement?.classList.contains("performance-config-groups")' in dialogs
+    assert "summaryTarget.before(summary)" in dialogs
+    assert "actions.append(multiControl)" in dialogs
     config_dialog = index[index.index('id="wifiConfigDialog"'):index.index('</dialog>', index.index('id="wifiConfigDialog"'))]
     assert 'id="wifiCommonParameterGrid"' not in config_dialog
     assert 'id="wifiCommonParameterGrid"' in index[:index.index('id="wifiConfigDialog"')]
     assert 'performance-thresholds' not in dialogs
     assert 'performance-config-thresholds' in dialogs
     assert ':not(.performance-config-thresholds)' in dialogs
-    assert "const MAX_DEVICES = 5" in multi
+    assert "data-wifi-config-apply>保存</button>" in config_dialog
+    assert 'configMessage.textContent = "已保存。"' in dialogs
+    assert "const MAX_DEVICES = 50" in multi
     assert '"/api/performance/wifi-multi/start"' in multi
     assert '"/api/performance/wifi-multi/poll"' in multi
     assert '"/api/performance/wifi-multi/stop"' in multi
-    assert '[["设备 SN / UUID", "sn", data.sn], ["目标 IP（MQTT 并发可留空）", "host", data.host]]' in multi
+    assert '[["设备 SN / UUID", "sn", data.sn], ["目标 IP（MQTT 并发/稳定性可留空）", "host", data.host]]' in multi
+    assert '!["mqtt-concurrency", "wifi-stability"].includes(config.testType)' in multi
     assert 'data-field=uuid' not in multi
     assert 'sn: String(item?.sn || item?.uuid || "")' in multi
     assert "设备 SN 同时作为 MQTT UUID" in index
     multi_dialog = index[index.index('id="wifiMultiDeviceDialog"'):index.index('</dialog>', index.index('id="wifiMultiDeviceDialog"'))]
+    assert "最多 50 台" in multi_dialog
     assert "多锁 WiFi 并行配置" in multi_dialog
     assert "开始并行测试" not in multi_dialog
     assert "停止全部" not in multi_dialog
     assert "导出汇总报告" not in multi_dialog
-    assert "保存并关闭" in multi_dialog
     assert 'data-wifi-multi-cancel aria-label="不保存并关闭多设备并行配置弹窗"' in multi_dialog
-    assert "data-wifi-multi-save" in multi_dialog
+    assert "data-wifi-multi-save>保存</button>" in multi_dialog
+    assert ".wifi-multi-dialog .mqtt-case-dialog-foot" in styles
     assert "let savedDevices = storedDevices()" in multi
     assert 'cancelButton.addEventListener("click", () => dialog.close())' in multi
     assert 'saveButton.addEventListener("click", () => { saveRows(); dialog.close(); })' in multi
-    assert 'dialog.addEventListener("close", () => { renderDevices(savedDevices)' in multi
+    assert 'dialog.addEventListener("close", () => { enableAfterSave = false; renderDevices(savedDevices)' in multi
     assert 'input.addEventListener("input", updateCount)' in multi
-    assert "hasConfiguredDevices" in multi
+    assert 'enabledInput.addEventListener("change"' in multi
+    assert "openButton.disabled = !active || session.running" in multi
+    assert "if (!enabled || !savedDevices.length || session.running) return" in multi
+    assert 'active ? `多设备 · ${count}/${MAX_DEVICES}` : `单设备 · ${count}/${MAX_DEVICES}`' in multi
+    assert "hasConfiguredDevices: () => enabled && savedDevices.length > 0" in multi
     assert "wifiMultiController.start(config)" in performance
     assert 'wifiSession.mode === "multi"' in performance
     remove_style = styles[styles.index(".wifi-multi-remove {"):]
@@ -1576,3 +1616,4 @@ def test_wifi_performance_uses_compact_dialogs_and_multi_device_entry():
     assert ":focus-visible" in styles
     assert "flex: 0 1 auto" in styles
     assert "text-overflow: ellipsis" in styles
+    assert ".multi-device-config-button:disabled" in styles

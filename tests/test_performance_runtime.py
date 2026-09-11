@@ -354,12 +354,12 @@ def test_mqtt_blocking_device_output_is_explained_in_realtime_log():
     assert supplied[1].startswith("[TCP][设备端] TCP_RX:[Total]")
 
 
-def test_ble_concurrency_config_uses_selected_ports_and_public_rssi_interval():
+def test_ble_concurrency_config_runs_all_selected_clients_in_one_stage():
     config = ble_concurrency_runtime.build_config({
         "ports": ["COM3", "COM4", "COM5"], "target": "LOCK001",
         "authKey": "01234567890123456789012345678901", "rssiIntervalMs": 7000,
     })
-    assert config["stages"] == [1, 2, 3]
+    assert config["stages"] == [3]
     assert config["rssiIntervalMs"] == 7000
 
 
@@ -464,53 +464,82 @@ def test_combined_wifi_summary_accepts_structured_realtime_prefixes():
     assert summary["tcp"]["averageRate"] == {"value": 8.0, "unit": "Mbits/sec"}
 
 
-def test_wifi_stability_summary_uses_primary_ping_output():
+def test_wifi_stability_summary_uses_mqtt_monitoring_only():
     summary = performance_runtime.summarize_wifi_result(
         "wifi-stability",
-        {"pingCount": 2},
-        [
-            "Reply from 192.168.1.1: bytes=32 time=1ms TTL=64",
-            "Reply from 192.168.1.1: bytes=32 time=3ms TTL=64",
-        ],
+        {"mqttSummary": {"sent": 1, "received": 1, "timedOut": 0}},
+        [],
         0,
     )
 
-    assert summary["ping"]["received"] == 2
-    assert summary["ping"]["averageMs"] == 2
+    assert "ping" not in summary
+    assert summary["mqtt"]["received"] == 1
 
 
-def test_wifi_stability_report_does_not_duplicate_primary_ping_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_wifi_stability_report_describes_passive_mqtt_monitoring(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(performance_reporting, "REPORT_ROOT", tmp_path)
     result = performance_reporting.save_performance_report({"record": {
-        "kind": "wifi-performance", "testType": "wifi-stability", "command": "ping 192.168.1.1 -n 2", "secondaryCommand": "ping 192.168.1.1 -n 2",
-        "config": {"scenario": "基准", "thresholds": {"maxAverageMs": 100, "maxP95Ms": 200, "maxLossPercent": 1, "maxMqttRttMs": 1000, "maxMqttLossPercent": 1, "maxDeviceDisconnects": 0}},
-        "summary": {"ping": {"sent": 2, "received": 2, "lossPercent": 0, "averageMs": 2, "p95Ms": 3}, "mqtt": {"sent": 1, "received": 1, "lossPercent": 0, "averageRttMs": 10, "p95RttMs": 10, "deviceDisconnectReports": 0, "deviceReconnectReports": 0}},
+        "kind": "wifi-performance", "testType": "wifi-stability", "command": "", "secondaryCommand": "",
+        "config": {"scenario": "基准", "duration": 60, "mqtt": {"host": "127.0.0.1", "port": 1883, "uuid": "LOCK001", "businessMinIntervalMinutes": 30, "businessMaxIntervalMinutes": 90, "timeoutMs": 3000}, "thresholds": {"maxMqttRttMs": 1000, "maxBusinessFailureRate": 1, "maxDeviceDisconnects": 0}},
+        "summary": {"mqtt": {"sent": 1, "received": 1, "timedOut": 0, "lossPercent": 0, "averageRttMs": 10, "p95RttMs": 10, "deviceDisconnectReports": 0, "deviceReconnectReports": 0, "business": {"config": {"succeeded": 1, "failed": 0}}}},
     }})
 
     markdown = Path(result["markdown"]).read_text(encoding="utf-8")
-    assert markdown.count("ping 192.168.1.1 -n 2") == 1
-    assert "MQTT 平均 RTT" in markdown
+    assert "ping " not in markdown.lower()
+    assert "MQTT 长连接监控" in markdown
+    assert "配置查询平均 RTT" in markdown
 
 
 def test_wifi_stability_evaluation_has_configured_thresholds():
     result = performance_reporting.evaluate_wifi_result(
         "wifi-stability",
-        {"ping": {"averageMs": 2, "p95Ms": 3, "lossPercent": 0}, "mqtt": {"averageRttMs": 10, "deviceDisconnectReports": 0, "business": {"config": {"succeeded": 1, "failed": 0}}}},
-        {"maxAverageMs": 100, "maxP95Ms": 200, "maxLossPercent": 1, "maxMqttRttMs": 1000, "maxBusinessFailureRate": 1, "maxDeviceDisconnects": 0},
+        {"mqtt": {"averageRttMs": 10, "deviceDisconnectReports": 0, "business": {"config": {"succeeded": 1, "failed": 0}}}},
+        {"maxMqttRttMs": 1000, "maxBusinessFailureRate": 1, "maxDeviceDisconnects": 0},
     )
 
     assert result["passed"] is True
-    assert len(result["checks"]) == 6
+    assert [check["name"] for check in result["checks"]] == ["配置查询平均 RTT", "配置查询失败率", "锁与 Broker 断开次数"]
 
 
-def test_wifi_stability_uses_only_device_disconnect_reports_for_verdict():
-    thresholds = {"maxAverageMs": 100, "maxP95Ms": 200, "maxLossPercent": 1, "maxMqttRttMs": 1000, "maxMqttLossPercent": 1, "maxDeviceDisconnects": 0}
-    summary = {"ping": {"averageMs": 2, "p95Ms": 3, "lossPercent": 0}, "mqtt": {"averageRttMs": 10, "clientDisconnects": 9, "deviceDisconnectReports": 0, "business": {"config": {"succeeded": 1, "failed": 0}}}}
+def test_ping_evaluation_does_not_invent_an_unconfigured_p95_threshold():
+    result = performance_reporting.evaluate_wifi_result(
+        "ping",
+        {"averageMs": 2, "p95Ms": 3, "lossPercent": 0},
+        {"maxAverageMs": 100, "maxLossPercent": 1},
+    )
+
+    assert [check["name"] for check in result["checks"]] == ["平均时延", "丢包率"]
+
+
+def test_ble_evaluation_uses_every_threshold_exposed_by_the_page():
+    timing = performance_reporting.evaluate_ble_result(
+        "timing",
+        {"requested": 2, "succeeded": 2, "failed": 0, "metrics": {"totalMs": 1500}},
+        {"maxTotalMs": 10_000, "maxFailureRate": 0},
+    )
+    stability = performance_reporting.evaluate_ble_result(
+        "stability",
+        {"querySucceeded": 2, "queryFailed": 0, "maxRttMs": 20, "disconnects": 0, "business": {}},
+        {"maxFailureRate": 1, "maxQueryRttMs": 1000, "maxBusinessFailureRate": 1, "maxDisconnects": 0},
+    )
+
+    assert [check["name"] for check in timing["checks"]] == ["总连接时长", "连接失败率"]
+    assert [check["name"] for check in stability["checks"]] == ["心跳失败率", "最大查询 RTT", "随机业务失败率", "断线次数"]
+
+
+def test_wifi_stability_ignores_normal_client_shutdown_but_counts_broker_disconnects():
+    thresholds = {"maxMqttRttMs": 1000, "maxBusinessFailureRate": 1, "maxDeviceDisconnects": 0}
+    summary = {"mqtt": {"averageRttMs": 10, "clientDisconnects": 9, "deviceDisconnectReports": 0, "business": {"config": {"succeeded": 1, "failed": 0}}}}
 
     result = performance_reporting.evaluate_wifi_result("wifi-stability", summary, thresholds)
 
     assert result["passed"] is True
     assert result["checks"][-1]["name"] == "锁与 Broker 断开次数"
+
+    summary["mqtt"]["brokerDisconnects"] = 1
+    result = performance_reporting.evaluate_wifi_result("wifi-stability", summary, thresholds)
+
+    assert result["passed"] is False
 
 
 def test_wifi_session_records_startup_error_in_realtime_output(monkeypatch: pytest.MonkeyPatch):
@@ -523,12 +552,39 @@ def test_wifi_session_records_startup_error_in_realtime_output(monkeypatch: pyte
     assert session.lines == ["[system] 测试启动或执行失败：missing-command"]
 
 
-def test_wifi_stability_runtime_stops_ping_when_initial_mqtt_connection_fails():
+def test_wifi_stability_runtime_stops_before_probe_when_initial_mqtt_connection_fails():
     source = Path(performance_runtime.__file__).read_text(encoding="utf-8")
 
     assert "MQTT 初始连接失败" in source
-    assert "未发送随机业务，测试已停止" in source
-    assert "process.terminate()" in source
+    assert "未发送配置查询，测试已停止" in source
+
+
+def test_wifi_stability_runtime_uses_no_ping_process(monkeypatch: pytest.MonkeyPatch):
+    command, config = performance_runtime.build_wifi_command({
+        "testType": "wifi-stability", "duration": 60,
+        "businessMinIntervalMinutes": 30, "businessMaxIntervalMinutes": 90,
+        "mqttProbeTimeoutMs": 3000,
+        "mqtt": {"host": "127.0.0.1", "port": 1883, "uuid": "LOCK001"},
+    })
+    session = performance_runtime.WifiPerformanceSession("stability", command, config)
+
+    def fake_start_mqtt() -> None:
+        session.mqtt_summary = {"sent": 1, "received": 1, "timedOut": 0, "averageRttMs": 10,
+                                "deviceDisconnectReports": 0, "business": {"config": {"succeeded": 1, "failed": 0}}}
+        session.config["mqttSummary"] = session.mqtt_summary
+        session.mqtt_thread = threading.Thread(target=lambda: None)
+        session.mqtt_thread.start()
+
+    monkeypatch.setattr(session, "_start_mqtt_stability", fake_start_mqtt)
+    monkeypatch.setattr(performance_runtime.subprocess, "Popen", lambda *_args, **_kwargs: pytest.fail("稳定性测试不应启动 Ping 进程"))
+
+    session._run()
+
+    assert session.state == "completed"
+    assert session.process is None
+    record = session.record()
+    assert record["command"] == ""
+    assert "ping" not in record["summary"]
 
 
 def test_mqtt_reason_code_supports_paho_v2_reason_code_objects():
@@ -541,23 +597,25 @@ def test_mqtt_reason_code_supports_paho_v2_reason_code_objects():
 
 def test_wifi_stability_uses_random_client_id_and_shared_serial_matching():
     command, config = performance_runtime.build_wifi_command({
-        "testType": "wifi-stability", "host": "192.168.1.1", "duration": 60, "pingSize": 32,
+        "testType": "wifi-stability", "duration": 60,
         "businessMinIntervalMinutes": 30, "businessMaxIntervalMinutes": 90, "mqttProbeTimeoutMs": 100, "mqtt": {"host": "192.168.1.5", "port": 1883, "uuid": "1167EA"}, "lockWifiSsid": "test-ap",
     })
     source = Path(performance_runtime.__file__).read_text(encoding="utf-8")
 
-    assert command[:2] == ["ping", "192.168.1.1"]
+    assert command == []
+    assert "host" not in config and "pingSize" not in config and "pingCount" not in config
     assert config["mqtt"]["clientId"].startswith("wifi-stability-")
     assert config["mqtt"]["clientId"] != config["mqtt"]["uuid"]
     assert config["mqtt"]["businessMinIntervalMinutes"] == 30
     assert config["mqtt"]["businessMaxIntervalMinutes"] == 90
     assert "protocol.serial_matches(serial, reply_serial)" in source
+    assert 'mqtt_log("消息"' not in source
 
 
 def test_wifi_stability_rejects_reversed_random_business_interval():
-    with pytest.raises(protocol.ProtocolError, match="最大间隔不能小于最小间隔"):
+    with pytest.raises(protocol.ProtocolError, match="随机探测最大间隔不能小于最小间隔"):
         performance_runtime.build_wifi_command({
-            "testType": "wifi-stability", "host": "192.168.1.1", "duration": 60, "pingSize": 32,
+            "testType": "wifi-stability", "duration": 60,
             "businessMinIntervalMinutes": 90, "businessMaxIntervalMinutes": 30, "mqttProbeTimeoutMs": 100,
             "mqtt": {"host": "192.168.1.5", "port": 1883, "uuid": "1167EA"}, "lockWifiSsid": "test-ap",
         })
@@ -573,19 +631,21 @@ def test_mqtt_concurrency_waits_for_suback_and_accepts_truncated_serial():
 def test_wifi_stability_report_includes_metrics_and_threshold_table(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(performance_reporting, "REPORT_ROOT", tmp_path)
     result = performance_reporting.save_performance_report({"record": {
-        "kind": "wifi-performance", "testType": "wifi-stability", "config": {"scenario": "基准", "thresholds": {"maxAverageMs": 100, "maxP95Ms": 200, "maxLossPercent": 1, "maxMqttRttMs": 1000, "maxMqttLossPercent": 1, "maxDeviceDisconnects": 0}},
-        "summary": {"ping": {"sent": 2, "received": 2, "lossPercent": 0, "averageMs": 2, "p95Ms": 3}, "mqtt": {"sent": 2, "received": 1, "timedOut": 1, "lossPercent": 50, "averageRttMs": 10, "p95RttMs": 12, "deviceDisconnectReports": 0, "deviceReconnectReports": 0,
+        "kind": "wifi-performance", "testType": "wifi-stability", "config": {"scenario": "基准", "duration": 3600, "mqtt": {"host": "127.0.0.1", "port": 1883, "uuid": "LOCK001", "businessMinIntervalMinutes": 30, "businessMaxIntervalMinutes": 90, "timeoutMs": 15000}, "thresholds": {"maxMqttRttMs": 1000, "maxBusinessFailureRate": 1, "maxDeviceDisconnects": 0}},
+        "summary": {"mqtt": {"sent": 2, "received": 1, "timedOut": 1, "lossPercent": 50, "minRttMs": 8, "averageRttMs": 10, "p95RttMs": 12, "maxRttMs": 14, "deviceDisconnectReports": 0, "deviceReconnectReports": 0,
             "business": {"config": {"succeeded": 1, "failed": 0, "averageRttMs": 10, "maxRttMs": 10}, "unlock": {"succeeded": 0, "failed": 0, "averageRttMs": 0, "maxRttMs": 0}, "lock": {"succeeded": 0, "failed": 1, "averageRttMs": 0, "maxRttMs": 0}},
             "businessDetails": [{"sequence": 2, "operation": "lock", "cmd": "control", "serialNo": "abc123", "sentAt": "2026-08-17 12:00:00", "sentTopic": "access_device/v1/cmd/LOCK001", "sentPayload": {"cmd": "control", "serialNo": "abc123", "data": {"command": 2}}, "status": "timeout", "rttMs": 15000, "replyAt": None, "replyTopic": None, "replyPayload": None, "failureReason": "等待回复超过 15000 ms"}] }},
     }})
 
     html = Path(result["html"]).read_text(encoding="utf-8")
     assert "WiFi 稳定性与 MQTT 长连接数据" in html
+    assert "Ping" not in html
+    assert "配置查询（次）" in html
     assert "阈值判定明细" in html
     assert 'class="metric-grid"' in html
     assert html.count('class="metric-card"') >= 9
     assert "<th>Ping 发送/接收（个）</th>" not in html
-    assert "MQTT 随机业务（次）" not in html
+    assert "MQTT 定时探测汇总" in html
     assert 'class="business-group"' in html
     assert "落锁　成功 0 · 失败 1" in html
     assert "access_device/v1/cmd/LOCK001" in html
@@ -619,7 +679,9 @@ def test_wifi_stability_frontend_summary_does_not_use_throughput_placeholder():
     entrypoint = (web_root / "performance.mjs").read_text(encoding="utf-8")
 
     assert 'record?.testType === "wifi-stability"' in source
-    assert "MQTT 应答 ${mqtt.received" in source
+    assert "配置查询应答 ${mqtt.received" in source
+    assert "锁断开 ${mqtt.deviceDisconnectReports" in source
+    assert "Ping 接收" not in source
     assert 'import { wifiResultSummary } from "./performance-summary.mjs";' in entrypoint
 
 
@@ -880,7 +942,7 @@ def test_mqtt_blocking_report_shows_device_tcp_and_mqtt_reply_metrics(tmp_path: 
     ("udp", {"host": "192.168.1.2", "port": 5001, "bandwidth": "5M", "duration": 60, "interval": 1}, "UDP · 目标带宽", "UDP 测试数据"),
     ("stress", {"host": "192.168.1.2", "port": 5001, "parallel": 4, "duration": 60, "interval": 1, "pingSize": 30, "pingCount": 60}, "Ping · 发送次数", "WiFi 压测 TCP 主指标"),
     ("mqtt-blocking", {"host": "192.168.1.2", "port": 5001, "parallel": 1, "duration": 60, "interval": 1, "pingSize": 30, "pingCount": 60, "mqtt": {"host": "192.168.1.5", "port": 1883, "uuid": "LOCK001", "durationSeconds": 60, "intervalMs": 100, "timeoutMs": 15000}}, "MQTT · 消息间隔（ms）", "MQTT 消息堵塞 TCP 主指标"),
-    ("wifi-stability", {"host": "192.168.1.2", "duration": 3600, "pingSize": 30, "pingCount": 3600, "mqtt": {"host": "192.168.1.5", "port": 1883, "uuid": "LOCK001", "businessMinIntervalMinutes": 30, "businessMaxIntervalMinutes": 90, "timeoutMs": 15000}}, "MQTT · 随机业务间隔（分钟）", "WiFi 稳定性与 MQTT 长连接数据"),
+    ("wifi-stability", {"duration": 3600, "mqtt": {"host": "192.168.1.5", "port": 1883, "uuid": "LOCK001", "businessMinIntervalMinutes": 30, "businessMaxIntervalMinutes": 90, "timeoutMs": 15000}}, "MQTT · 随机探测间隔（分钟）", "WiFi 稳定性与 MQTT 长连接数据"),
     ("mqtt-concurrency", {"mqtt": {"host": "192.168.1.5", "port": 1883, "uuid": "LOCK001"}, "stages": [1, 2, 5], "stageRounds": 10, "clientIntervalMs": 100, "requestTimeoutMs": 15000}, "MQTT · 并发阶梯", "统计信息"),
 ])
 def test_each_wifi_report_puts_its_preconditions_before_results(test_type: str, config: dict, expected_label: str, result_title: str):
@@ -954,6 +1016,7 @@ def test_ble_timing_report_includes_each_sample_and_average(tmp_path: Path, monk
         }
     )
 
+    assert Path(result["html"]).name.startswith("固定距离_BLE 连接时长_")
     html = Path(result["html"]).read_text(encoding="utf-8")
     markdown = Path(result["markdown"]).read_text(encoding="utf-8")
     assert "每轮详细数据" in html
@@ -968,7 +1031,7 @@ def test_ble_timing_report_includes_each_sample_and_average(tmp_path: Path, monk
 
 
 @pytest.mark.parametrize("test_type,specific,expected_label", [
-    ("timing", {"samples": 5}, "连接计时 · 样本数"),
+    ("timing", {"samples": 5}, "连接样本数 · 样本数"),
     ("stability", {"durationSeconds": 86_400, "queryIntervalMs": 5_000, "businessMinIntervalMinutes": 30, "businessMaxIntervalMinutes": 90, "autoReconnect": True}, "长连接 · 随机业务间隔（分钟）"),
     ("cycle", {"cycles": 100, "cooldownMs": 1_000, "retries": 1}, "循环连接 · 循环次数"),
     ("stress", {"durationSeconds": 3_600, "autoReconnect": True}, "连续压测 · 持续时长（分钟）"),
@@ -998,11 +1061,11 @@ def test_each_single_esp32_ble_report_puts_preconditions_before_results(test_typ
     assert "00112233445566778899AABBCCDDEEFF" not in html
 
 
-def test_ble_three_client_report_preconditions_include_ports_and_concurrency_ladder():
+def test_ble_multi_client_report_preconditions_describe_single_concurrent_run():
     record = {
         "kind": "ble-performance", "testType": "ble-concurrency",
         "config": {
-            "scenario": "固定距离", "ports": ["COM3", "COM4", "COM5"], "stages": [1, 2, 3],
+            "scenario": "固定距离", "ports": ["COM3", "COM4", "COM5"], "stages": [3],
             "baudrate": 115200, "target": "LOCK001", "scanTimeoutMs": 10_000,
             "stageTimeoutMs": 15_000, "rssiIntervalMs": 5_000, "txPowerDbm": 3,
             "stageDurationSeconds": 60, "queryIntervalMs": 1_000,
@@ -1014,7 +1077,8 @@ def test_ble_three_client_report_preconditions_include_ports_and_concurrency_lad
 
     assert "前置测试条件" in html
     assert "COM3 / COM4 / COM5" in html
-    assert '<h3>并发压测</h3>' in html and "并发阶梯" in html and "1 → 2 → 3" in html
+    assert '<h3>并发压测</h3>' in html and "并发客户端数" in html and ">3<" in html
+    assert "并发阶梯" not in html and "每档持续时长" not in html
     assert html.index("前置测试条件") < html.index("统计信息")
 
 
@@ -1037,7 +1101,53 @@ def test_performance_report_exports_html_markdown_and_json(tmp_path: Path, monke
     assert Path(result["html"]).is_file()
     assert Path(result["markdown"]).is_file()
     assert Path(result["json"]).is_file()
+    assert Path(result["html"]).name.startswith("基准_Ping_")
     assert "基准" in Path(result["html"]).read_text(encoding="utf-8")
+
+
+def test_wifi_suite_report_filename_contains_all_filled_scenarios(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(performance_reporting, "REPORT_ROOT", tmp_path)
+    records = [
+        {
+            "kind": "wifi-performance",
+            "testType": "ping",
+            "config": {"scenario": "近距离"},
+            "summary": {},
+        },
+        {
+            "kind": "wifi-performance",
+            "testType": "tcp",
+            "config": {
+                "scenario": "隔墙",
+                "deviceOutput": "TCP_RX:[Total] 0.00-10.04 6.226 MBytes 5.202 Mbits/sec",
+            },
+            "summary": {},
+        },
+        {
+            "kind": "wifi-performance",
+            "testType": "udp",
+            "config": {
+                "scenario": "远距离",
+                "deviceOutput": "UDP_RX:[Total] 0.00- 5.00 3.111 MBytes 5.221 Mbits/sec 192.168.1.2:54119",
+            },
+            "summary": {},
+        },
+    ]
+
+    result = performance_reporting.save_performance_report(
+        {
+            "record": {
+                "kind": "wifi-performance-suite",
+                "testType": "wifi-suite",
+                "config": {"scenario": "Ping、TCP、UDP综合测试"},
+                "records": records,
+            }
+        }
+    )
+
+    assert Path(result["html"]).name.startswith(
+        "近距离_隔墙_远距离_WiFi Ping、TCP、UDP 综合测试_"
+    )
 
 
 def test_ble_command_validates_key_but_keeps_it_out_of_public_config():
@@ -1297,9 +1407,16 @@ def test_build_ble_command_forwards_supported_tx_power_and_rejects_unsupported_p
     command, config = ble_performance_runtime.build_ble_performance_command(body)
     assert command["txPowerDbm"] == 20
     assert config["txPowerDbm"] == 20
-    body["txPowerDbm"] = -23
-    with pytest.raises(protocol.ProtocolError, match="txPowerDbm"):
-        ble_performance_runtime.build_ble_performance_command(body)
+    for value in range(-24, 21):
+        body["txPowerDbm"] = value
+        command, config = ble_performance_runtime.build_ble_performance_command(body)
+        assert command["txPowerDbm"] == config["txPowerDbm"] == value
+        assert command["requireConnectionTxPower"] is True
+        assert "actualTxPowerDbm" not in command and "actualTxPowerDbm" not in config
+    for value in (-25, 21, -9.5, True, None, "", "nan"):
+        body["txPowerDbm"] = value
+        with pytest.raises(protocol.ProtocolError, match="txPowerDbm"):
+            ble_performance_runtime.build_ble_performance_command(body)
 
 
 def test_ble_concurrency_uses_the_same_tx_power_levels_as_single_lock_tests():
@@ -1308,14 +1425,21 @@ def test_ble_concurrency_uses_the_same_tx_power_levels_as_single_lock_tests():
         "authKey": "01234567890123456789012345678901", "txPowerDbm": 20,
     }
     assert ble_concurrency_runtime.build_config(body)["txPowerDbm"] == 20
-    body["txPowerDbm"] = 19
-    with pytest.raises(protocol.ProtocolError, match="txPowerDbm"):
-        ble_concurrency_runtime.build_config(body)
+    for value in range(-24, 21):
+        body["txPowerDbm"] = value
+        assert ble_concurrency_runtime.build_config(body)["txPowerDbm"] == value
+    for value in (-25, 21, True, 2.5):
+        body["txPowerDbm"] = value
+        with pytest.raises(protocol.ProtocolError, match="txPowerDbm"):
+            ble_concurrency_runtime.build_config(body)
 
 
-def test_ble_tx_power_selector_exposes_every_esp32_s3_discrete_level():
+def test_ble_tx_power_input_exposes_custom_integer_range_and_feedback():
     source = (Path(__file__).resolve().parents[1] / "web" / "performance.mjs").read_text(encoding="utf-8")
-    assert "[-24, -21, -18, -15, -12, -9, -6, -3, 0, 3, 6, 9, 12, 15, 18, 20].forEach" in source
+    assert 'type: "number", min: "-24", max: "20", step: "1"' in source
+    assert 'input.reportValidity()' in source
+    assert 'onPowerEvent: showBleTxPower' in source
+    assert '门锁 → ESP32' in source
 
 
 def test_lock_wifi_rssi_summary_uses_lock_scan_values_only():

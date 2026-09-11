@@ -12,23 +12,31 @@ from typing import Any
 import mqtt_protocol as protocol
 from automation.ble_runtime import parse_auth_key
 from automation.serial_support import serial_modules
+from automation.ble_serial_resources import reserve as reserve_ble_resources, release as release_ble_resources, snapshot as ble_resource_snapshot
 
 
 _COM_PATTERN = re.compile(r"^COM\d+$", re.IGNORECASE)
 _TERMINAL_STATES = {"completed", "failed", "stopped"}
 _PARAMETER_SWEEP_GROUP_COUNT = 20
 _BLE_SESSION_ID_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
-BLE_TX_POWER_DBM = frozenset({
-    -24, -21, -18, -15, -12, -9, -6, -3,
-    0, 3, 6, 9, 12, 15, 18, 20,
-})
 
 
-def _actual_tx_power_dbm(requested_dbm: int) -> int:
-    return requested_dbm
+def requested_tx_power_dbm(body: dict[str, Any]) -> int:
+    raw = body.get("txPowerDbm", 9)
+    if isinstance(raw, bool) or not re.fullmatch(r"[+-]?\d+", str(raw).strip()):
+        raise protocol.ProtocolError("连接发射功率 txPowerDbm 必须是 -24~20 的整数")
+    return _integer(body, "txPowerDbm", -24, 20, 9)
+
+
+def require_connection_tx_power(hello: dict[str, Any] | None) -> None:
+    capabilities = (hello or {}).get("capabilities") or {}
+    if not isinstance(capabilities, dict) or capabilities.get("connectionTxPower") is not True:
+        raise protocol.ProtocolError("当前 ESP32 固件不支持连接功率设置与回读，请先烧录 ESP32_BLE_1.0.10 或支持该功能的更新固件")
+
+
 _PROGRESS_EVENT_TYPES = {
     "progress", "sample", "rssi", "query-result",
-    "reconnect", "sweep-result", "stability-business", "actuator-result", "error",
+    "reconnect", "sweep-result", "stability-business", "actuator-result", "error", "tx-power",
 }
 
 
@@ -121,13 +129,7 @@ def build_ble_performance_command(body: dict[str, Any]) -> tuple[dict[str, Any],
     scan_timeout_ms = _integer(body, "scanTimeoutMs", 1_000, 120_000, 10_000)
     stage_timeout_ms = _integer(body, "stageTimeoutMs", 1_000, 120_000, 10_000)
     scenario = str(body.get("scenario") or "").strip()
-    tx_power_dbm = _integer(body, "txPowerDbm", -24, 20, 9)
-    if tx_power_dbm not in BLE_TX_POWER_DBM:
-        raise protocol.ProtocolError(
-            "txPowerDbm 仅支持 -24/-21/-18/-15/-12/-9/-6/-3/0/"
-            "+3/+6/+9/+12/+15/+18/+20 dBm"
-        )
-    actual_tx_power_dbm = _actual_tx_power_dbm(tx_power_dbm)
+    tx_power_dbm = requested_tx_power_dbm(body)
 
     command: dict[str, Any] = {
         "command": "run",
@@ -137,7 +139,7 @@ def build_ble_performance_command(body: dict[str, Any]) -> tuple[dict[str, Any],
         "scanTimeoutMs": scan_timeout_ms,
         "stageTimeoutMs": stage_timeout_ms,
         "txPowerDbm": tx_power_dbm,
-        "actualTxPowerDbm": actual_tx_power_dbm,
+        "requireConnectionTxPower": True,
         "rssiIntervalMs": _integer(body, "rssiIntervalMs", 100, 3_600_000, 5_000),
     }
     public_config: dict[str, Any] = {
@@ -149,7 +151,7 @@ def build_ble_performance_command(body: dict[str, Any]) -> tuple[dict[str, Any],
         "stageTimeoutMs": stage_timeout_ms,
         "scenario": scenario,
         "txPowerDbm": tx_power_dbm,
-        "actualTxPowerDbm": actual_tx_power_dbm,
+        "requireConnectionTxPower": True,
         "rssiIntervalMs": command["rssiIntervalMs"],
         "thresholds": body.get("thresholds") if isinstance(body.get("thresholds"), dict) else {},
     }
@@ -203,6 +205,7 @@ class BlePerformanceSession:
     stop_requested_at: float | None = None
     connection: Any = None
     firmware_ready: bool | None = None
+    firmware_info: dict[str, Any] = field(default_factory=dict)
     start_barrier: threading.Barrier | None = None
     close_connection_on_finish: bool = False
     run_started_at: float | None = None
@@ -219,8 +222,10 @@ class BlePerformanceSession:
         try:
             if self.connection is None:
                 with _BLE_CONNECTION_LOCK:
-                    self.connection = _BLE_CONNECTION
-                    firmware_ready = bool(_BLE_CONNECTION_INFO.get("hello"))
+                    info = _BLE_CONNECTIONS.get(str(self.config.get("port") or "").upper())
+                    self.connection = info["connection"] if info else None
+                    firmware_ready = bool(info and info.get("hello"))
+                    self.firmware_info = (info or {}).get("hello") or {}
             else:
                 firmware_ready = bool(self.firmware_ready)
             if self.connection is None or not getattr(self.connection, "is_open", False):
@@ -230,6 +235,8 @@ class BlePerformanceSession:
             # firmware that only emits its startup hello once.
             if not firmware_ready:
                 self._wait_for_firmware()
+            if self.command.get("requireConnectionTxPower"):
+                require_connection_tx_power(self.firmware_info)
             wire_command = {"id": self.session_id, **self.command}
             self._quiesce_firmware()
             if self.start_barrier is not None:
@@ -313,8 +320,11 @@ class BlePerformanceSession:
                         self.summary = summarize_ble_performance_events(
                             self.config["testType"], summary if isinstance(summary, dict) else {}, self.events
                         )
-                        self.summary.setdefault("requestedTxPowerDbm", self.config["txPowerDbm"])
-                        self.summary.setdefault("txPowerDbm", self.config["actualTxPowerDbm"])
+                        self.summary.setdefault("requestedTxPowerDbm", self.config.get("txPowerDbm"))
+                        self.summary["connectionTxPowerRequired"] = bool(self.command.get("requireConnectionTxPower"))
+                        if self.summary["connectionTxPowerRequired"] and not self.summary.get("txPowerVerified") and status == "completed":
+                            status = "failed"
+                            self.error = "ESP32 未确认连接发射功率，不能将本次测试视为已按指定功率执行"
                         self.state = status if status in _TERMINAL_STATES else "completed"
                     from automation.performance_reporting import evaluate_ble_result
                     evaluation = evaluate_ble_result(self.config["testType"], self.summary, self.config.get("thresholds"))
@@ -345,17 +355,24 @@ class BlePerformanceSession:
                     if not progress_seen:
                         raise protocol.ProtocolError(self.error)
         except Exception as exc:
-            self._signal_failure_to_firmware()
+            if self.run_started_at is not None:
+                self._signal_failure_to_firmware()
             with self.lock:
                 self.error = str(exc)
                 self.state = "stopped" if self.stop_requested else "failed"
         finally:
+            from automation.performance_reporting import summarize_ble_performance_events
+            with self.lock:
+                self.summary = summarize_ble_performance_events(self.config["testType"], self.summary, self.events)
+                self.summary.setdefault("requestedTxPowerDbm", self.config.get("txPowerDbm"))
+                self.summary["connectionTxPowerRequired"] = bool(self.command.get("requireConnectionTxPower"))
             self.finished_at = time.time()
             if self.close_connection_on_finish and self.connection is not None:
                 try:
                     self.connection.close()
                 except Exception:
                     pass
+            release_ble_resources(self.session_id)
 
     def _write_json(self, payload: dict[str, Any]) -> None:
         safe_payload = {key: value for key, value in payload.items() if key != "authKeyHex"}
@@ -419,30 +436,12 @@ class BlePerformanceSession:
                 quiet_after = time.monotonic() + 0.6
 
     def _wait_for_firmware(self) -> None:
-        deadline = time.monotonic() + 8
-        next_probe = 0.0
-        while time.monotonic() < deadline:
-            now = time.monotonic()
-            if now >= next_probe:
-                self._write_json({"command": "hello"})
-                next_probe = now + 1
-            raw = self.connection.readline()
-            if not raw:
-                continue
-            line = raw.decode("utf-8", errors="replace").strip()
-            if not line:
-                continue
-            with self.lock:
-                self.raw_lines.append(line)
-            try:
-                event = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(event, dict) and event.get("type") == "hello":
-                with self.lock:
-                    self.events.append(event)
-                return
-        raise protocol.ProtocolError("8秒内未收到ESP32固件hello，请确认已烧录性能固件并选择右侧USB串口")
+        event = _wait_for_hello(self.connection, 8)
+        if event is None:
+            raise protocol.ProtocolError("8秒内未确认ESP32串口命令接收就绪，请检查固件启动日志和USB串口")
+        with self.lock:
+            self.events.append(event)
+            self.firmware_info = event
 
     def stop(self) -> None:
         self.stop_requested = True
@@ -492,8 +491,7 @@ class BlePerformanceSession:
 
 _BLE_PERFORMANCE_SESSIONS: dict[str, BlePerformanceSession] = {}
 _BLE_PERFORMANCE_LOCK = threading.Lock()
-_BLE_CONNECTION: Any = None
-_BLE_CONNECTION_INFO: dict[str, Any] = {}
+_BLE_CONNECTIONS: dict[str, dict[str, Any]] = {}
 _BLE_CONNECTION_LOCK = threading.Lock()
 
 
@@ -507,6 +505,8 @@ def _wait_for_hello(connection: Any, timeout: float) -> dict[str, Any] | None:
     """
     deadline = time.monotonic() + timeout
     next_probe = 0.0
+    hello_seen = False
+    confirmation_sent = False
     while time.monotonic() < deadline:
         now = time.monotonic()
         if now >= next_probe:
@@ -516,6 +516,7 @@ def _wait_for_hello(connection: Any, timeout: float) -> dict[str, Any] | None:
             except Exception:
                 return None
             next_probe = now + 0.75
+            confirmation_sent = hello_seen
         raw = connection.readline()
         if not raw:
             continue
@@ -524,49 +525,53 @@ def _wait_for_hello(connection: Any, timeout: float) -> dict[str, Any] | None:
         except (UnicodeDecodeError, json.JSONDecodeError):
             continue
         if isinstance(event, dict) and event.get("type") == "hello":
-            # A reset may have queued replies from probes sent while the
-            # firmware was booting.  They are handshake noise, not a user
-            # command response; discard them so the next manual hello gets a
-            # single, unambiguous reply.
+            # Startup hello precedes offline_init() and UART RX installation.
+            # Only a reply to a subsequent probe confirms console readiness.
             try:
                 connection.reset_input_buffer()
             except Exception:
                 pass
-            return {k: v for k, v in event.items() if k != "authKeyHex"}
+            if confirmation_sent:
+                return {k: v for k, v in event.items() if k != "authKeyHex"}
+            hello_seen = True
+            next_probe = time.monotonic() + 0.75
     return None
 
 
-def connect_ble_performance(body: dict[str, Any]) -> dict[str, Any]:
-    global _BLE_CONNECTION, _BLE_CONNECTION_INFO
+def _connect_ble_performance(body: dict[str, Any], *, allowed_owner: str | None = None) -> dict[str, Any]:
     port = str(body.get("port") or "").strip().upper()
     if not _COM_PATTERN.fullmatch(port):
         raise protocol.ProtocolError("请选择有效的ESP32 USB串口")
     baudrate = _integer(body, "baudrate", 1_200, 4_000_000, 115_200)
     serial, _list_ports = serial_modules()
+    lease = next((item for item in ble_resource_snapshot().values() if port in item.ports), None)
+    if lease and lease.owner != allowed_owner:
+        raise protocol.ProtocolError(f"{port} 正由另一项测试占用")
     with _BLE_PERFORMANCE_LOCK:
-        if any(session.state not in _TERMINAL_STATES for session in _BLE_PERFORMANCE_SESSIONS.values()):
-            raise protocol.ProtocolError("BLE性能测试正在运行，请先停止测试再重新连接ESP32")
+        if any(session.state not in _TERMINAL_STATES and str(session.config.get("port") or "").upper() == port
+               for session in _BLE_PERFORMANCE_SESSIONS.values()):
+            raise protocol.ProtocolError(f"{port} 正由另一项测试占用")
     with _BLE_CONNECTION_LOCK:
-        if _BLE_CONNECTION is not None and getattr(_BLE_CONNECTION, "is_open", False):
-            if _BLE_CONNECTION_INFO.get("port") == port and _BLE_CONNECTION_INFO.get("baudrate") == baudrate:
+        existing = _BLE_CONNECTIONS.get(port)
+        if existing and getattr(existing.get("connection"), "is_open", False):
+            if existing.get("baudrate") == baudrate:
                 # The page can lose its state while the process still owns a
                 # live handle.  Validate the handle with a real firmware hello
                 # before reporting connected; a stale handle is closed and
                 # replaced below instead of forcing a USB replug.
                 try:
-                    _BLE_CONNECTION.reset_input_buffer()
-                    hello = _wait_for_hello(_BLE_CONNECTION, 4.0)
+                    existing["connection"].reset_input_buffer()
+                    hello = _wait_for_hello(existing["connection"], 4.0)
                     if hello is not None:
-                        _BLE_CONNECTION_INFO["hello"] = hello
+                        existing["hello"] = hello
                         return {"ok": True, "connected": True, "port": port, "baudrate": baudrate}
                 except Exception:
                     pass
             try:
-                _BLE_CONNECTION.close()
+                existing["connection"].close()
             except Exception:
                 pass
-            _BLE_CONNECTION = None
-            _BLE_CONNECTION_INFO = {}
+            _BLE_CONNECTIONS.pop(port, None)
         try:
             connection = serial.Serial(port=port, baudrate=baudrate, timeout=0.25, write_timeout=2, dsrdtr=False, rtscts=False)
             connection.dtr = False
@@ -575,27 +580,33 @@ def connect_ble_performance(body: dict[str, Any]) -> dict[str, Any]:
             hello = _wait_for_hello(connection, 8.0)
             if hello is None:
                 connection.close()
-                raise protocol.ProtocolError("5秒内未收到ESP32固件hello，请确认已烧录性能固件并选择右侧USB串口")
-            _BLE_CONNECTION = connection
-            _BLE_CONNECTION_INFO = {"port": port, "baudrate": baudrate, "hello": hello, "connectedAt": time.time()}
-            return {"ok": True, "connected": True, **_BLE_CONNECTION_INFO}
+                raise protocol.ProtocolError("8秒内未确认ESP32串口命令接收就绪，请检查固件启动日志和USB串口")
+            info = {"port": port, "baudrate": baudrate, "hello": hello, "connectedAt": time.time(), "connection": connection}
+            _BLE_CONNECTIONS[port] = info
+            return {"ok": True, "connected": True, **{k: v for k, v in info.items() if k != "connection"}}
         except Exception:
             raise
 
 
 def disconnect_ble_performance(_body: dict[str, Any]) -> dict[str, Any]:
-    global _BLE_CONNECTION, _BLE_CONNECTION_INFO
+    requested_port = str((_body or {}).get("port") or "").strip().upper()
     with _BLE_PERFORMANCE_LOCK:
-        sessions = list(_BLE_PERFORMANCE_SESSIONS.values())
+        sessions = [session for session in _BLE_PERFORMANCE_SESSIONS.values()
+                    if not requested_port or str(session.config.get("port") or "").upper() == requested_port]
+        if requested_port and any(session.state not in _TERMINAL_STATES for session in sessions):
+            raise protocol.ProtocolError(f"{requested_port} 正由正在运行的测试占用，不能断开")
     for session in sessions:
         if session.state not in _TERMINAL_STATES:
             session.stop_requested = True
             session.stop_requested_at = time.monotonic()
     with _BLE_CONNECTION_LOCK:
-        connection = _BLE_CONNECTION
-        _BLE_CONNECTION = None
-        _BLE_CONNECTION_INFO = {}
-    if connection is not None:
+        selected = [(requested_port, _BLE_CONNECTIONS.pop(requested_port))] if requested_port in _BLE_CONNECTIONS else list(_BLE_CONNECTIONS.items()) if not requested_port else []
+        if not requested_port:
+            _BLE_CONNECTIONS.clear()
+    for port, info in selected:
+        connection = info.get("connection")
+        if connection is None:
+            continue
         try:
             connection.write(b'{"command":"stop"}\n')
             connection.flush()
@@ -628,12 +639,18 @@ def disconnect_ble_performance(_body: dict[str, Any]) -> dict[str, Any]:
             connection.close()
         except Exception:
             pass
-    return {"ok": True, "connected": False}
+    return {"ok": True, "connected": False, **({"port": requested_port} if requested_port else {})}
+
+
+def connect_ble_performance(body: dict[str, Any]) -> dict[str, Any]:
+    return _connect_ble_performance(body)
 
 
 def ble_performance_connection_status(_body: dict[str, Any]) -> dict[str, Any]:
     with _BLE_CONNECTION_LOCK:
-        return {"ok": True, "connected": bool(_BLE_CONNECTION is not None and getattr(_BLE_CONNECTION, "is_open", False)), **_BLE_CONNECTION_INFO}
+        port = str((_body or {}).get("port") or "").strip().upper()
+        info = _BLE_CONNECTIONS.get(port) if port else next(iter(_BLE_CONNECTIONS.values()), None)
+        return {"ok": True, "connected": bool(info and getattr(info.get("connection"), "is_open", False)), **({k:v for k,v in (info or {}).items() if k != "connection"})}
 
 
 def prepare_ble_performance_for_multi_device() -> None:
@@ -650,19 +667,24 @@ atexit.register(disconnect_ble_performance, {})
 
 
 def start_ble_performance(body: dict[str, Any]) -> dict[str, Any]:
-    global _BLE_CONNECTION, _BLE_CONNECTION_INFO
     command, config = build_ble_performance_command(body)
+    session_id = _new_ble_session_id()
+    owner = session_id
+    try:
+        reserve_ble_resources(owner, [config["port"]], [config["target"]])
+    except RuntimeError as exc:
+        raise protocol.ProtocolError(str(exc)) from exc
     # A browser refresh or service restart can leave a cached "connected"
     # flag while the Python process owns a stale serial handle.  Validate the
     # handle with a real hello immediately before starting the test; if it is
     # stale, close and transparently reopen the selected port once.
     with _BLE_CONNECTION_LOCK:
-        current = _BLE_CONNECTION
+        info = _BLE_CONNECTIONS.get(config["port"])
+        current = info.get("connection") if info else None
         same_port = bool(
             current is not None
             and getattr(current, "is_open", False)
-            and _BLE_CONNECTION_INFO.get("port") == config["port"]
-            and _BLE_CONNECTION_INFO.get("baudrate") == config["baudrate"]
+            and info.get("baudrate") == config["baudrate"]
         )
         healthy = False
         if same_port:
@@ -670,7 +692,7 @@ def start_ble_performance(body: dict[str, Any]) -> dict[str, Any]:
                 current.reset_input_buffer()
                 hello = _wait_for_hello(current, 2.5)
                 if hello is not None:
-                    _BLE_CONNECTION_INFO["hello"] = hello
+                    info["hello"] = hello
                     healthy = True
             except Exception:
                 healthy = False
@@ -680,12 +702,12 @@ def start_ble_performance(body: dict[str, Any]) -> dict[str, Any]:
                     current.close()
                 except Exception:
                     pass
-            _BLE_CONNECTION = None
-            _BLE_CONNECTION_INFO = {}
+            _BLE_CONNECTIONS.pop(config["port"], None)
     if not healthy:
         try:
-            connect_ble_performance({"port": config["port"], "baudrate": config["baudrate"]})
+            _connect_ble_performance({"port": config["port"], "baudrate": config["baudrate"]}, allowed_owner=session_id)
         except Exception as exc:
+            release_ble_resources(owner)
             raise protocol.ProtocolError("ESP32串口连接已失效，请重新连接ESP32后再开始测试") from exc
     # Drain any previous session threads so they do not race with the new one
     # for UART RX or hold the firmware busy while we send the next run command.
@@ -693,19 +715,18 @@ def start_ble_performance(body: dict[str, Any]) -> dict[str, Any]:
         for old_session in list(_BLE_PERFORMANCE_SESSIONS.values()):
             if old_session.state in _TERMINAL_STATES:
                 continue
-            old_session.stop()
-    for old_session in list(_BLE_PERFORMANCE_SESSIONS.values()):
-        if old_session.state in _TERMINAL_STATES or old_session.thread is None:
-            continue
-        try:
-            old_session.thread.join(timeout=3.0)
-        except Exception:
-            pass
+            if old_session.config.get("port") == config.get("port"):
+                old_session.stop()
     with _BLE_PERFORMANCE_LOCK:
-        session_id = _new_ble_session_id()
         session = BlePerformanceSession(session_id, command, config)
         _BLE_PERFORMANCE_SESSIONS[session_id] = session
-    session.start()
+    try:
+        session.start()
+    except Exception:
+        release_ble_resources(session_id)
+        with _BLE_PERFORMANCE_LOCK:
+            _BLE_PERFORMANCE_SESSIONS.pop(session_id, None)
+        raise
     return {"ok": True, "sessionId": session_id, "config": config}
 
 

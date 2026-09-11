@@ -18,9 +18,10 @@ from automation.performance_runtime import (
 )
 
 
-MAX_DEVICES = 5
+MAX_DEVICES = 50
 TERMINAL_STATES = {"completed", "failed", "stopped"}
 MQTT_TEST_TYPES = {"mqtt-blocking", "mqtt-concurrency", "wifi-stability"}
+HOST_TEST_TYPES = {"ping", "tcp", "udp", "stress", "mqtt-blocking"}
 SESSIONS: dict[str, "WifiMultiDeviceSession"] = {}
 SESSIONS_LOCK = threading.Lock()
 
@@ -43,7 +44,7 @@ def build_wifi_multi_device_config(
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     devices = body.get("devices")
     if not isinstance(devices, list) or not 1 <= len(devices) <= MAX_DEVICES:
-        raise protocol.ProtocolError("多设备 WiFi 性能测试请选择 1~5 台锁")
+        raise protocol.ProtocolError("多设备 WiFi 性能测试请选择 1~50 台锁")
 
     base = copy.deepcopy(body)
     base.pop("devices", None)
@@ -65,13 +66,13 @@ def build_wifi_multi_device_config(
             raise protocol.ProtocolError(f"第 {index} 台设备 SN/UUID 长度必须为 1~64 个字符")
         if sn.casefold() in sns:
             raise protocol.ProtocolError(f"设备 SN/UUID 重复：{sn}")
-        if test_type != "mqtt-concurrency":
+        if test_type in HOST_TEST_TYPES:
             if not host:
                 raise protocol.ProtocolError(f"{sn} 缺少目标 IP")
             if host.casefold() in hosts:
                 raise protocol.ProtocolError(f"目标 IP 重复：{host}")
         merged = copy.deepcopy(base)
-        if test_type != "mqtt-concurrency":
+        if test_type in HOST_TEST_TYPES:
             merged["host"] = host
         if test_type in MQTT_TEST_TYPES:
             merged.setdefault("mqtt", {})["uuid"] = sn

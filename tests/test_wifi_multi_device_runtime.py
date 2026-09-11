@@ -35,8 +35,8 @@ def _body(count: int = 2, test_type: str = "ping") -> dict:
     return body
 
 
-def test_build_wifi_multi_accepts_one_to_five_and_disables_shared_ble_rssi():
-    for count in range(1, 6):
+def test_build_wifi_multi_accepts_up_to_fifty_and_disables_shared_ble_rssi():
+    for count in (1, 5, 50):
         prepared, config = wifi_multi_device_runtime.build_wifi_multi_device_config(_body(count))
         assert len(prepared) == count
         assert config["deviceCount"] == count
@@ -46,9 +46,9 @@ def test_build_wifi_multi_accepts_one_to_five_and_disables_shared_ble_rssi():
         assert all(not item["config"]["lockWifiSsid"] for item in prepared)
 
 
-def test_build_wifi_multi_rejects_six_and_duplicate_device_fields():
-    with pytest.raises(protocol.ProtocolError, match="1~5"):
-        wifi_multi_device_runtime.build_wifi_multi_device_config(_body(6))
+def test_build_wifi_multi_rejects_fifty_one_and_duplicate_device_fields():
+    with pytest.raises(protocol.ProtocolError, match="1~50"):
+        wifi_multi_device_runtime.build_wifi_multi_device_config(_body(51))
 
     body = _body(2)
     body["devices"][1]["sn"] = "lock-1"
@@ -78,6 +78,26 @@ def test_mqtt_wifi_multi_uses_each_device_sn_as_uuid_and_redacts_parent_password
     mismatched["devices"][0]["uuid"] = "OLD-SEPARATE-UUID"
     mismatched_prepared, _ = wifi_multi_device_runtime.build_wifi_multi_device_config(mismatched)
     assert mismatched_prepared[0]["config"]["mqtt"]["uuid"] == "LOCK-1"
+
+
+def test_wifi_stability_multi_does_not_require_target_ips():
+    body = _body(2, "wifi-stability")
+    body.update({
+        "duration": 60,
+        "businessMinIntervalMinutes": 30,
+        "businessMaxIntervalMinutes": 90,
+        "mqttProbeTimeoutMs": 3000,
+        "mqtt": {"host": "127.0.0.1", "port": 1883, "uuid": "base"},
+    })
+    body["devices"] = [{"sn": "LOCK-1"}, {"sn": "LOCK-2"}]
+
+    prepared, config = wifi_multi_device_runtime.build_wifi_multi_device_config(body)
+
+    assert [item["config"]["mqtt"]["uuid"] for item in prepared] == ["LOCK-1", "LOCK-2"]
+    assert all("host" not in item["config"] for item in prepared)
+    assert all(item["command"] == [] for item in prepared)
+    assert [item["host"] for item in prepared] == ["", ""]
+    assert config["sourceTestType"] == "wifi-stability"
 
 
 def test_wifi_multi_session_releases_children_at_shared_barrier(monkeypatch):
@@ -133,7 +153,7 @@ def test_wifi_multi_session_releases_children_at_shared_barrier(monkeypatch):
     assert record["summary"]["syncStartSpreadMs"] is not None
 
 
-def test_wifi_multi_report_contains_comparison_and_individual_reports(tmp_path, monkeypatch):
+def test_wifi_multi_report_contains_all_devices_in_one_summary(tmp_path, monkeypatch):
     prepared, config = wifi_multi_device_runtime.build_wifi_multi_device_config(_body(2))
     session = wifi_multi_device_runtime.WifiMultiDeviceSession("ABC235", prepared, config)
     session.state = "completed"
@@ -151,10 +171,17 @@ def test_wifi_multi_report_contains_comparison_and_individual_reports(tmp_path, 
     monkeypatch.setattr(performance_reporting, "REPORT_ROOT", tmp_path)
     result = performance_reporting.save_performance_report({"record": session.record()})
 
-    assert len(result["deviceReports"]) == 2
+    assert "deviceReports" not in result
+    assert result["html"].split("\\")[-1].startswith(
+        "多锁同步网络性能测试_多锁 WiFi 性能并行测试 · Ping_"
+    )
     html = (tmp_path / result["html"].split("\\")[-1]).read_text(encoding="utf-8")
     assert "设备对比" in html
     assert "LOCK-1" in html and "LOCK-2" in html
     assert "设备 SN / UUID" in html
     assert "设备 UUID" not in html
     assert "同时测试多台可能会影响性能" in html
+    assert "LOCK-1 · 平均时延" in html
+    assert "100.00 ms" in html and "1.00%" in html
+    assert "<td>通过</td><td>=</td><td>通过</td>" not in html
+    assert len(list(tmp_path.iterdir())) == 3
