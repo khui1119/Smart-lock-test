@@ -117,9 +117,9 @@ def _metric_values(record: dict) -> dict[str, object]:
     if record.get("kind") == "ble-performance":
         values["发送 / 成功 / 失败"] = _count_values(record)
         if test_type in {"timing", "cycle"}:
-            values["最短 / 平均 / 最长连接时长（ms）"] = _time_values(record, True)
+            values["最短 / 平均 / 最长耗时（ms）"] = "连接：" + _time_values(record, True)
         if test_type in {"stability", "stress", "parametersweep"}:
-            values["最短 / 平均 / 最长 RTT（ms）"] = _time_values(record, False)
+            values["最短 / 平均 / 最长耗时（ms）"] = "RTT：" + _time_values(record, False)
     redundant = {
         "timing": {"成功样本", "失败样本", "平均连接准备总时长（s）"},
         "cycle": {"请求轮数", "成功轮数", "失败轮数", "平均总连接时长（s）"},
@@ -132,7 +132,7 @@ def _metric_values(record: dict) -> dict[str, object]:
         # legacy row providers expose another aggregate latency label; keep
         # one stable column per meaning so mixed reports cannot grow a second
         # RTT column.
-        if label in redundant or ("最短 / 平均 / 最长 RTT（ms）" in values and label in {
+        if label in redundant or ("最短 / 平均 / 最长耗时（ms）" in values and label in {
             "最短 / 平均 / 最长 RTT（ms）", "最低/平均/峰值 RTT（ms）",
             "平均/峰值 RTT（ms）", "平均 RTT（ms）", "峰值 RTT（ms）",
         }):
@@ -196,7 +196,7 @@ def _table_data(records: list[dict]):
         }
         rows.append(row)
     include_target = len({row["target"] for row in rows if row["target"] != "-"}) > 1 or any(row["target"] != "-" for row in rows)
-    leading_metrics = ["发送 / 成功 / 失败", "最短 / 平均 / 最长连接时长（ms）", "最短 / 平均 / 最长 RTT（ms）"]
+    leading_metrics = ["发送 / 成功 / 失败", "最短 / 平均 / 最长耗时（ms）"]
     metric_labels = [label for label in leading_metrics if label in metric_labels] + [label for label in metric_labels if label not in leading_metrics]
     columns = [item for item in BASE_COLUMNS if item[0] != "target" or include_target]
     columns.extend((f"metric:{label}", label) for label in metric_labels)

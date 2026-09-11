@@ -75,10 +75,8 @@ def _xlsx_columns(rows):
     if len(targets) > 1:
         columns.append(("target", "设备 SN", 16))
     columns.extend([("type", "测试类型", 18), ("counts", "发送/成功/失败", 18)])
-    if types & _CONNECTION_TYPES:
-        columns.append(("connection", "最短 / 平均 / 最长连接时长（ms）", 36))
-    if types & _RTT_TYPES:
-        columns.append(("rtt", "最短 / 平均 / 最长 RTT（ms）", 32))
+    if types & (_CONNECTION_TYPES | _RTT_TYPES):
+        columns.append(("latency", "最短 / 平均 / 最长耗时（ms）", 36))
     if any(any((record.get("summary") or {}).get(key) is not None for key in ("rssiMin", "rssiAverage", "rssiMax")) for _scene, record in rows):
         columns.append(("rssi", "接收 RSSI 最弱/平均/最强（dBm）", 31))
     if any(str(record.get("testType") or "") in _CONNECTION_TYPES | _RTT_TYPES for _scene, record in rows):
@@ -104,8 +102,8 @@ def _write_xlsx(records, path: Path):
             "target": str(config.get("deviceName") or config.get("target") or "-"),
             "type": reports._report_test_type_name(record),
             "counts": _count_values(record),
-            "connection": _time_values(record, True) if test_type in _CONNECTION_TYPES else "-",
-            "rtt": _time_values(record, False) if test_type in _RTT_TYPES else "-",
+            "latency": (("连接：" + _time_values(record, True)) if test_type in _CONNECTION_TYPES else
+                        ("RTT：" + _time_values(record, False)) if test_type in _RTT_TYPES else "-"),
             "rssi": " / ".join(reports._report_scalar(summary.get(key)) for key in ("rssiMin", "rssiAverage", "rssiMax")),
             "disconnects": summary.get("disconnects", 0),
         }

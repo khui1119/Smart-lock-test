@@ -65,3 +65,41 @@ def test_ble_parallel_task_state_module():
         text=True,
     )
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is required")
+def test_delete_terminal_tasks_preserves_running_tasks_and_saved_reports():
+    script = r'''
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { isBleTerminal, selectBleTask } from './web/ble-parallel-state.mjs';
+const source = fs.readFileSync('./web/performance.mjs', 'utf8');
+const body = source.slice(source.indexOf('function deleteBleTask('), source.indexOf('function renderBleTasks('));
+const state = { textContent: '' }, panel = { querySelector: () => state };
+const running = { key: 'run', panel, mode: 'concurrency', state: 'running', log: 'live' };
+const record = { id: 'saved-report' };
+const done = { key: 'done', panel, mode: 'concurrency', state: 'completed', active: true, record };
+const bleTasks = new Map([['run', running], ['done', done]]), bleOutput = {}, session = {};
+let saved = [], renders = 0;
+const remove = new Function('isBleTerminal', 'selectBleTask', 'bleTasks', 'bleOutput',
+  'bleConcurrencySession', 'setBleConcurrencyRunning', 'setBleRunning', 'bleControls',
+  'saveBleTasks', 'renderBleTasks', body + ';return deleteBleTask;')(
+  isBleTerminal, selectBleTask, bleTasks, bleOutput, session, () => {}, () => {},
+  () => ({state}), () => { saved = [...bleTasks.keys()]; }, () => { renders++; });
+remove(running);
+assert.equal(bleTasks.size, 2);
+remove(done);
+assert.deepEqual(saved, ['run']);
+assert.equal(bleOutput.textContent, 'live');
+assert.equal(running.active, true);
+assert.equal(done.record, record);
+assert.equal(session.key, 'run');
+running.state = 'stopped'; running.mode = 'single';
+remove(running);
+assert.deepEqual(saved, []);
+assert.equal(bleOutput.textContent, '等待开始测试');
+assert.equal(state.textContent, '未运行');
+assert.equal(renders, 2);
+'''
+    result = subprocess.run(["node", "--input-type=module", "-e", script], cwd=ROOT, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr

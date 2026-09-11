@@ -100,6 +100,7 @@ def evaluate_ble_result(test_type: str, summary: dict[str, Any], thresholds: dic
     if test_type == "ble-concurrency":
         return _result([
             _check("客户端失败数", summary.get("clientsFailed"), "<=", t.get("maxClientFailures", 0)),
+            _check("初始连接失败次数", summary.get("initialConnectionFailures", 0), "<=", t.get("maxClientFailures", 0)),
             _check("查询丢包率", summary.get("lossPercent"), "<=", t.get("maxFailureRate", 1)),
         ])
     if test_type == "timing":
@@ -543,7 +544,8 @@ def _rows(summary: dict[str, Any], test_type: str) -> list[tuple[str, Any]]:
             *([("同步启动时间差（ms）", summary.get("syncStartSpreadMs"))] if "syncStartSpreadMs" in summary else []),
         ]
     if test_type == "ble-concurrency":
-        rows = [("完成阶梯（档）", summary.get("stagesCompleted")), ("客户端成功/失败（次）", f"{summary.get('clientsSucceeded', 0)} / {summary.get('clientsFailed', 0)}"),
+        rows = [("完成并发阶段（次）", summary.get("stagesCompleted")), ("客户端成功/失败（次）", f"{summary.get('clientsSucceeded', 0)} / {summary.get('clientsFailed', 0)}"),
+                ("初始连接失败次数", summary.get("initialConnectionFailures", 0)),
                 ("查询成功/失败（条）", f"{summary.get('querySucceeded', 0)} / {summary.get('queryFailed', 0)}"),
                 ("丢包率（%）", summary.get("lossPercent")),
                 ("BLE RSSI 最弱/平均/最强（dBm）", f"{summary.get('rssiMin', '-')} / {summary.get('rssiAverage', '-')} / {summary.get('rssiMax', '-')}")]

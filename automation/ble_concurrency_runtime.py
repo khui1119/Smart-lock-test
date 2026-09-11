@@ -110,6 +110,7 @@ class BleConcurrencySession:
                     "clientsSucceeded": sum(result.get("status") == "completed" for result in results),
                     "clientsFailed": stage - sum(result.get("status") == "completed" for result in results),
                     "querySucceeded": query_ok, "queryFailed": query_failed,
+                    "initialConnectionFailures": sum(len(result.get("startupErrors", [])) for result in results),
                     "lossPercent": round(query_failed * 100 / (query_ok + query_failed), 3) if query_ok + query_failed else 100.0,
                     "rssiMin": min(rssi) if rssi else None, "rssiAverage": round(sum(rssi) / len(rssi), 3) if rssi else None,
                     "rssiMax": max(rssi) if rssi else None,
@@ -125,6 +126,7 @@ class BleConcurrencySession:
                 "clientsFailed": sum(stage["clientsFailed"] for stage in stage_results),
                 "querySucceeded": sum(stage["querySucceeded"] for stage in stage_results),
                 "queryFailed": sum(stage["queryFailed"] for stage in stage_results),
+                "initialConnectionFailures": sum(stage["initialConnectionFailures"] for stage in stage_results),
                 "rssiMin": min(all_rssi) if all_rssi else None,
                 "rssiAverage": round(sum(all_rssi) / len(all_rssi), 3) if all_rssi else None,
                 "rssiMax": max(all_rssi) if all_rssi else None,
@@ -145,6 +147,12 @@ class BleConcurrencySession:
         result: dict[str, Any] = {"port": port, "status": "failed", "querySucceeded": 0, "queryFailed": 0, "rssi": rssi,
                                   "requestedTxPowerDbm": self.config["txPowerDbm"], "connectionTxPowerRequired": True}
         power_events: list[dict[str, Any]] = []
+        result["startupErrors"] = []
+        attempt = 1
+        phase = ""
+        initial_error = None
+        retry_at = None
+        busy_deadline = 0.0
         # The ESP32 firmware uses the same short run id contract as the
         # single-client runtime.  Each board has its own serial connection, so
         # the six-character session id is already unambiguous here.
@@ -174,6 +182,11 @@ class BleConcurrencySession:
             deadline = time.monotonic() + self.config["stageDurationSeconds"] + self.config["scanTimeoutMs"] / 1000 + 4 * self.config["stageTimeoutMs"] / 1000 + 10
             received = False
             while time.monotonic() < deadline and not self.stop_event.is_set():
+                if retry_at is not None and time.monotonic() >= retry_at:
+                    connection.write((json.dumps(command, separators=(",", ":")) + "\n").encode()); connection.flush()
+                    self.emit({"type": "client-send", "port": port, "concurrency": stage, "attempt": attempt,
+                               "command": {key: value for key, value in command.items() if key != "authKeyHex"}})
+                    retry_at = None
                 raw = connection.readline()
                 if not raw: continue
                 line = raw.decode("utf-8", errors="replace").strip()
@@ -185,20 +198,47 @@ class BleConcurrencySession:
                 if not isinstance(event, dict) or event.get("id") not in {None, board_id}: continue
                 if event.get("type") not in {"hello", "led"}: received = True
                 self.emit({"type": "client-receive", "port": port, "concurrency": stage, "event": event})
+                if event.get("type") == "progress": phase = str(event.get("stage") or "")
                 if event.get("type") == "rssi": rssi.append(float(event["value"]))
                 if event.get("type") == "tx-power":
                     from automation.performance_reporting import summarize_ble_performance_events
                     power_events.append(event)
                     result.update(summarize_ble_performance_events("stability", result, power_events))
                 if event.get("type") == "result":
+                    # Initial connection errors have a following terminal result.
+                    # Drain it before retrying with a distinct id; never resend
+                    # a run merely because its reply is late.
+                    if initial_error is not None and event.get("status") == "failed" and attempt < 3:
+                        attempt += 1
+                        board_id = f"{self.session_id[:4]}{attempt:02d}"
+                        command["id"] = board_id
+                        retry_at = time.monotonic() + 1 + self.config["ports"].index(port) * .25
+                        busy_deadline = retry_at + 5
+                        self.emit({"type": "client-retry", "port": port, "concurrency": stage, "attempt": attempt,
+                                   "error": initial_error, "message": "首次连接失败，等待板卡清理后重试；其他客户端继续运行"})
+                        initial_error = None
+                        phase = ""
+                        continue
                     from automation.performance_reporting import summarize_ble_performance_events
                     result.update(summarize_ble_performance_events("stability", {**result, **(event.get("summary") or {})}, power_events))
                     result["status"] = str(event.get("status") or "completed")
+                    if initial_error is not None:
+                        result["error"] = initial_error
                     if result["status"] == "completed" and result.get("txPowerVerified") is not True:
                         result["status"] = "failed"
                         result["error"] = "ESP32 未确认连接发射功率"
                     break
                 if event.get("type") == "error":
+                    if event.get("code") == -3 and attempt > 1 and not phase and time.monotonic() < busy_deadline:
+                        # Explicit rejection means the new run was not accepted.
+                        retry_at = time.monotonic() + .5
+                        continue
+                    if (event.get("message") == "稳定性测试初始连接失败" and phase in {"scan", "connect"}
+                            and not power_events):
+                        initial_error = f"{event['message']}（阶段 {phase}，code={event.get('code')}）"
+                        result["startupErrors"].append({"attempt": attempt, "stage": phase, "code": event.get("code"), "message": event["message"]})
+                        # Keep the failure visible even if a later attempt recovers.
+                        continue
                     result["error"] = event.get("message") or "ESP32 返回错误"
                     break
             if self.stop_event.is_set(): result["status"] = "stopped"

@@ -56,7 +56,7 @@ def test_mixed_ble_wifi_aggregate_exports_selected_formats_and_details(tmp_path,
     summary = workbook["性能汇总"]
     headers = [cell.value for cell in summary[1]]
     assert headers.index("判定条件") < headers.index("判定")
-    assert "最短 / 平均 / 最长连接时长（ms）" in headers
+    assert "最短 / 平均 / 最长耗时（ms）" in headers
     assert "平均时延（ms）" in headers
     assert all(cell.value not in {None, ""} for row in summary.iter_rows() for cell in row)
     assert "近距离_隔墙" in Path(result["xlsx"]).name
@@ -91,8 +91,8 @@ def test_ble_stress_type_verdict_and_metrics_are_not_duplicated(tmp_path, monkey
     assert row["判定"] == "失败"
     assert "指令失败率：10 <= 1（失败）" in row["判定条件"]
     assert row["发送 / 成功 / 失败"] == "10 / 9 / 1"
-    assert row["最短 / 平均 / 最长 RTT（ms）"] == "10 / 15 / 20"
-    assert headers.count("最短 / 平均 / 最长 RTT（ms）") == 1
+    assert row["最短 / 平均 / 最长耗时（ms）"] == "RTT：10 / 15 / 20"
+    assert headers.count("最短 / 平均 / 最长耗时（ms）") == 1
     assert row["接收 RSSI 最弱 / 平均 / 最强（dBm）"] == "-70 / -65 / -60"
     assert {"指令发送", "指令成功", "指令失败", "平均 RTT（ms）", "峰值 RTT（ms）"}.isdisjoint(headers)
     assert sum("RSSI" in header for header in headers) == 1

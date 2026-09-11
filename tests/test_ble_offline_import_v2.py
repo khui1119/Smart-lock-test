@@ -74,10 +74,10 @@ def test_multi_scenario_report_contains_all_devices_and_failed_verdict(monkeypat
     sheet = workbook["性能汇总"]
     headers = [cell.value for cell in sheet[1]]
     assert headers == ["场景 / 记录", "设备 SN", "测试类型", "发送/成功/失败",
-                       "最短 / 平均 / 最长连接时长（ms）", "接收 RSSI 最弱/平均/最强（dBm）", "断链"]
+                       "最短 / 平均 / 最长耗时（ms）", "接收 RSSI 最弱/平均/最强（dBm）", "断链"]
     assert sheet.max_row == 5
     assert sheet["B2"].value == "SN-A" and sheet["B3"].value == "SN-B"
-    assert sheet["E2"].value == "6 / 6 / 6"
+    assert sheet["E2"].value == "连接：6 / 6 / 6"
     assert "A2:A3" in {str(item) for item in sheet.merged_cells.ranges}
     workbook.close()
 
@@ -104,10 +104,9 @@ def test_xlsx_summary_adds_rtt_only_for_query_tests(monkeypatch, tmp_path):
     sheet = workbook["性能汇总"]
     headers = [cell.value for cell in sheet[1]]
     assert "设备 SN" not in headers
-    assert "最短 / 平均 / 最长连接时长（ms）" in headers
-    assert "最短 / 平均 / 最长 RTT（ms）" in headers
-    assert sheet.cell(2, headers.index("最短 / 平均 / 最长连接时长（ms）") + 1).value == "10 / 15 / 20"
-    assert sheet.cell(3, headers.index("最短 / 平均 / 最长 RTT（ms）") + 1).value == "5 / 7 / 9"
+    assert headers.count("最短 / 平均 / 最长耗时（ms）") == 1
+    assert sheet.cell(2, headers.index("最短 / 平均 / 最长耗时（ms）") + 1).value == "连接：10 / 15 / 20"
+    assert sheet.cell(3, headers.index("最短 / 平均 / 最长耗时（ms）") + 1).value == "RTT：5 / 7 / 9"
     assert sheet.sheet_view.showGridLines is True
     workbook.close()
 

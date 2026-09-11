@@ -403,3 +403,52 @@ def test_concurrency_waits_for_all_handshakes_before_any_run(monkeypatch, failed
         clients = session.summary["stages"][0]["clients"]
         assert all(client.get("error") for client in clients)
         assert any("未发送测试命令" in client["error"] for client in clients)
+
+
+@pytest.mark.parametrize("mode,expected_runs,expected_status", [
+    ("recover", 3, "completed"), ("exhaust", 3, "failed"),
+    ("auth", 1, "failed"), ("missing-result", 1, "failed"),
+])
+def test_initial_connection_retry_is_bounded_and_keeps_failure_evidence(monkeypatch, mode, expected_runs, expected_status):
+    clock = [0.0]
+    monkeypatch.setattr(ble_concurrency_runtime.time, "monotonic", lambda: clock[0])
+
+    class Connection(_FakeConnection):
+        def write(self, raw):
+            cmd = json.loads(raw)
+            self.written.append(cmd)
+            if cmd["command"] != "run": return
+            n = len(self.written)
+            if mode == "recover" and n == 2:
+                events = [{"type": "error", "code": -3, "message": "busy"}]
+            elif mode == "recover" and n == 3:
+                events = [{"type": "tx-power", "scope": "connection", "success": True, "requestedTxPowerDbm": 9, "actualTxPowerDbm": 9},
+                          {"type": "result", "status": "completed", "summary": {"querySucceeded": 3}}]
+                # A late terminal result from the prior attempt must be ignored.
+                self.lines.append(b'{"type":"result","id":"RETRY1","status":"failed"}')
+            else:
+                events = [{"type": "progress", "stage": "auth" if mode == "auth" else "connect"},
+                          {"type": "error", "message": "稳定性测试初始连接失败", "code": 2}]
+                if mode != "missing-result": events.append({"type": "result", "status": "failed", "summary": {"connectError": 2}})
+            self.lines.extend(json.dumps({**event, "id": cmd["id"]}).encode() for event in events)
+
+        def readline(self):
+            clock[0] += .25
+            return self.lines.pop(0) if self.lines else b""
+
+    connection = Connection("COM3")
+    monkeypatch.setattr(ble_concurrency_runtime, "serial_modules", lambda: (SimpleNamespace(Serial=lambda **kw: connection), None))
+    monkeypatch.setattr(ble_concurrency_runtime, "_wait_for_hello", lambda *args: {"capabilities": {"connectionTxPower": True}})
+    config = ble_concurrency_runtime.build_config({"ports": ["COM3"], "target": "LOCK-A", "authKey": "01234567890123456789012345678901"})
+    session = ble_concurrency_runtime.BleConcurrencySession("RETRY1", config)
+    results = []
+    session._run_board("COM3", 1, results)
+    assert len(connection.written) == expected_runs
+    assert results[0]["status"] == expected_status
+    assert len(results[0]["startupErrors"]) == (0 if mode == "auth" else 3 if mode == "exhaust" else 1)
+    if mode == "recover":
+        assert connection.written[0]["id"] != connection.written[1]["id"]
+        assert connection.written[1]["id"] == connection.written[2]["id"]
+        assert results[0]["querySucceeded"] == 3
+        from automation.performance_reporting import evaluate_ble_result
+        assert not evaluate_ble_result("ble-concurrency", {"clientsFailed": 0, "initialConnectionFailures": 1, "lossPercent": 0})["passed"]
