@@ -982,10 +982,12 @@
             <label>ESP32 串口 1<select id="bleConcurrencyPort1" data-ble-concurrency-port><option value="">请选择串口</option></select></label>
             <label>ESP32 串口 2<select id="bleConcurrencyPort2" data-ble-concurrency-port><option value="">可选</option></select></label>
             <label>ESP32 串口 3<select id="bleConcurrencyPort3" data-ble-concurrency-port><option value="">可选</option></select></label>
-            <label>测试总时限（秒，含连接和重试）<input id="bleConcurrencyDuration" type="number" min="1" value="60" /></label>
+            <label>ESP32 串口 4<select id="bleConcurrencyPort4" data-ble-concurrency-port><option value="">可选</option></select></label>
+            <label>单连接数据持续时长（秒）<input id="bleConcurrencyDuration" type="number" min="1" value="60" /></label>
             <label>心跳间隔（毫秒）<input id="bleConcurrencyQueryInterval" type="number" min="100" value="1000" /></label>
           </div>
-          <div class="performance-thresholds"><h3>结果判定阈值</h3><label>最大客户端失败数<input id="bleConcurrencyMaxFailures" type="number" min="0" value="0" /></label><label>最大查询丢包率（%）<input id="bleConcurrencyMaxLoss" type="number" min="0" max="100" value="1" /></label></div>
+          <p class="performance-hint">所有 ESP32 同步发起一次初始连接；连接成功后按间隔持续发送心跳并统计连接耗时、心跳 RTT、可靠性、断线重连和共同在线时长。</p>
+          <div class="performance-thresholds"><h3>结果判定阈值</h3><label>最大客户端失败数<input id="bleConcurrencyMaxFailures" type="number" min="0" value="0" /></label><label>最大心跳失败率（%）<input id="bleConcurrencyMaxLoss" type="number" min="0" max="100" value="1" /></label><label>最大连接准备总时长（毫秒）<input id="bleConcurrencyMaxConnection" type="number" min="0" value="10000" /></label><label>最大心跳 P95 RTT（毫秒）<input id="bleConcurrencyMaxRtt" type="number" min="0" value="1000" /></label><label>最大断线次数<input id="bleConcurrencyMaxDisconnects" type="number" min="0" value="0" /></label></div>
           <p class="performance-hint">所有已选择 ESP32 将一次性同时启动，并独立连接同一把锁、认证、查询和采集 RSSI。</p>
           <label class="performance-scenario">测试场景<textarea id="bleConcurrencyScenario" rows="5" placeholder="填写板卡、距离、并发客户端数和通过标准"></textarea></label>
           <div class="performance-actions"><button type="button" class="primary" data-ble-concurrency-run>开始并发测试</button><button type="button" class="danger" data-ble-concurrency-stop disabled>停止</button><button type="button" data-ble-offline-open aria-haspopup="dialog" aria-controls="bleOfflineReportDialog">离线报告生成</button><button type="button" data-ble-concurrency-export disabled>导出报告</button></div>

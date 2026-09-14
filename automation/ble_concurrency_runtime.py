@@ -16,13 +16,12 @@ from automation.ble_serial_resources import reserve as reserve_ble_resources, re
 
 
 TERMINAL = {"completed", "failed", "stopped"}
-GROUP_ATTEMPTS = 3
+GROUP_ATTEMPTS = 1
 GROUP_RETRY_SECONDS = 2.0
 SERIAL_OPEN_ATTEMPTS = 3
 SERIAL_OPEN_RETRY_SECONDS = 0.5
 INITIAL_RESULT_GRACE_SECONDS = 3.0
 STOP_RESULT_MAX_READS = 44
-CLIENT_CONNECT_STAGGER_SECONDS = 0.0
 SESSIONS: dict[str, "BleConcurrencySession"] = {}
 LOCK = threading.Lock()
 
@@ -36,14 +35,14 @@ def _integer(body: dict[str, Any], key: str, minimum: int, maximum: int, default
 
 def build_config(body: dict[str, Any]) -> dict[str, Any]:
     ports = [str(item).strip().upper() for item in body.get("ports") or [] if str(item).strip()]
-    if not 1 <= len(ports) <= 3 or len(set(ports)) != len(ports):
-        raise protocol.ProtocolError("请选择 1~3 个不重复 ESP32 串口")
+    if not 1 <= len(ports) <= 4 or len(set(ports)) != len(ports):
+        raise protocol.ProtocolError("请选择 1~4 个不重复 ESP32 串口")
     target = str(body.get("target") or "").strip()
     if not target: raise protocol.ProtocolError("请填写目标 SN/名称")
     key = parse_auth_key(str(body.get("authKey") or ""))
     tx_power_dbm = requested_tx_power_dbm(body)
     return {
-        "testType": "ble-concurrency", "durationScope": "total", "ports": ports,
+        "testType": "ble-concurrency", "durationScope": "per-connection-data", "ports": ports,
         "stages": [len(ports)], "baudrate": _integer(body, "baudrate", 1200, 4_000_000, 115200),
         "target": target, "authKeyHex": key.hex().upper(),
         "stageDurationSeconds": _integer(body, "stageDurationSeconds", 1, 86_400, 60),
@@ -80,11 +79,20 @@ class BleConcurrencySession:
     active_attempt: int = 1
     test_started_at: float | None = None
     test_deadline: float | None = None
+    test_window_lock: threading.Lock = field(default_factory=threading.Lock)
+    client_data_deadlines: dict[str, float] = field(default_factory=dict)
 
     def start(self) -> None: threading.Thread(target=self._run, daemon=True).start()
     def emit(self, event: dict[str, Any]) -> None:
         event.setdefault("elapsedMs", round((time.time() - self.created_at) * 1000))
         with LOCK: self.events.append(event)
+
+    def _mark_client_data_started(self, port: str) -> None:
+        with self.test_window_lock:
+            now = time.monotonic()
+            self.client_data_deadlines.setdefault(port, now + self.config["stageDurationSeconds"])
+            self.test_started_at = min(deadline - self.config["stageDurationSeconds"] for deadline in self.client_data_deadlines.values())
+            self.test_deadline = max(self.client_data_deadlines.values())
 
     def _abort_stage(self, port: str, reason: str) -> None:
         with self.stage_abort_lock:
@@ -103,8 +111,6 @@ class BleConcurrencySession:
         stage_results = []
         try:
             self.state = "running"
-            self.test_started_at = time.monotonic()
-            self.test_deadline = self.test_started_at + self.config["stageDurationSeconds"]
             stages = self.config["stages"]
             for stage_index, stage in enumerate(stages, start=1):
                 if self.stop_event.is_set(): break
@@ -116,15 +122,14 @@ class BleConcurrencySession:
                 results: list[dict[str, Any]] = []
                 rounds = []
                 for attempt in range(1, GROUP_ATTEMPTS + 1):
-                    if self.stop_event.is_set() or time.monotonic() >= self.test_deadline: break
+                    if self.stop_event.is_set(): break
                     self.active_attempt = attempt
                     self.stage_abort_event = threading.Event()
                     self.stage_abort_reason = None
                     self.active_stage_started_at = time.monotonic()
                     stage_timeout = (self.config["stageDurationSeconds"] + self.config["scanTimeoutMs"] / 1000
-                                     + 4 * self.config["stageTimeoutMs"] / 1000 + 25
-                                     + (stage - 1) * CLIENT_CONNECT_STAGGER_SECONDS)
-                    stage_deadline = min(self.active_stage_started_at + stage_timeout, self.test_deadline + 15)
+                                     + 4 * self.config["stageTimeoutMs"] / 1000 + 25)
+                    stage_deadline = self.active_stage_started_at + stage_timeout
                     self.active_stage_deadline = stage_deadline
                     attempt_results: list[dict[str, Any]] = []
                     self.ready_barrier = threading.Barrier(stage, timeout=30)
@@ -150,6 +155,7 @@ class BleConcurrencySession:
                     results = attempt_results
                     retryable = any(result.get("retryableStartupFailure") for result in results)
                     if (not self.stop_event.is_set() and retryable and attempt < GROUP_ATTEMPTS
+                            and self.test_deadline is not None
                             and time.monotonic() + GROUP_RETRY_SECONDS < self.test_deadline):
                         failed_ports = [result["port"] for result in results if result.get("retryableStartupFailure")]
                         self.emit({"type": "concurrency-retry", "concurrency": stage, "attempt": attempt + 1,
@@ -168,15 +174,45 @@ class BleConcurrencySession:
                 clients_succeeded = sum(result.get("status") == "completed" for result in results)
                 clients_failed = sum(result.get("status") == "failed" for result in results)
                 clients_stopped = sum(result.get("status") in {"cancelled", "stopped"} for result in results)
+                completed = [result for result in results if result.get("status") == "completed"]
+                connection_totals = [float(value) for result in completed
+                                     for value in [(result.get("connectionMetrics") or {}).get("totalMs")]
+                                     if isinstance(value, (int, float))]
+                heartbeat_rtts = [float(value) for result in completed for key in ("minRttMs", "maxRttMs")
+                                  for value in [result.get(key)] if isinstance(value, (int, float))]
+                weighted_rtt_count = sum(int(result.get("querySucceeded") or 0) for result in completed if result.get("averageRttMs") is not None)
+                weighted_rtt_sum = sum(float(result.get("averageRttMs") or 0) * int(result.get("querySucceeded") or 0) for result in completed)
+                ready_times = [float(result["connectionReadyAtMs"]) for result in completed if result.get("connectionReadyAtMs") is not None]
+                finish_times = [float(result["finishedAtMs"]) for result in completed if result.get("finishedAtMs") is not None]
+                overlap_ms = (max(0.0, min(finish_times) - max(ready_times))
+                              if len(ready_times) == len(finish_times) == len(completed) and completed else 0.0)
                 stage_result = {
                     "concurrency": stage, "durationSeconds": round(finished - started, 3), "clients": results, "rounds": rounds,
+                    "requestedConcurrentClients": stage,
+                    "lockResourceTelemetryAvailable": False,
+                    "resourceLimitMethod": "simultaneous-stable-clients",
                     "clientsSucceeded": clients_succeeded, "clientsFailed": clients_failed, "clientsStopped": clients_stopped,
-                    "querySucceeded": query_ok, "queryFailed": query_failed,
+                    "querySent": query_ok + query_failed, "querySucceeded": query_ok, "queryFailed": query_failed,
                     "initialConnectionFailures": sum(len(errors) for errors in startup_errors.values()),
                     "lossPercent": round(query_failed * 100 / (query_ok + query_failed), 3) if query_ok + query_failed else 100.0,
                     "rssiMin": min(rssi) if rssi else None, "rssiAverage": round(sum(rssi) / len(rssi), 3) if rssi else None,
                     "rssiMax": max(rssi) if rssi else None,
+                    "verifiedConcurrentClients": len(completed) if overlap_ms > 0 else 0,
+                    "concurrentOverlapMs": round(overlap_ms, 3),
+                    "minConnectionTotalMs": round(min(connection_totals), 3) if connection_totals else None,
+                    "averageConnectionTotalMs": round(sum(connection_totals) / len(connection_totals), 3) if connection_totals else None,
+                    "maxConnectionTotalMs": round(max(connection_totals), 3) if connection_totals else None,
+                    "minRttMs": round(min(heartbeat_rtts), 3) if heartbeat_rtts else None,
+                    "averageRttMs": round(weighted_rtt_sum / weighted_rtt_count, 3) if weighted_rtt_count else None,
+                    "p95RttMs": max((float(value) for result in completed for value in [result.get("p95RttMs")]
+                                     if isinstance(value, (int, float))), default=None),
+                    "maxRttMs": round(max(heartbeat_rtts), 3) if heartbeat_rtts else None,
+                    "disconnects": sum(int(result.get("disconnects") or 0) for result in results),
+                    "reconnects": sum(int(result.get("reconnects") or 0) for result in results),
                 }
+                data_durations = [float(result.get("dataDurationMs") or 0) for result in completed if result.get("dataDurationMs")]
+                stage_result["heartbeatTransactionsPerSecond"] = (round((query_ok + query_failed) * 1000 / max(data_durations), 3)
+                                                                   if data_durations else None)
                 stage_results.append(stage_result)
                 stage_status = "stopped" if self.stop_event.is_set() else "failed" if stage_result["clientsFailed"] else "completed"
                 self.emit({"type": "concurrency-stage", "status": stage_status, **stage_result})
@@ -191,9 +227,13 @@ class BleConcurrencySession:
             all_rssi = [value for stage in stage_results for client in stage["clients"] for value in client.get("rssi", [])]
             self.summary = {
                 "stages": stage_results, "stagesCompleted": len(stage_results),
+                "requestedConcurrentClients": self.config["stages"][-1],
+                "lockResourceTelemetryAvailable": False,
+                "resourceLimitMethod": "simultaneous-stable-clients",
                 "clientsSucceeded": sum(stage["clientsSucceeded"] for stage in stage_results),
                 "clientsFailed": sum(stage["clientsFailed"] for stage in stage_results),
                 "clientsStopped": sum(stage["clientsStopped"] for stage in stage_results),
+                "querySent": sum(stage["querySent"] for stage in stage_results),
                 "querySucceeded": sum(stage["querySucceeded"] for stage in stage_results),
                 "queryFailed": sum(stage["queryFailed"] for stage in stage_results),
                 "initialConnectionFailures": sum(stage["initialConnectionFailures"] for stage in stage_results),
@@ -201,6 +241,11 @@ class BleConcurrencySession:
                 "rssiAverage": round(sum(all_rssi) / len(all_rssi), 3) if all_rssi else None,
                 "rssiMax": max(all_rssi) if all_rssi else None,
             }
+            if stage_results:
+                self.summary.update({key: stage_results[-1].get(key) for key in (
+                    "verifiedConcurrentClients", "concurrentOverlapMs", "minConnectionTotalMs", "averageConnectionTotalMs",
+                    "maxConnectionTotalMs", "minRttMs", "averageRttMs", "p95RttMs", "maxRttMs", "disconnects", "reconnects",
+                    "heartbeatTransactionsPerSecond")})
             total = self.summary["querySucceeded"] + self.summary["queryFailed"]
             self.summary["lossPercent"] = round(self.summary["queryFailed"] * 100 / total, 3) if total else 100.0
             self.state = "stopped" if self.stop_event.is_set() else "failed" if self.error else "completed"
@@ -216,7 +261,7 @@ class BleConcurrencySession:
         serial = None; connection = None; rssi: list[float] = []
         result: dict[str, Any] = {"port": port, "status": "failed", "querySucceeded": 0, "queryFailed": 0, "rssi": rssi,
                                   "requestedTxPowerDbm": self.config["txPowerDbm"], "connectionTxPowerRequired": True}
-        power_events: list[dict[str, Any]] = []
+        client_events: list[dict[str, Any]] = []
         result["startupErrors"] = []
         attempt = self.active_attempt
         phase = ""
@@ -225,7 +270,6 @@ class BleConcurrencySession:
         attempt_power_failed = False
         terminal_received = False
         launch_ready = False
-        duration_stop_sent = False
         # The ESP32 firmware uses the same short run id contract as the
         # single-client runtime.  Each board has its own serial connection, so
         # the six-character session id is already unambiguous here.
@@ -275,40 +319,20 @@ class BleConcurrencySession:
             if self.stop_event.is_set() or self.stage_abort_event.is_set():
                 result["status"] = "stopped"
                 return
-            ports = self.config["ports"][:stage]
-            rotation = (attempt - 1) % len(ports)
-            launch_order = ports[rotation:] + ports[:rotation]
-            launch_delay = launch_order.index(port) * CLIENT_CONNECT_STAGGER_SECONDS
-            if launch_delay:
-                self.emit({"type": "client-connect-delay", "port": port, "concurrency": stage,
-                           "delaySeconds": launch_delay, "attempt": attempt})
-                if self.stage_abort_event.wait(launch_delay) or self.stop_event.is_set():
-                    result["status"] = "stopped"
-                    return
-            available_seconds = (self.test_deadline - time.monotonic() if self.test_deadline is not None
-                                 else self.config["stageDurationSeconds"])
-            if available_seconds <= 0:
-                result["error"] = "总时限已到，客户端未开始测试"
-                return
             command = {"command": "run", "id": board_id, "testType": "stability", "target": self.config["target"],
                        "authKeyHex": self.config["authKeyHex"],
-                       "durationSeconds": max(1, math.ceil(available_seconds)),
+                       "durationSeconds": self.config["stageDurationSeconds"],
                        "requestedDurationSeconds": self.config["stageDurationSeconds"],
                        "queryIntervalMs": self.config["queryIntervalMs"], "rssiIntervalMs": self.config["rssiIntervalMs"],
                        "autoReconnect": True, "scanTimeoutMs": self.config["scanTimeoutMs"], "stageTimeoutMs": self.config["stageTimeoutMs"],
                        "businessTrafficEnabled": False,
                        "txPowerDbm": self.config["txPowerDbm"], "requireConnectionTxPower": True}
             connection.write((json.dumps(command, separators=(",", ":")) + "\n").encode()); connection.flush()
+            result["runSentAtMs"] = round((time.time() - self.created_at) * 1000)
             self.emit({"type": "client-send", "port": port, "concurrency": stage, "command": {key: value for key, value in command.items() if key != "authKeyHex"}})
             deadline = time.monotonic() + self.config["stageDurationSeconds"] + self.config["scanTimeoutMs"] / 1000 + 4 * self.config["stageTimeoutMs"] / 1000 + 10
             received = False
             while time.monotonic() < deadline and not self.stop_event.is_set() and not self.stage_abort_event.is_set():
-                if self.test_deadline is not None and time.monotonic() >= self.test_deadline and not duration_stop_sent:
-                    connection.write((json.dumps({"command": "stop", "id": board_id}) + "\n").encode()); connection.flush()
-                    duration_stop_sent = True
-                    result["completionReason"] = "duration-elapsed"
-                    self.emit({"type": "client-duration-complete", "port": port})
-                    deadline = time.monotonic() + 12
                 raw = connection.readline()
                 if not raw:
                     if initial_error is not None and initial_result_deadline is not None and time.monotonic() >= initial_result_deadline:
@@ -325,25 +349,26 @@ class BleConcurrencySession:
                     continue
                 if not isinstance(event, dict) or event.get("id") not in {None, board_id}: continue
                 if event.get("type") not in {"hello", "led"}: received = True
+                client_events.append(event)
                 if event.get("type") != "result":
                     self.emit({"type": "client-receive", "port": port, "concurrency": stage, "event": event})
                 if event.get("type") == "progress": phase = str(event.get("stage") or "")
                 if phase: result["lastStage"] = phase
                 if event.get("type") == "rssi": rssi.append(float(event["value"]))
+                if event.get("type") == "sample" and result.get("connectionReadyAtMs") is None:
+                    result["connectionReadyAtMs"] = round((time.time() - self.created_at) * 1000)
+                    self._mark_client_data_started(port)
                 if event.get("type") == "tx-power":
                     from automation.performance_reporting import summarize_ble_performance_events
-                    power_events.append(event)
                     if event.get("success") is not True:
                         attempt_power_failed = True
-                    result.update(summarize_ble_performance_events("stability", result, power_events))
+                    result.update(summarize_ble_performance_events("stability", result, client_events))
                 if event.get("type") == "result":
                     terminal_received = True
                     from automation.performance_reporting import summarize_ble_performance_events
-                    result.update(summarize_ble_performance_events("stability", {**result, **(event.get("summary") or {})}, power_events))
+                    result.update(summarize_ble_performance_events("stability", {**result, **(event.get("summary") or {})}, client_events))
                     result["status"] = str(event.get("status") or "completed")
-                    if duration_stop_sent and result["status"] == "stopped":
-                        result["status"] = "completed" if result.get("querySucceeded", 0) > 0 else "failed"
-                        if result["status"] == "failed": result["error"] = "总时限内未取得成功心跳响应"
+                    result["finishedAtMs"] = round((time.time() - self.created_at) * 1000)
                     if initial_error is not None:
                         result["error"] = initial_error
                         result["retryableStartupFailure"] = True
@@ -354,8 +379,7 @@ class BleConcurrencySession:
                         result["error"] = result.get("error") or "ESP32 返回测试失败"
                         self.emit({"type": "client-error", "port": port, "error": result["error"]})
                     self.emit({"type": "client-receive", "port": port, "concurrency": stage,
-                               "event": {**event, "firmwareStatus": event.get("status"), "status": result["status"],
-                                         "completionReason": result.get("completionReason")}})
+                               "event": {**event, "status": result["status"]}})
                     break
                 if event.get("type") == "error":
                     if (event.get("message") == "稳定性测试初始连接失败" and phase in {"scan", "connect"}
@@ -433,8 +457,11 @@ class BleConcurrencySession:
                 "stageCount": len(self.config["stages"]),
                 "concurrency": self.active_stage,
                 "attempt": self.active_attempt,
-                "elapsedSeconds": max(0, round(now - (self.test_started_at if self.test_started_at is not None else self.active_stage_started_at))),
-                "remainingSeconds": max(0, min(self.config["stageDurationSeconds"], math.ceil((self.test_deadline if self.test_deadline is not None else self.active_stage_deadline) - now))),
+                "dataClientsStarted": len(self.client_data_deadlines),
+                "elapsedSeconds": max(0, round(now - (self.test_started_at if self.test_started_at is not None else now))),
+                "remainingSeconds": (self.config["stageDurationSeconds"] if self.test_deadline is None else
+                                     max(0, min(self.config["stageDurationSeconds"], math.ceil(self.test_deadline - now)))),
+                "preparing": self.test_started_at is None,
                 "finishing": self.test_deadline is not None and now >= self.test_deadline,
             }
         if self.state in TERMINAL: payload["record"] = self.record()

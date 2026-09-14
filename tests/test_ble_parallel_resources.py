@@ -16,7 +16,6 @@ from automation import ble_serial_resources
 
 @pytest.fixture(autouse=True)
 def _clean_parallel_state(monkeypatch):
-    monkeypatch.setattr(ble_concurrency_runtime, "CLIENT_CONNECT_STAGGER_SECONDS", 0)
     ble_serial_resources.clear()
     ble_performance_runtime._BLE_CONNECTIONS.clear()
     ble_performance_runtime._BLE_PERFORMANCE_SESSIONS.clear()
@@ -268,6 +267,8 @@ def test_concurrency_poll_reports_single_run_and_remaining_time():
     session.active_stage_index = 1
     session.active_stage_started_at = now - 5
     session.active_stage_deadline = now + 15
+    session.test_started_at = now - 45
+    session.test_deadline = now + 15
 
     progress = session.payload(0)["progress"]
 
@@ -277,7 +278,7 @@ def test_concurrency_poll_reports_single_run_and_remaining_time():
     assert 14 <= progress["remainingSeconds"] <= 15
 
 
-def test_concurrency_countdown_uses_total_budget_across_rounds(monkeypatch):
+def test_concurrency_countdown_covers_one_data_window(monkeypatch):
     clock = [100.0]
     monkeypatch.setattr(ble_concurrency_runtime.time, "monotonic", lambda: clock[0])
     config = ble_concurrency_runtime.build_config({"ports": ["COM3"], "target": "LOCK-A", "authKey": "01234567890123456789012345678901", "stageDurationSeconds": 300})
@@ -288,9 +289,6 @@ def test_concurrency_countdown_uses_total_budget_across_rounds(monkeypatch):
     session.active_stage_deadline = 475
     assert session.payload(0)["progress"]["remainingSeconds"] == 300
     clock[0] = 220
-    session.active_attempt = 2
-    session.active_stage_started_at = 220
-    session.active_stage_deadline = 595
     assert session.payload(0)["progress"]["remainingSeconds"] == 180
     clock[0] = 401
     progress = session.payload(0)["progress"]
@@ -298,7 +296,7 @@ def test_concurrency_countdown_uses_total_budget_across_rounds(monkeypatch):
     assert progress["finishing"] is True
 
 
-def test_total_deadline_collects_healthy_peer_result_without_restarting_round(monkeypatch):
+def test_one_connection_collects_healthy_peer_performance_without_group_retry(monkeypatch):
     connections = {}
 
     class Connection(_FakeConnection):
@@ -311,11 +309,16 @@ def test_total_deadline_collects_healthy_peer_result_without_restarting_round(mo
                               {"type": "error", "message": "稳定性测试初始连接失败", "code": 13},
                               {"type": "result", "status": "failed"}]
                 else:
-                    events = [{"type": "tx-power", "scope": "connection", "success": True,
-                               "requestedTxPowerDbm": 9, "actualTxPowerDbm": 9}]
+                    events = [
+                        {"type": "tx-power", "scope": "connection", "success": True,
+                         "requestedTxPowerDbm": 9, "actualTxPowerDbm": 9},
+                        {"type": "sample", "metrics": {"totalMs": 120}},
+                        {"type": "query-result", "operation": "heartbeat", "success": True, "rttMs": 18,
+                         "elapsedMs": 1000, "requestBytes": 13, "responseBytes": 13},
+                        {"type": "result", "status": "completed", "summary": {"querySucceeded": 1,
+                         "queryFailed": 0, "dataDurationMs": 1000}},
+                    ]
                 self.lines.extend(json.dumps(event).encode() for event in events)
-            elif command["command"] == "stop" and self.port == "COM5":
-                self.lines.append(b'{"type":"result","status":"stopped","summary":{"querySucceeded":5,"queryFailed":0}}')
 
         def readline(self):
             time.sleep(.005)
@@ -329,18 +332,22 @@ def test_total_deadline_collects_healthy_peer_result_without_restarting_round(mo
     monkeypatch.setattr(ble_concurrency_runtime, "GROUP_RETRY_SECONDS", 0)
     monkeypatch.setattr(ble_concurrency_runtime, "serial_modules", lambda: (SimpleNamespace(Serial=open_serial), None))
     monkeypatch.setattr(ble_concurrency_runtime, "_wait_for_hello", lambda *args: {"capabilities": {"connectionTxPower": True}})
-    config = ble_concurrency_runtime.build_config({"ports": ["COM3", "COM5"], "target": "LOCK-A", "authKey": "01234567890123456789012345678901", "stageDurationSeconds": 1})
+    config = ble_concurrency_runtime.build_config({"ports": ["COM3", "COM5"], "target": "LOCK-A", "authKey": "01234567890123456789012345678901", "stageDurationSeconds": 300})
     session = ble_concurrency_runtime.BleConcurrencySession("TOTAL1", config)
     started = time.monotonic()
     session._run()
-    assert 1 <= time.monotonic() - started < 3
+    assert time.monotonic() - started < 1
     assert len(session.summary["stages"][0]["rounds"]) == 1
     assert session.summary["clientsSucceeded"] == 1
     assert session.summary["clientsFailed"] == 1
     assert session.summary["clientsStopped"] == 0
-    assert session.summary["querySucceeded"] == 5
+    assert session.summary["querySucceeded"] == 1
+    assert session.summary["averageRttMs"] == 18
+    assert session.summary["maxConnectionTotalMs"] == 120
+    assert session.summary["verifiedConcurrentClients"] == 1
     assert not session.stop_event.is_set()
-    assert [command["command"] for command in connections["COM5"].written] == ["run", "stop"]
+    assert [command["command"] for command in connections["COM5"].written] == ["run"]
+    assert connections["COM5"].written[0]["durationSeconds"] == 300
 
 
 def test_concurrency_run_starts_all_selected_ports_in_one_stage(monkeypatch):
@@ -472,11 +479,10 @@ def test_concurrency_waits_for_all_handshakes_before_any_run(monkeypatch, failed
         assert any("未就绪" in client["error"] for client in clients)
 
 
-@pytest.mark.parametrize("mode,expected_runs,expected_status", [
-    ("recover", 2, "completed"), ("exhaust", 3, "failed"),
-    ("auth", 1, "failed"), ("missing-result", 3, "failed"),
+@pytest.mark.parametrize("mode", [
+    "recover", "exhaust", "auth", "missing-result",
 ])
-def test_initial_connection_group_retry_is_bounded_and_keeps_failure_evidence(monkeypatch, mode, expected_runs, expected_status):
+def test_initial_connection_failure_is_not_hidden_by_group_retry(monkeypatch, mode):
     clock = [0.0]
     monkeypatch.setattr(ble_concurrency_runtime.time, "monotonic", lambda: clock[0])
     monkeypatch.setattr(ble_concurrency_runtime, "GROUP_RETRY_SECONDS", 0)
@@ -512,15 +518,10 @@ def test_initial_connection_group_retry_is_bounded_and_keeps_failure_evidence(mo
     session._run()
     runs = [item for item in connection.written if item["command"] == "run"]
     result = session.summary["stages"][0]["clients"][0]
-    assert len(runs) == expected_runs
-    assert result["status"] == expected_status
-    assert session.state == expected_status
-    assert len(result["startupErrors"]) == (0 if mode == "auth" else 3 if mode in {"exhaust", "missing-result"} else 1)
-    if mode == "recover":
-        assert runs[0]["id"] != runs[1]["id"]
-        assert result["querySucceeded"] == 3
-        from automation.performance_reporting import evaluate_ble_result
-        assert not evaluate_ble_result("ble-concurrency", {"clientsFailed": 0, "initialConnectionFailures": 1, "lossPercent": 0})["passed"]
+    assert len(runs) == 1
+    assert result["status"] == "failed"
+    assert session.state == "failed"
+    assert len(result["startupErrors"]) == (0 if mode == "auth" else 1)
 
 
 def test_concurrency_client_failure_does_not_stop_peer(monkeypatch):
@@ -642,7 +643,7 @@ def test_concurrency_reopens_serial_when_board_is_not_ready_yet(monkeypatch):
     assert len([event for event in session.events if event["type"] == "client-ready-retry"]) == 2
 
 
-def test_concurrency_staggers_connection_launches_but_workers_overlap(monkeypatch):
+def test_concurrency_sends_run_to_all_ready_boards_together(monkeypatch):
     sent_at: dict[str, float] = {}
     durations: dict[str, int] = {}
     all_sent = threading.Barrier(3, timeout=2)
@@ -661,7 +662,6 @@ def test_concurrency_staggers_connection_launches_but_workers_overlap(monkeypatc
                     json.dumps({"id": command["id"], "type": "result", "status": "completed", "summary": {"querySucceeded": 1}}).encode(),
                 ])
 
-    monkeypatch.setattr(ble_concurrency_runtime, "CLIENT_CONNECT_STAGGER_SECONDS", 0.3)
     monkeypatch.setattr(ble_concurrency_runtime, "serial_modules", lambda: (SimpleNamespace(Serial=lambda **kwargs: Connection(kwargs["port"])), None))
     monkeypatch.setattr(ble_concurrency_runtime, "_wait_for_hello", lambda *args: {"capabilities": {"connectionTxPower": True}})
     config = ble_concurrency_runtime.build_config({"ports": ["COM3", "COM5", "COM22"], "target": "LOCK-A", "authKey": "01234567890123456789012345678901"})
@@ -670,14 +670,13 @@ def test_concurrency_staggers_connection_launches_but_workers_overlap(monkeypatc
     session._run()
 
     starts = [sent_at[port] for port in config["ports"]]
-    assert starts[1] - starts[0] >= 0.2
-    assert starts[2] - starts[1] >= 0.2
-    assert all(1 <= value <= 60 for value in durations.values())
+    assert max(starts) - min(starts) < 0.2
+    assert set(durations.values()) == {60}
     assert session.state == "completed"
-    assert len([event for event in session.events if event["type"] == "client-connect-delay"]) == 2
+    assert not [event for event in session.events if event["type"] == "client-connect-delay"]
 
 
-def test_initial_failure_waits_for_successful_peer_before_group_retry(monkeypatch):
+def test_initial_failure_keeps_successful_peer_without_group_retry(monkeypatch):
     timeline: list[str] = []
     opened = {"COM3": 0, "COM5": 0}
     connections: list[_FakeConnection] = []
@@ -728,18 +727,16 @@ def test_initial_failure_waits_for_successful_peer_before_group_retry(monkeypatc
 
     session._run()
 
-    second_open = min(timeline.index("open-COM3-2"), timeline.index("open-COM5-2"))
-    assert timeline.index("stop-COM3-1") < second_open
     assert "stop-COM5-1" not in timeline
     assert session.summary["stages"][0]["rounds"][0]["clients"]
     assert any(c["status"] == "completed" for c in session.summary["stages"][0]["rounds"][0]["clients"])
-    assert opened == {"COM3": 2, "COM5": 2}
-    assert session.state == "completed"
-    assert session.summary["clientsSucceeded"] == 2
+    assert opened == {"COM3": 1, "COM5": 1}
+    assert session.state == "failed"
+    assert session.summary["clientsSucceeded"] == 1
     assert session.summary["initialConnectionFailures"] == 1
 
 
-def test_repeated_connect_timeout_preserves_successful_peers_peers(monkeypatch):
+def test_connect_timeout_preserves_successful_peers_without_retesting(monkeypatch):
     opened = {"COM3": 0, "COM5": 0, "COM22": 0}
 
     class Connection(_FakeConnection):
@@ -775,10 +772,10 @@ def test_repeated_connect_timeout_preserves_successful_peers_peers(monkeypatch):
 
     session._run()
 
-    assert opened == {"COM3": 3, "COM5": 3, "COM22": 3}
+    assert opened == {"COM3": 1, "COM5": 1, "COM22": 1}
     assert session.state == "failed"
     assert session.summary["clientsFailed"] == 1
     assert session.summary["clientsStopped"] == 0
     assert session.summary["clientsSucceeded"] == 2
     assert "code=13" in session.error
-    assert len(session.summary["stages"][0]["rounds"]) == 3
+    assert len(session.summary["stages"][0]["rounds"]) == 1

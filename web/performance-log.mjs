@@ -72,13 +72,12 @@ export function bleConcurrencyEventLines(event) {
   if (event.type === "client-serial-retry") return [withPort(event, `串口打开失败，准备第 ${event.attempt ?? "-"} 次尝试：${event.error || "未知错误"}`)];
   if (event.type === "client-ready-retry") return [withPort(event, `ESP32 尚未恢复命令就绪，准备第 ${event.attempt ?? "-"} 次重新打开串口`)];
   if (event.type === "client-connect-delay") return [withPort(event, `串口已同步就绪，${event.delaySeconds ?? "-"} 秒后错峰发起建链；稳定性测试仍并发运行`)];
-  if (event.type === "client-duration-complete") return [withPort(event, "总时限已到，正在收集心跳结果")];
   if (event.type === "client-ready") return [withPort(event, "ESP32 已就绪")];
   if (event.type === "client-send") {
     const command = event.command || {};
     const detail = event.attempt
       ? `第 ${event.attempt} 次测试命令`
-      : `测试命令（总时限 ${command.requestedDurationSeconds ?? command.durationSeconds ?? "-"} 秒，心跳间隔 ${command.queryIntervalMs ?? "-"} ms）`;
+      : `测试命令（单连接数据持续 ${command.requestedDurationSeconds ?? command.durationSeconds ?? "-"} 秒，心跳间隔 ${command.queryIntervalMs ?? "-"} ms）`;
     return [withPort(event, `已发送${detail}`)];
   }
   if (event.type === "client-retry") {

@@ -356,17 +356,17 @@ def test_mqtt_blocking_device_output_is_explained_in_realtime_log():
 
 def test_ble_concurrency_config_runs_all_selected_clients_in_one_stage():
     config = ble_concurrency_runtime.build_config({
-        "ports": ["COM3", "COM4", "COM5"], "target": "LOCK001",
+        "ports": ["COM3", "COM4", "COM5", "COM6"], "target": "LOCK001",
         "authKey": "01234567890123456789012345678901", "rssiIntervalMs": 7000,
     })
-    assert config["stages"] == [3]
+    assert config["stages"] == [4]
     assert config["rssiIntervalMs"] == 7000
 
 
-def test_ble_concurrency_rejects_more_than_three_esp32_clients():
-    with pytest.raises(protocol.ProtocolError, match="1~3"):
+def test_ble_concurrency_rejects_more_than_four_esp32_clients():
+    with pytest.raises(protocol.ProtocolError, match="1~4"):
         ble_concurrency_runtime.build_config({
-            "ports": ["COM3", "COM4", "COM5", "COM6"], "target": "LOCK001",
+            "ports": ["COM3", "COM4", "COM5", "COM6", "COM7"], "target": "LOCK001",
             "authKey": "01234567890123456789012345678901",
         })
 
@@ -1082,6 +1082,31 @@ def test_ble_multi_client_report_preconditions_describe_single_concurrent_run():
     assert html.index("前置测试条件") < html.index("统计信息")
 
 
+def test_ble_concurrency_report_exposes_connection_rtt_reliability_and_capacity():
+    client = {"port": "COM3", "status": "completed", "connectionMetrics": {"totalMs": 320},
+              "querySucceeded": 299, "queryFailed": 1, "minRttMs": 18, "averageRttMs": 25,
+              "p95RttMs": 42, "maxRttMs": 80, "disconnects": 0, "reconnects": 0}
+    stage = {"concurrency": 1, "clientsSucceeded": 1, "clientsFailed": 0, "clientsStopped": 0,
+             "rounds": [{"attempt": 1, "clients": [client]}]}
+    record = {"kind": "ble-performance", "testType": "ble-concurrency", "config": {"scenario": "响应性能"},
+              "summary": {"stages": [stage], "requestedConcurrentClients": 1, "verifiedConcurrentClients": 1,
+                          "clientsSucceeded": 1, "clientsFailed": 0, "clientsStopped": 0,
+                          "querySent": 300, "querySucceeded": 299, "queryFailed": 1,
+                          "minConnectionTotalMs": 320, "averageConnectionTotalMs": 320, "maxConnectionTotalMs": 320,
+                          "minRttMs": 18, "averageRttMs": 25, "p95RttMs": 42, "maxRttMs": 80,
+                          "concurrentOverlapMs": 300000, "heartbeatTransactionsPerSecond": 1,
+                          "lossPercent": 0.333, "disconnects": 0, "reconnects": 0},
+              "evaluation": {"message": "通过", "checks": []}}
+    html = performance_reporting._html({"generatedAt": "now", "record": record})
+    markdown = performance_reporting._markdown({"generatedAt": "now", "record": record})
+
+    for text in (html, markdown):
+        assert "请求/稳定并发客户端数" in text
+        assert "连接准备最短/平均/最长" in text
+        assert "心跳 RTT 最短/平均/P95/最长" in text
+        assert "锁 MCU、内存和蓝牙栈内部占用" in text
+
+
 def test_performance_report_exports_html_markdown_and_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(performance_reporting, "REPORT_ROOT", tmp_path)
     result = performance_reporting.save_performance_report(
@@ -1598,6 +1623,43 @@ def test_host_summarizes_raw_stress_events_without_firmware_calculation():
     assert summary["rssiAverage"] == -60.0
     assert summary["disconnectReasons"] == [{"code": 8, "category": "remote-or-link"}]
     assert summary["averageReconnectMs"] == 320.0
+
+
+def test_host_summarizes_stability_connection_and_heartbeat_response_time():
+    summary = performance_reporting.summarize_ble_performance_events("stability", {
+        "querySent": 4, "querySucceeded": 3, "queryFailed": 1, "dataDurationMs": 4000,
+    }, [
+        {"type": "sample", "sample": 1, "metrics": {"scanMs": 100, "connectMs": 80,
+         "serviceMs": 60, "notifyMs": 20, "authMs": 40, "totalMs": 300}},
+        {"type": "query-result", "operation": "heartbeat", "success": True, "rttMs": 20,
+         "elapsedMs": 1000, "requestBytes": 13, "responseBytes": 13},
+        {"type": "query-result", "operation": "heartbeat", "success": True, "rttMs": 40,
+         "elapsedMs": 2000, "requestBytes": 13, "responseBytes": 13},
+        {"type": "query-result", "operation": "heartbeat", "success": False, "rttMs": 1000,
+         "elapsedMs": 3000, "requestBytes": 13, "responseBytes": 0},
+        {"type": "query-result", "operation": "heartbeat", "success": True, "rttMs": 30,
+         "elapsedMs": 4000, "requestBytes": 13, "responseBytes": 13},
+    ])
+
+    assert summary["connectionMetrics"]["totalMs"] == 300
+    assert summary["querySent"] == 4
+    assert summary["querySucceeded"] == 3 and summary["queryFailed"] == 1
+    assert summary["failureRate"] == 25
+    assert (summary["minRttMs"], summary["averageRttMs"], summary["p95RttMs"], summary["maxRttMs"]) == (20, 30, 40, 40)
+    assert summary["heartbeatTransactionsPerSecond"] == 1
+    assert summary["downlinkBytes"] == 52 and summary["uplinkBytes"] == 39
+
+
+def test_ble_concurrency_evaluation_requires_capacity_connection_rtt_reliability_and_no_disconnects():
+    summary = {"requestedConcurrentClients": 3, "verifiedConcurrentClients": 3, "clientsFailed": 0,
+               "initialConnectionFailures": 0, "maxConnectionTotalMs": 800, "p95RttMs": 60,
+               "lossPercent": 0, "disconnects": 0}
+    evaluation = performance_reporting.evaluate_ble_result("ble-concurrency", summary, {})
+    assert evaluation["passed"]
+    assert [item["name"] for item in evaluation["checks"]] == [
+        "客户端失败数", "初始连接失败次数", "稳定并发客户端数", "最慢连接准备总时长",
+        "最差客户端心跳 P95 RTT", "心跳失败率", "断线次数",
+    ]
 
 
 def test_host_repairs_uart_merged_operation_field_in_ble_stress_event():
