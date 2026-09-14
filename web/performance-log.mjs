@@ -2,6 +2,17 @@ export const MAX_OUTPUT_LINES = 400;
 const MAX_LINE_LENGTH = 600;
 const BOTTOM_THRESHOLD_PX = 24;
 const outputFollowState = new WeakMap();
+const outputPendingText = new WeakMap();
+
+export function uniqueSerialPorts(ports) {
+  const seen = new Set();
+  return (ports || []).filter((port) => {
+    const key = String(port?.device || "").trim().toUpperCase();
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
 
 export function appendBoundedText(currentText, lines, maxLines = MAX_OUTPUT_LINES) {
   const incoming = (lines || [])
@@ -18,7 +29,8 @@ function eventFailureLine(event) {
   const operation = event.operation || event.action || event.stage || event.type;
   const sequence = event.sequence == null ? "" : ` #${event.sequence}`;
   const reason = event.error || event.message;
-  const code = event.code == null ? "" : `（code=${event.code}）`;
+  const errorCode = event.errorCode ?? event.code;
+  const code = errorCode == null ? "" : `（code=${errorCode}）`;
   return `[失败] ${operation}${sequence}${reason ? `：${reason}` : ""}${code}`;
 }
 
@@ -117,17 +129,36 @@ function isNearBottom(output) {
   return output.scrollHeight - output.scrollTop - output.clientHeight <= BOTTOM_THRESHOLD_PX;
 }
 
+function hasOutputSelection(output) {
+  const selection = output?.ownerDocument?.getSelection?.();
+  if (!selection || selection.isCollapsed) return false;
+  return [selection.anchorNode, selection.focusNode]
+    .some((node) => node && (node === output || output.contains?.(node)));
+}
+
 export function bindOutputAutoScroll(output) {
   if (!output || outputFollowState.has(output)) return;
   outputFollowState.set(output, isNearBottom(output));
   output.addEventListener("scroll", () => {
     outputFollowState.set(output, isNearBottom(output));
   }, { passive: true });
+  output.ownerDocument?.addEventListener?.("selectionchange", () => {
+    if (hasOutputSelection(output) || !outputPendingText.has(output)) return;
+    const pending = outputPendingText.get(output);
+    outputPendingText.delete(output);
+    updateOutput(output, pending);
+  });
 }
 
 export function updateOutput(output, text) {
+  const nextText = text || "";
+  if (hasOutputSelection(output)) {
+    outputPendingText.set(output, nextText);
+    return;
+  }
+  outputPendingText.delete(output);
   const shouldFollow = outputFollowState.get(output) ?? isNearBottom(output);
-  output.textContent = text || "";
+  output.textContent = nextText;
   if (!shouldFollow) return;
   output.scrollTop = output.scrollHeight;
   requestAnimationFrame(() => {

@@ -1108,8 +1108,12 @@ def test_ble_concurrency_report_exposes_connection_rtt_reliability_and_capacity(
         assert "连接准备最短/平均/最长" in text
         assert "心跳 RTT 最短/平均/P95/最长" in text
         assert "业务指令发送/成功/失败" in text
+        assert "心跳发送/成功/失败（次）" in text
+        assert "业务发送/成功/失败（次）" in text
         assert "业务指令 RTT 最短/平均/P95/最长" in text
         assert "锁 MCU、内存和蓝牙栈内部占用" in text
+        assert "固件版本" not in text
+        assert "初始连接失败" not in text
 
 
 def test_performance_report_exports_html_markdown_and_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -1679,9 +1683,31 @@ def test_ble_concurrency_evaluation_requires_capacity_connection_rtt_reliability
     evaluation = performance_reporting.evaluate_ble_result("ble-concurrency", summary, {})
     assert evaluation["passed"]
     assert [item["name"] for item in evaluation["checks"]] == [
-        "客户端失败数", "初始连接失败次数", "稳定并发客户端数", "最慢连接准备总时长",
+        "客户端失败数", "稳定并发客户端数", "最慢连接准备总时长",
         "最差客户端心跳 P95 RTT", "心跳失败率", "业务指令失败率", "断线次数",
     ]
+
+
+def test_serial_port_listing_deduplicates_windows_device_names(monkeypatch: pytest.MonkeyPatch):
+    class Port:
+        def __init__(self, device, serial_number):
+            self.device = device
+            self.description = "USB serial"
+            self.hwid = serial_number
+            self.vid = 1
+            self.pid = 2
+            self.serial_number = serial_number
+
+    class ListPorts:
+        @staticmethod
+        def comports():
+            return [Port("COM3", "first"), Port("com3", "duplicate"), Port("COM6", "second")]
+
+    monkeypatch.setattr(serial_support, "serial_modules", lambda: (object(), ListPorts))
+    payload = serial_support.list_serial_ports()
+
+    assert [item["device"] for item in payload["ports"]] == ["COM3", "COM6"]
+    assert payload["ports"][0]["serialNumber"] == "first"
 
 
 def test_host_repairs_uart_merged_operation_field_in_ble_stress_event():

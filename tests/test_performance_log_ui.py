@@ -23,10 +23,14 @@ def test_ble_live_output_is_bounded_and_filters_success_noise():
     module = (ROOT / "web/performance-log.mjs").as_uri()
     script = r"""
 import assert from 'node:assert/strict';
-const {appendBoundedText, bindOutputAutoScroll, bleConcurrencyEventLines, bleEventLines, MAX_OUTPUT_LINES, updateOutput} = await import(%MODULE%);
-let frame, onScroll;
+const {appendBoundedText, bindOutputAutoScroll, bleConcurrencyEventLines, bleEventLines, MAX_OUTPUT_LINES, uniqueSerialPorts, updateOutput} = await import(%MODULE%);
+let frame, onScroll, onSelectionChange;
 globalThis.requestAnimationFrame = (callback) => { frame = callback; };
+const selectedNode = {}, selection = {isCollapsed: true, anchorNode: null, focusNode: null};
+const documentMock = {getSelection: () => selection,
+  addEventListener: (type, callback) => { if (type === 'selectionchange') onSelectionChange = callback; }};
 const log = {textContent: '', scrollTop: 900, scrollHeight: 1200, clientHeight: 300,
+  ownerDocument: documentMock, contains: (node) => node === selectedNode,
   addEventListener: (type, callback) => { if (type === 'scroll') onScroll = callback; }};
 bindOutputAutoScroll(log);
 updateOutput(log, 'latest');
@@ -44,7 +48,15 @@ log.scrollTop = 1500;
 onScroll();
 updateOutput(log, 'following again');
 assert.equal(log.scrollTop, 1800);
+selection.isCollapsed = false; selection.anchorNode = selectedNode; selection.focusNode = selectedNode;
+updateOutput(log, 'deferred while selecting');
+assert.equal(log.textContent, 'following again');
+selection.isCollapsed = true; selection.anchorNode = null; selection.focusNode = null;
+onSelectionChange();
+assert.equal(log.textContent, 'deferred while selecting');
 assert.ok(bleEventLines({type:'error',message:'连接失败',code:2})[0].includes('连接失败（code=2）'));
+assert.ok(bleEventLines({type:'query-result',operation:'whitelist-add',sequence:3,success:false,errorCode:14})[0].includes('code=14'));
+assert.deepEqual(uniqueSerialPorts([{device:'COM3',serialNumber:'first'},{device:'com3',serialNumber:'duplicate'},{device:'COM6'}]).map((port) => port.serialNumber || port.device), ['first','COM6']);
 
 let lines = [];
 for (let i = 0; i < 10000; i += 1) {

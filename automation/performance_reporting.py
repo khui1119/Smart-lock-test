@@ -108,7 +108,6 @@ def evaluate_ble_result(test_type: str, summary: dict[str, Any], thresholds: dic
     if test_type == "ble-concurrency":
         return _result([
             _check("客户端失败数", summary.get("clientsFailed"), "<=", t.get("maxClientFailures", 0)),
-            _check("初始连接失败次数", summary.get("initialConnectionFailures", 0), "<=", t.get("maxClientFailures", 0)),
             _check("稳定并发客户端数", summary.get("verifiedConcurrentClients"), ">=", summary.get("requestedConcurrentClients", 1)),
             _check("最慢连接准备总时长", summary.get("maxConnectionTotalMs"), "<=", t.get("maxConnectionTotalMs", 10000)),
             _check("最差客户端心跳 P95 RTT", summary.get("p95RttMs"), "<=", t.get("maxHeartbeatP95RttMs", 1000)),
@@ -620,7 +619,6 @@ def _rows(summary: dict[str, Any], test_type: str) -> list[tuple[str, Any]]:
                         if _number(summary.get("businessAverageRttMs")) is not None else "固件未上报（需 ESP32_BLE_1.1.12）")
         rows = [("请求/稳定并发客户端数", f"{summary.get('requestedConcurrentClients', '-')} / {summary.get('verifiedConcurrentClients', '-') }"),
                 ("客户端成功/失败/自动停止（次）", f"{summary.get('clientsSucceeded', 0)} / {summary.get('clientsFailed', 0)} / {summary.get('clientsStopped', 0)}"),
-                ("初始连接失败次数", summary.get("initialConnectionFailures", 0)),
                 ("共同稳定在线时长（ms）", _report_number(summary.get("concurrentOverlapMs"))),
                 ("连接准备最短/平均/最长（ms）", f"{_report_number(summary.get('minConnectionTotalMs'))} / {_report_number(summary.get('averageConnectionTotalMs'))} / {_report_number(summary.get('maxConnectionTotalMs'))}"),
                 ("心跳发送/成功/失败（次）", f"{summary.get('querySent', 0)} / {summary.get('querySucceeded', 0)} / {summary.get('queryFailed', 0)}"),
@@ -1715,12 +1713,12 @@ def _mqtt_concurrency_tables(stages: list[dict[str, Any]]) -> tuple[tuple[list[s
 
 def _ble_round_rows(stages):
     labels = {"completed": "完成", "failed": "失败", "stopped": "已停止", "cancelled": "已取消"}
-    return [[stage.get("concurrency"), round_result.get("attempt"), client.get("port"), client.get("firmwareVersion") or "—",
-             labels.get(client.get("status"), client.get("status")), client.get("initialConnectionFailures", len(client.get("startupErrors") or [])),
+    return [[stage.get("concurrency"), round_result.get("attempt"), client.get("port"),
+             labels.get(client.get("status"), client.get("status")),
              _report_number((client.get("connectionMetrics") or {}).get("totalMs")),
-             f"{client.get('querySucceeded', 0)} / {client.get('queryFailed', 0)}",
+             f"{client.get('querySent', int(client.get('querySucceeded') or 0) + int(client.get('queryFailed') or 0))} / {client.get('querySucceeded', 0)} / {client.get('queryFailed', 0)}",
              f"{_report_number(client.get('minRttMs'))} / {_report_number(client.get('averageRttMs'))} / {_report_number(client.get('p95RttMs'))} / {_report_number(client.get('maxRttMs'))}",
-             f"{client.get('businessSucceeded', 0)} / {client.get('businessFailed', 0)}",
+             f"{client.get('businessSent', int(client.get('businessSucceeded') or 0) + int(client.get('businessFailed') or 0))} / {client.get('businessSucceeded', 0)} / {client.get('businessFailed', 0)}",
              f"{_report_number(client.get('businessMinRttMs'))} / {_report_number(client.get('businessAverageRttMs'))} / {_report_number(client.get('businessP95RttMs'))} / {_report_number(client.get('businessMaxRttMs'))}",
              f"{client.get('disconnects', 0)} / {client.get('reconnects', 0)}", client.get("error") or "—"]
             for stage in stages for round_result in stage.get("rounds", []) for client in round_result.get("clients", [])]
@@ -1744,7 +1742,7 @@ def _concurrency_details_markdown(record: dict[str, Any]) -> list[str]:
         headers = ["BLE 客户端数", "客户端成功/失败/自动停止", "心跳响应成功/失败（次）", "丢包率(%)", "RSSI 最弱/平均/最强(dBm)"]
         rows = [[stage.get("concurrency"), f"{stage.get('clientsSucceeded', 0)} / {stage.get('clientsFailed', 0)} / {stage.get('clientsStopped', 0)}", f"{stage.get('querySucceeded', 0)} / {stage.get('queryFailed', 0)}", stage.get("lossPercent"), f"{stage.get('rssiMin', '-')} / {stage.get('rssiAverage', '-')} / {stage.get('rssiMax', '-')}" ] for stage in stages]
     if record.get("testType") == "ble-concurrency" and _ble_round_rows(stages):
-        headers = ["并发数", "轮次", "串口", "固件版本", "客户端结果", "初始连接失败（次）", "连接准备总时长（ms）", "心跳成功/失败（次）", "心跳 RTT 最短/平均/P95/最长（ms）", "业务成功/失败（次）", "业务 RTT 最短/平均/P95/最长（ms）", "断线/重连", "原因"]
+        headers = ["并发数", "轮次", "串口", "客户端结果", "连接准备总时长（ms）", "心跳发送/成功/失败（次）", "心跳 RTT 最短/平均/P95/最长（ms）", "业务发送/成功/失败（次）", "业务 RTT 最短/平均/P95/最长（ms）", "断线/重连", "原因"]
         rows = _ble_round_rows(stages)
     lines = ["", "## 并发结果", "", "| " + " | ".join(headers) + " |", "|" + "|".join("---" for _ in headers) + "|"]
     lines.extend("| " + " | ".join(str(value) for value in row) + " |" for row in rows)
@@ -1769,7 +1767,7 @@ def _concurrency_details_html(record: dict[str, Any]) -> str:
         headers = ["BLE 客户端数", "客户端成功/失败/自动停止", "心跳响应成功/失败（次）", "丢包率(%)", "RSSI 最弱/平均/最强(dBm)"]
         rows = [[stage.get("concurrency"), f"{stage.get('clientsSucceeded', 0)} / {stage.get('clientsFailed', 0)} / {stage.get('clientsStopped', 0)}", f"{stage.get('querySucceeded', 0)} / {stage.get('queryFailed', 0)}", stage.get("lossPercent"), f"{stage.get('rssiMin', '-')} / {stage.get('rssiAverage', '-')} / {stage.get('rssiMax', '-')}" ] for stage in stages]
     if record.get("testType") == "ble-concurrency" and _ble_round_rows(stages):
-        headers = ["并发数", "轮次", "串口", "固件版本", "客户端结果", "初始连接失败（次）", "连接准备总时长（ms）", "心跳成功/失败（次）", "心跳 RTT 最短/平均/P95/最长（ms）", "业务成功/失败（次）", "业务 RTT 最短/平均/P95/最长（ms）", "断线/重连", "原因"]
+        headers = ["并发数", "轮次", "串口", "客户端结果", "连接准备总时长（ms）", "心跳发送/成功/失败（次）", "心跳 RTT 最短/平均/P95/最长（ms）", "业务发送/成功/失败（次）", "业务 RTT 最短/平均/P95/最长（ms）", "断线/重连", "原因"]
         rows = _ble_round_rows(stages)
     note = ('<p class="metric-note">可验证资源上限为同一时段持续通信成功的客户端数；锁 MCU、内存和蓝牙栈内部占用未由当前协议上报，报告不作推断。</p>'
             if record.get("testType") == "ble-concurrency" else "")

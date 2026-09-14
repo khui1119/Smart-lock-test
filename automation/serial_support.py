@@ -17,17 +17,22 @@ def serial_modules():
 
 def list_serial_ports() -> dict[str, Any]:
     _serial, list_ports = serial_modules()
-    ports = [
-        {
-            "device": item.device,
+    ports = []
+    seen: set[str] = set()
+    for item in list_ports.comports():
+        device = str(item.device or "").strip()
+        key = device.upper()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        ports.append({
+            "device": device,
             "description": item.description or "",
             "hwid": item.hwid or "",
             "vid": item.vid,
             "pid": item.pid,
             "serialNumber": item.serial_number or "",
-        }
-        for item in list_ports.comports()
-    ]
+        })
     return {"ok": True, "ports": ports}
 
 

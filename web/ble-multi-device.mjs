@@ -1,3 +1,5 @@
+import { uniqueSerialPorts } from "./performance-log.mjs";
+
 const MAX_DEVICES = 5;
 const STORAGE_KEY = "mqtt-protocol-automation.ble-multi-devices.v1";
 const ENABLED_STORAGE_KEY = `${STORAGE_KEY}.enabled`;
@@ -194,7 +196,7 @@ export function initBleMultiDevice({ postJson, appendOutput, getDefaultAuthKey, 
     refreshButton.disabled = true;
     try {
       const payload = await postJson("/api/performance/ports");
-      ports = payload.ports || [];
+      ports = uniqueSerialPorts(payload.ports);
       rows().forEach((row) => {
         const select = row.querySelector("[data-field=port]");
         fillPortSelect(select, select.value);

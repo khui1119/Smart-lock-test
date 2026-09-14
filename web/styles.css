@@ -801,6 +801,8 @@ body {
   background: #101923;
   color: #dce8f5;
   white-space: pre-wrap;
+  user-select: text;
+  cursor: text;
 }
 
 .shell {
