@@ -683,6 +683,13 @@ body {
   display: none;
 }
 
+.performance-panel-message {
+  display: block;
+  width: 100%;
+  max-width: none;
+  margin: -6px 0 14px;
+}
+
 .ble-multi-result {
   margin: 0 0 18px;
   padding: 16px;

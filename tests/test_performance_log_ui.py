@@ -14,16 +14,27 @@ def test_ble_live_output_is_bounded_and_filters_success_noise():
     module = (ROOT / "web/performance-log.mjs").as_uri()
     script = r"""
 import assert from 'node:assert/strict';
-const {appendBoundedText, bleEventLines, MAX_OUTPUT_LINES, updateOutput} = await import(%MODULE%);
-let frame;
+const {appendBoundedText, bindOutputAutoScroll, bleConcurrencyEventLines, bleEventLines, MAX_OUTPUT_LINES, updateOutput} = await import(%MODULE%);
+let frame, onScroll;
 globalThis.requestAnimationFrame = (callback) => { frame = callback; };
-const log = {textContent: '', scrollTop: 0, scrollHeight: 1200};
+const log = {textContent: '', scrollTop: 900, scrollHeight: 1200, clientHeight: 300,
+  addEventListener: (type, callback) => { if (type === 'scroll') onScroll = callback; }};
+bindOutputAutoScroll(log);
 updateOutput(log, 'latest');
 assert.equal(log.scrollTop, 1200);
 log.scrollHeight = 1500;
 frame();
 assert.equal(log.scrollTop, 1500);
 assert.equal(log.textContent, 'latest');
+log.scrollTop = 800;
+onScroll();
+log.scrollHeight = 1800;
+updateOutput(log, 'new while reading');
+assert.equal(log.scrollTop, 800);
+log.scrollTop = 1500;
+onScroll();
+updateOutput(log, 'following again');
+assert.equal(log.scrollTop, 1800);
 assert.ok(bleEventLines({type:'error',message:'连接失败',code:2})[0].includes('连接失败（code=2）'));
 
 let lines = [];
@@ -36,6 +47,14 @@ assert.deepEqual(bleEventLines({type:'rssi', value:-70}), []);
 assert.ok(bleEventLines({type:'query-result', sequence:3, operation:'all-config', success:false, error:'timeout'})[0].includes('timeout'));
 assert.ok(bleEventLines({type:'progress', stage:'scan', message:'开始扫描目标锁'})[0].includes('开始扫描目标锁'));
 assert.ok(bleEventLines({type:'result', status:'completed', summary:{querySucceeded:99, queryFailed:1, averageRttMs:123.4}})[0].includes('成功 99'));
+assert.deepEqual(bleConcurrencyEventLines({type:'client-receive',port:'COM3',event:{type:'rssi',value:-66}}), []);
+assert.deepEqual(bleConcurrencyEventLines({type:'client-receive',port:'COM3',event:{type:'progress',stage:'stability',message:'长连接稳定性测试运行中'}}), []);
+assert.ok(bleConcurrencyEventLines({type:'client-ready',port:'COM3'})[0].includes('ESP32 已就绪'));
+const failedClient = bleConcurrencyEventLines({type:'client-receive',port:'COM5',event:{type:'error',message:'初始连接失败',code:2}})[0];
+assert.equal(failedClient, '[COM5] [失败] 初始连接失败（code=2）');
+const completed = bleConcurrencyEventLines({type:'concurrency-stage',status:'completed',clientsSucceeded:2,clientsFailed:0,querySucceeded:118,queryFailed:0,lossPercent:0})[0];
+assert.ok(completed.includes('客户端成功 2'));
+assert.ok(!completed.includes('clients'));
 
 let text = '等待开始测试';
 for (let i = 0; i < 1000; i += 1) text = appendBoundedText(text, [`line-${i}`]);
@@ -57,6 +76,16 @@ def test_ble_page_persists_parallel_sessions_for_refresh_recovery():
     assert "pollBleTask(item.key);" in source
     assert 'task.mode === "concurrency"' in source
     assert 'saved[select.id]' in source
+
+
+def test_performance_export_status_is_outside_every_panel_toolbar():
+    source = (ROOT / "web/performance.mjs").read_text(encoding="utf-8")
+    styles = (ROOT / "web/styles.css").read_text(encoding="utf-8")
+    index = (ROOT / "web/index.html").read_text(encoding="utf-8")
+    assert index.count("data-performance-page") == 13
+    assert 'header.after(message)' in source
+    assert 'message.classList.add("performance-panel-message")' in source
+    assert '.performance-panel-message {' in styles
 
 
 def test_ble_concurrency_page_shows_single_run_countdown_and_uses_one_second_polling():

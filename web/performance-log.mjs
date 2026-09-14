@@ -1,5 +1,7 @@
 export const MAX_OUTPUT_LINES = 400;
 const MAX_LINE_LENGTH = 600;
+const BOTTOM_THRESHOLD_PX = 24;
+const outputFollowState = new WeakMap();
 
 export function appendBoundedText(currentText, lines, maxLines = MAX_OUTPUT_LINES) {
   const incoming = (lines || [])
@@ -48,8 +50,73 @@ export function bleEventLines(event) {
   return [];
 }
 
+function withPort(event, text) {
+  return `${event.port ? `[${event.port}] ` : ""}${text}`;
+}
+
+export function bleConcurrencyEventLines(event) {
+  if (!event || typeof event !== "object") return [];
+  if (event.type === "concurrency-stage") {
+    if (event.status === "starting") return [`[并发] ${event.concurrency ?? "-"} 个客户端开始测试`];
+    const succeeded = event.clientsSucceeded ?? "-";
+    const failed = event.clientsFailed ?? "-";
+    const querySucceeded = event.querySucceeded ?? "-";
+    const queryFailed = event.queryFailed ?? "-";
+    const loss = event.lossPercent == null ? "-" : `${event.lossPercent}%`;
+    return [`[并发完成] 客户端成功 ${succeeded}，失败 ${failed}；查询成功 ${querySucceeded}，失败 ${queryFailed}；丢包率 ${loss}`];
+  }
+  if (event.type === "client-ready") return [withPort(event, "ESP32 已就绪")];
+  if (event.type === "client-send") {
+    const command = event.command || {};
+    const detail = event.attempt
+      ? `第 ${event.attempt} 次测试命令`
+      : `测试命令（${command.durationSeconds ?? "-"} 秒，查询间隔 ${command.queryIntervalMs ?? "-"} ms）`;
+    return [withPort(event, `已发送${detail}`)];
+  }
+  if (event.type === "client-retry") {
+    return [withPort(event, `准备第 ${event.attempt ?? "-"} 次重试：${event.error || event.message || "首次连接失败"}`)];
+  }
+  if (["client-error", "client-timeout"].includes(event.type)) {
+    return [withPort(event, `[失败] ${event.error || "测试失败"}`)];
+  }
+  if (event.type === "client-serial-text") {
+    return event.text ? [withPort(event, `串口：${event.text}`)] : [];
+  }
+  if (event.type !== "client-receive" || !event.event) return [];
+  const received = event.event;
+  if (["rssi", "metric"].includes(received.type)) return [];
+  if (received.type === "progress" && received.stage === "stability") return [];
+  if (received.type === "tx-power") {
+    const actual = received.success === true && Number.isFinite(Number(received.actualTxPowerDbm))
+      ? `${received.actualTxPowerDbm} dBm`
+      : "未验证";
+    return [withPort(event, `连接功率 ${actual}`)];
+  }
+  if (received.type === "error") {
+    const code = received.code == null ? "" : `（code=${received.code}）`;
+    return [withPort(event, `[失败] ${received.message || received.error || "测试失败"}${code}`)];
+  }
+  return bleEventLines(received).map((line) => withPort(event, line));
+}
+
+function isNearBottom(output) {
+  return output.scrollHeight - output.scrollTop - output.clientHeight <= BOTTOM_THRESHOLD_PX;
+}
+
+export function bindOutputAutoScroll(output) {
+  if (!output || outputFollowState.has(output)) return;
+  outputFollowState.set(output, isNearBottom(output));
+  output.addEventListener("scroll", () => {
+    outputFollowState.set(output, isNearBottom(output));
+  }, { passive: true });
+}
+
 export function updateOutput(output, text) {
+  const shouldFollow = outputFollowState.get(output) ?? isNearBottom(output);
   output.textContent = text || "";
+  if (!shouldFollow) return;
   output.scrollTop = output.scrollHeight;
-  requestAnimationFrame(() => { output.scrollTop = output.scrollHeight; });
+  requestAnimationFrame(() => {
+    if (outputFollowState.get(output) !== false) output.scrollTop = output.scrollHeight;
+  });
 }
