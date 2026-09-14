@@ -315,6 +315,8 @@ def test_one_connection_collects_healthy_peer_performance_without_group_retry(mo
                         {"type": "sample", "metrics": {"totalMs": 120}},
                         {"type": "query-result", "operation": "heartbeat", "success": True, "rttMs": 18,
                          "elapsedMs": 1000, "requestBytes": 13, "responseBytes": 13},
+                        {"type": "query-result", "operation": "all-config", "success": True, "rttMs": 25,
+                         "elapsedMs": 1000, "requestBytes": 33, "responseBytes": 80},
                         {"type": "result", "status": "completed", "summary": {"querySucceeded": 1,
                          "queryFailed": 0, "dataDurationMs": 1000}},
                     ]
@@ -330,8 +332,11 @@ def test_one_connection_collects_healthy_peer_performance_without_group_retry(mo
         return connection
 
     monkeypatch.setattr(ble_concurrency_runtime, "GROUP_RETRY_SECONDS", 0)
+    monkeypatch.setattr(ble_concurrency_runtime, "CLIENT_RUN_RETRY_SECONDS", 0)
     monkeypatch.setattr(ble_concurrency_runtime, "serial_modules", lambda: (SimpleNamespace(Serial=open_serial), None))
-    monkeypatch.setattr(ble_concurrency_runtime, "_wait_for_hello", lambda *args: {"capabilities": {"connectionTxPower": True}})
+    monkeypatch.setattr(ble_concurrency_runtime, "_wait_for_hello", lambda *args: {
+        "capabilities": {"connectionTxPower": True, "stabilityBusinessWorkload": True}
+    })
     config = ble_concurrency_runtime.build_config({"ports": ["COM3", "COM5"], "target": "LOCK-A", "authKey": "01234567890123456789012345678901", "stageDurationSeconds": 300})
     session = ble_concurrency_runtime.BleConcurrencySession("TOTAL1", config)
     started = time.monotonic()
@@ -342,12 +347,76 @@ def test_one_connection_collects_healthy_peer_performance_without_group_retry(mo
     assert session.summary["clientsFailed"] == 1
     assert session.summary["clientsStopped"] == 0
     assert session.summary["querySucceeded"] == 1
+    assert session.summary["businessSent"] == 1
+    assert session.summary["businessSucceeded"] == 1
+    assert session.summary["businessAverageRttMs"] == 25
     assert session.summary["averageRttMs"] == 18
     assert session.summary["maxConnectionTotalMs"] == 120
     assert session.summary["verifiedConcurrentClients"] == 1
     assert not session.stop_event.is_set()
     assert [command["command"] for command in connections["COM5"].written] == ["run"]
     assert connections["COM5"].written[0]["durationSeconds"] == 300
+    assert connections["COM5"].written[0]["businessTrafficEnabled"] is True
+    assert connections["COM5"].written[0]["businessMinIntervalMs"] == 1000
+    assert connections["COM5"].written[0]["businessMaxIntervalMs"] == 1000
+
+
+def test_only_failed_client_retries_while_healthy_client_keeps_its_run(monkeypatch):
+    connections = {}
+
+    class Connection(_FakeConnection):
+        def write(self, raw):
+            super().write(raw)
+            command = self.written[-1]
+            if command["command"] != "run":
+                return
+            run_count = sum(item["command"] == "run" for item in self.written)
+            if self.port == "COM3" and run_count == 1:
+                events = [
+                    {"type": "progress", "stage": "connect"},
+                    {"type": "error", "message": "稳定性测试初始连接失败", "code": 13},
+                    {"type": "result", "status": "failed", "summary": {"connectError": 13}},
+                ]
+            else:
+                events = [
+                    {"type": "tx-power", "scope": "connection", "success": True,
+                     "requestedTxPowerDbm": 9, "actualTxPowerDbm": 9},
+                    {"type": "sample", "metrics": {"totalMs": 120}},
+                    {"type": "query-result", "operation": "heartbeat", "success": True,
+                     "rttMs": 18, "elapsedMs": 1000},
+                    {"type": "result", "status": "completed",
+                     "summary": {"querySucceeded": 1, "queryFailed": 0, "dataDurationMs": 1000}},
+                ]
+            self.lines.extend(json.dumps(event).encode() for event in events)
+
+        def readline(self):
+            time.sleep(.002)
+            return super().readline()
+
+    def open_serial(**kwargs):
+        connection = Connection(kwargs["port"])
+        connections[kwargs["port"]] = connection
+        return connection
+
+    monkeypatch.setattr(ble_concurrency_runtime, "CLIENT_RUN_RETRY_SECONDS", 0)
+    monkeypatch.setattr(ble_concurrency_runtime, "serial_modules", lambda: (SimpleNamespace(Serial=open_serial), None))
+    monkeypatch.setattr(ble_concurrency_runtime, "_wait_for_hello", lambda *args: {
+        "version": "ESP32_BLE_1.1.10", "capabilities": {"connectionTxPower": True}
+    })
+    config = ble_concurrency_runtime.build_config({
+        "ports": ["COM3", "COM5"], "target": "LOCK-A",
+        "authKey": "01234567890123456789012345678901", "stageDurationSeconds": 300,
+    })
+    session = ble_concurrency_runtime.BleConcurrencySession("RETRY1", config)
+
+    session._run()
+
+    assert session.summary["clientsSucceeded"] == 2
+    assert session.summary["clientsFailed"] == 0
+    assert session.summary["initialConnectionFailures"] == 1
+    assert sum(item["command"] == "run" for item in connections["COM3"].written) == 2
+    assert sum(item["command"] == "run" for item in connections["COM5"].written) == 1
+    assert connections["COM3"].written[0]["businessTrafficEnabled"] is False
 
 
 def test_concurrency_run_starts_all_selected_ports_in_one_stage(monkeypatch):
@@ -482,10 +551,11 @@ def test_concurrency_waits_for_all_handshakes_before_any_run(monkeypatch, failed
 @pytest.mark.parametrize("mode", [
     "recover", "exhaust", "auth", "missing-result",
 ])
-def test_initial_connection_failure_is_not_hidden_by_group_retry(monkeypatch, mode):
+def test_initial_connection_failure_retries_only_when_firmware_returns_terminal_result(monkeypatch, mode):
     clock = [0.0]
     monkeypatch.setattr(ble_concurrency_runtime.time, "monotonic", lambda: clock[0])
     monkeypatch.setattr(ble_concurrency_runtime, "GROUP_RETRY_SECONDS", 0)
+    monkeypatch.setattr(ble_concurrency_runtime, "CLIENT_RUN_RETRY_SECONDS", 0)
 
     class Connection(_FakeConnection):
         def write(self, raw):
@@ -518,10 +588,11 @@ def test_initial_connection_failure_is_not_hidden_by_group_retry(monkeypatch, mo
     session._run()
     runs = [item for item in connection.written if item["command"] == "run"]
     result = session.summary["stages"][0]["clients"][0]
-    assert len(runs) == 1
-    assert result["status"] == "failed"
-    assert session.state == "failed"
-    assert len(result["startupErrors"]) == (0 if mode == "auth" else 1)
+    expected_runs = {"recover": 2, "exhaust": 3, "auth": 1, "missing-result": 1}[mode]
+    assert len(runs) == expected_runs
+    assert result["status"] == ("completed" if mode == "recover" else "failed")
+    assert session.state == ("completed" if mode == "recover" else "failed")
+    assert len(result["startupErrors"]) == ({"recover": 1, "exhaust": 3, "auth": 0, "missing-result": 1}[mode])
 
 
 def test_concurrency_client_failure_does_not_stop_peer(monkeypatch):
@@ -693,13 +764,14 @@ def test_initial_failure_keeps_successful_peer_without_group_retry(monkeypatch):
             timeline.append(f"{command['command']}-{self.port}-{self.attempt}")
             if command["command"] != "run": return
             if self.port == "COM5" and self.attempt == 1: com5_started.set()
-            if self.port == "COM3" and self.attempt == 1:
+            run_count = sum(item["command"] == "run" for item in self.written)
+            if self.port == "COM3" and run_count == 1:
                 self.lines.extend([
                     json.dumps({"id": command["id"], "type": "progress", "stage": "connect"}).encode(),
                     json.dumps({"id": command["id"], "type": "error", "message": "稳定性测试初始连接失败", "code": 7}).encode(),
                     json.dumps({"id": command["id"], "type": "result", "status": "failed"}).encode(),
                 ])
-            elif self.attempt == 2 or self.port == "COM5":
+            else:
                 self.lines.extend([
                     json.dumps({"id": command["id"], "type": "tx-power", "scope": "connection", "success": True,
                                 "requestedTxPowerDbm": 9, "actualTxPowerDbm": 9}).encode(),
@@ -720,6 +792,7 @@ def test_initial_failure_keeps_successful_peer_without_group_retry(monkeypatch):
         return connection
 
     monkeypatch.setattr(ble_concurrency_runtime, "GROUP_RETRY_SECONDS", 0)
+    monkeypatch.setattr(ble_concurrency_runtime, "CLIENT_RUN_RETRY_SECONDS", 0)
     monkeypatch.setattr(ble_concurrency_runtime, "serial_modules", lambda: (SimpleNamespace(Serial=open_serial), None))
     monkeypatch.setattr(ble_concurrency_runtime, "_wait_for_hello", lambda *args: {"capabilities": {"connectionTxPower": True}})
     config = ble_concurrency_runtime.build_config({"ports": ["COM3", "COM5"], "target": "LOCK-A", "authKey": "01234567890123456789012345678901"})
@@ -731,8 +804,8 @@ def test_initial_failure_keeps_successful_peer_without_group_retry(monkeypatch):
     assert session.summary["stages"][0]["rounds"][0]["clients"]
     assert any(c["status"] == "completed" for c in session.summary["stages"][0]["rounds"][0]["clients"])
     assert opened == {"COM3": 1, "COM5": 1}
-    assert session.state == "failed"
-    assert session.summary["clientsSucceeded"] == 1
+    assert session.state == "completed"
+    assert session.summary["clientsSucceeded"] == 2
     assert session.summary["initialConnectionFailures"] == 1
 
 

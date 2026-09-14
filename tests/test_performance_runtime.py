@@ -1095,6 +1095,9 @@ def test_ble_concurrency_report_exposes_connection_rtt_reliability_and_capacity(
                           "minConnectionTotalMs": 320, "averageConnectionTotalMs": 320, "maxConnectionTotalMs": 320,
                           "minRttMs": 18, "averageRttMs": 25, "p95RttMs": 42, "maxRttMs": 80,
                           "concurrentOverlapMs": 300000, "heartbeatTransactionsPerSecond": 1,
+                          "businessSent": 300, "businessSucceeded": 300, "businessFailed": 0,
+                          "businessMinRttMs": 20, "businessAverageRttMs": 30, "businessP95RttMs": 50,
+                          "businessMaxRttMs": 70, "businessTransactionsPerSecond": 1, "businessFailureRate": 0,
                           "lossPercent": 0.333, "disconnects": 0, "reconnects": 0},
               "evaluation": {"message": "通过", "checks": []}}
     html = performance_reporting._html({"generatedAt": "now", "record": record})
@@ -1104,6 +1107,8 @@ def test_ble_concurrency_report_exposes_connection_rtt_reliability_and_capacity(
         assert "请求/稳定并发客户端数" in text
         assert "连接准备最短/平均/最长" in text
         assert "心跳 RTT 最短/平均/P95/最长" in text
+        assert "业务指令发送/成功/失败" in text
+        assert "业务指令 RTT 最短/平均/P95/最长" in text
         assert "锁 MCU、内存和蓝牙栈内部占用" in text
 
 
@@ -1650,15 +1655,32 @@ def test_host_summarizes_stability_connection_and_heartbeat_response_time():
     assert summary["downlinkBytes"] == 52 and summary["uplinkBytes"] == 39
 
 
+def test_host_summarizes_stability_business_workload_separately_from_heartbeats():
+    summary = performance_reporting.summarize_ble_performance_events("stability", {"dataDurationMs": 4000}, [
+        {"type": "query-result", "operation": "heartbeat", "success": True, "rttMs": 20, "elapsedMs": 1000},
+        {"type": "query-result", "operation": "all-config", "success": True, "rttMs": 30, "elapsedMs": 1500},
+        {"type": "query-result", "operation": "device-info", "success": False, "rttMs": 1000, "elapsedMs": 2500},
+        {"type": "query-result", "operation": "all-config", "success": True, "rttMs": 50, "elapsedMs": 3500},
+    ])
+
+    assert summary["querySent"] == 1
+    assert summary["businessSent"] == 3
+    assert summary["businessSucceeded"] == 2
+    assert summary["businessFailed"] == 1
+    assert summary["businessFailureRate"] == pytest.approx(33.333)
+    assert (summary["businessMinRttMs"], summary["businessAverageRttMs"], summary["businessP95RttMs"], summary["businessMaxRttMs"]) == (30, 40, 50, 50)
+    assert summary["businessTransactionsPerSecond"] == .75
+
+
 def test_ble_concurrency_evaluation_requires_capacity_connection_rtt_reliability_and_no_disconnects():
     summary = {"requestedConcurrentClients": 3, "verifiedConcurrentClients": 3, "clientsFailed": 0,
                "initialConnectionFailures": 0, "maxConnectionTotalMs": 800, "p95RttMs": 60,
-               "lossPercent": 0, "disconnects": 0}
+               "lossPercent": 0, "businessFailureRate": 0, "disconnects": 0}
     evaluation = performance_reporting.evaluate_ble_result("ble-concurrency", summary, {})
     assert evaluation["passed"]
     assert [item["name"] for item in evaluation["checks"]] == [
         "客户端失败数", "初始连接失败次数", "稳定并发客户端数", "最慢连接准备总时长",
-        "最差客户端心跳 P95 RTT", "心跳失败率", "断线次数",
+        "最差客户端心跳 P95 RTT", "心跳失败率", "业务指令失败率", "断线次数",
     ]
 
 

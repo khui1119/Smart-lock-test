@@ -72,12 +72,16 @@ export function bleConcurrencyEventLines(event) {
   if (event.type === "client-serial-retry") return [withPort(event, `串口打开失败，准备第 ${event.attempt ?? "-"} 次尝试：${event.error || "未知错误"}`)];
   if (event.type === "client-ready-retry") return [withPort(event, `ESP32 尚未恢复命令就绪，准备第 ${event.attempt ?? "-"} 次重新打开串口`)];
   if (event.type === "client-connect-delay") return [withPort(event, `串口已同步就绪，${event.delaySeconds ?? "-"} 秒后错峰发起建链；稳定性测试仍并发运行`)];
-  if (event.type === "client-ready") return [withPort(event, "ESP32 已就绪")];
+  if (event.type === "client-ready") {
+    const version = event.firmwareVersion ? `（${event.firmwareVersion}）` : "";
+    const compatibility = event.businessWorkloadSupported === false ? "，当前固件不支持并发业务流量和逐条心跳 RTT" : "";
+    return [withPort(event, `ESP32 已就绪${version}${compatibility}`)];
+  }
   if (event.type === "client-send") {
     const command = event.command || {};
     const detail = event.attempt
       ? `第 ${event.attempt} 次测试命令`
-      : `测试命令（单连接数据持续 ${command.requestedDurationSeconds ?? command.durationSeconds ?? "-"} 秒，心跳间隔 ${command.queryIntervalMs ?? "-"} ms）`;
+      : `测试命令（数据持续 ${command.requestedDurationSeconds ?? command.durationSeconds ?? "-"} 秒，心跳/业务间隔 ${command.queryIntervalMs ?? "-"} ms）`;
     return [withPort(event, `已发送${detail}`)];
   }
   if (event.type === "client-retry") {
@@ -102,6 +106,9 @@ export function bleConcurrencyEventLines(event) {
   if (received.type === "error") {
     const code = received.code == null ? "" : `（code=${received.code}）`;
     return [withPort(event, `[失败] ${received.message || received.error || "测试失败"}${code}`)];
+  }
+  if (received.type === "initial-connect-retry") {
+    return [withPort(event, `连接超时，等待 ${received.delayMs ?? "-"} ms 后进行第 ${received.attempt ?? "-"} 次尝试`)];
   }
   return bleEventLines(received).map((line) => withPort(event, line));
 }

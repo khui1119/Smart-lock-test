@@ -59,14 +59,17 @@ assert.ok(bleEventLines({type:'result', status:'completed', summary:{querySuccee
 assert.deepEqual(bleConcurrencyEventLines({type:'client-receive',port:'COM3',event:{type:'rssi',value:-66}}), []);
 assert.deepEqual(bleConcurrencyEventLines({type:'client-receive',port:'COM3',event:{type:'progress',stage:'stability',message:'长连接稳定性测试运行中'}}), []);
 assert.ok(bleConcurrencyEventLines({type:'client-ready',port:'COM3'})[0].includes('ESP32 已就绪'));
+assert.ok(bleConcurrencyEventLines({type:'client-ready',port:'COM3',firmwareVersion:'ESP32_BLE_1.1.12'})[0].includes('1.1.12'));
+assert.ok(bleConcurrencyEventLines({type:'client-ready',port:'COM3',firmwareVersion:'ESP32_BLE_1.1.10',businessWorkloadSupported:false})[0].includes('不支持并发业务流量'));
 assert.ok(bleConcurrencyEventLines({type:'concurrency-abort',port:'COM3',error:'认证失败'})[0].includes('整轮等待超时'));
 assert.ok(bleConcurrencyEventLines({type:'concurrency-retry',attempt:2})[0].includes('第 2 轮同步重试'));
 assert.ok(bleConcurrencyEventLines({type:'client-serial-retry',port:'COM5',attempt:2,error:'端口占用'})[0].includes('串口打开失败'));
 assert.ok(bleConcurrencyEventLines({type:'client-ready-retry',port:'COM5',attempt:2})[0].includes('重新打开串口'));
 assert.ok(bleConcurrencyEventLines({type:'client-connect-delay',port:'COM22',delaySeconds:2})[0].includes('仍并发运行'));
-assert.ok(bleConcurrencyEventLines({type:'client-send',port:'COM3',command:{durationSeconds:300,requestedDurationSeconds:300,queryIntervalMs:1000}})[0].includes('单连接数据持续 300 秒'));
+assert.ok(bleConcurrencyEventLines({type:'client-send',port:'COM3',command:{durationSeconds:300,requestedDurationSeconds:300,queryIntervalMs:1000}})[0].includes('数据持续 300 秒'));
 const failedClient = bleConcurrencyEventLines({type:'client-receive',port:'COM5',event:{type:'error',message:'初始连接失败',code:2}})[0];
 assert.equal(failedClient, '[COM5] [失败] 初始连接失败（code=2）');
+assert.ok(bleConcurrencyEventLines({type:'client-receive',port:'COM5',event:{type:'initial-connect-retry',attempt:2,delayMs:500}})[0].includes('第 2 次尝试'));
 const completed = bleConcurrencyEventLines({type:'concurrency-stage',status:'completed',clientsSucceeded:2,clientsFailed:0,querySucceeded:118,queryFailed:0,lossPercent:0})[0];
 assert.ok(completed.includes('客户端成功 2'));
 assert.ok(!completed.includes('clients'));

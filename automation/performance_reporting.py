@@ -113,6 +113,7 @@ def evaluate_ble_result(test_type: str, summary: dict[str, Any], thresholds: dic
             _check("最慢连接准备总时长", summary.get("maxConnectionTotalMs"), "<=", t.get("maxConnectionTotalMs", 10000)),
             _check("最差客户端心跳 P95 RTT", summary.get("p95RttMs"), "<=", t.get("maxHeartbeatP95RttMs", 1000)),
             _check("心跳失败率", summary.get("lossPercent"), "<=", t.get("maxFailureRate", 1)),
+            _check("业务指令失败率", summary.get("businessFailureRate"), "<=", t.get("maxBusinessFailureRate", 1)),
             _check("断线次数", summary.get("disconnects", 0), "<=", t.get("maxDisconnects", 0)),
         ])
     if test_type == "timing":
@@ -129,7 +130,7 @@ def evaluate_ble_result(test_type: str, summary: dict[str, Any], thresholds: dic
         business = summary.get("business") or {}
         business_total = sum(float((item or {}).get("succeeded", 0) or 0) + float((item or {}).get("failed", 0) or 0) for item in business.values())
         business_failed = sum(float((item or {}).get("failed", 0) or 0) for item in business.values())
-        business_failure_rate = business_failed * 100 / business_total if business_total else 0
+        business_failure_rate = float(summary.get("businessFailureRate", business_failed * 100 / business_total if business_total else 0))
         checks.extend([
             _check("心跳失败率", failure_rate, "<=", t.get("maxFailureRate", 1)),
             _check("最大查询 RTT", summary.get("maxRttMs"), "<=", t.get("maxQueryRttMs", 1000)),
@@ -264,6 +265,7 @@ def summarize_ble_performance_events(test_type: str, firmware_summary: dict[str,
         summary["connectionMetrics"] = dict(connection_samples[0]["metrics"])
     if test_type == "stability":
         heartbeat_samples = [item for item in samples if item.get("operation") == "heartbeat"]
+        business_samples = [item for item in samples if item.get("operation") != "heartbeat"]
         succeeded_heartbeats = [item for item in heartbeat_samples if item.get("success") is True]
         heartbeat_rtts = [_number(item.get("rttMs")) for item in succeeded_heartbeats]
         heartbeat_rtts = [value for value in heartbeat_rtts if value is not None]
@@ -289,6 +291,24 @@ def summarize_ble_performance_events(test_type: str, firmware_summary: dict[str,
                 "minRttMs": _number(summary.get("heartbeatRttMinMs")),
                 "averageRttMs": _number(summary.get("heartbeatRttAverageMs")),
                 "maxRttMs": _number(summary.get("heartbeatRttMaxMs")),
+            })
+        if business_samples:
+            succeeded_business = [item for item in business_samples if item.get("success") is True]
+            business_rtts = [_number(item.get("rttMs")) for item in succeeded_business]
+            business_rtts = [value for value in business_rtts if value is not None]
+            elapsed_ms = _number(summary.get("dataDurationMs")) or max(
+                (_number(item.get("elapsedMs")) or 0 for item in business_samples), default=0)
+            summary.update({
+                "businessSent": len(business_samples),
+                "businessSucceeded": len(succeeded_business),
+                "businessFailed": len(business_samples) - len(succeeded_business),
+                "businessFailureRate": round(100.0 * (len(business_samples) - len(succeeded_business)) / len(business_samples), 3),
+                "businessMinRttMs": round(min(business_rtts), 3) if business_rtts else None,
+                "businessAverageRttMs": round(sum(business_rtts) / len(business_rtts), 3) if business_rtts else None,
+                "businessP95RttMs": _percentile(business_rtts, .95),
+                "businessMaxRttMs": round(max(business_rtts), 3) if business_rtts else None,
+                "businessTransactionsPerSecond": round(len(business_samples) * 1000 / elapsed_ms, 3) if elapsed_ms else None,
+                "instructionStats": _ble_instruction_stats(business_samples),
             })
     if test_type in {"stress", "parametersweep"} and samples:
         succeeded = [item for item in samples if item.get("success") is True]
@@ -592,15 +612,25 @@ def _rows(summary: dict[str, Any], test_type: str) -> list[tuple[str, Any]]:
             *([("同步启动时间差（ms）", summary.get("syncStartSpreadMs"))] if "syncStartSpreadMs" in summary else []),
         ]
     if test_type == "ble-concurrency":
+        heartbeat_rtt = (f"{_report_number(summary.get('minRttMs'))} / {_report_number(summary.get('averageRttMs'))} / "
+                         f"{_report_number(summary.get('p95RttMs'))} / {_report_number(summary.get('maxRttMs'))}"
+                         if _number(summary.get("averageRttMs")) is not None else "固件未上报（需 ESP32_BLE_1.1.12）")
+        business_rtt = (f"{_report_number(summary.get('businessMinRttMs'))} / {_report_number(summary.get('businessAverageRttMs'))} / "
+                        f"{_report_number(summary.get('businessP95RttMs'))} / {_report_number(summary.get('businessMaxRttMs'))}"
+                        if _number(summary.get("businessAverageRttMs")) is not None else "固件未上报（需 ESP32_BLE_1.1.12）")
         rows = [("请求/稳定并发客户端数", f"{summary.get('requestedConcurrentClients', '-')} / {summary.get('verifiedConcurrentClients', '-') }"),
                 ("客户端成功/失败/自动停止（次）", f"{summary.get('clientsSucceeded', 0)} / {summary.get('clientsFailed', 0)} / {summary.get('clientsStopped', 0)}"),
                 ("初始连接失败次数", summary.get("initialConnectionFailures", 0)),
                 ("共同稳定在线时长（ms）", _report_number(summary.get("concurrentOverlapMs"))),
                 ("连接准备最短/平均/最长（ms）", f"{_report_number(summary.get('minConnectionTotalMs'))} / {_report_number(summary.get('averageConnectionTotalMs'))} / {_report_number(summary.get('maxConnectionTotalMs'))}"),
                 ("心跳发送/成功/失败（次）", f"{summary.get('querySent', 0)} / {summary.get('querySucceeded', 0)} / {summary.get('queryFailed', 0)}"),
-                ("心跳 RTT 最短/平均/P95/最长（ms）", f"{_report_number(summary.get('minRttMs'))} / {_report_number(summary.get('averageRttMs'))} / {_report_number(summary.get('p95RttMs'))} / {_report_number(summary.get('maxRttMs'))}"),
+                ("心跳 RTT 最短/平均/P95/最长（ms）", heartbeat_rtt),
                 ("心跳事务速率（次/s）", _report_number(summary.get("heartbeatTransactionsPerSecond"))),
                 ("心跳失败率（%）", summary.get("lossPercent")),
+                ("业务指令发送/成功/失败（次）", f"{summary.get('businessSent', 0)} / {summary.get('businessSucceeded', 0)} / {summary.get('businessFailed', 0)}"),
+                ("业务指令 RTT 最短/平均/P95/最长（ms）", business_rtt),
+                ("业务指令事务速率（次/s）", _report_number(summary.get("businessTransactionsPerSecond"))),
+                ("业务指令失败率（%）", summary.get("businessFailureRate")),
                 ("断线/重连（次）", f"{summary.get('disconnects', 0)} / {summary.get('reconnects', 0)}"),
                 ("锁内部资源遥测", "协议未上报" if summary.get("lockResourceTelemetryAvailable") is False else "已上报"),
                 ("BLE RSSI 最弱/平均/最强（dBm）", f"{summary.get('rssiMin', '-')} / {summary.get('rssiAverage', '-')} / {summary.get('rssiMax', '-')}")]
@@ -1199,6 +1229,7 @@ def _ble_precondition_rows(record: dict[str, Any]) -> tuple[list[str], list[list
             ("并发压测 · 并发客户端数", (config.get("stages") or [None])[-1]),
             ("并发压测 · 单连接数据持续时长（s）", config.get("stageDurationSeconds")),
             ("并发压测 · 心跳间隔（ms）", config.get("queryIntervalMs")),
+            ("并发压测 · 业务指令间隔（ms）", config.get("queryIntervalMs")),
         ])
     return [name for name, _value in items], [[_report_scalar(value) for _name, value in items]]
 
@@ -1684,11 +1715,13 @@ def _mqtt_concurrency_tables(stages: list[dict[str, Any]]) -> tuple[tuple[list[s
 
 def _ble_round_rows(stages):
     labels = {"completed": "完成", "failed": "失败", "stopped": "已停止", "cancelled": "已取消"}
-    return [[stage.get("concurrency"), round_result.get("attempt"), client.get("port"),
-             labels.get(client.get("status"), client.get("status")),
+    return [[stage.get("concurrency"), round_result.get("attempt"), client.get("port"), client.get("firmwareVersion") or "—",
+             labels.get(client.get("status"), client.get("status")), client.get("initialConnectionFailures", len(client.get("startupErrors") or [])),
              _report_number((client.get("connectionMetrics") or {}).get("totalMs")),
              f"{client.get('querySucceeded', 0)} / {client.get('queryFailed', 0)}",
              f"{_report_number(client.get('minRttMs'))} / {_report_number(client.get('averageRttMs'))} / {_report_number(client.get('p95RttMs'))} / {_report_number(client.get('maxRttMs'))}",
+             f"{client.get('businessSucceeded', 0)} / {client.get('businessFailed', 0)}",
+             f"{_report_number(client.get('businessMinRttMs'))} / {_report_number(client.get('businessAverageRttMs'))} / {_report_number(client.get('businessP95RttMs'))} / {_report_number(client.get('businessMaxRttMs'))}",
              f"{client.get('disconnects', 0)} / {client.get('reconnects', 0)}", client.get("error") or "—"]
             for stage in stages for round_result in stage.get("rounds", []) for client in round_result.get("clients", [])]
 
@@ -1711,7 +1744,7 @@ def _concurrency_details_markdown(record: dict[str, Any]) -> list[str]:
         headers = ["BLE 客户端数", "客户端成功/失败/自动停止", "心跳响应成功/失败（次）", "丢包率(%)", "RSSI 最弱/平均/最强(dBm)"]
         rows = [[stage.get("concurrency"), f"{stage.get('clientsSucceeded', 0)} / {stage.get('clientsFailed', 0)} / {stage.get('clientsStopped', 0)}", f"{stage.get('querySucceeded', 0)} / {stage.get('queryFailed', 0)}", stage.get("lossPercent"), f"{stage.get('rssiMin', '-')} / {stage.get('rssiAverage', '-')} / {stage.get('rssiMax', '-')}" ] for stage in stages]
     if record.get("testType") == "ble-concurrency" and _ble_round_rows(stages):
-        headers = ["并发数", "轮次", "串口", "客户端结果", "连接准备总时长（ms）", "心跳成功/失败（次）", "心跳 RTT 最短/平均/P95/最长（ms）", "断线/重连", "原因"]
+        headers = ["并发数", "轮次", "串口", "固件版本", "客户端结果", "初始连接失败（次）", "连接准备总时长（ms）", "心跳成功/失败（次）", "心跳 RTT 最短/平均/P95/最长（ms）", "业务成功/失败（次）", "业务 RTT 最短/平均/P95/最长（ms）", "断线/重连", "原因"]
         rows = _ble_round_rows(stages)
     lines = ["", "## 并发结果", "", "| " + " | ".join(headers) + " |", "|" + "|".join("---" for _ in headers) + "|"]
     lines.extend("| " + " | ".join(str(value) for value in row) + " |" for row in rows)
@@ -1736,7 +1769,7 @@ def _concurrency_details_html(record: dict[str, Any]) -> str:
         headers = ["BLE 客户端数", "客户端成功/失败/自动停止", "心跳响应成功/失败（次）", "丢包率(%)", "RSSI 最弱/平均/最强(dBm)"]
         rows = [[stage.get("concurrency"), f"{stage.get('clientsSucceeded', 0)} / {stage.get('clientsFailed', 0)} / {stage.get('clientsStopped', 0)}", f"{stage.get('querySucceeded', 0)} / {stage.get('queryFailed', 0)}", stage.get("lossPercent"), f"{stage.get('rssiMin', '-')} / {stage.get('rssiAverage', '-')} / {stage.get('rssiMax', '-')}" ] for stage in stages]
     if record.get("testType") == "ble-concurrency" and _ble_round_rows(stages):
-        headers = ["并发数", "轮次", "串口", "客户端结果", "连接准备总时长（ms）", "心跳成功/失败（次）", "心跳 RTT 最短/平均/P95/最长（ms）", "断线/重连", "原因"]
+        headers = ["并发数", "轮次", "串口", "固件版本", "客户端结果", "初始连接失败（次）", "连接准备总时长（ms）", "心跳成功/失败（次）", "心跳 RTT 最短/平均/P95/最长（ms）", "业务成功/失败（次）", "业务 RTT 最短/平均/P95/最长（ms）", "断线/重连", "原因"]
         rows = _ble_round_rows(stages)
     note = ('<p class="metric-note">可验证资源上限为同一时段持续通信成功的客户端数；锁 MCU、内存和蓝牙栈内部占用未由当前协议上报，报告不作推断。</p>'
             if record.get("testType") == "ble-concurrency" else "")
