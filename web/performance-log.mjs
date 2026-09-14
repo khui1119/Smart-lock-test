@@ -63,8 +63,12 @@ export function bleConcurrencyEventLines(event) {
     const querySucceeded = event.querySucceeded ?? "-";
     const queryFailed = event.queryFailed ?? "-";
     const loss = event.lossPercent == null ? "-" : `${event.lossPercent}%`;
-    return [`[并发完成] 客户端成功 ${succeeded}，失败 ${failed}；查询成功 ${querySucceeded}，失败 ${queryFailed}；丢包率 ${loss}`];
+    const label = event.status === "completed" ? "并发完成" : event.status === "stopped" ? "并发已停止" : "并发失败";
+    return [`[${label}] 客户端成功 ${succeeded}，失败 ${failed}；查询成功 ${querySucceeded}，失败 ${queryFailed}；丢包率 ${loss}`];
   }
+  if (event.type === "concurrency-abort") return [`[并发] ${event.port || "客户端"} 失败，正在自动停止同组其他客户端：${event.error || "测试失败"}`];
+  if (event.type === "concurrency-retry") return [`[并发] 全部客户端已停止，等待门锁恢复广播后开始第 ${event.attempt ?? "-"} 轮同步重试`];
+  if (event.type === "client-serial-retry") return [withPort(event, `串口打开失败，准备第 ${event.attempt ?? "-"} 次尝试：${event.error || "未知错误"}`)];
   if (event.type === "client-ready") return [withPort(event, "ESP32 已就绪")];
   if (event.type === "client-send") {
     const command = event.command || {};

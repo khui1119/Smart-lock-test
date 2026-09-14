@@ -406,33 +406,31 @@ def test_concurrency_waits_for_all_handshakes_before_any_run(monkeypatch, failed
 
 
 @pytest.mark.parametrize("mode,expected_runs,expected_status", [
-    ("recover", 3, "completed"), ("exhaust", 3, "failed"),
-    ("auth", 1, "failed"), ("missing-result", 1, "failed"),
+    ("recover", 2, "completed"), ("exhaust", 3, "failed"),
+    ("auth", 1, "failed"), ("missing-result", 3, "failed"),
 ])
-def test_initial_connection_retry_is_bounded_and_keeps_failure_evidence(monkeypatch, mode, expected_runs, expected_status):
+def test_initial_connection_group_retry_is_bounded_and_keeps_failure_evidence(monkeypatch, mode, expected_runs, expected_status):
     clock = [0.0]
     monkeypatch.setattr(ble_concurrency_runtime.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(ble_concurrency_runtime, "GROUP_RETRY_SECONDS", 0)
 
     class Connection(_FakeConnection):
         def write(self, raw):
             cmd = json.loads(raw)
             self.written.append(cmd)
             if cmd["command"] != "run": return
-            n = len(self.written)
+            n = sum(item["command"] == "run" for item in self.written)
             if mode == "recover" and n == 2:
-                events = [{"type": "error", "code": -3, "message": "busy"}]
-            elif mode == "recover" and n == 3:
                 events = [{"type": "tx-power", "scope": "connection", "success": True, "requestedTxPowerDbm": 9, "actualTxPowerDbm": 9},
                           {"type": "result", "status": "completed", "summary": {"querySucceeded": 3}}]
-                # A late terminal result from the prior attempt must be ignored.
-                self.lines.append(b'{"type":"result","id":"RETRY1","status":"failed"}')
             else:
                 events = [{"type": "progress", "stage": "auth" if mode == "auth" else "connect"},
                           {"type": "error", "message": "稳定性测试初始连接失败", "code": 2}]
                 if mode == "recover":
                     events.insert(1, {"type": "tx-power", "scope": "connection", "success": True,
                                       "requestedTxPowerDbm": 9, "actualTxPowerDbm": 9})
-                if mode != "missing-result": events.append({"type": "result", "status": "failed", "summary": {"connectError": 2}})
+                if mode not in {"auth", "missing-result"}:
+                    events.append({"type": "result", "status": "failed", "summary": {"connectError": 2}})
             self.lines.extend(json.dumps({**event, "id": cmd["id"]}).encode() for event in events)
 
         def readline(self):
@@ -444,14 +442,145 @@ def test_initial_connection_retry_is_bounded_and_keeps_failure_evidence(monkeypa
     monkeypatch.setattr(ble_concurrency_runtime, "_wait_for_hello", lambda *args: {"capabilities": {"connectionTxPower": True}})
     config = ble_concurrency_runtime.build_config({"ports": ["COM3"], "target": "LOCK-A", "authKey": "01234567890123456789012345678901"})
     session = ble_concurrency_runtime.BleConcurrencySession("RETRY1", config)
-    results = []
-    session._run_board("COM3", 1, results)
-    assert len(connection.written) == expected_runs
-    assert results[0]["status"] == expected_status
-    assert len(results[0]["startupErrors"]) == (0 if mode == "auth" else 3 if mode == "exhaust" else 1)
+    session._run()
+    runs = [item for item in connection.written if item["command"] == "run"]
+    result = session.summary["stages"][0]["clients"][0]
+    assert len(runs) == expected_runs
+    assert result["status"] == expected_status
+    assert session.state == expected_status
+    assert len(result["startupErrors"]) == (0 if mode == "auth" else 3 if mode in {"exhaust", "missing-result"} else 1)
     if mode == "recover":
-        assert connection.written[0]["id"] != connection.written[1]["id"]
-        assert connection.written[1]["id"] == connection.written[2]["id"]
-        assert results[0]["querySucceeded"] == 3
+        assert runs[0]["id"] != runs[1]["id"]
+        assert result["querySucceeded"] == 3
         from automation.performance_reporting import evaluate_ble_result
         assert not evaluate_ble_result("ble-concurrency", {"clientsFailed": 0, "initialConnectionFailures": 1, "lossPercent": 0})["passed"]
+
+
+def test_concurrency_client_failure_automatically_stops_peer(monkeypatch):
+    connections: dict[str, _FakeConnection] = {}
+
+    class Connection(_FakeConnection):
+        def write(self, raw):
+            super().write(raw)
+            command = self.written[-1]
+            if command["command"] == "run" and self.port == "COM3":
+                self.lines.extend([
+                    json.dumps({"id": command["id"], "type": "progress", "stage": "auth"}).encode(),
+                    json.dumps({"id": command["id"], "type": "error", "message": "认证失败"}).encode(),
+                ])
+
+    def open_serial(**kwargs):
+        connection = Connection(kwargs["port"])
+        connections[kwargs["port"]] = connection
+        return connection
+
+    monkeypatch.setattr(ble_concurrency_runtime, "serial_modules", lambda: (SimpleNamespace(Serial=open_serial), None))
+    monkeypatch.setattr(ble_concurrency_runtime, "_wait_for_hello", lambda *args: {"capabilities": {"connectionTxPower": True}})
+    config = ble_concurrency_runtime.build_config({"ports": ["COM3", "COM5"], "target": "LOCK-A", "authKey": "01234567890123456789012345678901", "stageDurationSeconds": 60})
+    session = ble_concurrency_runtime.BleConcurrencySession("AUTOSTOP", config)
+    started = time.monotonic()
+
+    session._run()
+
+    assert time.monotonic() - started < 1
+    assert session.state == "failed"
+    assert session.error == "认证失败"
+    assert session.stop_event.is_set() is False
+    assert all(any(item["command"] == "stop" for item in connection.written) for connection in connections.values())
+    assert not session.connections
+
+
+def test_concurrency_retries_serial_open_before_failing_stage(monkeypatch):
+    attempts = 0
+    connection = _FakeConnection("COM3")
+    original_write = connection.write
+
+    def write(raw):
+        original_write(raw)
+        command = connection.written[-1]
+        if command["command"] == "run":
+            connection.lines.extend([
+                json.dumps({"id": command["id"], "type": "tx-power", "scope": "connection", "success": True,
+                            "requestedTxPowerDbm": 9, "actualTxPowerDbm": 9}).encode(),
+                json.dumps({"id": command["id"], "type": "result", "status": "completed", "summary": {"querySucceeded": 1}}).encode(),
+            ])
+
+    connection.write = write  # type: ignore[method-assign]
+
+    def open_serial(**_kwargs):
+        nonlocal attempts
+        attempts += 1
+        if attempts < 3: raise OSError("端口暂时占用")
+        return connection
+
+    monkeypatch.setattr(ble_concurrency_runtime, "SERIAL_OPEN_RETRY_SECONDS", 0)
+    monkeypatch.setattr(ble_concurrency_runtime, "serial_modules", lambda: (SimpleNamespace(Serial=open_serial), None))
+    monkeypatch.setattr(ble_concurrency_runtime, "_wait_for_hello", lambda *args: {"capabilities": {"connectionTxPower": True}})
+    config = ble_concurrency_runtime.build_config({"ports": ["COM3"], "target": "LOCK-A", "authKey": "01234567890123456789012345678901"})
+    session = ble_concurrency_runtime.BleConcurrencySession("SERIAL1", config)
+
+    session._run()
+
+    assert attempts == 3
+    assert session.state == "completed"
+    assert len([event for event in session.events if event["type"] == "client-serial-retry"]) == 2
+
+
+def test_initial_failure_stops_all_clients_before_group_retry(monkeypatch):
+    timeline: list[str] = []
+    opened = {"COM3": 0, "COM5": 0}
+    connections: list[_FakeConnection] = []
+    com5_started = threading.Event()
+
+    class Connection(_FakeConnection):
+        def __init__(self, port, attempt):
+            super().__init__(port)
+            self.attempt = attempt
+
+        def write(self, raw):
+            super().write(raw)
+            command = self.written[-1]
+            timeline.append(f"{command['command']}-{self.port}-{self.attempt}")
+            if command["command"] != "run": return
+            if self.port == "COM5" and self.attempt == 1: com5_started.set()
+            if self.port == "COM3" and self.attempt == 1:
+                self.lines.extend([
+                    json.dumps({"id": command["id"], "type": "progress", "stage": "connect"}).encode(),
+                    json.dumps({"id": command["id"], "type": "error", "message": "稳定性测试初始连接失败", "code": 7}).encode(),
+                    json.dumps({"id": command["id"], "type": "result", "status": "failed"}).encode(),
+                ])
+            elif self.attempt == 2:
+                self.lines.extend([
+                    json.dumps({"id": command["id"], "type": "tx-power", "scope": "connection", "success": True,
+                                "requestedTxPowerDbm": 9, "actualTxPowerDbm": 9}).encode(),
+                    json.dumps({"id": command["id"], "type": "result", "status": "completed", "summary": {"querySucceeded": 1}}).encode(),
+                ])
+
+        def readline(self):
+            if self.port == "COM3" and self.attempt == 1 and self.lines:
+                assert com5_started.wait(1)
+            return super().readline()
+
+    def open_serial(**kwargs):
+        port = kwargs["port"]
+        opened[port] += 1
+        timeline.append(f"open-{port}-{opened[port]}")
+        connection = Connection(port, opened[port])
+        connections.append(connection)
+        return connection
+
+    monkeypatch.setattr(ble_concurrency_runtime, "GROUP_RETRY_SECONDS", 0)
+    monkeypatch.setattr(ble_concurrency_runtime, "serial_modules", lambda: (SimpleNamespace(Serial=open_serial), None))
+    monkeypatch.setattr(ble_concurrency_runtime, "_wait_for_hello", lambda *args: {"capabilities": {"connectionTxPower": True}})
+    config = ble_concurrency_runtime.build_config({"ports": ["COM3", "COM5"], "target": "LOCK-A", "authKey": "01234567890123456789012345678901"})
+    session = ble_concurrency_runtime.BleConcurrencySession("GROUP1", config)
+
+    session._run()
+
+    second_open = min(timeline.index("open-COM3-2"), timeline.index("open-COM5-2"))
+    assert timeline.index("stop-COM3-1") < second_open
+    assert timeline.index("stop-COM5-1") < second_open
+    assert opened == {"COM3": 2, "COM5": 2}
+    assert session.state == "completed"
+    assert session.summary["clientsSucceeded"] == 2
+    assert session.summary["initialConnectionFailures"] == 1

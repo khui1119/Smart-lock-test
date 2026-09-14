@@ -50,6 +50,9 @@ assert.ok(bleEventLines({type:'result', status:'completed', summary:{querySuccee
 assert.deepEqual(bleConcurrencyEventLines({type:'client-receive',port:'COM3',event:{type:'rssi',value:-66}}), []);
 assert.deepEqual(bleConcurrencyEventLines({type:'client-receive',port:'COM3',event:{type:'progress',stage:'stability',message:'长连接稳定性测试运行中'}}), []);
 assert.ok(bleConcurrencyEventLines({type:'client-ready',port:'COM3'})[0].includes('ESP32 已就绪'));
+assert.ok(bleConcurrencyEventLines({type:'concurrency-abort',port:'COM3',error:'认证失败'})[0].includes('自动停止'));
+assert.ok(bleConcurrencyEventLines({type:'concurrency-retry',attempt:2})[0].includes('第 2 轮同步重试'));
+assert.ok(bleConcurrencyEventLines({type:'client-serial-retry',port:'COM5',attempt:2,error:'端口占用'})[0].includes('串口打开失败'));
 const failedClient = bleConcurrencyEventLines({type:'client-receive',port:'COM5',event:{type:'error',message:'初始连接失败',code:2}})[0];
 assert.equal(failedClient, '[COM5] [失败] 初始连接失败（code=2）');
 const completed = bleConcurrencyEventLines({type:'concurrency-stage',status:'completed',clientsSucceeded:2,clientsFailed:0,querySucceeded:118,queryFailed:0,lossPercent:0})[0];
