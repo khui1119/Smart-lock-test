@@ -455,8 +455,16 @@ body {
 }
 
 #blePerformanceWorkspace .performance-panel-head .performance-actions {
-  flex-wrap: wrap;
-  padding-inline-end: 24px;
+  flex-wrap: nowrap;
+  padding-inline-end: 0;
+}
+
+.performance-panel-head .performance-actions .performance-state {
+  flex: 1 1 110px;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .performance-dialog.ble-offline-dialog {
@@ -480,7 +488,7 @@ body {
 .ble-offline-dialog a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 @media (max-width: 760px) {
-  #blePerformanceWorkspace .performance-panel-head .performance-actions { padding-inline-end: 0; }
+  #blePerformanceWorkspace .performance-panel-head .performance-actions { flex-wrap: wrap; }
 }
 
 .performance-state {

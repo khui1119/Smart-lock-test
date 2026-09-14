@@ -20,6 +20,7 @@ GROUP_RETRY_SECONDS = 2.0
 SERIAL_OPEN_ATTEMPTS = 3
 SERIAL_OPEN_RETRY_SECONDS = 0.5
 INITIAL_RESULT_GRACE_SECONDS = 3.0
+STOP_RESULT_MAX_READS = 44
 SESSIONS: dict[str, "BleConcurrencySession"] = {}
 LOCK = threading.Lock()
 
@@ -152,9 +153,11 @@ class BleConcurrencySession:
                 query_ok = sum(int(result.get("querySucceeded") or 0) for result in results)
                 query_failed = sum(int(result.get("queryFailed") or 0) for result in results)
                 clients_succeeded = sum(result.get("status") == "completed" for result in results)
+                clients_failed = sum(result.get("status") == "failed" for result in results)
+                clients_stopped = sum(result.get("status") in {"cancelled", "stopped"} for result in results)
                 stage_result = {
                     "concurrency": stage, "durationSeconds": round(finished - started, 3), "clients": results,
-                    "clientsSucceeded": clients_succeeded, "clientsFailed": stage - clients_succeeded,
+                    "clientsSucceeded": clients_succeeded, "clientsFailed": clients_failed, "clientsStopped": clients_stopped,
                     "querySucceeded": query_ok, "queryFailed": query_failed,
                     "initialConnectionFailures": sum(len(result.get("startupErrors", [])) for result in results),
                     "lossPercent": round(query_failed * 100 / (query_ok + query_failed), 3) if query_ok + query_failed else 100.0,
@@ -170,13 +173,21 @@ class BleConcurrencySession:
                 if stage_result["clientsFailed"] and not self.stop_event.is_set():
                     failed = [result for result in results if result.get("status") != "completed"]
                     preferred = next((result for result in failed if result.get("startupErrors")), failed[0] if failed else {})
-                    self.error = preferred.get("error") or "并发客户端失败，已自动停止全部客户端"
+                    startup_errors = preferred.get("startupErrors") or []
+                    timed_out = [item for item in startup_errors if item.get("stage") == "connect" and item.get("code") == 13]
+                    connected_peers = sum(result.get("lastStage") in {"service", "notify", "auth", "stability"} for result in results if result is not preferred)
+                    if len(timed_out) == GROUP_ATTEMPTS and connected_peers:
+                        self.error = (f"{preferred.get('port')} 连续 {GROUP_ATTEMPTS} 次连接超时（code=13）；"
+                                      f"同轮已有 {connected_peers} 个客户端完成连接，可能已达到门锁并发连接上限")
+                    else:
+                        self.error = preferred.get("error") or "并发客户端失败，已自动停止全部客户端"
                     break
             all_rssi = [value for stage in stage_results for client in stage["clients"] for value in client.get("rssi", [])]
             self.summary = {
                 "stages": stage_results, "stagesCompleted": len(stage_results),
                 "clientsSucceeded": sum(stage["clientsSucceeded"] for stage in stage_results),
                 "clientsFailed": sum(stage["clientsFailed"] for stage in stage_results),
+                "clientsStopped": sum(stage["clientsStopped"] for stage in stage_results),
                 "querySucceeded": sum(stage["querySucceeded"] for stage in stage_results),
                 "queryFailed": sum(stage["queryFailed"] for stage in stage_results),
                 "initialConnectionFailures": sum(stage["initialConnectionFailures"] for stage in stage_results),
@@ -206,6 +217,7 @@ class BleConcurrencySession:
         initial_error = None
         initial_result_deadline = None
         attempt_power_failed = False
+        terminal_received = False
         # The ESP32 firmware uses the same short run id contract as the
         # single-client runtime.  Each board has its own serial connection, so
         # the six-character session id is already unambiguous here.
@@ -271,6 +283,7 @@ class BleConcurrencySession:
                 if event.get("type") not in {"hello", "led"}: received = True
                 self.emit({"type": "client-receive", "port": port, "concurrency": stage, "event": event})
                 if event.get("type") == "progress": phase = str(event.get("stage") or "")
+                if phase: result["lastStage"] = phase
                 if event.get("type") == "rssi": rssi.append(float(event["value"]))
                 if event.get("type") == "tx-power":
                     from automation.performance_reporting import summarize_ble_performance_events
@@ -279,6 +292,7 @@ class BleConcurrencySession:
                         attempt_power_failed = True
                     result.update(summarize_ble_performance_events("stability", result, power_events))
                 if event.get("type") == "result":
+                    terminal_received = True
                     from automation.performance_reporting import summarize_ble_performance_events
                     result.update(summarize_ble_performance_events("stability", {**result, **(event.get("summary") or {})}, power_events))
                     result["status"] = str(event.get("status") or "completed")
@@ -323,6 +337,20 @@ class BleConcurrencySession:
                 try:
                     if self.stop_event.is_set() or self.stage_abort_event.is_set():
                         connection.write((json.dumps({"command": "stop", "id": board_id}) + "\n").encode()); connection.flush()
+                        # The terminal result is emitted after the ESP32 has
+                        # disconnected from the lock.  Drain through that result
+                        # before closing the serial port so a group retry cannot
+                        # race the previous BLE connection cleanup.
+                        if not terminal_received:
+                            for _ in range(STOP_RESULT_MAX_READS):
+                                raw = connection.readline()
+                                if not raw: continue
+                                try: cleanup_event = json.loads(raw.decode("utf-8", errors="replace").strip())
+                                except json.JSONDecodeError: continue
+                                if (isinstance(cleanup_event, dict) and cleanup_event.get("type") == "result"
+                                        and cleanup_event.get("id") in {None, board_id}):
+                                    result["cleanupConfirmed"] = True
+                                    break
                     connection.close()
                 except Exception: pass
                 with self.connections_lock:

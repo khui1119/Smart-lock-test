@@ -9,6 +9,15 @@ import pytest
 ROOT = Path(__file__).parents[1]
 
 
+def test_performance_header_keeps_all_ble_actions_on_one_row():
+    script = (ROOT / "web/performance.mjs").read_text(encoding="utf-8")
+    styles = (ROOT / "web/styles.css").read_text(encoding="utf-8")
+    assert "[data-ble-concurrency-state]" in script.split("function moveStatesToActions", 1)[1].split("function initBleMultiDevicePlacement", 1)[0]
+    desktop_rule = styles.split("#blePerformanceWorkspace .performance-panel-head .performance-actions {", 1)[1].split("}", 1)[0]
+    assert "flex-wrap: nowrap" in desktop_rule
+    assert "padding-inline-end: 0" in desktop_rule
+
+
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is required")
 def test_ble_live_output_is_bounded_and_filters_success_noise():
     module = (ROOT / "web/performance-log.mjs").as_uri()
@@ -58,6 +67,8 @@ assert.equal(failedClient, '[COM5] [失败] 初始连接失败（code=2）');
 const completed = bleConcurrencyEventLines({type:'concurrency-stage',status:'completed',clientsSucceeded:2,clientsFailed:0,querySucceeded:118,queryFailed:0,lossPercent:0})[0];
 assert.ok(completed.includes('客户端成功 2'));
 assert.ok(!completed.includes('clients'));
+const failed = bleConcurrencyEventLines({type:'concurrency-stage',status:'failed',clientsSucceeded:0,clientsFailed:1,clientsStopped:2,querySucceeded:0,queryFailed:0,lossPercent:100})[0];
+assert.ok(failed.includes('失败 1，自动停止 2'));
 
 let text = '等待开始测试';
 for (let i = 0; i < 1000; i += 1) text = appendBoundedText(text, [`line-${i}`]);

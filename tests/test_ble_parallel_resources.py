@@ -485,6 +485,8 @@ def test_concurrency_client_failure_automatically_stops_peer(monkeypatch):
     assert time.monotonic() - started < 1
     assert session.state == "failed"
     assert session.error == "认证失败"
+    assert session.summary["clientsFailed"] == 1
+    assert session.summary["clientsStopped"] == 1
     assert session.stop_event.is_set() is False
     assert all(any(item["command"] == "stop" for item in connection.written) for connection in connections.values())
     assert not session.connections
@@ -584,3 +586,45 @@ def test_initial_failure_stops_all_clients_before_group_retry(monkeypatch):
     assert session.state == "completed"
     assert session.summary["clientsSucceeded"] == 2
     assert session.summary["initialConnectionFailures"] == 1
+
+
+def test_repeated_connect_timeout_reports_capacity_and_counts_cancelled_peers(monkeypatch):
+    opened = {"COM3": 0, "COM5": 0, "COM22": 0}
+
+    class Connection(_FakeConnection):
+        def write(self, raw):
+            super().write(raw)
+            command = self.written[-1]
+            if command["command"] == "run":
+                if self.port == "COM5":
+                    self.lines.extend([
+                        json.dumps({"id": command["id"], "type": "progress", "stage": "connect"}).encode(),
+                        json.dumps({"id": command["id"], "type": "error", "message": "稳定性测试初始连接失败", "code": 13}).encode(),
+                        json.dumps({"id": command["id"], "type": "result", "status": "failed"}).encode(),
+                    ])
+                else:
+                    self.lines.extend([
+                        json.dumps({"id": command["id"], "type": "progress", "stage": "stability"}).encode(),
+                    ])
+            elif command["command"] == "stop":
+                self.lines.append(json.dumps({"id": command["id"], "type": "result", "status": "stopped"}).encode())
+
+    def open_serial(**kwargs):
+        port = kwargs["port"]
+        opened[port] += 1
+        return Connection(port)
+
+    monkeypatch.setattr(ble_concurrency_runtime, "GROUP_RETRY_SECONDS", 0)
+    monkeypatch.setattr(ble_concurrency_runtime, "serial_modules", lambda: (SimpleNamespace(Serial=open_serial), None))
+    monkeypatch.setattr(ble_concurrency_runtime, "_wait_for_hello", lambda *args: {"capabilities": {"connectionTxPower": True}})
+    config = ble_concurrency_runtime.build_config({"ports": list(opened), "target": "LOCK-A", "authKey": "01234567890123456789012345678901"})
+    session = ble_concurrency_runtime.BleConcurrencySession("LIMIT1", config)
+
+    session._run()
+
+    assert opened == {"COM3": 3, "COM5": 3, "COM22": 3}
+    assert session.state == "failed"
+    assert session.summary["clientsFailed"] == 1
+    assert session.summary["clientsStopped"] == 2
+    assert "可能已达到门锁并发连接上限" in session.error
+    assert all(item.get("cleanupConfirmed") for item in session.summary["stages"][0]["clients"] if item["port"] != "COM5")

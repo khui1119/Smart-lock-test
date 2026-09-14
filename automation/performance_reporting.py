@@ -544,7 +544,7 @@ def _rows(summary: dict[str, Any], test_type: str) -> list[tuple[str, Any]]:
             *([("同步启动时间差（ms）", summary.get("syncStartSpreadMs"))] if "syncStartSpreadMs" in summary else []),
         ]
     if test_type == "ble-concurrency":
-        rows = [("完成并发阶段（次）", summary.get("stagesCompleted")), ("客户端成功/失败（次）", f"{summary.get('clientsSucceeded', 0)} / {summary.get('clientsFailed', 0)}"),
+        rows = [("完成并发阶段（次）", summary.get("stagesCompleted")), ("客户端成功/失败/自动停止（次）", f"{summary.get('clientsSucceeded', 0)} / {summary.get('clientsFailed', 0)} / {summary.get('clientsStopped', 0)}"),
                 ("初始连接失败次数", summary.get("initialConnectionFailures", 0)),
                 ("查询成功/失败（条）", f"{summary.get('querySucceeded', 0)} / {summary.get('queryFailed', 0)}"),
                 ("丢包率（%）", summary.get("lossPercent")),
@@ -1642,8 +1642,8 @@ def _concurrency_details_markdown(record: dict[str, Any]) -> list[str]:
         lines.extend(["", "> 链路顺序：平台→Broker→锁→锁端处理→Broker→平台。T3-T2 是 Broker→锁、锁端处理、锁→Broker 三段的合计；T2-T1 与 T4-T3 只表示 Broker 内部转发耗时。"])
         return lines
     else:
-        headers = ["BLE 客户端数", "客户端成功/失败", "查询成功/失败", "丢包率(%)", "RSSI 最弱/平均/最强(dBm)"]
-        rows = [[stage.get("concurrency"), f"{stage.get('clientsSucceeded', 0)} / {stage.get('clientsFailed', 0)}", f"{stage.get('querySucceeded', 0)} / {stage.get('queryFailed', 0)}", stage.get("lossPercent"), f"{stage.get('rssiMin', '-')} / {stage.get('rssiAverage', '-')} / {stage.get('rssiMax', '-')}" ] for stage in stages]
+        headers = ["BLE 客户端数", "客户端成功/失败/自动停止", "查询成功/失败", "丢包率(%)", "RSSI 最弱/平均/最强(dBm)"]
+        rows = [[stage.get("concurrency"), f"{stage.get('clientsSucceeded', 0)} / {stage.get('clientsFailed', 0)} / {stage.get('clientsStopped', 0)}", f"{stage.get('querySucceeded', 0)} / {stage.get('queryFailed', 0)}", stage.get("lossPercent"), f"{stage.get('rssiMin', '-')} / {stage.get('rssiAverage', '-')} / {stage.get('rssiMax', '-')}" ] for stage in stages]
     lines = ["", "## 并发结果", "", "| " + " | ".join(headers) + " |", "|" + "|".join("---" for _ in headers) + "|"]
     lines.extend("| " + " | ".join(str(value) for value in row) + " |" for row in rows)
     return lines
@@ -1662,8 +1662,8 @@ def _concurrency_details_html(record: dict[str, Any]) -> str:
             + "<p class=\"metric-note\">链路顺序：平台→Broker→锁→锁端处理→Broker→平台。T3-T2 是 Broker→锁、锁端处理、锁→Broker 三段的合计；T2-T1 与 T4-T3 只表示 Broker 内部转发耗时。</p>"
         )
     else:
-        headers = ["BLE 客户端数", "客户端成功/失败", "查询成功/失败", "丢包率(%)", "RSSI 最弱/平均/最强(dBm)"]
-        rows = [[stage.get("concurrency"), f"{stage.get('clientsSucceeded', 0)} / {stage.get('clientsFailed', 0)}", f"{stage.get('querySucceeded', 0)} / {stage.get('queryFailed', 0)}", stage.get("lossPercent"), f"{stage.get('rssiMin', '-')} / {stage.get('rssiAverage', '-')} / {stage.get('rssiMax', '-')}" ] for stage in stages]
+        headers = ["BLE 客户端数", "客户端成功/失败/自动停止", "查询成功/失败", "丢包率(%)", "RSSI 最弱/平均/最强(dBm)"]
+        rows = [[stage.get("concurrency"), f"{stage.get('clientsSucceeded', 0)} / {stage.get('clientsFailed', 0)} / {stage.get('clientsStopped', 0)}", f"{stage.get('querySucceeded', 0)} / {stage.get('queryFailed', 0)}", stage.get("lossPercent"), f"{stage.get('rssiMin', '-')} / {stage.get('rssiAverage', '-')} / {stage.get('rssiMax', '-')}" ] for stage in stages]
     return _wifi_table_html("并发结果", headers, [[str(value) for value in row] for row in rows])
 
 

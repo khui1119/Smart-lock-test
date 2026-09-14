@@ -60,11 +60,12 @@ export function bleConcurrencyEventLines(event) {
     if (event.status === "starting") return [`[并发] ${event.concurrency ?? "-"} 个客户端开始测试`];
     const succeeded = event.clientsSucceeded ?? "-";
     const failed = event.clientsFailed ?? "-";
+    const stopped = event.clientsStopped ?? 0;
     const querySucceeded = event.querySucceeded ?? "-";
     const queryFailed = event.queryFailed ?? "-";
     const loss = event.lossPercent == null ? "-" : `${event.lossPercent}%`;
     const label = event.status === "completed" ? "并发完成" : event.status === "stopped" ? "并发已停止" : "并发失败";
-    return [`[${label}] 客户端成功 ${succeeded}，失败 ${failed}；查询成功 ${querySucceeded}，失败 ${queryFailed}；丢包率 ${loss}`];
+    return [`[${label}] 客户端成功 ${succeeded}，失败 ${failed}，自动停止 ${stopped}；查询成功 ${querySucceeded}，失败 ${queryFailed}；丢包率 ${loss}`];
   }
   if (event.type === "concurrency-abort") return [`[并发] ${event.port || "客户端"} 失败，正在自动停止同组其他客户端：${event.error || "测试失败"}`];
   if (event.type === "concurrency-retry") return [`[并发] 全部客户端已停止，等待门锁恢复广播后开始第 ${event.attempt ?? "-"} 轮同步重试`];
