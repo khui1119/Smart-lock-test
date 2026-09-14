@@ -70,12 +70,14 @@ export function bleConcurrencyEventLines(event) {
   if (event.type === "concurrency-abort") return [`[并发] ${event.port || "客户端"} 失败，正在自动停止同组其他客户端：${event.error || "测试失败"}`];
   if (event.type === "concurrency-retry") return [`[并发] 全部客户端已停止，等待门锁恢复广播后开始第 ${event.attempt ?? "-"} 轮同步重试`];
   if (event.type === "client-serial-retry") return [withPort(event, `串口打开失败，准备第 ${event.attempt ?? "-"} 次尝试：${event.error || "未知错误"}`)];
+  if (event.type === "client-ready-retry") return [withPort(event, `ESP32 尚未恢复命令就绪，准备第 ${event.attempt ?? "-"} 次重新打开串口`)];
+  if (event.type === "client-connect-delay") return [withPort(event, `串口已同步就绪，${event.delaySeconds ?? "-"} 秒后错峰发起建链；稳定性测试仍并发运行`)];
   if (event.type === "client-ready") return [withPort(event, "ESP32 已就绪")];
   if (event.type === "client-send") {
     const command = event.command || {};
     const detail = event.attempt
       ? `第 ${event.attempt} 次测试命令`
-      : `测试命令（${command.durationSeconds ?? "-"} 秒，查询间隔 ${command.queryIntervalMs ?? "-"} ms）`;
+      : `测试命令（公共并发 ${command.requestedDurationSeconds ?? command.durationSeconds ?? "-"} 秒，查询间隔 ${command.queryIntervalMs ?? "-"} ms）`;
     return [withPort(event, `已发送${detail}`)];
   }
   if (event.type === "client-retry") {

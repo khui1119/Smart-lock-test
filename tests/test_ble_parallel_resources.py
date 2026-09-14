@@ -15,7 +15,8 @@ from automation import ble_serial_resources
 
 
 @pytest.fixture(autouse=True)
-def _clean_parallel_state():
+def _clean_parallel_state(monkeypatch):
+    monkeypatch.setattr(ble_concurrency_runtime, "CLIENT_CONNECT_STAGGER_SECONDS", 0)
     ble_serial_resources.clear()
     ble_performance_runtime._BLE_CONNECTIONS.clear()
     ble_performance_runtime._BLE_PERFORMANCE_SESSIONS.clear()
@@ -402,7 +403,7 @@ def test_concurrency_waits_for_all_handshakes_before_any_run(monkeypatch, failed
     if failed_port:
         clients = session.summary["stages"][0]["clients"]
         assert all(client.get("error") for client in clients)
-        assert any("未发送测试命令" in client["error"] for client in clients)
+        assert any("未就绪" in client["error"] for client in clients)
 
 
 @pytest.mark.parametrize("mode,expected_runs,expected_status", [
@@ -528,6 +529,81 @@ def test_concurrency_retries_serial_open_before_failing_stage(monkeypatch):
     assert len([event for event in session.events if event["type"] == "client-serial-retry"]) == 2
 
 
+def test_concurrency_reopens_serial_when_board_is_not_ready_yet(monkeypatch):
+    connections: list[_FakeConnection] = []
+    handshakes = 0
+
+    class Connection(_FakeConnection):
+        def write(self, raw):
+            super().write(raw)
+            command = self.written[-1]
+            if command["command"] == "run":
+                self.lines.extend([
+                    json.dumps({"id": command["id"], "type": "tx-power", "scope": "connection", "success": True,
+                                "requestedTxPowerDbm": 9, "actualTxPowerDbm": 9}).encode(),
+                    json.dumps({"id": command["id"], "type": "result", "status": "completed", "summary": {"querySucceeded": 1}}).encode(),
+                ])
+
+    def open_serial(**kwargs):
+        connection = Connection(kwargs["port"])
+        connections.append(connection)
+        return connection
+
+    def handshake(*_args):
+        nonlocal handshakes
+        handshakes += 1
+        return None if handshakes < 3 else {"capabilities": {"connectionTxPower": True}}
+
+    monkeypatch.setattr(ble_concurrency_runtime, "SERIAL_OPEN_RETRY_SECONDS", 0)
+    monkeypatch.setattr(ble_concurrency_runtime, "serial_modules", lambda: (SimpleNamespace(Serial=open_serial), None))
+    monkeypatch.setattr(ble_concurrency_runtime, "_wait_for_hello", handshake)
+    config = ble_concurrency_runtime.build_config({"ports": ["COM3"], "target": "LOCK-A", "authKey": "01234567890123456789012345678901"})
+    session = ble_concurrency_runtime.BleConcurrencySession("READY2", config)
+
+    session._run()
+
+    assert handshakes == 3
+    assert len(connections) == 3
+    assert all(not connection.is_open for connection in connections)
+    assert session.state == "completed"
+    assert len([event for event in session.events if event["type"] == "client-ready-retry"]) == 2
+
+
+def test_concurrency_staggers_connection_launches_but_workers_overlap(monkeypatch):
+    sent_at: dict[str, float] = {}
+    durations: dict[str, int] = {}
+    all_sent = threading.Barrier(3, timeout=2)
+
+    class Connection(_FakeConnection):
+        def write(self, raw):
+            super().write(raw)
+            command = self.written[-1]
+            if command["command"] == "run":
+                sent_at[self.port] = time.monotonic()
+                durations[self.port] = command["durationSeconds"]
+                all_sent.wait()
+                self.lines.extend([
+                    json.dumps({"id": command["id"], "type": "tx-power", "scope": "connection", "success": True,
+                                "requestedTxPowerDbm": 9, "actualTxPowerDbm": 9}).encode(),
+                    json.dumps({"id": command["id"], "type": "result", "status": "completed", "summary": {"querySucceeded": 1}}).encode(),
+                ])
+
+    monkeypatch.setattr(ble_concurrency_runtime, "CLIENT_CONNECT_STAGGER_SECONDS", 0.3)
+    monkeypatch.setattr(ble_concurrency_runtime, "serial_modules", lambda: (SimpleNamespace(Serial=lambda **kwargs: Connection(kwargs["port"])), None))
+    monkeypatch.setattr(ble_concurrency_runtime, "_wait_for_hello", lambda *args: {"capabilities": {"connectionTxPower": True}})
+    config = ble_concurrency_runtime.build_config({"ports": ["COM3", "COM5", "COM22"], "target": "LOCK-A", "authKey": "01234567890123456789012345678901"})
+    session = ble_concurrency_runtime.BleConcurrencySession("STAGGER", config)
+
+    session._run()
+
+    starts = [sent_at[port] for port in config["ports"]]
+    assert starts[1] - starts[0] >= 0.2
+    assert starts[2] - starts[1] >= 0.2
+    assert durations == {"COM3": 61, "COM5": 60, "COM22": 60}
+    assert session.state == "completed"
+    assert len([event for event in session.events if event["type"] == "client-connect-delay"]) == 2
+
+
 def test_initial_failure_stops_all_clients_before_group_retry(monkeypatch):
     timeline: list[str] = []
     opened = {"COM3": 0, "COM5": 0}
@@ -588,7 +664,7 @@ def test_initial_failure_stops_all_clients_before_group_retry(monkeypatch):
     assert session.summary["initialConnectionFailures"] == 1
 
 
-def test_repeated_connect_timeout_reports_capacity_and_counts_cancelled_peers(monkeypatch):
+def test_repeated_connect_timeout_reports_connection_contention_and_counts_cancelled_peers(monkeypatch):
     opened = {"COM3": 0, "COM5": 0, "COM22": 0}
 
     class Connection(_FakeConnection):
@@ -626,5 +702,5 @@ def test_repeated_connect_timeout_reports_capacity_and_counts_cancelled_peers(mo
     assert session.state == "failed"
     assert session.summary["clientsFailed"] == 1
     assert session.summary["clientsStopped"] == 2
-    assert "可能已达到门锁并发连接上限" in session.error
+    assert "建链窗口发生持续竞争" in session.error
     assert all(item.get("cleanupConfirmed") for item in session.summary["stages"][0]["clients"] if item["port"] != "COM5")

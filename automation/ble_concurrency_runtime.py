@@ -21,6 +21,7 @@ SERIAL_OPEN_ATTEMPTS = 3
 SERIAL_OPEN_RETRY_SECONDS = 0.5
 INITIAL_RESULT_GRACE_SECONDS = 3.0
 STOP_RESULT_MAX_READS = 44
+CLIENT_CONNECT_STAGGER_SECONDS = 2.0
 SESSIONS: dict[str, "BleConcurrencySession"] = {}
 LOCK = threading.Lock()
 
@@ -113,7 +114,9 @@ class BleConcurrencySession:
                     self.stage_abort_event = threading.Event()
                     self.stage_abort_reason = None
                     self.active_stage_started_at = time.monotonic()
-                    stage_timeout = self.config["stageDurationSeconds"] + self.config["scanTimeoutMs"] / 1000 + 4 * self.config["stageTimeoutMs"] / 1000 + 25
+                    stage_timeout = (self.config["stageDurationSeconds"] + self.config["scanTimeoutMs"] / 1000
+                                     + 4 * self.config["stageTimeoutMs"] / 1000 + 25
+                                     + (stage - 1) * CLIENT_CONNECT_STAGGER_SECONDS)
                     stage_deadline = self.active_stage_started_at + stage_timeout
                     self.active_stage_deadline = stage_deadline
                     attempt_results: list[dict[str, Any]] = []
@@ -171,14 +174,14 @@ class BleConcurrencySession:
                 self.active_stage_started_at = None
                 self.active_stage_deadline = None
                 if stage_result["clientsFailed"] and not self.stop_event.is_set():
-                    failed = [result for result in results if result.get("status") != "completed"]
+                    failed = [result for result in results if result.get("status") == "failed"]
                     preferred = next((result for result in failed if result.get("startupErrors")), failed[0] if failed else {})
                     startup_errors = preferred.get("startupErrors") or []
                     timed_out = [item for item in startup_errors if item.get("stage") == "connect" and item.get("code") == 13]
                     connected_peers = sum(result.get("lastStage") in {"service", "notify", "auth", "stability"} for result in results if result is not preferred)
                     if len(timed_out) == GROUP_ATTEMPTS and connected_peers:
                         self.error = (f"{preferred.get('port')} 连续 {GROUP_ATTEMPTS} 次连接超时（code=13）；"
-                                      f"同轮已有 {connected_peers} 个客户端完成连接，可能已达到门锁并发连接上限")
+                                      f"同轮已有 {connected_peers} 个客户端完成连接，多块 ESP32 建链窗口发生持续竞争")
                     else:
                         self.error = preferred.get("error") or "并发客户端失败，已自动停止全部客户端"
                     break
@@ -224,29 +227,38 @@ class BleConcurrencySession:
         board_id = self.session_id if attempt == 1 else f"{self.session_id[:4]}{attempt:02d}"
         try:
             serial, _ = serial_modules()
-            open_error = None
+            ready_error = None
+            hello = None
             for open_attempt in range(1, SERIAL_OPEN_ATTEMPTS + 1):
                 if self.stop_event.is_set() or self.stage_abort_event.is_set(): break
                 try:
                     connection = serial.Serial(port=port, baudrate=self.config["baudrate"], timeout=.25, write_timeout=2, dsrdtr=False, rtscts=False)
-                    break
                 except Exception as exc:
-                    open_error = str(exc)
+                    ready_error = str(exc)
                     if open_attempt < SERIAL_OPEN_ATTEMPTS:
                         self.emit({"type": "client-serial-retry", "port": port, "concurrency": stage,
-                                   "attempt": open_attempt + 1, "error": open_error})
+                                   "attempt": open_attempt + 1, "error": ready_error})
                         if self.stop_event.wait(SERIAL_OPEN_RETRY_SECONDS): break
-            if connection is None:
+                    continue
+                with self.connections_lock: self.connections.append(connection)
+                connection.dtr = False; connection.rts = False; connection.reset_input_buffer()
+                hello = _wait_for_hello(connection, 8)
+                if hello is not None: break
+                ready_error = "8秒内未确认ESP32串口命令接收就绪"
+                try: connection.close()
+                except Exception: pass
+                with self.connections_lock: self.connections = [item for item in self.connections if item is not connection]
+                connection = None
+                if open_attempt < SERIAL_OPEN_ATTEMPTS:
+                    self.emit({"type": "client-ready-retry", "port": port, "concurrency": stage,
+                               "attempt": open_attempt + 1, "error": ready_error})
+                    if self.stop_event.wait(SERIAL_OPEN_RETRY_SECONDS): break
+            if connection is None or hello is None:
                 if self.stage_abort_event.is_set():
                     result["status"] = "cancelled"
                     result["error"] = "另一客户端失败，本轮已自动停止"
                     return
-                raise RuntimeError(f"{port} 串口打开失败（已尝试 {SERIAL_OPEN_ATTEMPTS} 次）：{open_error or '未知错误'}")
-            with self.connections_lock: self.connections.append(connection)
-            connection.dtr = False; connection.rts = False; connection.reset_input_buffer()
-            hello = _wait_for_hello(connection, 8)
-            if hello is None:
-                raise RuntimeError("8秒内未确认ESP32串口命令接收就绪，未发送测试命令")
+                raise RuntimeError(f"{port} 未就绪（已重新打开并握手 {SERIAL_OPEN_ATTEMPTS} 次）：{ready_error or '未知错误'}")
             require_connection_tx_power(hello)
             self.emit({"type": "client-ready", "port": port, "concurrency": stage})
             if self.ready_barrier is not None:
@@ -254,8 +266,21 @@ class BleConcurrencySession:
             if self.stop_event.is_set() or self.stage_abort_event.is_set():
                 result["status"] = "stopped"
                 return
+            ports = self.config["ports"][:stage]
+            rotation = (attempt - 1) % len(ports)
+            launch_order = ports[rotation:] + ports[:rotation]
+            launch_delay = launch_order.index(port) * CLIENT_CONNECT_STAGGER_SECONDS
+            duration_compensation = round((len(ports) - 1) * CLIENT_CONNECT_STAGGER_SECONDS - launch_delay)
+            if launch_delay:
+                self.emit({"type": "client-connect-delay", "port": port, "concurrency": stage,
+                           "delaySeconds": launch_delay, "attempt": attempt})
+                if self.stage_abort_event.wait(launch_delay) or self.stop_event.is_set():
+                    result["status"] = "stopped"
+                    return
             command = {"command": "run", "id": board_id, "testType": "stability", "target": self.config["target"],
-                       "authKeyHex": self.config["authKeyHex"], "durationSeconds": self.config["stageDurationSeconds"],
+                       "authKeyHex": self.config["authKeyHex"],
+                       "durationSeconds": self.config["stageDurationSeconds"] + duration_compensation,
+                       "requestedDurationSeconds": self.config["stageDurationSeconds"],
                        "queryIntervalMs": self.config["queryIntervalMs"], "rssiIntervalMs": self.config["rssiIntervalMs"],
                        "autoReconnect": True, "scanTimeoutMs": self.config["scanTimeoutMs"], "stageTimeoutMs": self.config["stageTimeoutMs"],
                        "businessTrafficEnabled": False,
