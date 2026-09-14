@@ -82,7 +82,8 @@ export function bleConcurrencyEventLines(event) {
   if (event.type === "concurrency-abort") return [`[并发] 整轮等待超时，正在停止尚未结束的客户端：${event.error || "测试失败"}`];
   if (event.type === "concurrency-retry") return [`[并发] 本轮全部客户端已结束，保留各自结果后开始第 ${event.attempt ?? "-"} 轮同步重试`];
   if (event.type === "client-serial-retry") return [withPort(event, `串口打开失败，准备第 ${event.attempt ?? "-"} 次尝试：${event.error || "未知错误"}`)];
-  if (event.type === "client-ready-retry") return [withPort(event, `ESP32 尚未恢复命令就绪，准备第 ${event.attempt ?? "-"} 次重新打开串口`)];
+  if (event.type === "client-ready-retry") return [withPort(event, `ESP32 仍在启动，保持串口连接并进行第 ${event.attempt ?? "-"} 次就绪确认`)];
+  if (event.type === "client-close-timeout") return [withPort(event, "USB 串口驱动关闭超时；测试线程已安全退出")];
   if (event.type === "client-connect-delay") return [withPort(event, `串口已同步就绪，${event.delaySeconds ?? "-"} 秒后错峰发起建链；稳定性测试仍并发运行`)];
   if (event.type === "client-ready") {
     const version = event.firmwareVersion ? `（${event.firmwareVersion}）` : "";

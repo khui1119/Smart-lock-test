@@ -11,7 +11,7 @@ from typing import Any
 
 import mqtt_protocol as protocol
 from automation.ble_runtime import parse_auth_key
-from automation.serial_support import serial_modules
+from automation.serial_support import close_serial_connection, serial_modules
 from automation.ble_serial_resources import reserve as reserve_ble_resources, release as release_ble_resources, snapshot as ble_resource_snapshot
 
 
@@ -368,10 +368,7 @@ class BlePerformanceSession:
                 self.summary["connectionTxPowerRequired"] = bool(self.command.get("requireConnectionTxPower"))
             self.finished_at = time.time()
             if self.close_connection_on_finish and self.connection is not None:
-                try:
-                    self.connection.close()
-                except Exception:
-                    pass
+                close_serial_connection(self.connection)
             release_ble_resources(self.session_id)
 
     def _write_json(self, payload: dict[str, Any]) -> None:
@@ -567,10 +564,7 @@ def _connect_ble_performance(body: dict[str, Any], *, allowed_owner: str | None 
                         return {"ok": True, "connected": True, "port": port, "baudrate": baudrate}
                 except Exception:
                     pass
-            try:
-                existing["connection"].close()
-            except Exception:
-                pass
+            close_serial_connection(existing["connection"])
             _BLE_CONNECTIONS.pop(port, None)
         try:
             connection = serial.Serial(port=port, baudrate=baudrate, timeout=0.25, write_timeout=2, dsrdtr=False, rtscts=False)
@@ -579,7 +573,7 @@ def _connect_ble_performance(body: dict[str, Any], *, allowed_owner: str | None 
             connection.reset_input_buffer()
             hello = _wait_for_hello(connection, 8.0)
             if hello is None:
-                connection.close()
+                close_serial_connection(connection)
                 raise protocol.ProtocolError("8秒内未确认ESP32串口命令接收就绪，请检查固件启动日志和USB串口")
             info = {"port": port, "baudrate": baudrate, "hello": hello, "connectedAt": time.time(), "connection": connection}
             _BLE_CONNECTIONS[port] = info
@@ -635,10 +629,7 @@ def disconnect_ble_performance(_body: dict[str, Any]) -> dict[str, Any]:
                     break
         except Exception:
             pass
-        try:
-            connection.close()
-        except Exception:
-            pass
+        close_serial_connection(connection)
     return {"ok": True, "connected": False, **({"port": requested_port} if requested_port else {})}
 
 
@@ -698,10 +689,7 @@ def start_ble_performance(body: dict[str, Any]) -> dict[str, Any]:
                 healthy = False
         if not healthy:
             if current is not None:
-                try:
-                    current.close()
-                except Exception:
-                    pass
+                close_serial_connection(current)
             _BLE_CONNECTIONS.pop(config["port"], None)
     if not healthy:
         try:

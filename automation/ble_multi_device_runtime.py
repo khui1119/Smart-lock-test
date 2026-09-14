@@ -16,7 +16,7 @@ from automation.ble_performance_runtime import (
     prepare_ble_performance_for_multi_device,
     require_connection_tx_power,
 )
-from automation.serial_support import serial_modules
+from automation.serial_support import close_serial_connection, serial_modules
 from automation.ble_serial_resources import reserve as reserve_ble_resources, release as release_ble_resources
 
 
@@ -156,10 +156,7 @@ class BleMultiDeviceSession:
                 self.emit({"type": "device-state", "deviceId": item["id"], "name": item["name"], "port": port, "state": "ready"})
             except Exception as exc:
                 if connection is not None:
-                    try:
-                        connection.close()
-                    except Exception:
-                        pass
+                    close_serial_connection(connection)
                 self.emit({"type": "device-state", "deviceId": item["id"], "name": item["name"], "port": port, "state": "failed", "error": str(exc)})
                 raise protocol.ProtocolError(f"{item['name']}（{port}）准备失败：{exc}") from exc
 
@@ -241,10 +238,7 @@ class BleMultiDeviceSession:
             connections = list(self.connections)
             self.connections.clear()
         for connection in connections:
-            try:
-                connection.close()
-            except Exception:
-                pass
+            close_serial_connection(connection)
 
     def stop(self) -> None:
         self.stop_event.set()

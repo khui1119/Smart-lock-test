@@ -674,7 +674,7 @@ def test_concurrency_retries_serial_open_before_failing_stage(monkeypatch):
     assert len([event for event in session.events if event["type"] == "client-serial-retry"]) == 2
 
 
-def test_concurrency_reopens_serial_when_board_is_not_ready_yet(monkeypatch):
+def test_concurrency_keeps_serial_open_while_board_finishes_starting(monkeypatch):
     connections: list[_FakeConnection] = []
     handshakes = 0
 
@@ -708,10 +708,27 @@ def test_concurrency_reopens_serial_when_board_is_not_ready_yet(monkeypatch):
     session._run()
 
     assert handshakes == 3
-    assert len(connections) == 3
+    assert len(connections) == 1
     assert all(not connection.is_open for connection in connections)
     assert session.state == "completed"
     assert len([event for event in session.events if event["type"] == "client-ready-retry"]) == 2
+
+
+def test_serial_close_timeout_does_not_block_test_worker():
+    release = threading.Event()
+
+    class HangingConnection:
+        is_open = True
+
+        def close(self):
+            release.wait(2)
+
+    started = time.monotonic()
+    try:
+        assert ble_concurrency_runtime.close_serial_connection(HangingConnection(), timeout=0.02) is False
+        assert time.monotonic() - started < 0.5
+    finally:
+        release.set()
 
 
 def test_concurrency_sends_run_to_all_ready_boards_together(monkeypatch):

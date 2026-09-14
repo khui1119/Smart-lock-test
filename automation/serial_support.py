@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 import time
 from typing import Any
 
@@ -13,6 +14,24 @@ def serial_modules():
     except ImportError as exc:
         raise protocol.ProtocolError("缺少 pyserial，请执行 pip install pyserial") from exc
     return serial, list_ports
+
+
+def close_serial_connection(connection: Any, timeout: float = 2.0) -> bool:
+    """Close a Windows USB serial handle without blocking a test worker forever."""
+    if connection is None or not getattr(connection, "is_open", True):
+        return True
+    finished = threading.Event()
+
+    def close() -> None:
+        try:
+            connection.close()
+        except Exception:
+            pass
+        finally:
+            finished.set()
+
+    threading.Thread(target=close, daemon=True).start()
+    return finished.wait(max(0.0, timeout))
 
 
 def list_serial_ports() -> dict[str, Any]:

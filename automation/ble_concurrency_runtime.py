@@ -11,7 +11,7 @@ from typing import Any
 import mqtt_protocol as protocol
 from automation.ble_performance_runtime import _wait_for_hello, requested_tx_power_dbm, require_connection_tx_power
 from automation.ble_runtime import parse_auth_key
-from automation.serial_support import serial_modules
+from automation.serial_support import close_serial_connection, serial_modules
 from automation.ble_serial_resources import reserve as reserve_ble_resources, release as release_ble_resources
 
 
@@ -20,6 +20,7 @@ GROUP_ATTEMPTS = 1
 GROUP_RETRY_SECONDS = 2.0
 SERIAL_OPEN_ATTEMPTS = 3
 SERIAL_OPEN_RETRY_SECONDS = 0.5
+SERIAL_READY_ATTEMPTS = 3
 CLIENT_RUN_ATTEMPTS = 3
 CLIENT_RUN_RETRY_SECONDS = 1.0
 INITIAL_RESULT_GRACE_SECONDS = 3.0
@@ -321,23 +322,23 @@ class BleConcurrencySession:
                     continue
                 with self.connections_lock: self.connections.append(connection)
                 connection.dtr = False; connection.rts = False; connection.reset_input_buffer()
+                break
+            if connection is None:
+                raise RuntimeError(f"{port} 串口打开失败（已尝试 {SERIAL_OPEN_ATTEMPTS} 次）：{ready_error or '未知错误'}")
+            for ready_attempt in range(1, SERIAL_READY_ATTEMPTS + 1):
                 hello = _wait_for_hello(connection, 8)
                 if hello is not None: break
                 ready_error = "8秒内未确认ESP32串口命令接收就绪"
-                try: connection.close()
-                except Exception: pass
-                with self.connections_lock: self.connections = [item for item in self.connections if item is not connection]
-                connection = None
-                if open_attempt < SERIAL_OPEN_ATTEMPTS:
+                if ready_attempt < SERIAL_READY_ATTEMPTS:
                     self.emit({"type": "client-ready-retry", "port": port, "concurrency": stage,
-                               "attempt": open_attempt + 1, "error": ready_error})
+                               "attempt": ready_attempt + 1, "error": ready_error})
                     if self.stop_event.wait(SERIAL_OPEN_RETRY_SECONDS): break
-            if connection is None or hello is None:
+            if hello is None:
                 if self.stage_abort_event.is_set():
                     result["status"] = "cancelled"
                     result["error"] = "本轮超过整体等待期限，已停止"
                     return
-                raise RuntimeError(f"{port} 未就绪（已重新打开并握手 {SERIAL_OPEN_ATTEMPTS} 次）：{ready_error or '未知错误'}")
+                raise RuntimeError(f"{port} 未就绪（串口已打开，握手 {SERIAL_READY_ATTEMPTS} 次）：{ready_error or '未知错误'}")
             require_connection_tx_power(hello)
             capabilities = hello.get("capabilities") if isinstance(hello.get("capabilities"), dict) else {}
             supports_business_workload = capabilities.get("stabilityBusinessWorkload") is True
@@ -487,7 +488,8 @@ class BleConcurrencySession:
         finally:
             if connection:
                 try:
-                    if self.stop_event.is_set() or self.stage_abort_event.is_set() or result["status"] == "failed":
+                    if ((self.stop_event.is_set() or self.stage_abort_event.is_set() or result["status"] == "failed")
+                            and result.get("runSentAtMs") is not None):
                         connection.write((json.dumps({"command": "stop", "id": board_id}) + "\n").encode()); connection.flush()
                         # Drain a pending result before closing the serial port.
                         # An initial-failure result can precede BLE disconnect;
@@ -503,11 +505,10 @@ class BleConcurrencySession:
                                     result["cleanupConfirmed"] = True
                                     break
                 except Exception: pass
-                finally:
-                    try: connection.close()
-                    except Exception: pass
                 with self.connections_lock:
                     self.connections = [item for item in self.connections if item is not connection]
+                if not close_serial_connection(connection):
+                    self.emit({"type": "client-close-timeout", "port": port, "concurrency": stage})
             output.append(result)
 
     def _close_connections(self) -> None:
@@ -515,8 +516,7 @@ class BleConcurrencySession:
             connections = self.connections
             self.connections = []
         for connection in connections:
-            try: connection.close()
-            except Exception: pass
+            close_serial_connection(connection)
 
     def stop(self) -> None:
         self.stop_event.set()
