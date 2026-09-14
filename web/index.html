@@ -982,8 +982,8 @@
             <label>ESP32 串口 1<select id="bleConcurrencyPort1" data-ble-concurrency-port><option value="">请选择串口</option></select></label>
             <label>ESP32 串口 2<select id="bleConcurrencyPort2" data-ble-concurrency-port><option value="">可选</option></select></label>
             <label>ESP32 串口 3<select id="bleConcurrencyPort3" data-ble-concurrency-port><option value="">可选</option></select></label>
-            <label>并发持续时长（秒）<input id="bleConcurrencyDuration" type="number" min="1" value="60" /></label>
-            <label>查询间隔（毫秒）<input id="bleConcurrencyQueryInterval" type="number" min="100" value="1000" /></label>
+            <label>测试总时限（秒，含连接和重试）<input id="bleConcurrencyDuration" type="number" min="1" value="60" /></label>
+            <label>心跳间隔（毫秒）<input id="bleConcurrencyQueryInterval" type="number" min="100" value="1000" /></label>
           </div>
           <div class="performance-thresholds"><h3>结果判定阈值</h3><label>最大客户端失败数<input id="bleConcurrencyMaxFailures" type="number" min="0" value="0" /></label><label>最大查询丢包率（%）<input id="bleConcurrencyMaxLoss" type="number" min="0" max="100" value="1" /></label></div>
           <p class="performance-hint">所有已选择 ESP32 将一次性同时启动，并独立连接同一把锁、认证、查询和采集 RSSI。</p>

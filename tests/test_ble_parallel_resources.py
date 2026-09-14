@@ -277,6 +277,72 @@ def test_concurrency_poll_reports_single_run_and_remaining_time():
     assert 14 <= progress["remainingSeconds"] <= 15
 
 
+def test_concurrency_countdown_uses_total_budget_across_rounds(monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(ble_concurrency_runtime.time, "monotonic", lambda: clock[0])
+    config = ble_concurrency_runtime.build_config({"ports": ["COM3"], "target": "LOCK-A", "authKey": "01234567890123456789012345678901", "stageDurationSeconds": 300})
+    session = ble_concurrency_runtime.BleConcurrencySession("BUDGET", config)
+    session.active_stage = 1
+    session.test_started_at = session.active_stage_started_at = 100
+    session.test_deadline = 400
+    session.active_stage_deadline = 475
+    assert session.payload(0)["progress"]["remainingSeconds"] == 300
+    clock[0] = 220
+    session.active_attempt = 2
+    session.active_stage_started_at = 220
+    session.active_stage_deadline = 595
+    assert session.payload(0)["progress"]["remainingSeconds"] == 180
+    clock[0] = 401
+    progress = session.payload(0)["progress"]
+    assert progress["remainingSeconds"] == 0
+    assert progress["finishing"] is True
+
+
+def test_total_deadline_collects_healthy_peer_result_without_restarting_round(monkeypatch):
+    connections = {}
+
+    class Connection(_FakeConnection):
+        def write(self, raw):
+            super().write(raw)
+            command = self.written[-1]
+            if command["command"] == "run":
+                if self.port == "COM3":
+                    events = [{"type": "progress", "stage": "scan"},
+                              {"type": "error", "message": "稳定性测试初始连接失败", "code": 13},
+                              {"type": "result", "status": "failed"}]
+                else:
+                    events = [{"type": "tx-power", "scope": "connection", "success": True,
+                               "requestedTxPowerDbm": 9, "actualTxPowerDbm": 9}]
+                self.lines.extend(json.dumps(event).encode() for event in events)
+            elif command["command"] == "stop" and self.port == "COM5":
+                self.lines.append(b'{"type":"result","status":"stopped","summary":{"querySucceeded":5,"queryFailed":0}}')
+
+        def readline(self):
+            time.sleep(.005)
+            return super().readline()
+
+    def open_serial(**kwargs):
+        connection = Connection(kwargs["port"])
+        connections[kwargs["port"]] = connection
+        return connection
+
+    monkeypatch.setattr(ble_concurrency_runtime, "GROUP_RETRY_SECONDS", 0)
+    monkeypatch.setattr(ble_concurrency_runtime, "serial_modules", lambda: (SimpleNamespace(Serial=open_serial), None))
+    monkeypatch.setattr(ble_concurrency_runtime, "_wait_for_hello", lambda *args: {"capabilities": {"connectionTxPower": True}})
+    config = ble_concurrency_runtime.build_config({"ports": ["COM3", "COM5"], "target": "LOCK-A", "authKey": "01234567890123456789012345678901", "stageDurationSeconds": 1})
+    session = ble_concurrency_runtime.BleConcurrencySession("TOTAL1", config)
+    started = time.monotonic()
+    session._run()
+    assert 1 <= time.monotonic() - started < 3
+    assert len(session.summary["stages"][0]["rounds"]) == 1
+    assert session.summary["clientsSucceeded"] == 1
+    assert session.summary["clientsFailed"] == 1
+    assert session.summary["clientsStopped"] == 0
+    assert session.summary["querySucceeded"] == 5
+    assert not session.stop_event.is_set()
+    assert [command["command"] for command in connections["COM5"].written] == ["run", "stop"]
+
+
 def test_concurrency_run_starts_all_selected_ports_in_one_stage(monkeypatch):
     config = ble_concurrency_runtime.build_config(
         {
@@ -606,7 +672,7 @@ def test_concurrency_staggers_connection_launches_but_workers_overlap(monkeypatc
     starts = [sent_at[port] for port in config["ports"]]
     assert starts[1] - starts[0] >= 0.2
     assert starts[2] - starts[1] >= 0.2
-    assert durations == {"COM3": 61, "COM5": 60, "COM22": 60}
+    assert all(1 <= value <= 60 for value in durations.values())
     assert session.state == "completed"
     assert len([event for event in session.events if event["type"] == "client-connect-delay"]) == 2
 

@@ -298,7 +298,7 @@ async function pollBleConcurrency(key = bleConcurrencySession.key) {
     const lines = (payload.events || []).flatMap((event) => { showBleTxPower(event.event, `${event.port || ""}：`, false); return bleConcurrencyEventLines(event); });
     if (lines.length) task.log = appendBoundedText(task.log, lines);
     const state = task.panel.querySelector("[data-ble-concurrency-state]");
-    state.textContent = payload.progress ? `并发执行 · ${payload.progress.concurrency} 客户端 · 约剩 ${payload.progress.remainingSeconds} 秒` : stateLabel(payload.state);
+    state.textContent = payload.progress ? (payload.progress.finishing ? "总时限已到 · 正在收集结果" : `并发执行 · ${payload.progress.concurrency} 客户端 · 第 ${payload.progress.attempt || 1} 轮 · 总剩余 ${payload.progress.remainingSeconds} 秒`) : stateLabel(payload.state);
     if (payload.record) task.record = payload.record;
     Object.assign(bleConcurrencySession, { key: task.key, id: task.id, cursor: task.cursor, record: task.record || null });
     if (task.active) updateOutput(bleOutput, task.log);

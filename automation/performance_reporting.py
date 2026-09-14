@@ -101,7 +101,7 @@ def evaluate_ble_result(test_type: str, summary: dict[str, Any], thresholds: dic
         return _result([
             _check("客户端失败数", summary.get("clientsFailed"), "<=", t.get("maxClientFailures", 0)),
             _check("初始连接失败次数", summary.get("initialConnectionFailures", 0), "<=", t.get("maxClientFailures", 0)),
-            _check("查询丢包率", summary.get("lossPercent"), "<=", t.get("maxFailureRate", 1)),
+            _check("心跳失败率", summary.get("lossPercent"), "<=", t.get("maxFailureRate", 1)),
         ])
     if test_type == "timing":
         requested = float(summary.get("requested", 0) or 0)
@@ -546,7 +546,7 @@ def _rows(summary: dict[str, Any], test_type: str) -> list[tuple[str, Any]]:
     if test_type == "ble-concurrency":
         rows = [("完成并发阶段（次）", summary.get("stagesCompleted")), ("客户端成功/失败/自动停止（次）", f"{summary.get('clientsSucceeded', 0)} / {summary.get('clientsFailed', 0)} / {summary.get('clientsStopped', 0)}"),
                 ("初始连接失败次数", summary.get("initialConnectionFailures", 0)),
-                ("查询成功/失败（条）", f"{summary.get('querySucceeded', 0)} / {summary.get('queryFailed', 0)}"),
+                ("心跳响应成功/失败（次，最后一轮）", f"{summary.get('querySucceeded', 0)} / {summary.get('queryFailed', 0)}"),
                 ("丢包率（%）", summary.get("lossPercent")),
                 ("BLE RSSI 最弱/平均/最强（dBm）", f"{summary.get('rssiMin', '-')} / {summary.get('rssiAverage', '-')} / {summary.get('rssiMax', '-')}")]
         return rows
@@ -1142,8 +1142,8 @@ def _ble_precondition_rows(record: dict[str, Any]) -> tuple[list[str], list[list
         items.extend([
             ("并发压测 · ESP32 数量", len(config.get("ports") or [])),
             ("并发压测 · 并发客户端数", (config.get("stages") or [None])[-1]),
-            ("并发压测 · 持续时长（s）", config.get("stageDurationSeconds")),
-            ("并发压测 · 查询间隔（ms）", config.get("queryIntervalMs")),
+            ("并发压测 · 总时限（s，含连接和重试）" if config.get("durationScope") == "total" else "并发压测 · 每轮持续时长（s）", config.get("stageDurationSeconds")),
+            ("并发压测 · 心跳间隔（ms）", config.get("queryIntervalMs")),
         ])
     return [name for name, _value in items], [[_report_scalar(value) for _name, value in items]]
 
@@ -1650,10 +1650,10 @@ def _concurrency_details_markdown(record: dict[str, Any]) -> list[str]:
         lines.extend(["", "> 链路顺序：平台→Broker→锁→锁端处理→Broker→平台。T3-T2 是 Broker→锁、锁端处理、锁→Broker 三段的合计；T2-T1 与 T4-T3 只表示 Broker 内部转发耗时。"])
         return lines
     else:
-        headers = ["BLE 客户端数", "客户端成功/失败/自动停止", "查询成功/失败", "丢包率(%)", "RSSI 最弱/平均/最强(dBm)"]
+        headers = ["BLE 客户端数", "客户端成功/失败/自动停止", "心跳响应成功/失败（次）", "丢包率(%)", "RSSI 最弱/平均/最强(dBm)"]
         rows = [[stage.get("concurrency"), f"{stage.get('clientsSucceeded', 0)} / {stage.get('clientsFailed', 0)} / {stage.get('clientsStopped', 0)}", f"{stage.get('querySucceeded', 0)} / {stage.get('queryFailed', 0)}", stage.get("lossPercent"), f"{stage.get('rssiMin', '-')} / {stage.get('rssiAverage', '-')} / {stage.get('rssiMax', '-')}" ] for stage in stages]
     if record.get("testType") == "ble-concurrency" and _ble_round_rows(stages):
-        headers = ["并发数", "轮次", "串口", "客户端结果", "查询成功/失败", "原因"]
+        headers = ["并发数", "轮次", "串口", "客户端结果", "心跳响应成功/失败（次）", "原因"]
         rows = _ble_round_rows(stages)
     lines = ["", "## 并发结果", "", "| " + " | ".join(headers) + " |", "|" + "|".join("---" for _ in headers) + "|"]
     lines.extend("| " + " | ".join(str(value) for value in row) + " |" for row in rows)
@@ -1673,10 +1673,10 @@ def _concurrency_details_html(record: dict[str, Any]) -> str:
             + "<p class=\"metric-note\">链路顺序：平台→Broker→锁→锁端处理→Broker→平台。T3-T2 是 Broker→锁、锁端处理、锁→Broker 三段的合计；T2-T1 与 T4-T3 只表示 Broker 内部转发耗时。</p>"
         )
     else:
-        headers = ["BLE 客户端数", "客户端成功/失败/自动停止", "查询成功/失败", "丢包率(%)", "RSSI 最弱/平均/最强(dBm)"]
+        headers = ["BLE 客户端数", "客户端成功/失败/自动停止", "心跳响应成功/失败（次）", "丢包率(%)", "RSSI 最弱/平均/最强(dBm)"]
         rows = [[stage.get("concurrency"), f"{stage.get('clientsSucceeded', 0)} / {stage.get('clientsFailed', 0)} / {stage.get('clientsStopped', 0)}", f"{stage.get('querySucceeded', 0)} / {stage.get('queryFailed', 0)}", stage.get("lossPercent"), f"{stage.get('rssiMin', '-')} / {stage.get('rssiAverage', '-')} / {stage.get('rssiMax', '-')}" ] for stage in stages]
     if record.get("testType") == "ble-concurrency" and _ble_round_rows(stages):
-        headers = ["并发数", "轮次", "串口", "客户端结果", "查询成功/失败", "原因"]
+        headers = ["并发数", "轮次", "串口", "客户端结果", "心跳响应成功/失败（次）", "原因"]
         rows = _ble_round_rows(stages)
     return _wifi_table_html("并发结果", headers, [[str(value) for value in row] for row in rows])
 
