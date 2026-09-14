@@ -630,7 +630,6 @@ def _rows(summary: dict[str, Any], test_type: str) -> list[tuple[str, Any]]:
                 ("业务指令事务速率（次/s）", _report_number(summary.get("businessTransactionsPerSecond"))),
                 ("业务指令失败率（%）", summary.get("businessFailureRate")),
                 ("断线/重连（次）", f"{summary.get('disconnects', 0)} / {summary.get('reconnects', 0)}"),
-                ("锁内部资源遥测", "协议未上报" if summary.get("lockResourceTelemetryAvailable") is False else "已上报"),
                 ("BLE RSSI 最弱/平均/最强（dBm）", f"{summary.get('rssiMin', '-')} / {summary.get('rssiAverage', '-')} / {summary.get('rssiMax', '-')}")]
         return rows
     rows = _base_rows(summary, test_type)
@@ -1746,8 +1745,6 @@ def _concurrency_details_markdown(record: dict[str, Any]) -> list[str]:
         rows = _ble_round_rows(stages)
     lines = ["", "## 并发结果", "", "| " + " | ".join(headers) + " |", "|" + "|".join("---" for _ in headers) + "|"]
     lines.extend("| " + " | ".join(str(value) for value in row) + " |" for row in rows)
-    if record.get("testType") == "ble-concurrency":
-        lines.extend(["", "> 可验证资源上限为同一时段持续通信成功的客户端数；锁 MCU、内存和蓝牙栈内部占用未由当前协议上报，报告不作推断。"])
     return lines
 
 
@@ -1769,9 +1766,7 @@ def _concurrency_details_html(record: dict[str, Any]) -> str:
     if record.get("testType") == "ble-concurrency" and _ble_round_rows(stages):
         headers = ["并发数", "轮次", "串口", "客户端结果", "连接准备总时长（ms）", "心跳发送/成功/失败（次）", "心跳 RTT 最短/平均/P95/最长（ms）", "业务发送/成功/失败（次）", "业务 RTT 最短/平均/P95/最长（ms）", "断线/重连", "原因"]
         rows = _ble_round_rows(stages)
-    note = ('<p class="metric-note">可验证资源上限为同一时段持续通信成功的客户端数；锁 MCU、内存和蓝牙栈内部占用未由当前协议上报，报告不作推断。</p>'
-            if record.get("testType") == "ble-concurrency" else "")
-    return _wifi_table_html("并发结果", headers, [[str(value) for value in row] for row in rows]) + note
+    return _wifi_table_html("并发结果", headers, [[str(value) for value in row] for row in rows])
 
 
 def _broker_trace(record: dict[str, Any]) -> dict[str, Any]:

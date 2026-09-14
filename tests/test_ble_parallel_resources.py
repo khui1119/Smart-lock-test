@@ -545,7 +545,7 @@ def test_concurrency_waits_for_all_handshakes_before_any_run(monkeypatch, failed
     if failed_port:
         clients = session.summary["stages"][0]["clients"]
         assert sum(bool(client.get("error")) for client in clients) == 1
-        assert any("未就绪" in client["error"] for client in clients)
+        assert any("未就绪" in client.get("error", "") for client in clients)
 
 
 @pytest.mark.parametrize("mode", [
@@ -762,6 +762,9 @@ def test_concurrency_sends_run_to_all_ready_boards_together(monkeypatch):
     assert set(durations.values()) == {60}
     assert session.state == "completed"
     assert not [event for event in session.events if event["type"] == "client-connect-delay"]
+    for summary in (session.summary, session.summary["stages"][0]):
+        assert "lockResourceTelemetryAvailable" not in summary
+        assert "resourceLimitMethod" not in summary
 
 
 def test_initial_failure_keeps_successful_peer_without_group_retry(monkeypatch):

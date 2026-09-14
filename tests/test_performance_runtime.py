@@ -1111,7 +1111,8 @@ def test_ble_concurrency_report_exposes_connection_rtt_reliability_and_capacity(
         assert "心跳发送/成功/失败（次）" in text
         assert "业务发送/成功/失败（次）" in text
         assert "业务指令 RTT 最短/平均/P95/最长" in text
-        assert "锁 MCU、内存和蓝牙栈内部占用" in text
+        assert "锁内部资源遥测" not in text
+        assert "锁 MCU、内存和蓝牙栈内部占用" not in text
         assert "固件版本" not in text
         assert "初始连接失败" not in text
 

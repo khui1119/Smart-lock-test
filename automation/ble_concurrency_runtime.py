@@ -204,8 +204,6 @@ class BleConcurrencySession:
                 stage_result = {
                     "concurrency": stage, "durationSeconds": round(finished - started, 3), "clients": results, "rounds": rounds,
                     "requestedConcurrentClients": stage,
-                    "lockResourceTelemetryAvailable": False,
-                    "resourceLimitMethod": "simultaneous-stable-clients",
                     "clientsSucceeded": clients_succeeded, "clientsFailed": clients_failed, "clientsStopped": clients_stopped,
                     "querySent": query_ok + query_failed, "querySucceeded": query_ok, "queryFailed": query_failed,
                     "initialConnectionFailures": sum(
@@ -256,8 +254,6 @@ class BleConcurrencySession:
             self.summary = {
                 "stages": stage_results, "stagesCompleted": len(stage_results),
                 "requestedConcurrentClients": self.config["stages"][-1],
-                "lockResourceTelemetryAvailable": False,
-                "resourceLimitMethod": "simultaneous-stable-clients",
                 "clientsSucceeded": sum(stage["clientsSucceeded"] for stage in stage_results),
                 "clientsFailed": sum(stage["clientsFailed"] for stage in stage_results),
                 "clientsStopped": sum(stage["clientsStopped"] for stage in stage_results),
