@@ -67,8 +67,8 @@ export function bleConcurrencyEventLines(event) {
     const label = event.status === "completed" ? "并发完成" : event.status === "stopped" ? "并发已停止" : "并发失败";
     return [`[${label}] 客户端成功 ${succeeded}，失败 ${failed}，自动停止 ${stopped}；查询成功 ${querySucceeded}，失败 ${queryFailed}；丢包率 ${loss}`];
   }
-  if (event.type === "concurrency-abort") return [`[并发] ${event.port || "客户端"} 失败，正在自动停止同组其他客户端：${event.error || "测试失败"}`];
-  if (event.type === "concurrency-retry") return [`[并发] 全部客户端已停止，等待门锁恢复广播后开始第 ${event.attempt ?? "-"} 轮同步重试`];
+  if (event.type === "concurrency-abort") return [`[并发] 整轮等待超时，正在停止尚未结束的客户端：${event.error || "测试失败"}`];
+  if (event.type === "concurrency-retry") return [`[并发] 本轮全部客户端已结束，保留各自结果后开始第 ${event.attempt ?? "-"} 轮同步重试`];
   if (event.type === "client-serial-retry") return [withPort(event, `串口打开失败，准备第 ${event.attempt ?? "-"} 次尝试：${event.error || "未知错误"}`)];
   if (event.type === "client-ready-retry") return [withPort(event, `ESP32 尚未恢复命令就绪，准备第 ${event.attempt ?? "-"} 次重新打开串口`)];
   if (event.type === "client-connect-delay") return [withPort(event, `串口已同步就绪，${event.delaySeconds ?? "-"} 秒后错峰发起建链；稳定性测试仍并发运行`)];

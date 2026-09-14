@@ -380,7 +380,7 @@ def test_concurrency_waits_for_all_handshakes_before_any_run(monkeypatch, failed
         def write(self, raw):
             command = json.loads(raw)
             if command["command"] == "run":
-                assert ready == set(ports)
+                assert ready == set(ports) - {failed_port}
                 runs.append(self.port)
                 self.lines.append(json.dumps({"id": command["id"], "type": "tx-power", "scope": "connection", "requestedTxPowerDbm": 9, "actualTxPowerDbm": 9, "success": True}).encode())
                 self.lines.append(json.dumps({"id": command["id"], "type": "result", "status": "completed", "summary": {"querySucceeded": 1}}).encode())
@@ -397,12 +397,12 @@ def test_concurrency_waits_for_all_handshakes_before_any_run(monkeypatch, failed
     config = ble_concurrency_runtime.build_config({"ports": ports, "target": "LOCK-A", "authKey": "01234567890123456789012345678901"})
     session = ble_concurrency_runtime.BleConcurrencySession("READY1", config)
     session._run()
-    assert set(runs) == (set() if failed_port else set(ports))
-    assert session.summary["clientsSucceeded"] == (0 if failed_port else 3)
+    assert set(runs) == (set(ports) - {failed_port} if failed_port else set(ports))
+    assert session.summary["clientsSucceeded"] == (2 if failed_port else 3)
     assert not session.connections
     if failed_port:
         clients = session.summary["stages"][0]["clients"]
-        assert all(client.get("error") for client in clients)
+        assert sum(bool(client.get("error")) for client in clients) == 1
         assert any("未就绪" in client["error"] for client in clients)
 
 
@@ -457,7 +457,7 @@ def test_initial_connection_group_retry_is_bounded_and_keeps_failure_evidence(mo
         assert not evaluate_ble_result("ble-concurrency", {"clientsFailed": 0, "initialConnectionFailures": 1, "lossPercent": 0})["passed"]
 
 
-def test_concurrency_client_failure_automatically_stops_peer(monkeypatch):
+def test_concurrency_client_failure_does_not_stop_peer(monkeypatch):
     connections: dict[str, _FakeConnection] = {}
 
     class Connection(_FakeConnection):
@@ -469,6 +469,11 @@ def test_concurrency_client_failure_automatically_stops_peer(monkeypatch):
                     json.dumps({"id": command["id"], "type": "progress", "stage": "auth"}).encode(),
                     json.dumps({"id": command["id"], "type": "error", "message": "认证失败"}).encode(),
                 ])
+
+        def readline(self):
+            if self.port == "COM5" and not self.lines and any(e.get("type") == "client-error" for e in session.events):
+                self.lines.extend([b'{"type":"tx-power","scope":"connection","success":true,"requestedTxPowerDbm":9,"actualTxPowerDbm":9}', b'{"type":"result","status":"completed","summary":{"querySucceeded":300}}'])
+            return super().readline()
 
     def open_serial(**kwargs):
         connection = Connection(kwargs["port"])
@@ -487,9 +492,11 @@ def test_concurrency_client_failure_automatically_stops_peer(monkeypatch):
     assert session.state == "failed"
     assert session.error == "认证失败"
     assert session.summary["clientsFailed"] == 1
-    assert session.summary["clientsStopped"] == 1
+    assert session.summary["clientsStopped"] == 0
+    assert session.summary["clientsSucceeded"] == 1
+    assert session.summary["querySucceeded"] == 300
     assert session.stop_event.is_set() is False
-    assert all(any(item["command"] == "stop" for item in connection.written) for connection in connections.values())
+    assert not any(item["command"] == "stop" for item in connections["COM5"].written)
     assert not session.connections
 
 
@@ -604,7 +611,7 @@ def test_concurrency_staggers_connection_launches_but_workers_overlap(monkeypatc
     assert len([event for event in session.events if event["type"] == "client-connect-delay"]) == 2
 
 
-def test_initial_failure_stops_all_clients_before_group_retry(monkeypatch):
+def test_initial_failure_waits_for_successful_peer_before_group_retry(monkeypatch):
     timeline: list[str] = []
     opened = {"COM3": 0, "COM5": 0}
     connections: list[_FakeConnection] = []
@@ -627,7 +634,7 @@ def test_initial_failure_stops_all_clients_before_group_retry(monkeypatch):
                     json.dumps({"id": command["id"], "type": "error", "message": "稳定性测试初始连接失败", "code": 7}).encode(),
                     json.dumps({"id": command["id"], "type": "result", "status": "failed"}).encode(),
                 ])
-            elif self.attempt == 2:
+            elif self.attempt == 2 or self.port == "COM5":
                 self.lines.extend([
                     json.dumps({"id": command["id"], "type": "tx-power", "scope": "connection", "success": True,
                                 "requestedTxPowerDbm": 9, "actualTxPowerDbm": 9}).encode(),
@@ -657,14 +664,16 @@ def test_initial_failure_stops_all_clients_before_group_retry(monkeypatch):
 
     second_open = min(timeline.index("open-COM3-2"), timeline.index("open-COM5-2"))
     assert timeline.index("stop-COM3-1") < second_open
-    assert timeline.index("stop-COM5-1") < second_open
+    assert "stop-COM5-1" not in timeline
+    assert session.summary["stages"][0]["rounds"][0]["clients"]
+    assert any(c["status"] == "completed" for c in session.summary["stages"][0]["rounds"][0]["clients"])
     assert opened == {"COM3": 2, "COM5": 2}
     assert session.state == "completed"
     assert session.summary["clientsSucceeded"] == 2
     assert session.summary["initialConnectionFailures"] == 1
 
 
-def test_repeated_connect_timeout_reports_connection_contention_and_counts_cancelled_peers(monkeypatch):
+def test_repeated_connect_timeout_preserves_successful_peers_peers(monkeypatch):
     opened = {"COM3": 0, "COM5": 0, "COM22": 0}
 
     class Connection(_FakeConnection):
@@ -681,6 +690,8 @@ def test_repeated_connect_timeout_reports_connection_contention_and_counts_cance
                 else:
                     self.lines.extend([
                         json.dumps({"id": command["id"], "type": "progress", "stage": "stability"}).encode(),
+                        json.dumps({"id": command["id"], "type": "tx-power", "scope":"connection", "success":True,"requestedTxPowerDbm":9,"actualTxPowerDbm":9}).encode(),
+                        json.dumps({"id": command["id"], "type": "result", "status":"completed", "summary":{"querySucceeded":300}}).encode(),
                     ])
             elif command["command"] == "stop":
                 self.lines.append(json.dumps({"id": command["id"], "type": "result", "status": "stopped"}).encode())
@@ -701,6 +712,7 @@ def test_repeated_connect_timeout_reports_connection_contention_and_counts_cance
     assert opened == {"COM3": 3, "COM5": 3, "COM22": 3}
     assert session.state == "failed"
     assert session.summary["clientsFailed"] == 1
-    assert session.summary["clientsStopped"] == 2
-    assert "建链窗口发生持续竞争" in session.error
-    assert all(item.get("cleanupConfirmed") for item in session.summary["stages"][0]["clients"] if item["port"] != "COM5")
+    assert session.summary["clientsStopped"] == 0
+    assert session.summary["clientsSucceeded"] == 2
+    assert "code=13" in session.error
+    assert len(session.summary["stages"][0]["rounds"]) == 3

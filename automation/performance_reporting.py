@@ -1627,6 +1627,14 @@ def _mqtt_concurrency_tables(stages: list[dict[str, Any]]) -> tuple[tuple[list[s
     return (result_headers, result_rows), (quality_headers, quality_rows), (trace_headers, trace_rows)
 
 
+def _ble_round_rows(stages):
+    labels = {"completed": "完成", "failed": "失败", "stopped": "已停止", "cancelled": "已取消"}
+    return [[stage.get("concurrency"), round_result.get("attempt"), client.get("port"),
+             labels.get(client.get("status"), client.get("status")),
+             f"{client.get('querySucceeded', 0)} / {client.get('queryFailed', 0)}", client.get("error") or "—"]
+            for stage in stages for round_result in stage.get("rounds", []) for client in round_result.get("clients", [])]
+
+
 def _concurrency_details_markdown(record: dict[str, Any]) -> list[str]:
     summary = record.get("summary") or {}
     stages = ((summary.get("mqtt") or {}).get("stages") if record.get("testType") == "mqtt-concurrency" else summary.get("stages")) or []
@@ -1644,6 +1652,9 @@ def _concurrency_details_markdown(record: dict[str, Any]) -> list[str]:
     else:
         headers = ["BLE 客户端数", "客户端成功/失败/自动停止", "查询成功/失败", "丢包率(%)", "RSSI 最弱/平均/最强(dBm)"]
         rows = [[stage.get("concurrency"), f"{stage.get('clientsSucceeded', 0)} / {stage.get('clientsFailed', 0)} / {stage.get('clientsStopped', 0)}", f"{stage.get('querySucceeded', 0)} / {stage.get('queryFailed', 0)}", stage.get("lossPercent"), f"{stage.get('rssiMin', '-')} / {stage.get('rssiAverage', '-')} / {stage.get('rssiMax', '-')}" ] for stage in stages]
+    if record.get("testType") == "ble-concurrency" and _ble_round_rows(stages):
+        headers = ["并发数", "轮次", "串口", "客户端结果", "查询成功/失败", "原因"]
+        rows = _ble_round_rows(stages)
     lines = ["", "## 并发结果", "", "| " + " | ".join(headers) + " |", "|" + "|".join("---" for _ in headers) + "|"]
     lines.extend("| " + " | ".join(str(value) for value in row) + " |" for row in rows)
     return lines
@@ -1664,6 +1675,9 @@ def _concurrency_details_html(record: dict[str, Any]) -> str:
     else:
         headers = ["BLE 客户端数", "客户端成功/失败/自动停止", "查询成功/失败", "丢包率(%)", "RSSI 最弱/平均/最强(dBm)"]
         rows = [[stage.get("concurrency"), f"{stage.get('clientsSucceeded', 0)} / {stage.get('clientsFailed', 0)} / {stage.get('clientsStopped', 0)}", f"{stage.get('querySucceeded', 0)} / {stage.get('queryFailed', 0)}", stage.get("lossPercent"), f"{stage.get('rssiMin', '-')} / {stage.get('rssiAverage', '-')} / {stage.get('rssiMax', '-')}" ] for stage in stages]
+    if record.get("testType") == "ble-concurrency" and _ble_round_rows(stages):
+        headers = ["并发数", "轮次", "串口", "客户端结果", "查询成功/失败", "原因"]
+        rows = _ble_round_rows(stages)
     return _wifi_table_html("并发结果", headers, [[str(value) for value in row] for row in rows])
 
 

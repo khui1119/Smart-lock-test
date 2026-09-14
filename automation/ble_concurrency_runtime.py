@@ -80,6 +80,7 @@ class BleConcurrencySession:
 
     def start(self) -> None: threading.Thread(target=self._run, daemon=True).start()
     def emit(self, event: dict[str, Any]) -> None:
+        event.setdefault("elapsedMs", round((time.time() - self.created_at) * 1000))
         with LOCK: self.events.append(event)
 
     def _abort_stage(self, port: str, reason: str) -> None:
@@ -108,6 +109,7 @@ class BleConcurrencySession:
                 started = time.monotonic()
                 startup_errors: dict[str, list[dict[str, Any]]] = {port: [] for port in self.config["ports"][:stage]}
                 results: list[dict[str, Any]] = []
+                rounds = []
                 for attempt in range(1, GROUP_ATTEMPTS + 1):
                     if self.stop_event.is_set(): break
                     self.active_attempt = attempt
@@ -120,7 +122,7 @@ class BleConcurrencySession:
                     stage_deadline = self.active_stage_started_at + stage_timeout
                     self.active_stage_deadline = stage_deadline
                     attempt_results: list[dict[str, Any]] = []
-                    self.ready_barrier = threading.Barrier(stage, timeout=10)
+                    self.ready_barrier = threading.Barrier(stage, timeout=30)
                     threads = [threading.Thread(target=self._run_board, args=(port, stage, attempt_results), daemon=True) for port in self.config["ports"][:stage]]
                     for thread in threads: thread.start()
                     for thread in threads:
@@ -139,12 +141,13 @@ class BleConcurrencySession:
                         raise RuntimeError(f"{stage} 客户端档位超时，串口工作线程未退出")
                     for result in attempt_results:
                         startup_errors.setdefault(result["port"], []).extend(result.get("startupErrors", []))
+                    rounds.append({"attempt": attempt, "clients": attempt_results})
                     results = attempt_results
                     retryable = any(result.get("retryableStartupFailure") for result in results)
                     if not self.stop_event.is_set() and retryable and attempt < GROUP_ATTEMPTS:
                         failed_ports = [result["port"] for result in results if result.get("retryableStartupFailure")]
                         self.emit({"type": "concurrency-retry", "concurrency": stage, "attempt": attempt + 1,
-                                   "ports": failed_ports, "message": "本轮初始连接失败，已停止全部客户端；等待门锁恢复广播后整组同步重试"})
+                                   "ports": failed_ports, "message": "本轮全部客户端均已结束；保留各自结果，等待后进入下一轮"})
                         if self.stop_event.wait(GROUP_RETRY_SECONDS): break
                         continue
                     break
@@ -159,7 +162,7 @@ class BleConcurrencySession:
                 clients_failed = sum(result.get("status") == "failed" for result in results)
                 clients_stopped = sum(result.get("status") in {"cancelled", "stopped"} for result in results)
                 stage_result = {
-                    "concurrency": stage, "durationSeconds": round(finished - started, 3), "clients": results,
+                    "concurrency": stage, "durationSeconds": round(finished - started, 3), "clients": results, "rounds": rounds,
                     "clientsSucceeded": clients_succeeded, "clientsFailed": clients_failed, "clientsStopped": clients_stopped,
                     "querySucceeded": query_ok, "queryFailed": query_failed,
                     "initialConnectionFailures": sum(len(result.get("startupErrors", [])) for result in results),
@@ -176,14 +179,7 @@ class BleConcurrencySession:
                 if stage_result["clientsFailed"] and not self.stop_event.is_set():
                     failed = [result for result in results if result.get("status") == "failed"]
                     preferred = next((result for result in failed if result.get("startupErrors")), failed[0] if failed else {})
-                    startup_errors = preferred.get("startupErrors") or []
-                    timed_out = [item for item in startup_errors if item.get("stage") == "connect" and item.get("code") == 13]
-                    connected_peers = sum(result.get("lastStage") in {"service", "notify", "auth", "stability"} for result in results if result is not preferred)
-                    if len(timed_out) == GROUP_ATTEMPTS and connected_peers:
-                        self.error = (f"{preferred.get('port')} 连续 {GROUP_ATTEMPTS} 次连接超时（code=13）；"
-                                      f"同轮已有 {connected_peers} 个客户端完成连接，多块 ESP32 建链窗口发生持续竞争")
-                    else:
-                        self.error = preferred.get("error") or "并发客户端失败，已自动停止全部客户端"
+                    self.error = preferred.get("error") or "并发测试中存在失败客户端，其他客户端结果独立保留"
                     break
             all_rssi = [value for stage in stage_results for client in stage["clients"] for value in client.get("rssi", [])]
             self.summary = {
@@ -221,6 +217,7 @@ class BleConcurrencySession:
         initial_result_deadline = None
         attempt_power_failed = False
         terminal_received = False
+        launch_ready = False
         # The ESP32 firmware uses the same short run id contract as the
         # single-client runtime.  Each board has its own serial connection, so
         # the six-character session id is already unambiguous here.
@@ -256,13 +253,17 @@ class BleConcurrencySession:
             if connection is None or hello is None:
                 if self.stage_abort_event.is_set():
                     result["status"] = "cancelled"
-                    result["error"] = "另一客户端失败，本轮已自动停止"
+                    result["error"] = "本轮超过整体等待期限，已停止"
                     return
                 raise RuntimeError(f"{port} 未就绪（已重新打开并握手 {SERIAL_OPEN_ATTEMPTS} 次）：{ready_error or '未知错误'}")
             require_connection_tx_power(hello)
             self.emit({"type": "client-ready", "port": port, "concurrency": stage})
             if self.ready_barrier is not None:
-                self.ready_barrier.wait()
+                try:
+                    self.ready_barrier.wait()
+                except threading.BrokenBarrierError:
+                    pass  # A failed handshake must not cancel ready clients.
+            launch_ready = True
             if self.stop_event.is_set() or self.stage_abort_event.is_set():
                 result["status"] = "stopped"
                 return
@@ -295,7 +296,7 @@ class BleConcurrencySession:
                     if initial_error is not None and initial_result_deadline is not None and time.monotonic() >= initial_result_deadline:
                         result["error"] = initial_error
                         result["retryableStartupFailure"] = True
-                        self._abort_stage(port, initial_error)
+                        self.emit({"type": "client-error", "port": port, "error": initial_error})
                         break
                     continue
                 line = raw.decode("utf-8", errors="replace").strip()
@@ -329,43 +330,45 @@ class BleConcurrencySession:
                         result["error"] = "ESP32 未确认连接发射功率"
                     if result["status"] != "completed":
                         result["error"] = result.get("error") or "ESP32 返回测试失败"
-                        self._abort_stage(port, result["error"])
+                        self.emit({"type": "client-error", "port": port, "error": result["error"]})
                     break
                 if event.get("type") == "error":
                     if (event.get("message") == "稳定性测试初始连接失败" and phase in {"scan", "connect"}
                             and not attempt_power_failed):
-                        initial_error = f"{event['message']}（阶段 {phase}，code={event.get('code')}）"
-                        result["startupErrors"].append({"attempt": attempt, "stage": phase, "code": event.get("code"), "message": event["message"]})
+                        failure_phase = "mtu" if phase == "connect" and result.get("txPowerVerified") else phase
+                        initial_error = f"{event['message']}（阶段 {failure_phase}，code={event.get('code')}）"
+                        result["startupErrors"].append({"attempt": attempt, "stage": failure_phase, "code": event.get("code"), "message": event["message"]})
                         initial_result_deadline = time.monotonic() + INITIAL_RESULT_GRACE_SECONDS
                         continue
                     result["error"] = event.get("message") or "ESP32 返回错误"
-                    self._abort_stage(port, result["error"])
+                    self.emit({"type": "client-error", "port": port, "error": result["error"]})
                     break
             if self.stop_event.is_set(): result["status"] = "stopped"
             elif self.stage_abort_event.is_set() and not result.get("error"):
                 result["status"] = "cancelled"
-                result["error"] = "另一客户端失败，本轮已自动停止"
+                result["error"] = "本轮超过整体等待期限，已停止"
             elif result["status"] == "failed" and not result.get("error"):
                 result["error"] = "等待 ESP32 测试结果超时" if received else "ESP32 串口已就绪，但 run 后未返回测试事件；请检查板卡启动日志"
                 self.emit({"type": "client-timeout", "port": port, "concurrency": stage, "error": result["error"]})
-                self._abort_stage(port, result["error"])
+                if not launch_ready and self.ready_barrier is not None:
+                    self.ready_barrier.abort()
         except Exception as exc:
             if self.stage_abort_event.is_set():
                 result["status"] = "cancelled"
-                result["error"] = "另一客户端失败，本轮已自动停止"
+                result["error"] = "本轮超过整体等待期限，已停止"
             else:
                 result["error"] = "其他客户端未就绪，并发启动已取消" if isinstance(exc, threading.BrokenBarrierError) else str(exc)
                 self.emit({"type": "client-error", "port": port, "concurrency": stage, "error": result["error"]})
-                self._abort_stage(port, result["error"])
+                if not launch_ready and self.ready_barrier is not None:
+                    self.ready_barrier.abort()
         finally:
             if connection:
                 try:
-                    if self.stop_event.is_set() or self.stage_abort_event.is_set():
+                    if self.stop_event.is_set() or self.stage_abort_event.is_set() or result["status"] == "failed":
                         connection.write((json.dumps({"command": "stop", "id": board_id}) + "\n").encode()); connection.flush()
-                        # The terminal result is emitted after the ESP32 has
-                        # disconnected from the lock.  Drain through that result
-                        # before closing the serial port so a group retry cannot
-                        # race the previous BLE connection cleanup.
+                        # Drain a pending result before closing the serial port.
+                        # An initial-failure result can precede BLE disconnect;
+                        # the group retry delay also allows firmware cleanup.
                         if not terminal_received:
                             for _ in range(STOP_RESULT_MAX_READS):
                                 raw = connection.readline()
@@ -376,8 +379,10 @@ class BleConcurrencySession:
                                         and cleanup_event.get("id") in {None, board_id}):
                                     result["cleanupConfirmed"] = True
                                     break
-                    connection.close()
                 except Exception: pass
+                finally:
+                    try: connection.close()
+                    except Exception: pass
                 with self.connections_lock:
                     self.connections = [item for item in self.connections if item is not connection]
             output.append(result)
