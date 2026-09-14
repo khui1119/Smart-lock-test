@@ -153,6 +153,7 @@ class BleConcurrencySession:
         initial_error = None
         retry_at = None
         busy_deadline = 0.0
+        attempt_power_failed = False
         # The ESP32 firmware uses the same short run id contract as the
         # single-client runtime.  Each board has its own serial connection, so
         # the six-character session id is already unambiguous here.
@@ -203,6 +204,8 @@ class BleConcurrencySession:
                 if event.get("type") == "tx-power":
                     from automation.performance_reporting import summarize_ble_performance_events
                     power_events.append(event)
+                    if event.get("success") is not True:
+                        attempt_power_failed = True
                     result.update(summarize_ble_performance_events("stability", result, power_events))
                 if event.get("type") == "result":
                     # Initial connection errors have a following terminal result.
@@ -218,6 +221,7 @@ class BleConcurrencySession:
                                    "error": initial_error, "message": "首次连接失败，等待板卡清理后重试；其他客户端继续运行"})
                         initial_error = None
                         phase = ""
+                        attempt_power_failed = False
                         continue
                     from automation.performance_reporting import summarize_ble_performance_events
                     result.update(summarize_ble_performance_events("stability", {**result, **(event.get("summary") or {})}, power_events))
@@ -234,7 +238,7 @@ class BleConcurrencySession:
                         retry_at = time.monotonic() + .5
                         continue
                     if (event.get("message") == "稳定性测试初始连接失败" and phase in {"scan", "connect"}
-                            and not power_events):
+                            and not attempt_power_failed):
                         initial_error = f"{event['message']}（阶段 {phase}，code={event.get('code')}）"
                         result["startupErrors"].append({"attempt": attempt, "stage": phase, "code": event.get("code"), "message": event["message"]})
                         # Keep the failure visible even if a later attempt recovers.

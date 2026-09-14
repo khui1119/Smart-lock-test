@@ -15,7 +15,9 @@ export function appendBoundedText(currentText, lines, maxLines = MAX_OUTPUT_LINE
 function eventFailureLine(event) {
   const operation = event.operation || event.action || event.stage || event.type;
   const sequence = event.sequence == null ? "" : ` #${event.sequence}`;
-  return `[失败] ${operation}${sequence}${event.error ? `：${event.error}` : ""}`;
+  const reason = event.error || event.message;
+  const code = event.code == null ? "" : `（code=${event.code}）`;
+  return `[失败] ${operation}${sequence}${reason ? `：${reason}` : ""}${code}`;
 }
 
 export function bleEventLines(event) {
@@ -44,4 +46,10 @@ export function bleEventLines(event) {
     return [eventFailureLine(event)];
   }
   return [];
+}
+
+export function updateOutput(output, text) {
+  output.textContent = text || "";
+  output.scrollTop = output.scrollHeight;
+  requestAnimationFrame(() => { output.scrollTop = output.scrollHeight; });
 }

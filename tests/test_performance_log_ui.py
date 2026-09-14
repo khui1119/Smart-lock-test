@@ -14,7 +14,17 @@ def test_ble_live_output_is_bounded_and_filters_success_noise():
     module = (ROOT / "web/performance-log.mjs").as_uri()
     script = r"""
 import assert from 'node:assert/strict';
-const {appendBoundedText, bleEventLines, MAX_OUTPUT_LINES} = await import(%MODULE%);
+const {appendBoundedText, bleEventLines, MAX_OUTPUT_LINES, updateOutput} = await import(%MODULE%);
+let frame;
+globalThis.requestAnimationFrame = (callback) => { frame = callback; };
+const log = {textContent: '', scrollTop: 0, scrollHeight: 1200};
+updateOutput(log, 'latest');
+assert.equal(log.scrollTop, 1200);
+log.scrollHeight = 1500;
+frame();
+assert.equal(log.scrollTop, 1500);
+assert.equal(log.textContent, 'latest');
+assert.ok(bleEventLines({type:'error',message:'连接失败',code:2})[0].includes('连接失败（code=2）'));
 
 let lines = [];
 for (let i = 0; i < 10000; i += 1) {
@@ -83,9 +93,9 @@ const bleTasks = new Map([['run', running], ['done', done]]), bleOutput = {}, se
 let saved = [], renders = 0;
 const remove = new Function('isBleTerminal', 'selectBleTask', 'bleTasks', 'bleOutput',
   'bleConcurrencySession', 'setBleConcurrencyRunning', 'setBleRunning', 'bleControls',
-  'saveBleTasks', 'renderBleTasks', body + ';return deleteBleTask;')(
+  'saveBleTasks', 'renderBleTasks', 'updateOutput', body + ';return deleteBleTask;')(
   isBleTerminal, selectBleTask, bleTasks, bleOutput, session, () => {}, () => {},
-  () => ({state}), () => { saved = [...bleTasks.keys()]; }, () => { renders++; });
+  () => ({state}), () => { saved = [...bleTasks.keys()]; }, () => { renders++; }, (output, text) => { output.textContent = text; });
 remove(running);
 assert.equal(bleTasks.size, 2);
 remove(done);

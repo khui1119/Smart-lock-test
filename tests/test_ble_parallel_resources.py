@@ -429,6 +429,9 @@ def test_initial_connection_retry_is_bounded_and_keeps_failure_evidence(monkeypa
             else:
                 events = [{"type": "progress", "stage": "auth" if mode == "auth" else "connect"},
                           {"type": "error", "message": "稳定性测试初始连接失败", "code": 2}]
+                if mode == "recover":
+                    events.insert(1, {"type": "tx-power", "scope": "connection", "success": True,
+                                      "requestedTxPowerDbm": 9, "actualTxPowerDbm": 9})
                 if mode != "missing-result": events.append({"type": "result", "status": "failed", "summary": {"connectError": 2}})
             self.lines.extend(json.dumps({**event, "id": cmd["id"]}).encode() for event in events)
 
