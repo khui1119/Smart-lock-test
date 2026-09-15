@@ -356,17 +356,17 @@ def test_mqtt_blocking_device_output_is_explained_in_realtime_log():
 
 def test_ble_concurrency_config_runs_all_selected_clients_in_one_stage():
     config = ble_concurrency_runtime.build_config({
-        "ports": ["COM3", "COM4", "COM5", "COM6"], "target": "LOCK001",
+        "ports": ["COM3", "COM4", "COM5"], "target": "LOCK001",
         "authKey": "01234567890123456789012345678901", "rssiIntervalMs": 7000,
     })
-    assert config["stages"] == [4]
+    assert config["stages"] == [3]
     assert config["rssiIntervalMs"] == 7000
 
 
-def test_ble_concurrency_rejects_more_than_four_esp32_clients():
-    with pytest.raises(protocol.ProtocolError, match="1~4"):
+def test_ble_concurrency_rejects_more_than_three_esp32_clients():
+    with pytest.raises(protocol.ProtocolError, match="1~3"):
         ble_concurrency_runtime.build_config({
-            "ports": ["COM3", "COM4", "COM5", "COM6", "COM7"], "target": "LOCK001",
+            "ports": ["COM3", "COM4", "COM5", "COM6"], "target": "LOCK001",
             "authKey": "01234567890123456789012345678901",
         })
 

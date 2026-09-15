@@ -40,8 +40,8 @@ def _integer(body: dict[str, Any], key: str, minimum: int, maximum: int, default
 
 def build_config(body: dict[str, Any]) -> dict[str, Any]:
     ports = [str(item).strip().upper() for item in body.get("ports") or [] if str(item).strip()]
-    if not 1 <= len(ports) <= 4 or len(set(ports)) != len(ports):
-        raise protocol.ProtocolError("请选择 1~4 个不重复 ESP32 串口")
+    if not 1 <= len(ports) <= 3 or len(set(ports)) != len(ports):
+        raise protocol.ProtocolError("请选择 1~3 个不重复 ESP32 串口")
     target = str(body.get("target") or "").strip()
     if not target: raise protocol.ProtocolError("请填写目标 SN/名称")
     key = parse_auth_key(str(body.get("authKey") or ""))
@@ -700,8 +700,8 @@ def stop_ble_concurrency(body: dict[str, Any]) -> dict[str, Any]:
         session.stop(); return {"ok": True, "sessionId": session.session_id, "state": "stopping"}
     ports = [str(item).strip().upper() for item in body.get("ports") or [] if str(item).strip()]
     if not ports: raise protocol.ProtocolError("BLE 多客户端并发测试会话不存在")
-    if not 1 <= len(ports) <= 4 or len(set(ports)) != len(ports):
-        raise protocol.ProtocolError("残留任务清理需要 1~4 个不重复 ESP32 串口")
+    if not 1 <= len(ports) <= 3 or len(set(ports)) != len(ports):
+        raise protocol.ProtocolError("残留任务清理需要 1~3 个不重复 ESP32 串口")
     baudrate = _integer(body, "baudrate", 1200, 4_000_000, 115200)
     cleanup_id = f"cleanup-{secrets.token_hex(3)}"
     try: reserve_ble_resources(cleanup_id, ports, ["__orphan_concurrency_cleanup__"])
