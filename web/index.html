@@ -979,6 +979,7 @@
         <article class="panel performance-panel hidden" id="bleConcurrencyPanel" data-performance-page>
           <header class="performance-panel-head"><div><span class="section-kicker">MULTI ESP32</span><h2>BLE 多客户端并发压力测试</h2></div><output class="performance-state" data-ble-concurrency-state>未运行</output></header>
           <div class="performance-form-grid">
+            <label>设备类型<select id="bleConcurrencyDeviceModel"><option value="004">004（最多 2 路）</option><option value="other">其他设备（最多 3 路）</option></select></label>
             <label>ESP32 串口 1<select id="bleConcurrencyPort1" data-ble-concurrency-port><option value="">请选择串口</option></select></label>
             <label>ESP32 串口 2<select id="bleConcurrencyPort2" data-ble-concurrency-port><option value="">可选</option></select></label>
             <label>ESP32 串口 3<select id="bleConcurrencyPort3" data-ble-concurrency-port><option value="">可选</option></select></label>

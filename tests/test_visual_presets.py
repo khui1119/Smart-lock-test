@@ -1472,6 +1472,8 @@ def test_ble_concurrency_page_exposes_only_three_esp32_ports():
     index = (root / "web" / "index.html").read_text(encoding="utf-8")
 
     assert index.count("data-ble-concurrency-port") == 3
+    assert 'id="bleConcurrencyDeviceModel"' in index
+    assert "004（最多 2 路）" in index and "其他设备（最多 3 路）" in index
     assert "BLE 多客户端并发压力测试" in index
 
 

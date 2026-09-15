@@ -40,14 +40,17 @@ def _integer(body: dict[str, Any], key: str, minimum: int, maximum: int, default
 
 def build_config(body: dict[str, Any]) -> dict[str, Any]:
     ports = [str(item).strip().upper() for item in body.get("ports") or [] if str(item).strip()]
-    if not 1 <= len(ports) <= 3 or len(set(ports)) != len(ports):
-        raise protocol.ProtocolError("请选择 1~3 个不重复 ESP32 串口")
+    device_model = str(body.get("deviceModel") or "other").strip().lower()
+    if device_model not in {"004", "other"}: raise protocol.ProtocolError("设备类型必须是 004 或其他设备")
+    max_clients = 2 if device_model == "004" else 3
+    if not 1 <= len(ports) <= max_clients or len(set(ports)) != len(ports):
+        raise protocol.ProtocolError(f"{('004' if device_model == '004' else '其他设备')}请选择 1~{max_clients} 个不重复 ESP32 串口")
     target = str(body.get("target") or "").strip()
     if not target: raise protocol.ProtocolError("请填写目标 SN/名称")
     key = parse_auth_key(str(body.get("authKey") or ""))
     tx_power_dbm = requested_tx_power_dbm(body)
     return {
-        "testType": "ble-concurrency", "durationScope": "per-connection-data", "ports": ports,
+        "testType": "ble-concurrency", "deviceModel": device_model, "durationScope": "per-connection-data", "ports": ports,
         "stages": [len(ports)], "baudrate": _integer(body, "baudrate", 1200, 4_000_000, 115200),
         "target": target, "authKeyHex": key.hex().upper(),
         "stageDurationSeconds": _integer(body, "stageDurationSeconds", 1, 86_400, 60),
