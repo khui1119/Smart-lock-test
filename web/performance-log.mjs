@@ -84,7 +84,7 @@ export function bleConcurrencyEventLines(event) {
   if (event.type === "client-serial-retry") return [withPort(event, `串口打开失败，准备第 ${event.attempt ?? "-"} 次尝试：${event.error || "未知错误"}`)];
   if (event.type === "client-ready-retry") return [withPort(event, `ESP32 仍在启动，保持串口连接并进行第 ${event.attempt ?? "-"} 次就绪确认`)];
   if (event.type === "client-close-timeout") return [withPort(event, "USB 串口驱动关闭超时；测试线程已安全退出")];
-  if (event.type === "client-connect-delay") return [withPort(event, `串口已同步就绪，${event.delaySeconds ?? "-"} 秒后错峰发起建链；稳定性测试仍并发运行`)];
+  if (event.type === "client-connect-delay") return [withPort(event, `保持并行扫描，发现目标后将连接请求错开 ${event.delaySeconds ?? "-"} 秒`)];
   if (event.type === "client-ready") {
     const version = event.firmwareVersion ? `（${event.firmwareVersion}）` : "";
     const compatibility = event.businessWorkloadSupported === false ? "，当前固件不支持并发业务流量和逐条心跳 RTT" : "";

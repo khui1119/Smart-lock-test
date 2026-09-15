@@ -296,6 +296,27 @@ def test_concurrency_countdown_covers_one_data_window(monkeypatch):
     assert progress["finishing"] is True
 
 
+def test_concurrency_progress_distinguishes_running_and_failed_clients():
+    config = ble_concurrency_runtime.build_config({
+        "ports": ["COM3", "COM6", "COM22"], "target": "LOCK-A",
+        "authKey": "01234567890123456789012345678901", "stageDurationSeconds": 300,
+    })
+    session = ble_concurrency_runtime.BleConcurrencySession("VISIBLE", config)
+    session.state = "running"
+    session.active_stage = 3
+    session.active_stage_started_at = time.monotonic()
+    session.active_stage_deadline = time.monotonic() + 400
+    session.test_started_at = time.monotonic()
+    session.test_deadline = time.monotonic() + 300
+    session.client_states = {"COM3": "failed", "COM6": "running", "COM22": "running"}
+
+    progress = session.payload(0)["progress"]
+
+    assert progress["activeClients"] == 2
+    assert progress["failedClients"] == 1
+    assert progress["finishedClients"] == 1
+
+
 def test_one_connection_collects_healthy_peer_performance_without_group_retry(monkeypatch):
     connections = {}
 
@@ -734,6 +755,7 @@ def test_serial_close_timeout_does_not_block_test_worker():
 def test_concurrency_sends_run_to_all_ready_boards_together(monkeypatch):
     sent_at: dict[str, float] = {}
     durations: dict[str, int] = {}
+    connection_delays: dict[str, int] = {}
     all_sent = threading.Barrier(3, timeout=2)
 
     class Connection(_FakeConnection):
@@ -743,6 +765,7 @@ def test_concurrency_sends_run_to_all_ready_boards_together(monkeypatch):
             if command["command"] == "run":
                 sent_at[self.port] = time.monotonic()
                 durations[self.port] = command["durationSeconds"]
+                connection_delays[self.port] = command["connectionStartDelayMs"]
                 all_sent.wait()
                 self.lines.extend([
                     json.dumps({"id": command["id"], "type": "tx-power", "scope": "connection", "success": True,
@@ -761,7 +784,10 @@ def test_concurrency_sends_run_to_all_ready_boards_together(monkeypatch):
     assert max(starts) - min(starts) < 0.2
     assert set(durations.values()) == {60}
     assert session.state == "completed"
-    assert not [event for event in session.events if event["type"] == "client-connect-delay"]
+    delays = {event["port"]: event["delaySeconds"] for event in session.events
+              if event["type"] == "client-connect-delay"}
+    assert delays == {"COM5": .5, "COM22": 1.0}
+    assert connection_delays == {"COM3": 0, "COM5": 500, "COM22": 1000}
     for summary in (session.summary, session.summary["stages"][0]):
         assert "lockResourceTelemetryAvailable" not in summary
         assert "resourceLimitMethod" not in summary

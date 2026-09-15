@@ -81,7 +81,7 @@ assert.ok(bleConcurrencyEventLines({type:'concurrency-retry',attempt:2})[0].incl
 assert.ok(bleConcurrencyEventLines({type:'client-serial-retry',port:'COM5',attempt:2,error:'端口占用'})[0].includes('串口打开失败'));
 assert.ok(bleConcurrencyEventLines({type:'client-ready-retry',port:'COM5',attempt:2})[0].includes('保持串口连接'));
 assert.ok(bleConcurrencyEventLines({type:'client-close-timeout',port:'COM5'})[0].includes('驱动关闭超时'));
-assert.ok(bleConcurrencyEventLines({type:'client-connect-delay',port:'COM22',delaySeconds:2})[0].includes('仍并发运行'));
+assert.ok(bleConcurrencyEventLines({type:'client-connect-delay',port:'COM22',delaySeconds:1})[0].includes('保持并行扫描'));
 assert.ok(bleConcurrencyEventLines({type:'client-send',port:'COM3',command:{durationSeconds:300,requestedDurationSeconds:300,queryIntervalMs:1000}})[0].includes('数据持续 300 秒'));
 const failedClient = bleConcurrencyEventLines({type:'client-receive',port:'COM5',event:{type:'error',message:'初始连接失败',code:2}})[0];
 assert.equal(failedClient, '[COM5] [失败] 初始连接失败（code=2）');
@@ -129,6 +129,9 @@ def test_ble_concurrency_page_shows_single_run_countdown_and_uses_one_second_pol
     assert "并发连接准备中" in source and "并发数据测试" in source
     assert "payload.progress.stageIndex" not in source
     assert "payload.progress.remainingSeconds" in source
+    assert "payload.progress.activeClients" in source
+    assert "payload.progress.failedClients" in source
+    assert "正在运行" in source and "已失败" in source
     assert "setTimeout(pollBleConcurrency, 1000, key)" in source
 
 

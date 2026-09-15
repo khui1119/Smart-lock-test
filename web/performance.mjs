@@ -298,7 +298,7 @@ async function pollBleConcurrency(key = bleConcurrencySession.key) {
     const lines = (payload.events || []).flatMap((event) => { showBleTxPower(event.event, `${event.port || ""}：`, false); return bleConcurrencyEventLines(event); });
     if (lines.length) task.log = appendBoundedText(task.log, lines);
     const state = task.panel.querySelector("[data-ble-concurrency-state]");
-    state.textContent = payload.progress ? (payload.progress.preparing ? `并发连接准备中 · ${payload.progress.concurrency} 客户端` : payload.progress.finishing ? "数据阶段已结束 · 正在收集结果" : `并发数据测试 · ${payload.progress.dataClientsStarted}/${payload.progress.concurrency} 已连接 · 最长剩余 ${payload.progress.remainingSeconds} 秒`) : stateLabel(payload.state);
+    state.textContent = payload.progress ? (payload.progress.preparing ? `并发连接准备中 · ${payload.progress.concurrency} 客户端` : payload.progress.finishing ? "数据阶段已结束 · 正在收集结果" : `并发数据测试 · ${payload.progress.activeClients}/${payload.progress.concurrency} 正在运行${payload.progress.failedClients ? ` · ${payload.progress.failedClients} 已失败` : ""} · 最长剩余 ${payload.progress.remainingSeconds} 秒`) : stateLabel(payload.state);
     if (payload.record) task.record = payload.record;
     Object.assign(bleConcurrencySession, { key: task.key, id: task.id, cursor: task.cursor, record: task.record || null });
     if (task.active) updateOutput(bleOutput, task.log);
