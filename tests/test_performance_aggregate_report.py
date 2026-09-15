@@ -1,9 +1,11 @@
 import json
+import base64
+import io
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
 
 from mqtt_protocol import ProtocolError
 from automation import performance_aggregate_report as aggregate
@@ -33,6 +35,50 @@ def _wifi_record(identity="wifi-1"):
 
 def _source(record):
     return {"name": f"{record['id']}.json", "content": json.dumps({"generatedAt": "2026-09-11T12:00:00", "record": record})}
+
+
+def _manual_xlsx(rows):
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "性能汇总"
+    for row in rows:
+        sheet.append(row)
+    stream = io.BytesIO()
+    workbook.save(stream)
+    workbook.close()
+    return {"name": "手写报告.xlsx", "encoding": "base64", "content": base64.b64encode(stream.getvalue()).decode()}
+
+
+def test_manual_xlsx_and_csv_rows_can_join_platform_reports(tmp_path, monkeypatch):
+    monkeypatch.setattr(reports, "REPORT_ROOT", tmp_path)
+    manual = _manual_xlsx([
+        ["测试场景", "类别", "测试类型", "设备 SN", "判定条件", "判定", "测试时长（秒）", "自定义温度（℃）"],
+        ["手写场景", "环境记录", "人工检查", "000004", "温度 <= 50", "通过", 12, 36.5],
+    ])
+    csv_source = {"name": "补充.csv", "content": "测试场景,测试类型,判定,备注\n远距离,人工复核,失败,信号弱\n"}
+    result = aggregate.generate_performance_aggregate_report({
+        "files": [_source(_ble_record()), manual, csv_source], "formats": ["xlsx", "json"], "includeDetails": False,
+    })
+    assert result["recordCount"] == 3
+    workbook = load_workbook(result["xlsx"], data_only=True)
+    sheet = workbook["性能汇总"]
+    headers = [cell.value for cell in sheet[1]]
+    rows = [{header: sheet.cell(row, index + 1).value for index, header in enumerate(headers)} for row in (2, 3, 4)]
+    assert rows[1]["测试场景"] == "手写场景"
+    assert rows[1]["测试类型"] == "人工检查"
+    assert rows[1]["自定义温度（℃）"] == 36.5
+    assert rows[2]["备注"] == "信号弱"
+    workbook.close()
+    saved = json.loads(Path(result["json"]).read_text(encoding="utf-8"))
+    assert [record["kind"] for record in saved["records"]] == ["ble-performance", "manual-performance", "manual-performance"]
+
+
+def test_manual_table_requires_standard_identity_headers(tmp_path, monkeypatch):
+    monkeypatch.setattr(reports, "REPORT_ROOT", tmp_path)
+    bad = _manual_xlsx([["名称", "结论"], ["自写", "通过"]])
+    with pytest.raises(ProtocolError, match="测试场景.*测试类型"):
+        aggregate.generate_performance_aggregate_report({"files": [_source(_ble_record()), bad], "formats": ["xlsx"]})
+    assert not list(tmp_path.iterdir())
 
 
 def test_mixed_ble_wifi_aggregate_exports_selected_formats_and_details(tmp_path, monkeypatch):

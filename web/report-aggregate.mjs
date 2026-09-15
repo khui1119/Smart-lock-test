@@ -1,6 +1,23 @@
 const MAX_FILES = 50;
 const MAX_BYTES = 100 * 1024 * 1024;
+const MAX_BINARY_TOTAL_BYTES = 70 * 1024 * 1024;
 const byId = (id) => document.getElementById(id);
+
+function bytesToBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  const chunks = [];
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    chunks.push(String.fromCharCode(...bytes.subarray(offset, offset + 0x8000)));
+  }
+  return btoa(chunks.join(""));
+}
+
+async function readSource(file) {
+  if (file.name.toLowerCase().endsWith(".xlsx")) {
+    return { name: file.name, encoding: "base64", content: bytesToBase64(await file.arrayBuffer()) };
+  }
+  return { name: file.name, content: await file.text() };
+}
 
 function reportLink(label, path, view = false) {
   if (!path) return null;
@@ -125,8 +142,9 @@ function init() {
     const files = selectedFiles.slice();
     const formats = [...form.querySelectorAll("[data-report-format]:checked")].map((item) => item.value);
     const bytes = files.reduce((total, file) => total + file.size, 0);
-    if (files.length < 2 || files.length > MAX_FILES || files.some((file) => file.size === 0) || bytes > MAX_BYTES) {
-      setStatus(files.length < 2 ? "请至少选择 2 个报告" : files.length > MAX_FILES ? "最多选择 50 个报告" : files.some((file) => file.size === 0) ? "存在空文件，请重新选择" : "文件合计超过 100 MiB", true);
+    const hasBinary = files.some((file) => file.name.toLowerCase().endsWith(".xlsx"));
+    if (files.length < 2 || files.length > MAX_FILES || files.some((file) => file.size === 0) || bytes > MAX_BYTES || (hasBinary && bytes > MAX_BINARY_TOTAL_BYTES)) {
+      setStatus(files.length < 2 ? "请至少选择 2 个报告" : files.length > MAX_FILES ? "最多选择 50 个报告" : files.some((file) => file.size === 0) ? "存在空文件，请重新选择" : hasBinary && bytes > MAX_BINARY_TOTAL_BYTES ? "包含 XLSX 时文件合计不能超过 70 MiB" : "文件合计超过 100 MiB", true);
       input.focus();
       return;
     }
@@ -145,7 +163,7 @@ function init() {
     setStatus("正在读取并汇总报告…");
     try {
       const sources = [];
-      for (const file of files) sources.push({ name: file.name, content: await file.text() });
+      for (const file of files) sources.push(await readSource(file));
       const result = await generate({ files: sources, formats, includeDetails: details.checked });
       renderLinks(result);
       setStatus(`已汇总 ${result.recordCount} 份报告${result.includeDetails ? "，包含详细数据" : ""}`);

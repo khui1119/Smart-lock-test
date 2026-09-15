@@ -488,6 +488,7 @@ class BleConcurrencySession:
                 line = raw.decode("utf-8", errors="replace").strip()
                 try: event = json.loads(line)
                 except json.JSONDecodeError:
+                    result["serialDecodeErrors"] = int(result.get("serialDecodeErrors") or 0) + 1
                     safe_line = line.replace(self.config["authKeyHex"], "[REDACTED]")
                     self.emit({"type": "client-serial-text", "port": port, "concurrency": stage, "text": safe_line[:500]})
                     continue

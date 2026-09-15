@@ -2,6 +2,10 @@
 from __future__ import annotations
 
 import html
+import base64
+import csv
+import hashlib
+import io
 import json
 import re
 import tempfile
@@ -10,7 +14,7 @@ from pathlib import Path
 from urllib.parse import quote
 from uuid import uuid4
 
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
 from mqtt_protocol import ProtocolError
@@ -22,7 +26,7 @@ from automation.ble_scenario_report import _count_values, _time_values
 MAX_FILES = 50
 MAX_BYTES = 100 * 1024 * 1024
 FORMATS = {"html", "md", "json", "xlsx"}
-RECORD_KINDS = {"ble-performance", "wifi-performance", "wifi-performance-suite"}
+RECORD_KINDS = {"ble-performance", "wifi-performance", "wifi-performance-suite", "manual-performance"}
 BASE_COLUMNS = [
     ("scene", "测试场景"),
     ("category", "类别"),
@@ -38,6 +42,8 @@ def _safe_record(record: dict) -> dict:
     record = _clean(record)
     if not isinstance(record, dict) or record.get("kind") not in RECORD_KINDS:
         raise ProtocolError("仅支持蓝牙性能和 WiFi 性能报告数据")
+    if record.get("kind") == "manual-performance":
+        return record
     if record.get("kind") == "wifi-performance-suite":
         children = record.get("records") or []
         if not children:
@@ -48,7 +54,74 @@ def _safe_record(record: dict) -> dict:
     return reports._safe_report_record(record)
 
 
-def _parse_file(content: str) -> list[dict]:
+def _cell(value: object) -> object:
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    return value.isoformat() if hasattr(value, "isoformat") else str(value)
+
+
+def _manual_records(rows: list[list[object]], source_name: str) -> list[dict]:
+    rows = [list(row) for row in rows if any(_has_value(value) for value in row)]
+    if not rows:
+        raise ProtocolError("手写表格没有数据")
+    headers = [str(value or "").strip() for value in rows[0]]
+    if len(set(filter(None, headers))) != len(list(filter(None, headers))):
+        raise ProtocolError("手写表格包含重复表头")
+    required = {"测试场景", "测试类型"}
+    if not required.issubset(headers):
+        raise ProtocolError("手写表格第一行必须包含“测试场景”和“测试类型”")
+    records = []
+    for row_number, values in enumerate(rows[1:], 2):
+        item = {header: _cell(values[index]) if index < len(values) else None
+                for index, header in enumerate(headers) if header}
+        if not any(_has_value(value) for value in item.values()):
+            continue
+        scene, test_type = (str(item.get(key) or "").strip() for key in ("测试场景", "测试类型"))
+        if not scene or not test_type:
+            raise ProtocolError(f"手写表格第 {row_number} 行缺少测试场景或测试类型")
+        verdict = str(item.get("判定") or "未判定").strip()
+        passed = True if verdict.lower() in {"通过", "合格", "pass", "passed", "成功"} else False if verdict.lower() in {"失败", "不通过", "fail", "failed", "未通过"} else None
+        reserved = {"测试场景", "类别", "测试类型", "设备 SN", "判定条件", "判定", "测试时长（秒）"}
+        digest = hashlib.sha256(json.dumps([source_name, row_number, item], ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()[:20]
+        records.append({
+            "id": f"manual-{digest}", "kind": "manual-performance", "testType": "manual",
+            "config": {"scenario": scene, "target": str(item.get("设备 SN") or "-")},
+            "elapsedSeconds": item.get("测试时长（秒）"),
+            "evaluation": {"passed": passed, "message": verdict, "checks": []},
+            "manual": {
+                "category": str(item.get("类别") or "手写报告"), "type": test_type,
+                "condition": str(item.get("判定条件") or "未配置判定条件"), "verdict": verdict,
+                "metrics": {key: value for key, value in item.items() if key not in reserved and _has_value(value)},
+            },
+        })
+    if not records:
+        raise ProtocolError("手写表格没有可汇总的数据行")
+    return records
+
+
+def _parse_xlsx(content: str, source_name: str) -> list[dict]:
+    try:
+        raw = base64.b64decode(content, validate=True)
+        workbook = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
+    except Exception as exc:
+        raise ProtocolError("XLSX 文件无法读取或已经损坏") from exc
+    try:
+        sheet = workbook["性能汇总"] if "性能汇总" in workbook.sheetnames else workbook.active
+        return _manual_records([list(row) for row in sheet.iter_rows(values_only=True)], source_name)
+    finally:
+        workbook.close()
+
+
+def _parse_file(item: dict) -> list[dict]:
+    content = item["content"]
+    name = str(item.get("name") or "").strip()
+    suffix = Path(name).suffix.lower()
+    if suffix == ".xlsx":
+        if item.get("encoding") != "base64":
+            raise ProtocolError("XLSX 文件编码错误")
+        return _parse_xlsx(content, name)
+    if suffix == ".csv":
+        return _manual_records(list(csv.reader(io.StringIO(content.lstrip("\ufeff")))), name)
     try:
         payload = json.loads(content)
     except json.JSONDecodeError:
@@ -70,13 +143,17 @@ def _read_records(files: object) -> list[dict]:
         raise ProtocolError("报告汇总请选择 2～50 个文件")
     if any(not isinstance(item, dict) or not isinstance(item.get("content"), str) for item in files):
         raise ProtocolError("报告文件格式错误")
-    if sum(len(item["content"].encode("utf-8")) for item in files) > MAX_BYTES:
+    try:
+        sizes = [len(base64.b64decode(item["content"], validate=True)) if item.get("encoding") == "base64" else len(item["content"].encode("utf-8")) for item in files]
+    except ValueError:
+        raise ProtocolError("报告文件编码错误") from None
+    if sum(sizes) > MAX_BYTES:
         raise ProtocolError("所选文件合计超过 100 MiB")
     records, seen = [], set()
     for index, item in enumerate(files, 1):
         try:
-            parsed = _parse_file(item["content"])
-        except ProtocolError as exc:
+            parsed = _parse_file(item)
+        except (ProtocolError, ValueError) as exc:
             raise ProtocolError(f"第 {index} 个文件：{exc}") from None
         for record in parsed:
             identity = str(record.get("id") or "").strip()
@@ -111,6 +188,8 @@ def _has_value(value: object) -> bool:
 
 
 def _metric_values(record: dict) -> dict[str, object]:
+    if record.get("kind") == "manual-performance":
+        return dict((record.get("manual") or {}).get("metrics") or {})
     test_type = str(record.get("testType") or "")
     summary = record.get("summary") or {}
     values: dict[str, object] = {}
@@ -182,14 +261,15 @@ def _table_data(records: list[dict]):
             if label not in metric_labels:
                 metric_labels.append(label)
         target = config.get("deviceName") or config.get("target") or config.get("sn") or "-"
+        manual = record.get("manual") or {}
         row = {
             "source": source_index,
             "scene": config.get("scenario") or "-",
-            "category": "蓝牙性能" if record.get("kind") == "ble-performance" else "WiFi 性能",
-            "type": reports._report_test_type_name(record),
+            "category": manual.get("category") or ("蓝牙性能" if record.get("kind") == "ble-performance" else "WiFi 性能"),
+            "type": manual.get("type") or reports._report_test_type_name(record),
             "target": str(target),
-            "condition": _evaluation_condition(record.get("evaluation") or {}),
-            "verdict": _verdict(record.get("evaluation") or {}),
+            "condition": manual.get("condition") or _evaluation_condition(record.get("evaluation") or {}),
+            "verdict": manual.get("verdict") or _verdict(record.get("evaluation") or {}),
             "elapsed": record.get("elapsedSeconds"),
             "metrics": metrics,
             "record": record,
@@ -207,7 +287,7 @@ def _table_data(records: list[dict]):
 
 
 def _compact_record(record: dict) -> dict:
-    keep = {key: record.get(key) for key in ("id", "kind", "testType", "status", "config", "elapsedSeconds", "summary", "evaluation", "error") if key in record}
+    keep = {key: record.get(key) for key in ("id", "kind", "testType", "status", "config", "elapsedSeconds", "summary", "evaluation", "manual", "error") if key in record}
     if record.get("records"):
         keep["records"] = [_compact_record(item) for item in record["records"] if isinstance(item, dict)]
     return keep
@@ -221,11 +301,17 @@ def _html_report(records: list[dict], generated: str, include_details: bool) -> 
     details = []
     if include_details:
         for index, record in enumerate(records, 1):
+            if record.get("kind") == "manual-performance":
+                continue
             rendered = reports._html({"generatedAt": generated, "record": record})
             body = rendered.split("<body>", 1)[1].rsplit("</body>", 1)[0]
             scene = str((record.get("config") or {}).get("scenario") or f"报告 {index}")
             details.append(f'<section class="aggregate-detail"><h2>{index}. {html.escape(scene)}</h2>{body}</section>')
-    template = reports._html({"generatedAt": generated, "record": records[0]})
+    template_record = next((record for record in records if record.get("kind") != "manual-performance"), {
+        "kind": "wifi-performance", "testType": "ping", "config": {}, "summary": {},
+        "evaluation": {"passed": None, "message": "未判定", "checks": []},
+    })
+    template = reports._html({"generatedAt": generated, "record": template_record})
     head = template.split("<body>", 1)[0]
     head = re.sub(r"<title>.*?</title>", "<title>性能测试报告汇总</title>", head, count=1, flags=re.S)
     body = f"<h1>性能测试报告汇总</h1><p>{html.escape(generated)}</p><p>记录 {len(rows)} 条 · 通过 {passed} · 未通过 {len(rows) - passed}</p>{summary}{''.join(details)}"
@@ -242,6 +328,8 @@ def _markdown_report(records: list[dict], generated: str, include_details: bool)
     lines.extend("| " + " | ".join(cell(value) for value in row) + " |" for row in values)
     if include_details:
         for index, record in enumerate(records, 1):
+            if record.get("kind") == "manual-performance":
+                continue
             scene = str((record.get("config") or {}).get("scenario") or f"报告 {index}")
             lines.extend(["", f"## {index}. {scene}", "", reports._markdown({"generatedAt": generated, "record": record})])
     return "\n".join(lines)
@@ -342,7 +430,7 @@ def generate_performance_aggregate_report(body: dict) -> dict:
     reports.REPORT_ROOT.mkdir(parents=True, exist_ok=True)
     leaves = [record for _source, record in _leaf_records(records)]
     scenes = "_".join(dict.fromkeys(str((record.get("config") or {}).get("scenario") or "未命名场景").strip() for record in leaves))
-    types = "_".join(dict.fromkeys(reports._report_test_type_name(record) for record in leaves))
+    types = "_".join(dict.fromkeys(str((record.get("manual") or {}).get("type") or reports._report_test_type_name(record)) for record in leaves))
     label = re.sub(r'[<>:"/\\|?*\x00-\x1f\x7f.]+', "_", f"{scenes}_{types}").strip(" _")[:140]
     stem = f"{label}_性能测试报告汇总_{datetime.now():%Y%m%d_%H%M%S}_{uuid4().hex[:12]}"
     paths = {item: reports.REPORT_ROOT / f"{stem}.{item}" for item in formats}

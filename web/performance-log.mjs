@@ -106,7 +106,7 @@ export function bleConcurrencyEventLines(event) {
     return [withPort(event, `[失败] ${event.error || "测试失败"}`)];
   }
   if (event.type === "client-serial-text") {
-    return event.text ? [withPort(event, `串口：${event.text}`)] : [];
+    return event.text ? [withPort(event, `串口数据帧损坏，已忽略且不计为锁指令失败：${event.text}`)] : [];
   }
   if (event.type !== "client-receive" || !event.event) return [];
   const received = event.event;

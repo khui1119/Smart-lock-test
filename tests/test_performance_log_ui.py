@@ -81,6 +81,7 @@ assert.ok(bleConcurrencyEventLines({type:'concurrency-retry',attempt:2})[0].incl
 assert.ok(bleConcurrencyEventLines({type:'client-serial-retry',port:'COM5',attempt:2,error:'端口占用'})[0].includes('串口打开失败'));
 assert.ok(bleConcurrencyEventLines({type:'client-ready-retry',port:'COM5',attempt:2})[0].includes('保持串口连接'));
 assert.ok(bleConcurrencyEventLines({type:'client-close-timeout',port:'COM5'})[0].includes('驱动关闭超时'));
+assert.ok(bleConcurrencyEventLines({type:'client-serial-text',port:'COM7',text:'bad-json'})[0].includes('不计为锁指令失败'));
 assert.ok(bleConcurrencyEventLines({type:'client-connect-delay',port:'COM22',delaySeconds:1})[0].includes('保持并行扫描'));
 assert.ok(bleConcurrencyEventLines({type:'client-send',port:'COM3',command:{durationSeconds:300,requestedDurationSeconds:300,queryIntervalMs:1000}})[0].includes('数据持续 300 秒'));
 const failedClient = bleConcurrencyEventLines({type:'client-receive',port:'COM5',event:{type:'error',message:'初始连接失败',code:2}})[0];

@@ -16,7 +16,8 @@ def test_report_aggregate_is_a_left_navigation_workspace():
     assert 'id="reportAggregateWorkspace"' in html
     assert 'value="xlsx" data-report-format checked' in html
     assert 'id="reportAggregateDetails"' in html
-    assert 'accept=".json,.jsonl,.bleperf.jsonl"' in html
+    assert 'accept=".json,.jsonl,.bleperf.jsonl,.xlsx,.csv"' in html
+    assert "自己编写的 XLSX/UTF-8 CSV" in html
     assert 'id="reportAggregateSelected"' in html
     assert 'id="reportAggregateClear"' in html
     assert 'reportAggregateWorkspace.classList.toggle("hidden", workspace !== "report-aggregate")' in source
@@ -56,13 +57,13 @@ assert.equal(elements.get('reportAggregateSelected').children.length,3);
 assert.ok(elements.get('reportAggregateStatus').textContent.includes('忽略 1 个重复文件'));
 await elements.get('reportAggregateSelected').children[2].children[1].dispatch('click');
 assert.equal(elements.get('reportAggregateSelected').children.length,2);
-input.files=[{name:'wifi-c.json',size:30,lastModified:3,text:async()=>'mqtt'}];
+input.files=[{name:'manual.xlsx',size:2,lastModified:3,arrayBuffer:async()=>Uint8Array.from([80,75]).buffer}];
 await input.dispatch('change');
 await form.dispatch('submit');
 assert.equal(call.url,'/api/performance/aggregate-report');
 assert.deepEqual(call.body.formats,['xlsx','md']);
 assert.equal(call.body.includeDetails,true);
-assert.deepEqual(call.body.files,[{name:'ble.json',content:'ble'},{name:'wifi.json',content:'wifi'},{name:'wifi-c.json',content:'mqtt'}]);
+assert.deepEqual(call.body.files,[{name:'ble.json',content:'ble'},{name:'wifi.json',content:'wifi'},{name:'manual.xlsx',encoding:'base64',content:'UEs='}]);
 assert.equal(elements.get('reportAggregateLinks').children.length,2);
 assert.ok(elements.get('reportAggregateStatus').textContent.includes('2 份'));
 """.replace("%MODULE%", json.dumps(module))

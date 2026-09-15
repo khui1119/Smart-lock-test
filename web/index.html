@@ -1047,8 +1047,8 @@
           <form id="reportAggregateForm" class="report-aggregate-form">
             <fieldset class="report-aggregate-group">
               <legend>选择报告</legend>
-              <label class="report-aggregate-file">报告数据文件<input id="reportAggregateFiles" type="file" accept=".json,.jsonl,.bleperf.jsonl" multiple aria-describedby="reportAggregateFileHint reportAggregateStatus" /></label>
-              <p id="reportAggregateFileHint" class="performance-hint">可分多次追加选择 2～50 个 BLE 或 WiFi 性能 JSON 报告，也支持 ESP32 导出的 JSONL。</p>
+              <label class="report-aggregate-file">报告数据文件<input id="reportAggregateFiles" type="file" accept=".json,.jsonl,.bleperf.jsonl,.xlsx,.csv" multiple aria-describedby="reportAggregateFileHint reportAggregateStatus" /></label>
+              <p id="reportAggregateFileHint" class="performance-hint">可分多次追加选择 2～50 个平台 JSON/JSONL 报告或自己编写的 XLSX/UTF-8 CSV。手写表格第一行至少包含“测试场景”和“测试类型”，每个数据行作为一条报告参与汇总。</p>
               <div class="report-selected-head">
                 <strong id="reportAggregateSelectedCount">已选择 0 个报告</strong>
                 <button id="reportAggregateClear" type="button" class="report-selected-clear" hidden>清空全部</button>
