@@ -133,6 +133,8 @@ def test_ble_concurrency_page_shows_single_run_countdown_and_uses_one_second_pol
     assert "payload.progress.failedClients" in source
     assert "正在运行" in source and "已失败" in source
     assert "setTimeout(pollBleConcurrency, 1000, key)" in source
+    assert "状态同步中断，正在自动重试" in source
+    assert "ESP32 残留任务已停止" in source
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is required")

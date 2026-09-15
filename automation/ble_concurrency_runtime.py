@@ -60,6 +60,31 @@ def build_config(body: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _quiesce_connection(connection: Any, command_id: str, timeout: float = 4.0) -> bool:
+    """Stop and drain a firmware run left behind by an interrupted host session."""
+    connection.write((json.dumps({"command": "stop", "id": command_id}) + "\n").encode()); connection.flush()
+    deadline = time.monotonic() + timeout
+    acknowledged = False
+    quiet_reads = 0
+    while time.monotonic() < deadline:
+        try: raw = connection.readline()
+        except Exception:
+            if acknowledged: return True
+            raise
+        if not raw:
+            if acknowledged:
+                quiet_reads += 1
+                if quiet_reads >= 2: return True
+            continue
+        quiet_reads = 0
+        try: event = json.loads(raw.decode("utf-8", errors="replace").strip())
+        except json.JSONDecodeError: continue
+        if not isinstance(event, dict): continue
+        if event.get("type") == "ack" and event.get("command") == "stop": acknowledged = True
+        if event.get("type") == "result": return True
+    return acknowledged
+
+
 def _merge_instruction_stats(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
     merged: dict[str, dict[str, Any]] = {}
     for result in results:
@@ -393,6 +418,7 @@ class BleConcurrencySession:
             self.data_barrier_capabilities[port] = capabilities.get("stabilityDataStartBarrier") is True
             result["firmwareVersion"] = hello.get("version")
             result["businessWorkloadSupported"] = supports_business_workload
+            _quiesce_connection(connection, board_id, timeout=1.0)
             self.emit({"type": "client-ready", "port": port, "concurrency": stage,
                        "firmwareVersion": hello.get("version"),
                        "businessWorkloadSupported": supports_business_workload})
@@ -669,4 +695,34 @@ def _session(body: dict[str, Any]) -> BleConcurrencySession:
 
 def poll_ble_concurrency(body: dict[str, Any]) -> dict[str, Any]: return _session(body).payload(int(body.get("cursor", 0)))
 def stop_ble_concurrency(body: dict[str, Any]) -> dict[str, Any]:
-    session = _session(body); session.stop(); return {"ok": True, "sessionId": session.session_id, "state": "stopping"}
+    session = SESSIONS.get(str(body.get("sessionId") or ""))
+    if session:
+        session.stop(); return {"ok": True, "sessionId": session.session_id, "state": "stopping"}
+    ports = [str(item).strip().upper() for item in body.get("ports") or [] if str(item).strip()]
+    if not ports: raise protocol.ProtocolError("BLE 多客户端并发测试会话不存在")
+    if not 1 <= len(ports) <= 4 or len(set(ports)) != len(ports):
+        raise protocol.ProtocolError("残留任务清理需要 1~4 个不重复 ESP32 串口")
+    baudrate = _integer(body, "baudrate", 1200, 4_000_000, 115200)
+    cleanup_id = f"cleanup-{secrets.token_hex(3)}"
+    try: reserve_ble_resources(cleanup_id, ports, ["__orphan_concurrency_cleanup__"])
+    except RuntimeError as exc: raise protocol.ProtocolError(str(exc)) from exc
+    results: dict[str, bool] = {}
+    def stop_port(port: str) -> None:
+        connection = None
+        try:
+            serial, _ = serial_modules()
+            connection = serial.Serial(port=port, baudrate=baudrate, timeout=.25, write_timeout=2, dsrdtr=False, rtscts=False)
+            connection.dtr = False; connection.rts = False
+            hello = _wait_for_hello(connection, 8)
+            results[port] = hello is not None and _quiesce_connection(connection, cleanup_id)
+        except Exception: results[port] = False
+        finally: close_serial_connection(connection)
+    try:
+        threads = [threading.Thread(target=stop_port, args=(port,)) for port in ports]
+        for thread in threads: thread.start()
+        for thread in threads: thread.join(timeout=15)
+    finally: release_ble_resources(cleanup_id)
+    if not all(results.get(port) for port in ports):
+        failed = [port for port in ports if not results.get(port)]
+        raise protocol.ProtocolError(f"以下 ESP32 残留任务停止失败：{'、'.join(failed)}")
+    return {"ok": True, "sessionId": str(body.get("sessionId") or ""), "state": "stopped", "orphanCleanup": True}

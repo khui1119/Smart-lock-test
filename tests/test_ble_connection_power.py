@@ -119,7 +119,16 @@ def test_concurrency_gates_firmware_and_keeps_earlier_failed_readback(monkeypatc
         "txPowerVerified": True, "actualTxPowerDbm": -24}}]
     for event in events:
         event["id"] = "POWER1"
-    connection = Connection(events)
+    connection = Connection([])
+    original_write = connection.write
+    def write(raw):
+        original_write(raw)
+        command = connection.writes[-1]
+        if command["command"] == "stop":
+            connection.events.append({"type": "ack", "command": "stop"})
+        if command["command"] == "run":
+            connection.events.extend(events)
+    connection.write = write
     monkeypatch.setattr(concurrency, "serial_modules", lambda: (SimpleNamespace(Serial=lambda **kwargs: connection), None))
     monkeypatch.setattr(concurrency, "_wait_for_hello", lambda *_: {"capabilities": {"connectionTxPower": capable}})
     session = concurrency.BleConcurrencySession("POWER1", config)
@@ -129,7 +138,7 @@ def test_concurrency_gates_firmware_and_keeps_earlier_failed_readback(monkeypatc
     assert output[0].get("actualTxPowerDbm") is None
     assert any(item["command"] == "run" for item in connection.writes) is capable
     if capable:
-        assert not connection.events
+        assert all(item.get("type") == "ack" and item.get("command") == "stop" for item in connection.events)
         assert output[0]["error"] == "ESP32 未确认连接发射功率"
         assert len(output[0]["txPowerApplications"]) == 2
 

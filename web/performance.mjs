@@ -108,13 +108,17 @@ async function postJson(path, body = {}) {
   try {
     response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   } catch (error) {
-    throw new Error("无法连接本地测试服务，请确认服务已启动后重试", { cause: error });
+    const serviceError = new Error("无法连接本地测试服务，请确认服务已启动后重试", { cause: error });
+    serviceError.transient = true;
+    throw serviceError;
   }
   let payload;
   try {
     payload = await response.json();
   } catch (error) {
-    throw new Error(`本地测试服务返回了无效响应（HTTP ${response.status}）`, { cause: error });
+    const serviceError = new Error(`本地测试服务返回了无效响应（HTTP ${response.status}）`, { cause: error });
+    serviceError.transient = true;
+    throw serviceError;
   }
   if (!response.ok || payload.ok === false) throw new Error(payload.error || `请求失败：HTTP ${response.status}`);
   return payload;
@@ -305,6 +309,7 @@ async function pollBleConcurrency(key = bleConcurrencySession.key) {
     const payload = await postJson("/api/performance/ble-concurrency/poll", { sessionId: task.id, cursor: task.cursor });
     if (bleTasks.get(key) !== task) return;
     task.cursor = payload.cursor; task.state = payload.state;
+    if (task.pollInterrupted) { task.log = appendBoundedText(task.log, ["与本地服务通信已恢复，继续同步测试状态"]); task.pollInterrupted = false; }
     const lines = (payload.events || []).flatMap((event) => { showBleTxPower(event.event, `${event.port || ""}：`, false); return bleConcurrencyEventLines(event); });
     if (lines.length) task.log = appendBoundedText(task.log, lines);
     const state = task.panel.querySelector("[data-ble-concurrency-state]");
@@ -318,6 +323,20 @@ async function pollBleConcurrency(key = bleConcurrencySession.key) {
     saveBleTasks(); renderBleTasks();
     if (!terminal) setTimeout(pollBleConcurrency, 1000, key);
   } catch (error) { if (bleTasks.get(key) !== task) return;
+    if (error.transient) {
+      if (!task.pollInterrupted) task.log = appendBoundedText(task.log, ["与本地服务通信暂时中断，正在自动重试；测试仍在运行"]);
+      task.pollInterrupted = true;
+      task.panel.querySelector("[data-ble-concurrency-state]").textContent = "状态同步中断，正在自动重试";
+      setBleConcurrencyRunning(true); saveBleTasks(); renderBleTasks(); setTimeout(pollBleConcurrency, 1000, key); return;
+    }
+    if (error.message.includes("并发测试会话不存在") && task.ports?.length) {
+      try {
+        await postJson("/api/performance/ble-concurrency/stop", { sessionId: task.id, ports: task.ports, baudrate: task.baudrate || 115200 });
+        task.state = "stopped"; task.log = appendBoundedText(task.log, ["服务重启后原会话已丢失，已向全部 ESP32 发送停止命令"]);
+        task.panel.querySelector("[data-ble-concurrency-state]").textContent = "原会话已丢失，ESP32 残留任务已停止";
+        setBleConcurrencyRunning(false); saveBleTasks(); renderBleTasks(); return;
+      } catch (cleanupError) { task.log = appendBoundedText(task.log, [`残留任务停止失败：${cleanupError.message}`]); }
+    }
     task.state = "failed"; task.log = appendBoundedText(task.log, [`错误：${error.message}`]);
     task.panel.querySelector("[data-ble-concurrency-state]").textContent = error.message;
     setBleConcurrencyRunning(false); saveBleTasks(); renderBleTasks();
@@ -327,7 +346,7 @@ async function startBleConcurrency() {
   const config = bleConcurrencyConfig(); const panel = byId("bleConcurrencyPanel");
   bleTasks.forEach((item) => { item.active = false; });
   const key = `ble-concurrency-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-  const task = { key, active: true, id: "", cursor: 0, transmittedCursor: 0, record: null, panel, mode: "concurrency", state: "starting", log: "正在启动 BLE 多客户端并发测试…", type: "ble-concurrency", ports: config.ports, port: config.ports.join("、"), target: config.target };
+  const task = { key, active: true, id: "", cursor: 0, transmittedCursor: 0, record: null, panel, mode: "concurrency", state: "starting", log: "正在启动 BLE 多客户端并发测试…", type: "ble-concurrency", ports: config.ports, port: config.ports.join("、"), baudrate: config.baudrate, target: config.target };
   bleTasks.set(key, task); Object.assign(bleConcurrencySession, { key, id: "", cursor: 0, record: null });
   updateOutput(bleOutput, task.log); setBleConcurrencyRunning(true); savePerformanceForm(); renderBleTasks();
   try { const payload = await postJson("/api/performance/ble-concurrency/start", config); task.id = payload.sessionId; task.state = "running"; Object.assign(bleConcurrencySession, { id: task.id }); saveBleTasks(); pollBleConcurrency(key); }

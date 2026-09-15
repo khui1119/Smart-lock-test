@@ -72,6 +72,8 @@ class _FakeConnection:
         self.written.append(command)
         if command.get("command") == "led":
             self.lines.append(b'{"type":"led","color":"off","status":"ok"}\n')
+        if command.get("command") == "stop":
+            self.lines.append(b'{"type":"ack","command":"stop"}\n')
 
     def flush(self):
         return None
@@ -219,11 +221,12 @@ def test_terminal_session_releases_its_lease(monkeypatch):
 
 def test_concurrency_board_finishes_immediately_when_firmware_reports_error(monkeypatch):
     connection = _FakeConnection("COM3")
-    connection.lines.append(
-        json.dumps(
-            {"type": "error", "message": "连接失败"}
-        ).encode("utf-8")
-    )
+    original_write = connection.write
+    def write(raw):
+        original_write(raw)
+        if connection.written[-1]["command"] == "run":
+            connection.lines.append(json.dumps({"type": "error", "message": "连接失败"}).encode("utf-8"))
+    connection.write = write  # type: ignore[method-assign]
     monkeypatch.setattr(
         ble_concurrency_runtime,
         "serial_modules",
@@ -376,11 +379,12 @@ def test_one_connection_collects_healthy_peer_performance_without_group_retry(mo
     assert session.summary["maxConnectionTotalMs"] == 120
     assert session.summary["verifiedConcurrentClients"] == 1
     assert not session.stop_event.is_set()
-    assert [command["command"] for command in connections["COM5"].written] == ["run"]
-    assert connections["COM5"].written[0]["durationSeconds"] == 300
-    assert connections["COM5"].written[0]["businessTrafficEnabled"] is True
-    assert connections["COM5"].written[0]["businessMinIntervalMs"] == 1000
-    assert connections["COM5"].written[0]["businessMaxIntervalMs"] == 1000
+    assert [command["command"] for command in connections["COM5"].written] == ["stop", "run"]
+    healthy_run = next(item for item in connections["COM5"].written if item["command"] == "run")
+    assert healthy_run["durationSeconds"] == 300
+    assert healthy_run["businessTrafficEnabled"] is True
+    assert healthy_run["businessMinIntervalMs"] == 1000
+    assert healthy_run["businessMaxIntervalMs"] == 1000
 
 
 def test_only_failed_client_retries_while_healthy_client_keeps_its_run(monkeypatch):
@@ -438,7 +442,8 @@ def test_only_failed_client_retries_while_healthy_client_keeps_its_run(monkeypat
     assert session.summary["initialConnectionFailures"] == 1
     assert sum(item["command"] == "run" for item in connections["COM3"].written) == 2
     assert sum(item["command"] == "run" for item in connections["COM5"].written) == 1
-    assert connections["COM3"].written[0]["businessTrafficEnabled"] is False
+    first_run = next(item for item in connections["COM3"].written if item["command"] == "run")
+    assert first_run["businessTrafficEnabled"] is False
 
 
 def test_concurrency_run_starts_all_selected_ports_in_one_stage(monkeypatch):
@@ -499,6 +504,32 @@ def test_stop_keeps_resource_lease_until_worker_cleanup(sessions, stop):
 
     assert session.stopped is True
     assert session.session_id in ble_serial_resources.snapshot()
+
+
+def test_missing_concurrency_session_stops_orphaned_firmware(monkeypatch):
+    connections: dict[str, _FakeConnection] = {}
+
+    class Connection(_FakeConnection):
+        pass
+
+    def open_serial(**kwargs):
+        connection = Connection(kwargs["port"])
+        connections[kwargs["port"]] = connection
+        return connection
+
+    monkeypatch.setattr(ble_concurrency_runtime, "serial_modules", lambda: (SimpleNamespace(Serial=open_serial), None))
+    monkeypatch.setattr(ble_concurrency_runtime, "_wait_for_hello", lambda *args: {"type": "hello"})
+
+    result = ble_concurrency_runtime.stop_ble_concurrency({
+        "sessionId": "LOST1", "ports": ["COM3", "COM7"], "baudrate": 115200,
+    })
+
+    assert result["state"] == "stopped"
+    assert result["orphanCleanup"] is True
+    assert {port: connection.written[0]["command"] for port, connection in connections.items()} == {
+        "COM3": "stop", "COM7": "stop",
+    }
+    assert not ble_serial_resources.snapshot()
 
 
 @pytest.mark.parametrize("console_ready_at,expected", [(2.0, True), (99.0, False)])
@@ -657,7 +688,8 @@ def test_concurrency_client_failure_does_not_stop_peer(monkeypatch):
     assert session.summary["clientsSucceeded"] == 1
     assert session.summary["querySucceeded"] == 300
     assert session.stop_event.is_set() is False
-    assert not any(item["command"] == "stop" for item in connections["COM5"].written)
+    peer_commands = [item["command"] for item in connections["COM5"].written]
+    assert peer_commands == ["stop", "run"]
     assert not session.connections
 
 
@@ -910,10 +942,11 @@ def test_initial_failure_keeps_successful_peer_without_group_retry(monkeypatch):
                     json.dumps({"id": command["id"], "type": "result", "status": "completed", "summary": {"querySucceeded": 1}}).encode(),
                 ])
 
-        def readline(self):
-            if self.port == "COM3" and self.attempt == 1 and self.lines:
-                assert com5_started.wait(1)
-            return super().readline()
+            def readline(self):
+                next_event = json.loads(self.lines[0]) if self.lines else {}
+                if self.port == "COM3" and self.attempt == 1 and self.lines and next_event.get("type") != "ack":
+                    assert com5_started.wait(1)
+                return super().readline()
 
     def open_serial(**kwargs):
         port = kwargs["port"]
@@ -932,7 +965,8 @@ def test_initial_failure_keeps_successful_peer_without_group_retry(monkeypatch):
 
     session._run()
 
-    assert "stop-COM5-1" not in timeline
+    assert timeline.count("stop-COM5-1") == 1
+    assert timeline.index("stop-COM5-1") < timeline.index("run-COM5-1")
     assert session.summary["stages"][0]["rounds"][0]["clients"]
     assert any(c["status"] == "completed" for c in session.summary["stages"][0]["rounds"][0]["clients"])
     assert opened == {"COM3": 1, "COM5": 1}
