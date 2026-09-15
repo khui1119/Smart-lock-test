@@ -104,8 +104,18 @@ function restoreBleSessionState() {
 
 async function postJson(path, body = {}) {
   if (path.includes("/api/performance/ble")) body = { clientId: bleClientId, ...body };
-  const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  const payload = await response.json();
+  let response;
+  try {
+    response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  } catch (error) {
+    throw new Error("无法连接本地测试服务，请确认服务已启动后重试", { cause: error });
+  }
+  let payload;
+  try {
+    payload = await response.json();
+  } catch (error) {
+    throw new Error(`本地测试服务返回了无效响应（HTTP ${response.status}）`, { cause: error });
+  }
   if (!response.ok || payload.ok === false) throw new Error(payload.error || `请求失败：HTTP ${response.status}`);
   return payload;
 }
@@ -321,7 +331,7 @@ async function startBleConcurrency() {
   bleTasks.set(key, task); Object.assign(bleConcurrencySession, { key, id: "", cursor: 0, record: null });
   updateOutput(bleOutput, task.log); setBleConcurrencyRunning(true); savePerformanceForm(); renderBleTasks();
   try { const payload = await postJson("/api/performance/ble-concurrency/start", config); task.id = payload.sessionId; task.state = "running"; Object.assign(bleConcurrencySession, { id: task.id }); saveBleTasks(); pollBleConcurrency(key); }
-  catch (error) { task.state = "failed"; task.log = appendBoundedText(task.log, [`错误：${error.message}`]); panel.querySelector("[data-ble-concurrency-state]").textContent = error.message; setBleConcurrencyRunning(false); saveBleTasks(); renderBleTasks(); }
+  catch (error) { const message = `启动失败（BLE 测试未执行）：${error.message}`; task.state = "failed"; task.log = appendBoundedText(task.log, [message]); panel.querySelector("[data-ble-concurrency-state]").textContent = message; setBleConcurrencyRunning(false); saveBleTasks(); renderBleTasks(); }
 }
 async function stopBleConcurrency() { const task = selectBleTask(bleTasks.values(), byId("bleConcurrencyPanel"), (item) => !isBleTerminal(item.state)); if (task) await stopBleTask(task); }
 async function pollBleSession() { if (!bleSession.id || bleSession.stopped) return; try { const p = await postJson("/api/performance/ble/poll", { sessionId: bleSession.id, cursor: bleSession.cursor, transmittedCursor: bleSession.transmittedCursor }); bleSession.cursor = p.cursor; bleSession.transmittedCursor = p.transmittedCursor; saveBleSessionState(); p.transmitted.forEach((command) => appendLines(bleOutput, [formatBleLine("→ 发送 ESP32", command)])); p.events.forEach(renderBleEvent); const c = bleControls(bleSession.panel); c.state.textContent = stateLabel(p.state); if (["completed", "failed", "stopped"].includes(p.state)) { bleSession.record = p.record || null; saveBleSessionState(); setBleRunning(bleSession.panel, false); c.state.textContent = p.state === "completed" ? (bleSession.record?.evaluation?.message || "测试完成") : (p.error || stateLabel(p.state)); if (p.error) appendLines(bleOutput, [`错误：${p.error}`]); return; } setTimeout(pollBleSession, 300); } catch (e) { appendLines(bleOutput, [`错误：${e.message}`]); bleControls(bleSession.panel).state.textContent = e.message; setBleRunning(bleSession.panel, false); } }

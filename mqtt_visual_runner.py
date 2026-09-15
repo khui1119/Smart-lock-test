@@ -655,8 +655,6 @@ def run_desktop_window(address: str) -> None:
         min_size=(1100, 720),
     )
     webview.start(gui="edgechromium", debug=False)
-
-
 def main() -> None:
     global APP_CONFIGURATION
     args = parse_args()
@@ -689,11 +687,11 @@ def main() -> None:
         server.serve_forever()
     except KeyboardInterrupt:
         SERVICE_LOGGER.info("收到终止信号")
+    except BaseException:
+        SERVICE_LOGGER.exception("服务因未捕获异常退出"); raise
     finally:
         EMBEDDED_BROKER.stop()
-        SERVICE_LOGGER.info("服务停止")
-        threading.Thread(target=server.shutdown, daemon=True).start()
-
-
+        server.server_close()
+        SERVICE_LOGGER.info("服务停止 | address=http://%s:%s", args.host, args.port)
 if __name__ == "__main__":
     main()
