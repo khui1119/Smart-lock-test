@@ -318,6 +318,7 @@ def test_concurrency_progress_distinguishes_running_and_failed_clients():
 
 
 def test_one_connection_collects_healthy_peer_performance_without_group_retry(monkeypatch):
+    monkeypatch.setattr(ble_concurrency_runtime, "CONNECTION_START_STAGGER_MS", 0)
     connections = {}
 
     class Connection(_FakeConnection):
@@ -617,6 +618,7 @@ def test_initial_connection_failure_retries_only_when_firmware_returns_terminal_
 
 
 def test_concurrency_client_failure_does_not_stop_peer(monkeypatch):
+    monkeypatch.setattr(ble_concurrency_runtime, "CONNECTION_START_STAGGER_MS", 0)
     connections: dict[str, _FakeConnection] = {}
 
     class Connection(_FakeConnection):
@@ -752,7 +754,7 @@ def test_serial_close_timeout_does_not_block_test_worker():
         release.set()
 
 
-def test_concurrency_sends_run_to_all_ready_boards_together(monkeypatch):
+def test_concurrency_sends_run_together_and_staggers_capable_firmware_connections(monkeypatch):
     sent_at: dict[str, float] = {}
     durations: dict[str, int] = {}
     connection_delays: dict[str, int] = {}
@@ -774,7 +776,9 @@ def test_concurrency_sends_run_to_all_ready_boards_together(monkeypatch):
                 ])
 
     monkeypatch.setattr(ble_concurrency_runtime, "serial_modules", lambda: (SimpleNamespace(Serial=lambda **kwargs: Connection(kwargs["port"])), None))
-    monkeypatch.setattr(ble_concurrency_runtime, "_wait_for_hello", lambda *args: {"capabilities": {"connectionTxPower": True}})
+    monkeypatch.setattr(ble_concurrency_runtime, "_wait_for_hello", lambda *args: {
+        "capabilities": {"connectionTxPower": True, "stabilityConnectionStartDelay": True}
+    })
     config = ble_concurrency_runtime.build_config({"ports": ["COM3", "COM5", "COM22"], "target": "LOCK-A", "authKey": "01234567890123456789012345678901"})
     session = ble_concurrency_runtime.BleConcurrencySession("STAGGER", config)
 
@@ -786,14 +790,16 @@ def test_concurrency_sends_run_to_all_ready_boards_together(monkeypatch):
     assert session.state == "completed"
     delays = {event["port"]: event["delaySeconds"] for event in session.events
               if event["type"] == "client-connect-delay"}
-    assert delays == {"COM5": .5, "COM22": 1.0}
-    assert connection_delays == {"COM3": 0, "COM5": 500, "COM22": 1000}
+    assert delays == {"COM5": 1.0, "COM22": 2.0}
+    assert connection_delays == {"COM3": 0, "COM5": 1000, "COM22": 2000}
     for summary in (session.summary, session.summary["stages"][0]):
         assert "lockResourceTelemetryAvailable" not in summary
         assert "resourceLimitMethod" not in summary
 
 
 def test_concurrency_waits_for_every_connected_client_before_starting_data(monkeypatch):
+    monkeypatch.setattr(ble_concurrency_runtime, "CONNECTION_START_STAGGER_MS", 20)
+    monkeypatch.setattr(ble_concurrency_runtime, "DATA_START_STAGGER_MS", 30)
     ports = ["COM3", "COM6", "COM22"]
     data_ready: set[str] = set()
     data_started: dict[str, float] = {}
@@ -834,7 +840,12 @@ def test_concurrency_waits_for_every_connected_client_before_starting_data(monke
     session._run()
 
     assert set(data_started) == set(ports)
-    assert max(data_started.values()) - min(data_started.values()) < .2
+    assert .05 <= max(data_started.values()) - min(data_started.values()) < .2
+    run_started = {
+        port: next(command for command in connection.written if command["command"] == "run")
+        for port, connection in ((item.port, item) for item in session.connections)
+    }
+    assert all(command["connectionStartDelayMs"] == 0 for command in run_started.values())
     assert session.summary["clientsSucceeded"] == 3
 
 
@@ -868,6 +879,7 @@ def test_concurrency_merges_each_business_instruction_with_weighted_rtt():
 
 
 def test_initial_failure_keeps_successful_peer_without_group_retry(monkeypatch):
+    monkeypatch.setattr(ble_concurrency_runtime, "CONNECTION_START_STAGGER_MS", 0)
     timeline: list[str] = []
     opened = {"COM3": 0, "COM5": 0}
     connections: list[_FakeConnection] = []

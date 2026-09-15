@@ -16,6 +16,8 @@ from automation.ble_serial_resources import reserve as reserve_ble_resources, re
 
 
 TERMINAL = {"completed", "failed", "stopped"}
+CONNECTION_START_STAGGER_MS = 1000
+DATA_START_STAGGER_MS = 250
 GROUP_ATTEMPTS = 1
 GROUP_RETRY_SECONDS = 2.0
 SERIAL_OPEN_ATTEMPTS = 3
@@ -387,6 +389,7 @@ class BleConcurrencySession:
             require_connection_tx_power(hello)
             capabilities = hello.get("capabilities") if isinstance(hello.get("capabilities"), dict) else {}
             supports_business_workload = capabilities.get("stabilityBusinessWorkload") is True
+            supports_connection_start_delay = capabilities.get("stabilityConnectionStartDelay") is True
             self.data_barrier_capabilities[port] = capabilities.get("stabilityDataStartBarrier") is True
             result["firmwareVersion"] = hello.get("version")
             result["businessWorkloadSupported"] = supports_business_workload
@@ -404,6 +407,8 @@ class BleConcurrencySession:
             if self.stop_event.is_set() or self.stage_abort_event.is_set():
                 result["status"] = "stopped"
                 return
+            client_index = self.config["ports"][:stage].index(port)
+            connection_delay_ms = client_index * CONNECTION_START_STAGGER_MS
             command = {"command": "run", "id": board_id, "testType": "stability", "target": self.config["target"],
                        "authKeyHex": self.config["authKeyHex"],
                        "durationSeconds": self.config["stageDurationSeconds"],
@@ -412,15 +417,23 @@ class BleConcurrencySession:
                        "autoReconnect": True, "scanTimeoutMs": self.config["scanTimeoutMs"], "stageTimeoutMs": self.config["stageTimeoutMs"],
                        "waitForDataStart": use_data_start_barrier,
                        "dataStartTimeoutMs": 120000,
-                       "connectionStartDelayMs": self.config["ports"][:stage].index(port) * 500,
+                       "connectionStartDelayMs": connection_delay_ms if supports_connection_start_delay else 0,
                        "businessTrafficEnabled": supports_business_workload,
                        "txPowerDbm": self.config["txPowerDbm"], "requireConnectionTxPower": True}
             if supports_business_workload:
                 command["businessMinIntervalMs"] = self.config["queryIntervalMs"]
                 command["businessMaxIntervalMs"] = self.config["queryIntervalMs"]
-            if command["connectionStartDelayMs"]:
+            if connection_delay_ms:
                 self.emit({"type": "client-connect-delay", "port": port, "concurrency": stage,
-                           "delaySeconds": command["connectionStartDelayMs"] / 1000})
+                           "delaySeconds": connection_delay_ms / 1000})
+
+            # Firmware before 1.1.16 cannot delay only the HCI connection request.
+            # Delay its first run command instead; start-data still synchronizes the
+            # measured traffic after every client is authenticated.
+            if connection_delay_ms and not supports_connection_start_delay:
+                if self.stop_event.wait(connection_delay_ms / 1000):
+                    result["status"] = "stopped"
+                    return
 
             def send_run() -> float:
                 command["id"] = board_id
@@ -464,6 +477,8 @@ class BleConcurrencySession:
                         try: self.data_ready_barrier.wait()
                         except threading.BrokenBarrierError: pass
                     if self.stop_event.is_set() or self.stage_abort_event.is_set(): break
+                    data_delay_ms = client_index * DATA_START_STAGGER_MS
+                    if data_delay_ms and self.stop_event.wait(data_delay_ms / 1000): break
                     start_command = {"command": "start-data", "id": board_id}
                     connection.write((json.dumps(start_command, separators=(",", ":")) + "\n").encode()); connection.flush()
                     data_start_sent = True
