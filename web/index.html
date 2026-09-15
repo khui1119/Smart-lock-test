@@ -1048,7 +1048,12 @@
             <fieldset class="report-aggregate-group">
               <legend>选择报告</legend>
               <label class="report-aggregate-file">报告数据文件<input id="reportAggregateFiles" type="file" accept=".json,.jsonl,.bleperf.jsonl" multiple aria-describedby="reportAggregateFileHint reportAggregateStatus" /></label>
-              <p id="reportAggregateFileHint" class="performance-hint">选择 2～50 个 BLE 或 WiFi 性能 JSON 报告，也支持 ESP32 导出的 JSONL。</p>
+              <p id="reportAggregateFileHint" class="performance-hint">可分多次追加选择 2～50 个 BLE 或 WiFi 性能 JSON 报告，也支持 ESP32 导出的 JSONL。</p>
+              <div class="report-selected-head">
+                <strong id="reportAggregateSelectedCount">已选择 0 个报告</strong>
+                <button id="reportAggregateClear" type="button" class="report-selected-clear" hidden>清空全部</button>
+              </div>
+              <ul id="reportAggregateSelected" class="report-selected-files" aria-label="已选择的报告"><li class="report-selected-empty">尚未选择报告</li></ul>
             </fieldset>
             <fieldset class="report-aggregate-group">
               <legend>生成格式</legend>

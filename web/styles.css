@@ -2205,8 +2205,6 @@ button:disabled {
 
 .report-aggregate-workspace {
   width: 100%;
-  max-width: 980px;
-  margin: 0 auto;
 }
 
 .report-aggregate-panel {
@@ -2215,8 +2213,13 @@ button:disabled {
 
 .report-aggregate-form {
   display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr);
   gap: 16px;
   padding: 18px;
+}
+
+.report-aggregate-group:first-child {
+  grid-row: span 2;
 }
 
 .report-aggregate-group {
@@ -2242,6 +2245,72 @@ button:disabled {
 .report-aggregate-file input {
   min-height: 44px;
   padding: 8px;
+}
+
+.report-selected-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.report-selected-clear {
+  min-height: 44px;
+  padding: 6px 10px;
+}
+
+.report-selected-files {
+  display: grid;
+  gap: 8px;
+  max-height: min(42vh, 420px);
+  margin: 10px 0 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.report-selected-files li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.report-selected-info {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.report-selected-info strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.report-selected-info small,
+.report-selected-empty {
+  color: var(--muted);
+}
+
+.report-selected-files li > button {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 6px 10px;
+}
+
+.report-aggregate-form > .status {
+  grid-column: 1;
+}
+
+.report-aggregate-links {
+  grid-column: 1 / -1;
 }
 
 .report-format-options {
@@ -2288,13 +2357,17 @@ button:disabled {
 }
 
 .report-aggregate-actions {
+  grid-column: 2;
   display: flex;
   justify-content: flex-end;
 }
 
 @media (max-width: 720px) {
-  .report-aggregate-workspace { max-width: 100%; }
-  .report-aggregate-form { padding: 12px; }
+  .report-aggregate-form { grid-template-columns: minmax(0, 1fr); padding: 12px; }
+  .report-aggregate-group:first-child { grid-row: auto; }
+  .report-aggregate-form > .status,
+  .report-aggregate-links,
+  .report-aggregate-actions { grid-column: 1; }
   .report-aggregate-actions button { width: 100%; }
 }
 

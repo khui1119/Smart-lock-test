@@ -52,19 +52,77 @@ function init() {
   const details = byId("reportAggregateDetails");
   const button = byId("reportAggregateGenerate");
   const status = byId("reportAggregateStatus");
+  const selectedList = byId("reportAggregateSelected");
+  const selectedCount = byId("reportAggregateSelectedCount");
+  const clearButton = byId("reportAggregateClear");
+  let selectedFiles = [];
   let busy = false;
   const setStatus = (message, error = false) => {
     status.textContent = message;
     status.dataset.state = error ? "error" : "info";
   };
+  const fileKey = (file) => `${file.name}\u0000${file.size}\u0000${file.lastModified || 0}`;
+  const formatBytes = (bytes) => bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KiB` : `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
+  const renderSelected = () => {
+    selectedList.replaceChildren();
+    selectedCount.textContent = `已选择 ${selectedFiles.length} 个报告`;
+    clearButton.hidden = selectedFiles.length === 0;
+    if (!selectedFiles.length) {
+      const empty = document.createElement("li");
+      empty.className = "report-selected-empty";
+      empty.textContent = "尚未选择报告";
+      selectedList.append(empty);
+      return;
+    }
+    selectedFiles.forEach((file, index) => {
+      const item = document.createElement("li");
+      const info = document.createElement("span");
+      const name = document.createElement("strong");
+      const size = document.createElement("small");
+      const remove = document.createElement("button");
+      info.className = "report-selected-info";
+      name.textContent = file.name;
+      size.textContent = formatBytes(file.size);
+      remove.type = "button";
+      remove.textContent = "移除";
+      remove.setAttribute("aria-label", `移除报告 ${file.name}`);
+      remove.disabled = busy;
+      remove.addEventListener("click", () => {
+        selectedFiles.splice(index, 1);
+        renderLinks({});
+        renderSelected();
+        setStatus(selectedFiles.length ? `已选择 ${selectedFiles.length} 个报告` : "请选择报告数据文件");
+      });
+      info.append(name, size);
+      item.append(info, remove);
+      selectedList.append(item);
+    });
+  };
   input.addEventListener("change", () => {
+    const keys = new Set(selectedFiles.map(fileKey));
+    let duplicates = 0;
+    for (const file of Array.from(input.files || [])) {
+      const key = fileKey(file);
+      if (keys.has(key)) { duplicates += 1; continue; }
+      keys.add(key);
+      selectedFiles.push(file);
+    }
+    input.value = "";
     renderLinks({});
-    setStatus(input.files?.length ? `已选择 ${input.files.length} 个报告` : "请选择报告数据文件");
+    renderSelected();
+    setStatus(selectedFiles.length ? `已选择 ${selectedFiles.length} 个报告${duplicates ? `，已忽略 ${duplicates} 个重复文件` : ""}` : "请选择报告数据文件");
+  });
+  clearButton.addEventListener("click", () => {
+    selectedFiles = [];
+    renderLinks({});
+    renderSelected();
+    setStatus("请选择报告数据文件");
+    input.focus();
   });
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (busy) return;
-    const files = Array.from(input.files || []);
+    const files = selectedFiles.slice();
     const formats = [...form.querySelectorAll("[data-report-format]:checked")].map((item) => item.value);
     const bytes = files.reduce((total, file) => total + file.size, 0);
     if (files.length < 2 || files.length > MAX_FILES || files.some((file) => file.size === 0) || bytes > MAX_BYTES) {
@@ -78,7 +136,8 @@ function init() {
       return;
     }
     busy = true;
-    input.disabled = details.disabled = button.disabled = true;
+    input.disabled = details.disabled = button.disabled = clearButton.disabled = true;
+    selectedList.querySelectorAll("button").forEach((item) => { item.disabled = true; });
     form.querySelectorAll("[data-report-format]").forEach((item) => { item.disabled = true; });
     form.setAttribute("aria-busy", "true");
     button.textContent = "正在生成…";
@@ -94,12 +153,14 @@ function init() {
       setStatus(error.message || "生成失败，请检查所选报告", true);
     } finally {
       busy = false;
-      input.disabled = details.disabled = button.disabled = false;
+      input.disabled = details.disabled = button.disabled = clearButton.disabled = false;
       form.querySelectorAll("[data-report-format]").forEach((item) => { item.disabled = false; });
       form.setAttribute("aria-busy", "false");
       button.textContent = "生成汇总报告";
+      renderSelected();
     }
   });
+  renderSelected();
 }
 
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
