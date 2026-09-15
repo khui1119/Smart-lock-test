@@ -64,21 +64,25 @@ def _manual_records(rows: list[list[object]], source_name: str) -> list[dict]:
     rows = [list(row) for row in rows if any(_has_value(value) for value in row)]
     if not rows:
         raise ProtocolError("手写表格没有数据")
-    headers = [str(value or "").strip() for value in rows[0]]
-    if len(set(filter(None, headers))) != len(list(filter(None, headers))):
-        raise ProtocolError("手写表格包含重复表头")
-    required = {"测试场景", "测试类型"}
-    if not required.issubset(headers):
-        raise ProtocolError("手写表格第一行必须包含“测试场景”和“测试类型”")
+    width = max(len(row) for row in rows)
+    first = rows[0] + [None] * (width - len(rows[0]))
+    has_header = len(rows) > 1 and all(not _has_value(value) or isinstance(value, str) for value in first)
+    raw_headers = [str(value or "").strip() for value in first] if has_header else ["" for _ in range(width)]
+    headers, counts = [], {}
+    for index, header in enumerate(raw_headers, 1):
+        base = header or f"列 {index}"
+        counts[base] = counts.get(base, 0) + 1
+        headers.append(base if counts[base] == 1 else f"{base} {counts[base]}")
+    data_rows = rows[1:] if has_header else rows
+    source_scene = Path(source_name).stem or "自写报告"
     records = []
-    for row_number, values in enumerate(rows[1:], 2):
+    for row_number, values in enumerate(data_rows, 2 if has_header else 1):
         item = {header: _cell(values[index]) if index < len(values) else None
-                for index, header in enumerate(headers) if header}
+                for index, header in enumerate(headers)}
         if not any(_has_value(value) for value in item.values()):
             continue
-        scene, test_type = (str(item.get(key) or "").strip() for key in ("测试场景", "测试类型"))
-        if not scene or not test_type:
-            raise ProtocolError(f"手写表格第 {row_number} 行缺少测试场景或测试类型")
+        scene = str(item.get("测试场景") or source_scene).strip()
+        test_type = str(item.get("测试类型") or "自写报告").strip()
         verdict = str(item.get("判定") or "未判定").strip()
         passed = True if verdict.lower() in {"通过", "合格", "pass", "passed", "成功"} else False if verdict.lower() in {"失败", "不通过", "fail", "failed", "未通过"} else None
         reserved = {"测试场景", "类别", "测试类型", "设备 SN", "判定条件", "判定", "测试时长（秒）"}

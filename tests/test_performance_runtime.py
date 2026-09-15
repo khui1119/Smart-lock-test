@@ -360,7 +360,7 @@ def test_ble_concurrency_config_runs_all_selected_clients_in_one_stage():
         "authKey": "01234567890123456789012345678901", "rssiIntervalMs": 7000,
     })
     assert config["stages"] == [3]
-    assert config["deviceModel"] == "other"
+    assert "deviceModel" not in config
     assert config["rssiIntervalMs"] == 7000
 
 
@@ -372,19 +372,13 @@ def test_ble_concurrency_rejects_more_than_three_esp32_clients():
         })
 
 
-def test_ble_concurrency_limits_004_to_two_clients():
+def test_ble_concurrency_does_not_infer_client_limit_from_device_model():
     config = ble_concurrency_runtime.build_config({
-        "deviceModel": "004", "ports": ["COM3", "COM4"], "target": "LOCK004",
+        "deviceModel": "004", "ports": ["COM3", "COM4", "COM5"], "target": "LOCK004",
         "authKey": "01234567890123456789012345678901",
     })
-    assert config["stages"] == [2]
-    assert config["deviceModel"] == "004"
-
-    with pytest.raises(protocol.ProtocolError, match="004请选择 1~2"):
-        ble_concurrency_runtime.build_config({
-            "deviceModel": "004", "ports": ["COM3", "COM4", "COM5"], "target": "LOCK004",
-            "authKey": "01234567890123456789012345678901",
-        })
+    assert config["stages"] == [3]
+    assert "deviceModel" not in config
 
 
 def test_mqtt_concurrency_report_contains_stage_comparison_without_send_reply_details():

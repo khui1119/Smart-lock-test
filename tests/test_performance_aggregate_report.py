@@ -73,12 +73,32 @@ def test_manual_xlsx_and_csv_rows_can_join_platform_reports(tmp_path, monkeypatc
     assert [record["kind"] for record in saved["records"]] == ["ble-performance", "manual-performance", "manual-performance"]
 
 
-def test_manual_table_requires_standard_identity_headers(tmp_path, monkeypatch):
+def test_manual_table_without_standard_headers_keeps_custom_values(tmp_path, monkeypatch):
     monkeypatch.setattr(reports, "REPORT_ROOT", tmp_path)
-    bad = _manual_xlsx([["名称", "结论"], ["自写", "通过"]])
-    with pytest.raises(ProtocolError, match="测试场景.*测试类型"):
-        aggregate.generate_performance_aggregate_report({"files": [_source(_ble_record()), bad], "formats": ["xlsx"]})
-    assert not list(tmp_path.iterdir())
+    manual = _manual_xlsx([["名称", "名称", None], ["自写", "通过", 36.5]])
+    result = aggregate.generate_performance_aggregate_report({
+        "files": [_source(_ble_record()), manual], "formats": ["xlsx"],
+    })
+    workbook = load_workbook(result["xlsx"], data_only=True)
+    sheet = workbook["性能汇总"]
+    headers = [cell.value for cell in sheet[1]]
+    row = {header: sheet.cell(3, index + 1).value for index, header in enumerate(headers)}
+    assert row["测试场景"] == "手写报告"
+    assert row["类别"] == "手写报告"
+    assert row["测试类型"] == "自写报告"
+    assert row["名称"] == "自写"
+    assert row["名称 2"] == "通过"
+    assert row["列 3"] == 36.5
+    workbook.close()
+
+
+def test_manual_single_row_is_kept_and_empty_table_is_rejected():
+    records = aggregate._manual_records([["只有一行", 123]], "我的记录.csv")
+    assert len(records) == 1
+    assert records[0]["config"]["scenario"] == "我的记录"
+    assert records[0]["manual"]["metrics"] == {"列 1": "只有一行", "列 2": 123}
+    with pytest.raises(ProtocolError, match="没有数据"):
+        aggregate._manual_records([[None, ""]], "空表.xlsx")
 
 
 def test_mixed_ble_wifi_aggregate_exports_selected_formats_and_details(tmp_path, monkeypatch):

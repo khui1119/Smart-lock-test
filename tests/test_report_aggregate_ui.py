@@ -18,6 +18,8 @@ def test_report_aggregate_is_a_left_navigation_workspace():
     assert 'id="reportAggregateDetails"' in html
     assert 'accept=".json,.jsonl,.bleperf.jsonl,.xlsx,.csv"' in html
     assert "自己编写的 XLSX/UTF-8 CSV" in html
+    assert "任意非空表格均可加入汇总" in html
+    assert "第一行至少包含" not in html
     assert 'id="reportAggregateSelected"' in html
     assert 'id="reportAggregateClear"' in html
     assert 'reportAggregateWorkspace.classList.toggle("hidden", workspace !== "report-aggregate")' in source

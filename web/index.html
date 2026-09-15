@@ -979,7 +979,6 @@
         <article class="panel performance-panel hidden" id="bleConcurrencyPanel" data-performance-page>
           <header class="performance-panel-head"><div><span class="section-kicker">MULTI ESP32</span><h2>BLE 多客户端并发压力测试</h2></div><output class="performance-state" data-ble-concurrency-state>未运行</output></header>
           <div class="performance-form-grid">
-            <label>设备类型<select id="bleConcurrencyDeviceModel"><option value="004">004（最多 2 路）</option><option value="other">其他设备（最多 3 路）</option></select></label>
             <label>ESP32 串口 1<select id="bleConcurrencyPort1" data-ble-concurrency-port><option value="">请选择串口</option></select></label>
             <label>ESP32 串口 2<select id="bleConcurrencyPort2" data-ble-concurrency-port><option value="">可选</option></select></label>
             <label>ESP32 串口 3<select id="bleConcurrencyPort3" data-ble-concurrency-port><option value="">可选</option></select></label>
@@ -1048,7 +1047,7 @@
             <fieldset class="report-aggregate-group">
               <legend>选择报告</legend>
               <label class="report-aggregate-file">报告数据文件<input id="reportAggregateFiles" type="file" accept=".json,.jsonl,.bleperf.jsonl,.xlsx,.csv" multiple aria-describedby="reportAggregateFileHint reportAggregateStatus" /></label>
-              <p id="reportAggregateFileHint" class="performance-hint">可分多次追加选择 2～50 个平台 JSON/JSONL 报告或自己编写的 XLSX/UTF-8 CSV。手写表格第一行至少包含“测试场景”和“测试类型”，每个数据行作为一条报告参与汇总。</p>
+              <p id="reportAggregateFileHint" class="performance-hint">可分多次追加选择 2～50 个平台 JSON/JSONL 报告或自己编写的 XLSX/UTF-8 CSV。任意非空表格均可加入汇总；可识别的标准字段会参与汇总，其余列和值会原样保留。</p>
               <div class="report-selected-head">
                 <strong id="reportAggregateSelectedCount">已选择 0 个报告</strong>
                 <button id="reportAggregateClear" type="button" class="report-selected-clear" hidden>清空全部</button>
