@@ -617,6 +617,15 @@ def _rows(summary: dict[str, Any], test_type: str) -> list[tuple[str, Any]]:
         business_rtt = (f"{_report_number(summary.get('businessMinRttMs'))} / {_report_number(summary.get('businessAverageRttMs'))} / "
                         f"{_report_number(summary.get('businessP95RttMs'))} / {_report_number(summary.get('businessMaxRttMs'))}"
                         if _number(summary.get("businessAverageRttMs")) is not None else "固件未上报（需 ESP32_BLE_1.1.12）")
+        instruction_stats = summary.get("instructionStats") or []
+        instruction_counts = "\n".join(
+            f"{item.get('name', item.get('operation', '-'))}：{item.get('sent', 0)} / {item.get('succeeded', 0)} / {item.get('failed', 0)}"
+            for item in instruction_stats
+        ) or "-"
+        instruction_rtts = "\n".join(
+            f"{item.get('name', item.get('operation', '-'))}：{_report_number(item.get('averageRttMs'))} / {_report_number(item.get('maxRttMs'))}"
+            for item in instruction_stats
+        ) or "-"
         rows = [("请求/稳定并发客户端数", f"{summary.get('requestedConcurrentClients', '-')} / {summary.get('verifiedConcurrentClients', '-') }"),
                 ("客户端成功/失败/自动停止（次）", f"{summary.get('clientsSucceeded', 0)} / {summary.get('clientsFailed', 0)} / {summary.get('clientsStopped', 0)}"),
                 ("共同稳定在线时长（ms）", _report_number(summary.get("concurrentOverlapMs"))),
@@ -629,6 +638,8 @@ def _rows(summary: dict[str, Any], test_type: str) -> list[tuple[str, Any]]:
                 ("业务指令 RTT 最短/平均/P95/最长（ms）", business_rtt),
                 ("业务指令事务速率（次/s）", _report_number(summary.get("businessTransactionsPerSecond"))),
                 ("业务指令失败率（%）", summary.get("businessFailureRate")),
+                ("各业务指令发送/成功/失败（次）", instruction_counts),
+                ("各业务指令平均/最长 RTT（ms）", instruction_rtts),
                 ("断线/重连（次）", f"{summary.get('disconnects', 0)} / {summary.get('reconnects', 0)}"),
                 ("BLE RSSI 最弱/平均/最强（dBm）", f"{summary.get('rssiMin', '-')} / {summary.get('rssiAverage', '-')} / {summary.get('rssiMax', '-')}")]
         return rows
@@ -1920,7 +1931,7 @@ def _markdown(payload: dict[str, Any]) -> str:
         lines.extend("| " + " | ".join(str(item if item is not None else "-") for item in row) + " |" for row in _rows(summary, record.get("testType", "")))
     if record.get("kind") == "ble-performance" and record.get("testType") in {"timing", "cycle"}:
         lines.extend(_ble_timing_details_markdown(record))
-    if record.get("kind") == "ble-performance" and record.get("testType") in {"stress", "parametersweep"}:
+    if record.get("kind") == "ble-performance" and record.get("testType") in {"stress", "parametersweep", "ble-concurrency"}:
         lines.extend(_ble_stress_details_markdown(record))
     if record.get("kind") == "ble-performance" and record.get("testType") == "ble-multi":
         lines.extend(_ble_multi_details_markdown(record))
@@ -1966,7 +1977,7 @@ def _html(payload: dict[str, Any]) -> str:
             sections += f'<h2>统计信息</h2><div class="table-wrap"><table><thead><tr><th>指标</th><th>数值</th></tr></thead><tbody>{rows}</tbody></table></div>'
             if record.get("testType") in {"timing", "cycle"}:
                 sections += _ble_timing_details_html(record)
-            if record.get("testType") in {"stress", "parametersweep"}:
+            if record.get("testType") in {"stress", "parametersweep", "ble-concurrency"}:
                 sections += _ble_stress_details_html(record)
             if record.get("testType") == "ble-multi":
                 sections += _ble_multi_details_html(record)

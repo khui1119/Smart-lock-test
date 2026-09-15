@@ -90,6 +90,8 @@ export function bleConcurrencyEventLines(event) {
     const compatibility = event.businessWorkloadSupported === false ? "，当前固件不支持并发业务流量和逐条心跳 RTT" : "";
     return [withPort(event, `ESP32 已就绪${version}${compatibility}`)];
   }
+  if (event.type === "client-data-ready") return [withPort(event, "连接准备完成，等待其他客户端")];
+  if (event.type === "client-data-start") return [withPort(event, "全部可用客户端统一开始数据测试")];
   if (event.type === "client-send") {
     const command = event.command || {};
     const detail = event.attempt
@@ -109,7 +111,7 @@ export function bleConcurrencyEventLines(event) {
   if (event.type !== "client-receive" || !event.event) return [];
   const received = event.event;
   if (["rssi", "metric"].includes(received.type)) return [];
-  if (received.type === "progress" && received.stage === "stability") return [];
+  if (received.type === "progress" && ["stability", "data-ready"].includes(received.stage)) return [];
   if (received.type === "tx-power") {
     const actual = received.success === true && Number.isFinite(Number(received.actualTxPowerDbm))
       ? `${received.actualTxPowerDbm} dBm`

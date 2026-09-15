@@ -73,6 +73,9 @@ assert.deepEqual(bleConcurrencyEventLines({type:'client-receive',port:'COM3',eve
 assert.ok(bleConcurrencyEventLines({type:'client-ready',port:'COM3'})[0].includes('ESP32 已就绪'));
 assert.ok(bleConcurrencyEventLines({type:'client-ready',port:'COM3',firmwareVersion:'ESP32_BLE_1.1.12'})[0].includes('1.1.12'));
 assert.ok(bleConcurrencyEventLines({type:'client-ready',port:'COM3',firmwareVersion:'ESP32_BLE_1.1.10',businessWorkloadSupported:false})[0].includes('不支持并发业务流量'));
+assert.ok(bleConcurrencyEventLines({type:'client-data-ready',port:'COM3'})[0].includes('等待其他客户端'));
+assert.ok(bleConcurrencyEventLines({type:'client-data-start',port:'COM3'})[0].includes('统一开始数据测试'));
+assert.deepEqual(bleConcurrencyEventLines({type:'client-receive',port:'COM3',event:{type:'progress',stage:'data-ready'}}), []);
 assert.ok(bleConcurrencyEventLines({type:'concurrency-abort',port:'COM3',error:'认证失败'})[0].includes('整轮等待超时'));
 assert.ok(bleConcurrencyEventLines({type:'concurrency-retry',attempt:2})[0].includes('第 2 轮同步重试'));
 assert.ok(bleConcurrencyEventLines({type:'client-serial-retry',port:'COM5',attempt:2,error:'端口占用'})[0].includes('串口打开失败'));

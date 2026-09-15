@@ -58,6 +58,40 @@ def build_config(body: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _merge_instruction_stats(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    merged: dict[str, dict[str, Any]] = {}
+    for result in results:
+        for item in result.get("instructionStats") or []:
+            operation = str(item.get("operation") or "unknown")
+            target = merged.setdefault(operation, {
+                "operation": operation, "name": item.get("name") or operation,
+                "sent": 0, "succeeded": 0, "failed": 0, "weightedRttMs": 0.0,
+                "maxRttMs": None, "failureReasons": {},
+            })
+            sent, succeeded, failed = (int(item.get(key) or 0) for key in ("sent", "succeeded", "failed"))
+            target["sent"] += sent
+            target["succeeded"] += succeeded
+            target["failed"] += failed
+            target["weightedRttMs"] += float(item.get("averageRttMs") or 0) * succeeded
+            if isinstance(item.get("maxRttMs"), (int, float)):
+                target["maxRttMs"] = max(float(item["maxRttMs"]), float(target["maxRttMs"] or 0))
+            for reason in item.get("failureReasons") or []:
+                code = str(reason.get("code", "-"))
+                target["failureReasons"][code] = target["failureReasons"].get(code, 0) + int(reason.get("count") or 0)
+    rows = []
+    for item in merged.values():
+        succeeded = item.pop("succeeded")
+        weighted = item.pop("weightedRttMs")
+        reasons = item.pop("failureReasons")
+        item["succeeded"] = succeeded
+        item["failureRate"] = round(item["failed"] * 100 / item["sent"], 3) if item["sent"] else 0.0
+        item["averageRttMs"] = round(weighted / succeeded, 3) if succeeded else None
+        item["maxRttMs"] = round(item["maxRttMs"], 3) if item["maxRttMs"] is not None else None
+        item["failureReasons"] = [{"code": code, "count": count} for code, count in reasons.items()]
+        rows.append(item)
+    return rows
+
+
 @dataclass
 class BleConcurrencySession:
     session_id: str
@@ -76,6 +110,8 @@ class BleConcurrencySession:
     active_stage_deadline: float | None = None
     finished_at: float | None = None
     ready_barrier: threading.Barrier | None = None
+    data_ready_barrier: threading.Barrier | None = None
+    data_barrier_capabilities: dict[str, bool] = field(default_factory=dict)
     stage_abort_event: threading.Event = field(default_factory=threading.Event)
     stage_abort_reason: str | None = None
     stage_abort_lock: threading.Lock = field(default_factory=threading.Lock)
@@ -141,6 +177,8 @@ class BleConcurrencySession:
                     self.active_stage_deadline = stage_deadline
                     attempt_results: list[dict[str, Any]] = []
                     self.ready_barrier = threading.Barrier(stage, timeout=30)
+                    self.data_ready_barrier = threading.Barrier(stage, timeout=120)
+                    self.data_barrier_capabilities = {}
                     threads = [threading.Thread(target=self._run_board, args=(port, stage, attempt_results), daemon=True) for port in self.config["ports"][:stage]]
                     for thread in threads: thread.start()
                     for thread in threads:
@@ -232,6 +270,7 @@ class BleConcurrencySession:
                     "businessP95RttMs": max((float(value) for result in completed for value in [result.get("businessP95RttMs")]
                                              if isinstance(value, (int, float))), default=None),
                     "businessMaxRttMs": round(max(business_rtts), 3) if business_rtts else None,
+                    "instructionStats": _merge_instruction_stats(completed),
                     "disconnects": sum(int(result.get("disconnects") or 0) for result in results),
                     "reconnects": sum(int(result.get("reconnects") or 0) for result in results),
                 }
@@ -271,7 +310,7 @@ class BleConcurrencySession:
                     "maxConnectionTotalMs", "minRttMs", "averageRttMs", "p95RttMs", "maxRttMs",
                     "businessSent", "businessSucceeded", "businessFailed", "businessFailureRate", "businessMinRttMs",
                     "businessAverageRttMs", "businessP95RttMs", "businessMaxRttMs", "businessTransactionsPerSecond",
-                    "disconnects", "reconnects", "heartbeatTransactionsPerSecond")})
+                    "instructionStats", "disconnects", "reconnects", "heartbeatTransactionsPerSecond")})
             total = self.summary["querySucceeded"] + self.summary["queryFailed"]
             self.summary["lossPercent"] = round(self.summary["queryFailed"] * 100 / total, 3) if total else 100.0
             self.state = "stopped" if self.stop_event.is_set() else "failed" if self.error else "completed"
@@ -297,6 +336,8 @@ class BleConcurrencySession:
         attempt_power_failed = False
         terminal_received = False
         launch_ready = False
+        use_data_start_barrier = False
+        data_start_sent = False
         # The ESP32 firmware uses the same short run id contract as the
         # single-client runtime.  Each board has its own serial connection, so
         # the six-character session id is already unambiguous here.
@@ -338,6 +379,7 @@ class BleConcurrencySession:
             require_connection_tx_power(hello)
             capabilities = hello.get("capabilities") if isinstance(hello.get("capabilities"), dict) else {}
             supports_business_workload = capabilities.get("stabilityBusinessWorkload") is True
+            self.data_barrier_capabilities[port] = capabilities.get("stabilityDataStartBarrier") is True
             result["firmwareVersion"] = hello.get("version")
             result["businessWorkloadSupported"] = supports_business_workload
             self.emit({"type": "client-ready", "port": port, "concurrency": stage,
@@ -348,6 +390,8 @@ class BleConcurrencySession:
                     self.ready_barrier.wait()
                 except threading.BrokenBarrierError:
                     pass  # A failed handshake must not cancel ready clients.
+            use_data_start_barrier = (len(self.data_barrier_capabilities) == stage
+                                      and all(self.data_barrier_capabilities.values()))
             launch_ready = True
             if self.stop_event.is_set() or self.stage_abort_event.is_set():
                 result["status"] = "stopped"
@@ -358,6 +402,8 @@ class BleConcurrencySession:
                        "requestedDurationSeconds": self.config["stageDurationSeconds"],
                        "queryIntervalMs": self.config["queryIntervalMs"], "rssiIntervalMs": self.config["rssiIntervalMs"],
                        "autoReconnect": True, "scanTimeoutMs": self.config["scanTimeoutMs"], "stageTimeoutMs": self.config["stageTimeoutMs"],
+                       "waitForDataStart": use_data_start_barrier,
+                       "dataStartTimeoutMs": 120000,
                        "businessTrafficEnabled": supports_business_workload,
                        "txPowerDbm": self.config["txPowerDbm"], "requireConnectionTxPower": True}
             if supports_business_workload:
@@ -398,6 +444,18 @@ class BleConcurrencySession:
                     self.emit({"type": "client-receive", "port": port, "concurrency": stage, "event": event})
                 if event.get("type") == "progress": phase = str(event.get("stage") or "")
                 if phase: result["lastStage"] = phase
+                if phase == "data-ready" and use_data_start_barrier and not data_start_sent:
+                    result["dataReadyAtMs"] = round((time.time() - self.created_at) * 1000)
+                    self.emit({"type": "client-data-ready", "port": port, "concurrency": stage})
+                    if self.data_ready_barrier is not None:
+                        try: self.data_ready_barrier.wait()
+                        except threading.BrokenBarrierError: pass
+                    if self.stop_event.is_set() or self.stage_abort_event.is_set(): break
+                    start_command = {"command": "start-data", "id": board_id}
+                    connection.write((json.dumps(start_command, separators=(",", ":")) + "\n").encode()); connection.flush()
+                    data_start_sent = True
+                    result["dataStartedAtMs"] = round((time.time() - self.created_at) * 1000)
+                    self.emit({"type": "client-data-start", "port": port, "concurrency": stage})
                 if event.get("type") == "rssi": rssi.append(float(event["value"]))
                 if event.get("type") == "sample" and result.get("connectionReadyAtMs") is None:
                     result["connectionReadyAtMs"] = round((time.time() - self.created_at) * 1000)
@@ -482,6 +540,9 @@ class BleConcurrencySession:
                 if not launch_ready and self.ready_barrier is not None:
                     self.ready_barrier.abort()
         finally:
+            if not data_start_sent and self.data_ready_barrier is not None:
+                try: self.data_ready_barrier.abort()
+                except Exception: pass
             if connection:
                 try:
                     if ((self.stop_event.is_set() or self.stage_abort_event.is_set() or result["status"] == "failed")

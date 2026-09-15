@@ -101,6 +101,52 @@ def test_ble_stress_type_verdict_and_metrics_are_not_duplicated(tmp_path, monkey
     workbook.close()
 
 
+def test_ble_concurrency_xlsx_contains_each_business_instruction(tmp_path, monkeypatch):
+    monkeypatch.setattr(reports, "REPORT_ROOT", tmp_path)
+
+    def concurrency_record(identity):
+        record = _ble_record(identity)
+        record.update(
+            testType="ble-concurrency",
+            summary={
+                "requestedConcurrentClients": 3, "verifiedConcurrentClients": 3,
+                "clientsSucceeded": 3, "clientsFailed": 0, "clientsStopped": 0,
+                "querySent": 900, "querySucceeded": 900, "queryFailed": 0,
+                "businessSent": 900, "businessSucceeded": 899, "businessFailed": 1,
+                "businessFailureRate": 0.111,
+                "instructionStats": [
+                    {"operation": "all-config", "name": "查询全部配置", "sent": 300,
+                     "succeeded": 300, "failed": 0, "averageRttMs": 25, "maxRttMs": 55},
+                    {"operation": "device-info", "name": "查询设备信息", "sent": 300,
+                     "succeeded": 299, "failed": 1, "averageRttMs": 30, "maxRttMs": 80},
+                    {"operation": "lock", "name": "关锁", "sent": 150,
+                     "succeeded": 150, "failed": 0, "averageRttMs": 35, "maxRttMs": 65},
+                    {"operation": "unlock", "name": "开锁", "sent": 150,
+                     "succeeded": 150, "failed": 0, "averageRttMs": 34, "maxRttMs": 60},
+                ],
+            },
+            events=[],
+        )
+        return record
+
+    result = aggregate.generate_performance_aggregate_report({
+        "files": [_source(concurrency_record("ble-concurrency-1")),
+                  _source(concurrency_record("ble-concurrency-2"))],
+        "formats": ["xlsx"], "includeDetails": False,
+    })
+    workbook = load_workbook(result["xlsx"], data_only=True)
+    sheet = workbook["性能汇总"]
+    headers = [cell.value for cell in sheet[1]]
+    row = {header: sheet.cell(2, index + 1).value for index, header in enumerate(headers)}
+    counts = row["各业务指令发送/成功/失败（次）"]
+    rtts = row["各业务指令平均/最长 RTT（ms）"]
+    assert all(name in counts for name in ("查询全部配置", "查询设备信息", "关锁", "开锁"))
+    assert "查询设备信息：300 / 299 / 1" in counts
+    assert "查询全部配置：25.00 / 55.00" in rtts
+    assert "查询设备信息：30.00 / 80.00" in rtts
+    workbook.close()
+
+
 def test_summary_only_writes_only_requested_format(tmp_path, monkeypatch):
     monkeypatch.setattr(reports, "REPORT_ROOT", tmp_path)
     result = aggregate.generate_performance_aggregate_report({

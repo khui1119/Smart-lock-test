@@ -1098,6 +1098,21 @@ def test_ble_concurrency_report_exposes_connection_rtt_reliability_and_capacity(
                           "businessSent": 300, "businessSucceeded": 300, "businessFailed": 0,
                           "businessMinRttMs": 20, "businessAverageRttMs": 30, "businessP95RttMs": 50,
                           "businessMaxRttMs": 70, "businessTransactionsPerSecond": 1, "businessFailureRate": 0,
+                          "instructionStats": [
+                              {"operation": "all-config", "name": "查询全部配置", "sent": 75,
+                               "succeeded": 75, "failed": 0, "failureRate": 0,
+                               "averageRttMs": 28, "maxRttMs": 52, "failureReasons": []},
+                              {"operation": "device-info", "name": "查询设备信息", "sent": 75,
+                               "succeeded": 74, "failed": 1, "failureRate": 1.333,
+                               "averageRttMs": 31, "maxRttMs": 70,
+                               "failureReasons": [{"code": "13", "count": 1}]},
+                              {"operation": "lock", "name": "关锁", "sent": 75,
+                               "succeeded": 75, "failed": 0, "failureRate": 0,
+                               "averageRttMs": 30, "maxRttMs": 60, "failureReasons": []},
+                              {"operation": "unlock", "name": "开锁", "sent": 75,
+                               "succeeded": 75, "failed": 0, "failureRate": 0,
+                               "averageRttMs": 29, "maxRttMs": 58, "failureReasons": []},
+                          ],
                           "lossPercent": 0.333, "disconnects": 0, "reconnects": 0},
               "evaluation": {"message": "通过", "checks": []}}
     html = performance_reporting._html({"generatedAt": "now", "record": record})
@@ -1111,6 +1126,12 @@ def test_ble_concurrency_report_exposes_connection_rtt_reliability_and_capacity(
         assert "心跳发送/成功/失败（次）" in text
         assert "业务发送/成功/失败（次）" in text
         assert "业务指令 RTT 最短/平均/P95/最长" in text
+        assert "各业务指令发送/成功/失败" in text
+        assert "各业务指令平均/最长 RTT" in text
+        assert "指令统计" in text
+        for command_name in ("查询全部配置", "查询设备信息", "关锁", "开锁"):
+            assert command_name in text
+        assert "BLE 错误 13 × 1" in text
         assert "锁内部资源遥测" not in text
         assert "锁 MCU、内存和蓝牙栈内部占用" not in text
         assert "固件版本" not in text

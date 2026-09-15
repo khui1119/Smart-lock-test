@@ -767,6 +767,80 @@ def test_concurrency_sends_run_to_all_ready_boards_together(monkeypatch):
         assert "resourceLimitMethod" not in summary
 
 
+def test_concurrency_waits_for_every_connected_client_before_starting_data(monkeypatch):
+    ports = ["COM3", "COM6", "COM22"]
+    data_ready: set[str] = set()
+    data_started: dict[str, float] = {}
+
+    class Connection(_FakeConnection):
+        def write(self, raw):
+            super().write(raw)
+            command = self.written[-1]
+            if command["command"] == "run":
+                assert command["waitForDataStart"] is True
+                self.lines.extend([
+                    json.dumps({"id": command["id"], "type": "tx-power", "scope": "connection", "success": True,
+                                "requestedTxPowerDbm": 9, "actualTxPowerDbm": 9}).encode(),
+                    json.dumps({"id": command["id"], "type": "progress", "stage": "data-ready"}).encode(),
+                ])
+                data_ready.add(self.port)
+            elif command["command"] == "start-data":
+                assert data_ready == set(ports)
+                data_started[self.port] = time.monotonic()
+                self.lines.extend([
+                    json.dumps({"id": command["id"], "type": "sample", "metrics": {"totalMs": 100}}).encode(),
+                    json.dumps({"id": command["id"], "type": "result", "status": "completed",
+                                "summary": {"querySucceeded": 1, "dataDurationMs": 60000}}).encode(),
+                ])
+
+    monkeypatch.setattr(ble_concurrency_runtime, "serial_modules",
+                        lambda: (SimpleNamespace(Serial=lambda **kwargs: Connection(kwargs["port"])), None))
+    monkeypatch.setattr(ble_concurrency_runtime, "_wait_for_hello", lambda *args: {
+        "version": "ESP32_BLE_1.1.15",
+        "capabilities": {"connectionTxPower": True, "stabilityDataStartBarrier": True},
+    })
+    config = ble_concurrency_runtime.build_config({
+        "ports": ports, "target": "LOCK-A", "authKey": "01234567890123456789012345678901",
+        "stageDurationSeconds": 60,
+    })
+    session = ble_concurrency_runtime.BleConcurrencySession("BARR15", config)
+
+    session._run()
+
+    assert set(data_started) == set(ports)
+    assert max(data_started.values()) - min(data_started.values()) < .2
+    assert session.summary["clientsSucceeded"] == 3
+
+
+def test_concurrency_merges_each_business_instruction_with_weighted_rtt():
+    merged = ble_concurrency_runtime._merge_instruction_stats([
+        {"instructionStats": [
+            {"operation": "all-config", "name": "查询全部配置", "sent": 3, "succeeded": 2,
+             "failed": 1, "averageRttMs": 20, "maxRttMs": 45,
+             "failureReasons": [{"code": "13", "count": 1}]},
+            {"operation": "lock", "name": "关锁", "sent": 2, "succeeded": 2,
+             "failed": 0, "averageRttMs": 30, "maxRttMs": 35, "failureReasons": []},
+        ]},
+        {"instructionStats": [
+            {"operation": "all-config", "name": "查询全部配置", "sent": 4, "succeeded": 4,
+             "failed": 0, "averageRttMs": 50, "maxRttMs": 70, "failureReasons": []},
+            {"operation": "device-info", "name": "查询设备信息", "sent": 1, "succeeded": 0,
+             "failed": 1, "averageRttMs": None, "maxRttMs": None,
+             "failureReasons": [{"code": "7", "count": 1}]},
+        ]},
+    ])
+
+    by_operation = {item["operation"]: item for item in merged}
+    all_config = by_operation["all-config"]
+    assert (all_config["sent"], all_config["succeeded"], all_config["failed"]) == (7, 6, 1)
+    assert all_config["failureRate"] == pytest.approx(14.286)
+    assert all_config["averageRttMs"] == 40
+    assert all_config["maxRttMs"] == 70
+    assert all_config["failureReasons"] == [{"code": "13", "count": 1}]
+    assert by_operation["lock"]["averageRttMs"] == 30
+    assert by_operation["device-info"]["averageRttMs"] is None
+
+
 def test_initial_failure_keeps_successful_peer_without_group_retry(monkeypatch):
     timeline: list[str] = []
     opened = {"COM3": 0, "COM5": 0}
