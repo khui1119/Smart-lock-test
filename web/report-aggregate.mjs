@@ -39,6 +39,7 @@ function renderLinks(result) {
     ["下载 Markdown", result.markdown],
     ["下载 JSON", result.json],
     ["下载 XLSX", result.xlsx],
+    ["下载原报告（完整文件）", result.originals],
   ];
   for (const item of items) {
     const link = reportLink(...item);
@@ -164,7 +165,7 @@ function init() {
     try {
       const sources = [];
       for (const file of files) sources.push(await readSource(file));
-      const result = await generate({ files: sources, formats, includeDetails: details.checked });
+      const result = await generate({ files: sources, formats, includeDetails: details.checked, reportName: byId("reportAggregateName").value.trim() });
       renderLinks(result);
       setStatus(`已汇总 ${result.recordCount} 份报告${result.includeDetails ? "，包含详细数据" : ""}`);
     } catch (error) {

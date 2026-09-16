@@ -9,6 +9,8 @@ import io
 import json
 import re
 import tempfile
+import zipfile
+from copy import copy
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
@@ -111,7 +113,9 @@ def _parse_xlsx(content: str, source_name: str) -> list[dict]:
         raise ProtocolError("XLSX 文件无法读取或已经损坏") from exc
     try:
         sheet = workbook["性能汇总"] if "性能汇总" in workbook.sheetnames else workbook.active
-        return _manual_records([list(row) for row in sheet.iter_rows(values_only=True)], source_name)
+        records = _manual_records([list(row) for row in sheet.iter_rows(values_only=True)], source_name)
+        records[0]["manual"]["original"] = {"name": source_name, "encoding": "base64", "content": content}
+        return records
     finally:
         workbook.close()
 
@@ -125,7 +129,9 @@ def _parse_file(item: dict) -> list[dict]:
             raise ProtocolError("XLSX 文件编码错误")
         return _parse_xlsx(content, name)
     if suffix == ".csv":
-        return _manual_records(list(csv.reader(io.StringIO(content.lstrip("\ufeff")))), name)
+        records = _manual_records(list(csv.reader(io.StringIO(content.lstrip("\ufeff")))), name)
+        records[0]["manual"]["original"] = {"name": name, "content": content}
+        return records
     try:
         payload = json.loads(content)
     except json.JSONDecodeError:
@@ -297,46 +303,95 @@ def _compact_record(record: dict) -> dict:
     return keep
 
 
-def _html_report(records: list[dict], generated: str, include_details: bool) -> str:
-    rows, columns, values = _table_data(records)
-    headers = [label for _key, label in columns]
-    summary = reports._wifi_table_html("报告汇总", headers, values)
-    passed = sum((row["record"].get("evaluation") or {}).get("passed") is True for row in rows)
-    details = []
-    if include_details:
-        for index, record in enumerate(records, 1):
-            if record.get("kind") == "manual-performance":
-                continue
-            rendered = reports._html({"generatedAt": generated, "record": record})
-            body = rendered.split("<body>", 1)[1].rsplit("</body>", 1)[0]
-            scene = str((record.get("config") or {}).get("scenario") or f"报告 {index}")
-            details.append(f'<section class="aggregate-detail"><h2>{index}. {html.escape(scene)}</h2>{body}</section>')
-    template_record = next((record for record in records if record.get("kind") != "manual-performance"), {
-        "kind": "wifi-performance", "testType": "ping", "config": {}, "summary": {},
-        "evaluation": {"passed": None, "message": "未判定", "checks": []},
-    })
-    template = reports._html({"generatedAt": generated, "record": template_record})
-    head = template.split("<body>", 1)[0]
-    head = re.sub(r"<title>.*?</title>", "<title>性能测试报告汇总</title>", head, count=1, flags=re.S)
-    body = f"<h1>性能测试报告汇总</h1><p>{html.escape(generated)}</p><p>记录 {len(rows)} 条 · 通过 {passed} · 未通过 {len(rows) - passed}</p>{summary}{''.join(details)}"
-    return f"{head}<body>{body}</body></html>"
+def _reading_sections(records: list[dict]):
+    rows, _columns, _values = _table_data(records)
+    for index, row in enumerate(rows, 1):
+        fields = [(label, row[key]) for key, label in BASE_COLUMNS if _has_value(row[key])]
+        fields.extend((label, value) for label, value in row["metrics"].items() if _has_value(value))
+        yield index, row, fields
 
 
-def _markdown_report(records: list[dict], generated: str, include_details: bool) -> str:
-    rows, columns, values = _table_data(records)
-    headers = [label for _key, label in columns]
-    cell = lambda value: str(value).replace("|", "\\|").replace("\n", "<br>")
-    passed = sum((row["record"].get("evaluation") or {}).get("passed") is True for row in rows)
-    lines = ["# 性能测试报告汇总", "", generated, "", f"记录 {len(rows)} 条 · 通过 {passed} · 未通过 {len(rows) - passed}", "",
-             "| " + " | ".join(headers) + " |", "|" + "---|" * len(headers)]
-    lines.extend("| " + " | ".join(cell(value) for value in row) + " |" for row in values)
-    if include_details:
-        for index, record in enumerate(records, 1):
-            if record.get("kind") == "manual-performance":
-                continue
-            scene = str((record.get("config") or {}).get("scenario") or f"报告 {index}")
-            lines.extend(["", f"## {index}. {scene}", "", reports._markdown({"generatedAt": generated, "record": record})])
+def _html_report(records: list[dict], generated: str, include_details: bool, title: str = "性能测试报告汇总") -> str:
+    esc = lambda value: html.escape(str(value)).replace("\n", "<br>")
+    sections = list(_reading_sections(records))
+    overview = "".join(f'<tr><td><a href="#report-{i}">{i}. {esc(row["scene"])}</a></td><td>{esc(row["type"])}</td><td>{esc(row["verdict"])}</td></tr>' for i, row, _ in sections)
+    content = []
+    for i, row, fields in sections:
+        table = "".join(f"<tr><th scope='row'>{esc(label)}</th><td>{esc(value)}</td></tr>" for label, value in fields)
+        content.append(f'<section id="report-{i}"><h2>{i}. {esc(row["scene"])}</h2><table class="metrics">{table}</table></section>')
+        if include_details and row["record"].get("kind") != "manual-performance":
+            detail = reports._html({"generatedAt": generated, "record": row["record"]})
+            content.append('<details><summary>展开原始测试详情</summary>' + detail.split("<body>", 1)[1].rsplit("</body>", 1)[0] + '</details>')
+    originals = []
+    for original in _originals(records):
+        encoded = original["content"] if original.get("encoding") == "base64" else base64.b64encode(original["content"].encode("utf-8")).decode()
+        originals.append(f'<li><a download="{esc(original["name"])}" href="data:application/octet-stream;base64,{html.escape(encoded, quote=True)}">{esc(original["name"])}（完整原文件）</a></li>')
+    if originals:
+        content.insert(0, '<section><h2>手写报告原件</h2><p>原工作表和排版保留在原文件中，可下载查看。</p><ul>' + ''.join(originals) + '</ul></section>')
+    return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{esc(title)}</title>
+<style>body{{margin:0;background:#f4f6f8;color:#172b42;font:16px/1.65 'Microsoft YaHei',sans-serif}}main{{max-width:1080px;margin:auto;padding:32px 24px}}section,.overview{{background:white;padding:24px;margin:24px 0;border:1px solid #dbe2ea;border-radius:10px}}h1{{font-size:28px}}h2{{font-size:21px;overflow-wrap:anywhere}}table{{border-collapse:collapse;width:100%;table-layout:fixed}}th,td{{padding:10px 14px;border:1px solid #dbe2ea;text-align:left;vertical-align:top;overflow-wrap:anywhere;white-space:pre-wrap}}th{{background:#edf2f7}}.metrics th{{width:34%}}a{{color:#165b99}}details{{margin:20px 0}}@media(max-width:600px){{main{{padding:16px 8px}}section,.overview{{padding:12px}}th,td{{padding:8px}}}}@media print{{body{{background:white}}main{{max-width:none;padding:0}}tr{{break-inside:avoid}}}}</style></head><body><main><h1>{esc(title)}</h1><p>{esc(generated)} · 共 {len(sections)} 条记录</p><div class="overview"><h2>报告总览</h2><table><thead><tr><th>测试场景</th><th>测试类型</th><th>判定</th></tr></thead><tbody>{overview}</tbody></table></div>{''.join(content)}</main></body></html>"""
+
+
+def _markdown_report(records: list[dict], generated: str, include_details: bool, title: str = "性能测试报告汇总") -> str:
+    cell = lambda value: html.escape(str(value)).replace("|", "&#124;").replace("\r", "").replace("\n", "<br>")
+    sections = list(_reading_sections(records))
+    lines = [f"# {cell(title)}", "", generated, "", f"共 {len(sections)} 条记录", "", "## 报告总览", "", "| 测试场景 | 测试类型 | 判定 |", "| --- | --- | --- |"]
+    lines.extend(f'| {cell(row["scene"])} | {cell(row["type"])} | {cell(row["verdict"])} |' for _, row, _ in sections)
+    for index, row, fields in sections:
+        lines.extend(["", f'## {index}. {cell(row["scene"])}', "", "| 项目 | 内容 |", "| --- | --- |"])
+        lines.extend(f"| {cell(label)} | {cell(value)} |" for label, value in fields)
+        if include_details and row["record"].get("kind") != "manual-performance":
+            detail = reports._markdown({"generatedAt": generated, "record": row["record"]})
+            detail = re.sub(r"^(#{1,4}) ", r"##\1 ", detail, flags=re.M)
+            lines.extend(["", "### 测试详情", "", detail])
     return "\n".join(lines)
+
+
+def _originals(records: list[dict]):
+    for record in records:
+        original = (record.get("manual") or {}).get("original")
+        if original:
+            yield original
+
+
+def _append_original_sheets(workbook, records, skip_first=False):
+    xlsx_index = 0
+    for original in _originals(records):
+        if not original["name"].lower().endswith(".xlsx"):
+            continue
+        xlsx_index += 1
+        if skip_first and xlsx_index == 1:
+            continue
+        source = load_workbook(io.BytesIO(base64.b64decode(original["content"])), data_only=False)
+        try:
+            for source_sheet in source:
+                title = re.sub(r'[\\/*?:\[\]]', '_', source_sheet.title)[:31]
+                target = workbook.create_sheet(title)
+                for row in source_sheet:
+                    for cell in row:
+                        dest = target.cell(cell.row, cell.column, cell.value)
+                        if cell.has_style:
+                            dest.font, dest.fill, dest.border = copy(cell.font), copy(cell.fill), copy(cell.border)
+                            dest.alignment, dest.protection = copy(cell.alignment), copy(cell.protection)
+                            dest.number_format = cell.number_format
+                        if cell.comment:
+                            dest.comment = copy(cell.comment)
+                        if cell.hyperlink:
+                            dest._hyperlink = copy(cell.hyperlink)
+                for key, dim in source_sheet.row_dimensions.items():
+                    target.row_dimensions[key] = copy(dim)
+                for key, dim in source_sheet.column_dimensions.items():
+                    target.column_dimensions[key] = copy(dim)
+                for merged in source_sheet.merged_cells.ranges:
+                    target.merge_cells(str(merged))
+                target.freeze_panes = source_sheet.freeze_panes
+                target.sheet_view.showGridLines = source_sheet.sheet_view.showGridLines
+                target.sheet_properties = copy(source_sheet.sheet_properties)
+                target.page_setup = copy(source_sheet.page_setup)
+                target.page_margins = copy(source_sheet.page_margins)
+                target.print_options = copy(source_sheet.print_options)
+        finally:
+            source.close()
 
 
 def _flatten(value: object, prefix: str = ""):
@@ -384,9 +439,15 @@ def _style_sheet(sheet, widths: list[int]) -> None:
 
 def _write_xlsx(records: list[dict], path: Path, include_details: bool) -> None:
     rows, columns, values = _table_data(records)
-    workbook = Workbook()
-    summary = workbook.active
-    summary.title = "性能汇总"
+    first_original = next((item for item in _originals(records) if item["name"].lower().endswith(".xlsx")), None)
+    if first_original:
+        workbook = load_workbook(io.BytesIO(base64.b64decode(first_original["content"])), data_only=False)
+        # Keep the original workbook intact and add a separate generated summary.
+        summary = workbook.create_sheet("性能汇总", 0)
+    else:
+        workbook = Workbook()
+        summary = workbook.active
+        summary.title = "性能汇总"
     headers = [label for _key, label in columns]
     summary.append(headers)
     for row in values:
@@ -418,6 +479,8 @@ def _write_xlsx(records: list[dict], path: Path, include_details: bool) -> None:
             for item in raw_rows:
                 raw.append(item)
             _style_sheet(raw, [12, 24, 20, 18, 14, 10, 80])
+    _append_original_sheets(workbook, records, skip_first=first_original is not None)
+    workbook.active = 0
     workbook.save(path)
 
 
@@ -432,19 +495,27 @@ def generate_performance_aggregate_report(body: dict) -> dict:
     safe_records = records if include_details else [_compact_record(record) for record in records]
     payload = {"generatedAt": generated, "kind": "performance-aggregate", "includeDetails": include_details, "records": safe_records}
     reports.REPORT_ROOT.mkdir(parents=True, exist_ok=True)
-    leaves = [record for _source, record in _leaf_records(records)]
-    scenes = "_".join(dict.fromkeys(str((record.get("config") or {}).get("scenario") or "未命名场景").strip() for record in leaves))
-    types = "_".join(dict.fromkeys(str((record.get("manual") or {}).get("type") or reports._report_test_type_name(record)) for record in leaves))
-    label = re.sub(r'[<>:"/\\|?*\x00-\x1f\x7f.]+', "_", f"{scenes}_{types}").strip(" _")[:140]
-    stem = f"{label}_性能测试报告汇总_{datetime.now():%Y%m%d_%H%M%S}_{uuid4().hex[:12]}"
+    title = str(body.get("reportName") or "性能测试报告汇总").strip()
+    if not title or len(title) > 80 or re.search(r'[<>:"/\\|?*\x00-\x1f\x7f]', title) or title.endswith((".", " ")):
+        raise ProtocolError("报告名称请填写 1～80 个字符，不能包含路径或特殊文件名符号")
+    if title.upper().split(".")[0] in {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}:
+        raise ProtocolError("请使用其他报告名称")
+    stem = title
+    if any((reports.REPORT_ROOT / f"{stem}.{ext}").exists() for ext in [*formats, "zip"]):
+        stem = f"{title}_{uuid4().hex[:6]}"
     paths = {item: reports.REPORT_ROOT / f"{stem}.{item}" for item in formats}
+    originals = list(_originals(records))
+    if originals:
+        paths["originals"] = reports.REPORT_ROOT / f"{stem}.zip"
     rendered = {}
     if "json" in paths:
         rendered["json"] = json.dumps(payload, ensure_ascii=False, indent=2)
     if "md" in paths:
-        rendered["md"] = _markdown_report(records, generated, include_details)
+        rendered["md"] = _markdown_report(records, generated, include_details, title)
+        if originals:
+            rendered["md"] += "\n\n## 手写报告原件\n\n[下载完整原报告](" + quote(paths["originals"].name) + ")\n"
     if "html" in paths:
-        rendered["html"] = _html_report(records, generated, include_details)
+        rendered["html"] = _html_report(records, generated, include_details, title)
     with tempfile.TemporaryDirectory(prefix="aggregate-", dir=reports.REPORT_ROOT) as stage_dir:
         stage_root = Path(stage_dir)
         staged = {item: stage_root / path.name for item, path in paths.items()}
@@ -452,6 +523,11 @@ def generate_performance_aggregate_report(body: dict) -> dict:
             staged[item].write_text(content, encoding="utf-8")
         if "xlsx" in staged:
             _write_xlsx(records, staged["xlsx"], include_details)
+        if originals:
+            with zipfile.ZipFile(staged["originals"], "w", zipfile.ZIP_DEFLATED) as archive:
+                for index, original in enumerate(originals, 1):
+                    raw = base64.b64decode(original["content"]) if original.get("encoding") == "base64" else original["content"].encode("utf-8")
+                    archive.writestr(f"{index}/{Path(original['name']).name}", raw)
         for item, path in paths.items():
             staged[item].replace(path)
     result = {"ok": True, "includeDetails": include_details, "recordCount": len(records), "files": {key: str(value) for key, value in paths.items()}}

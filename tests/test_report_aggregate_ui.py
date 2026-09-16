@@ -42,10 +42,11 @@ class E {
   querySelector(selector) { return selector === '[data-report-format]' ? formats[0] : null; }
   querySelectorAll(selector) { return selector === '[data-report-format]:checked' ? formats.filter(x=>x.checked) : selector === '[data-report-format]' ? formats : []; }
 }
-for (const id of ['reportAggregateForm','reportAggregateFiles','reportAggregateDetails','reportAggregateGenerate','reportAggregateStatus','reportAggregateLinks','reportAggregateSelected','reportAggregateSelectedCount','reportAggregateClear']) elements.set(id,new E(id));
+for (const id of ['reportAggregateName','reportAggregateForm','reportAggregateFiles','reportAggregateDetails','reportAggregateGenerate','reportAggregateStatus','reportAggregateLinks','reportAggregateSelected','reportAggregateSelectedCount','reportAggregateClear']) elements.set(id,new E(id));
 const formats=['xlsx','html','md','json'].map(value=>{const e=new E();e.value=value;return e});
 formats[0].checked=true;formats[2].checked=true;
 elements.get('reportAggregateDetails').checked=true;
+elements.get('reportAggregateName').value='我的汇总';
 globalThis.document={readyState:'complete',getElementById:id=>elements.get(id),createElement:()=>new E()};
 let call;
 globalThis.fetch=async(url, options)=>{call={url,body:JSON.parse(options.body)};return {ok:true,status:200,json:async()=>({ok:true,recordCount:2,includeDetails:true,xlsx:'C:\\reports\\all.xlsx',markdown:'C:\\reports\\all.md'})}};
@@ -65,6 +66,7 @@ await form.dispatch('submit');
 assert.equal(call.url,'/api/performance/aggregate-report');
 assert.deepEqual(call.body.formats,['xlsx','md']);
 assert.equal(call.body.includeDetails,true);
+assert.equal(call.body.reportName,'我的汇总');
 assert.deepEqual(call.body.files,[{name:'ble.json',content:'ble'},{name:'wifi.json',content:'wifi'},{name:'manual.xlsx',encoding:'base64',content:'UEs='}]);
 assert.equal(elements.get('reportAggregateLinks').children.length,2);
 assert.ok(elements.get('reportAggregateStatus').textContent.includes('2 份'));

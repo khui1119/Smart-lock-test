@@ -1047,7 +1047,7 @@
             <fieldset class="report-aggregate-group">
               <legend>选择报告</legend>
               <label class="report-aggregate-file">报告数据文件<input id="reportAggregateFiles" type="file" accept=".json,.jsonl,.bleperf.jsonl,.xlsx,.csv" multiple aria-describedby="reportAggregateFileHint reportAggregateStatus" /></label>
-              <p id="reportAggregateFileHint" class="performance-hint">可分多次追加选择 2～50 个平台 JSON/JSONL 报告或自己编写的 XLSX/UTF-8 CSV。任意非空表格均可加入汇总；可识别的标准字段会参与汇总，其余列和值会原样保留。</p>
+              <p id="reportAggregateFileHint" class="performance-hint">可分多次追加选择 2～50 个平台 JSON/JSONL 报告或自己编写的 XLSX/UTF-8 CSV。任意非空表格均可加入汇总；可识别的标准字段会参与汇总，其余列和值会保留。XLSX 汇总附带原工作表，原文件可完整下载。</p>
               <div class="report-selected-head">
                 <strong id="reportAggregateSelectedCount">已选择 0 个报告</strong>
                 <button id="reportAggregateClear" type="button" class="report-selected-clear" hidden>清空全部</button>
@@ -1056,6 +1056,7 @@
             </fieldset>
             <fieldset class="report-aggregate-group">
               <legend>生成格式</legend>
+              <label>报告名称<input id="reportAggregateName" type="text" maxlength="80" value="性能测试报告汇总" required /></label>
               <div class="report-format-options">
                 <label><input type="checkbox" value="xlsx" data-report-format checked />XLSX</label>
                 <label><input type="checkbox" value="html" data-report-format />HTML</label>

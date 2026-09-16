@@ -61,7 +61,7 @@ def test_manual_xlsx_and_csv_rows_can_join_platform_reports(tmp_path, monkeypatc
     })
     assert result["recordCount"] == 3
     workbook = load_workbook(result["xlsx"], data_only=True)
-    sheet = workbook["性能汇总"]
+    sheet = workbook.worksheets[0]
     headers = [cell.value for cell in sheet[1]]
     rows = [{header: sheet.cell(row, index + 1).value for index, header in enumerate(headers)} for row in (2, 3, 4)]
     assert rows[1]["测试场景"] == "手写场景"
@@ -80,7 +80,7 @@ def test_manual_table_without_standard_headers_keeps_custom_values(tmp_path, mon
         "files": [_source(_ble_record()), manual], "formats": ["xlsx"],
     })
     workbook = load_workbook(result["xlsx"], data_only=True)
-    sheet = workbook["性能汇总"]
+    sheet = workbook.worksheets[0]
     headers = [cell.value for cell in sheet[1]]
     row = {header: sheet.cell(3, index + 1).value for index, header in enumerate(headers)}
     assert row["测试场景"] == "手写报告"
@@ -125,8 +125,7 @@ def test_mixed_ble_wifi_aggregate_exports_selected_formats_and_details(tmp_path,
     assert "最短 / 平均 / 最长耗时（ms）" in headers
     assert "平均时延（ms）" in headers
     assert all(cell.value not in {None, ""} for row in summary.iter_rows() for cell in row)
-    assert "近距离_隔墙" in Path(result["xlsx"]).name
-    assert "BLE 连接时长_Ping" in Path(result["xlsx"]).name
+    assert Path(result["xlsx"]).name == "性能测试报告汇总.xlsx"
     assert summary.max_row == 3 and summary.row_dimensions[1].height == 42
     assert summary.column_dimensions["A"].width >= 12
     assert workbook["原始事件"].max_row == 4
@@ -150,7 +149,7 @@ def test_ble_stress_type_verdict_and_metrics_are_not_duplicated(tmp_path, monkey
         "files": [_source(stress), _source(_wifi_record())], "formats": ["xlsx"], "includeDetails": False,
     })
     workbook = load_workbook(result["xlsx"], data_only=True)
-    sheet = workbook["性能汇总"]
+    sheet = workbook.worksheets[0]
     headers = [cell.value for cell in sheet[1]]
     row = {header: sheet.cell(2, index + 1).value for index, header in enumerate(headers)}
     assert row["测试类型"] == "BLE 连续业务压力测试"
@@ -201,7 +200,7 @@ def test_ble_concurrency_xlsx_contains_each_business_instruction(tmp_path, monke
         "formats": ["xlsx"], "includeDetails": False,
     })
     workbook = load_workbook(result["xlsx"], data_only=True)
-    sheet = workbook["性能汇总"]
+    sheet = workbook.worksheets[0]
     headers = [cell.value for cell in sheet[1]]
     row = {header: sheet.cell(2, index + 1).value for index, header in enumerate(headers)}
     counts = row["各业务指令发送/成功/失败（次）"]
@@ -304,7 +303,7 @@ def test_all_wifi_report_types_and_multi_records_are_aggregated(tmp_path, monkey
     sources = [_source(record) for record in records] + [_source(multi)]
     result = aggregate.generate_performance_aggregate_report({"files": sources, "formats": ["xlsx"], "includeDetails": False})
     workbook = load_workbook(result["xlsx"], data_only=True)
-    sheet = workbook["性能汇总"]
+    sheet = workbook.worksheets[0]
     headers = [cell.value for cell in sheet[1]]
     assert sheet.max_row == 10
     assert {"平均时延（ms）", "平均吞吐（Mbps）", "抖动（ms）", "MQTT 平均 RTT（ms）", "总请求量（条）"}.issubset(headers)
@@ -320,3 +319,36 @@ def test_xlsx_failure_leaves_no_partial_report_files(tmp_path, monkeypatch):
             "formats": ["html", "md", "json", "xlsx"], "includeDetails": True,
         })
     assert not list(tmp_path.iterdir())
+
+
+def test_original_workbook_and_custom_name_are_preserved(tmp_path, monkeypatch):
+    import zipfile
+    from openpyxl.styles import PatternFill
+    monkeypatch.setattr(reports, "REPORT_ROOT", tmp_path)
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "我自己的报告"
+    sheet.merge_cells("A1:C1")
+    sheet["A1"] = "自定义标题"
+    sheet["A1"].fill = PatternFill("solid", fgColor="FFCC00")
+    sheet["A2"] = "=1+2"
+    sheet.column_dimensions["A"].width = 35
+    workbook.create_sheet("第二页")["B2"] = "保留全部工作表"
+    stream = io.BytesIO()
+    workbook.save(stream)
+    source = {"name": "原稿.xlsx", "encoding": "base64", "content": base64.b64encode(stream.getvalue()).decode()}
+    result = aggregate.generate_performance_aggregate_report({"files": [_source(_ble_record()), source], "formats": ["xlsx", "html", "md"], "reportName": "我的测试"})
+    assert Path(result["xlsx"]).name == "我的测试.xlsx"
+    saved = load_workbook(result["xlsx"], data_only=False)
+    assert saved["我自己的报告"]["A2"].value == "=1+2"
+    assert str(saved["我自己的报告"].merged_cells) == "A1:C1"
+    assert saved["我自己的报告"]["A1"].fill.fgColor.rgb == "00FFCC00"
+    assert saved["第二页"]["B2"].value == "保留全部工作表"
+    saved.close()
+    with zipfile.ZipFile(result["originals"]) as archive:
+        assert archive.read("1/原稿.xlsx") == stream.getvalue()
+    md = Path(result["markdown"]).read_text(encoding="utf-8")
+    assert "# 我的测试" in md and "| 项目 | 内容 |" in md
+    assert all(line.count(" | ") <= 3 for line in md.splitlines() if line.startswith("| "))
+    second = aggregate.generate_performance_aggregate_report({"files": [_source(_ble_record()), source], "formats": ["xlsx"], "reportName": "我的测试"})
+    assert second["xlsx"] != result["xlsx"]
