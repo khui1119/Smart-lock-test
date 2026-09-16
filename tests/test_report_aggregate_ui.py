@@ -49,7 +49,7 @@ elements.get('reportAggregateDetails').checked=true;
 elements.get('reportAggregateName').value='我的汇总';
 globalThis.document={readyState:'complete',getElementById:id=>elements.get(id),createElement:()=>new E()};
 let call;
-globalThis.fetch=async(url, options)=>{call={url,body:JSON.parse(options.body)};return {ok:true,status:200,json:async()=>({ok:true,recordCount:2,includeDetails:true,xlsx:'C:\\reports\\all.xlsx',markdown:'C:\\reports\\all.md'})}};
+globalThis.fetch=async(url, options)=>{call={url,body:JSON.parse(options.body)};return {ok:true,status:200,json:async()=>({ok:true,recordCount:2,includeDetails:true,xlsx:'C:\\reports\\all.xlsx',markdown:'C:\\reports\\all.md',downloadNames:{markdown:'我的汇总.md',xlsx:'我的汇总.xlsx'}})}};
 await import(%MODULE%);
 const input=elements.get('reportAggregateFiles'),form=elements.get('reportAggregateForm');
 input.files=[{name:'ble.json',size:10,lastModified:1,text:async()=>'ble'},{name:'wifi.json',size:20,lastModified:2,text:async()=>'wifi'}];
@@ -69,7 +69,11 @@ assert.equal(call.body.includeDetails,true);
 assert.equal(call.body.reportName,'我的汇总');
 assert.deepEqual(call.body.files,[{name:'ble.json',content:'ble'},{name:'wifi.json',content:'wifi'},{name:'manual.xlsx',encoding:'base64',content:'UEs='}]);
 assert.equal(elements.get('reportAggregateLinks').children.length,2);
-assert.ok(elements.get('reportAggregateStatus').textContent.includes('2 份'));
+assert.equal(elements.get('reportAggregateLinks').children[0].download,'我的汇总.md');
+elements.get('reportAggregateName').value='修改后的名称';
+await elements.get('reportAggregateName').dispatch('input');
+assert.equal(elements.get('reportAggregateLinks').children.length,0);
+assert.ok(elements.get('reportAggregateStatus').textContent.includes('重新生成'));
 """.replace("%MODULE%", json.dumps(module))
     result = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr

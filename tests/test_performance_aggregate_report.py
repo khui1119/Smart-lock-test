@@ -348,7 +348,10 @@ def test_original_workbook_and_custom_name_are_preserved(tmp_path, monkeypatch):
     with zipfile.ZipFile(result["originals"]) as archive:
         assert archive.read("1/原稿.xlsx") == stream.getvalue()
     md = Path(result["markdown"]).read_text(encoding="utf-8")
-    assert "# 我的测试" in md and "| 项目 | 内容 |" in md
+    assert "# 我的测试" in md and "**判定条件**" in md
     assert all(line.count(" | ") <= 3 for line in md.splitlines() if line.startswith("| "))
     second = aggregate.generate_performance_aggregate_report({"files": [_source(_ble_record()), source], "formats": ["xlsx"], "reportName": "我的测试"})
     assert second["xlsx"] != result["xlsx"]
+    assert second["downloadNames"]["xlsx"] == "我的测试.xlsx"
+    assert result["downloadNames"]["markdown"] == "我的测试.md"
+    assert "&gt;" not in md and "&lt;" not in md and "<br>" not in md

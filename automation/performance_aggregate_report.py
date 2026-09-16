@@ -333,13 +333,20 @@ def _html_report(records: list[dict], generated: str, include_details: bool, tit
 
 
 def _markdown_report(records: list[dict], generated: str, include_details: bool, title: str = "性能测试报告汇总") -> str:
-    cell = lambda value: html.escape(str(value)).replace("|", "&#124;").replace("\r", "").replace("\n", "<br>")
+    text = lambda value: str(value).replace("\r", "").replace("<br>", "\n")
     sections = list(_reading_sections(records))
-    lines = [f"# {cell(title)}", "", generated, "", f"共 {len(sections)} 条记录", "", "## 报告总览", "", "| 测试场景 | 测试类型 | 判定 |", "| --- | --- | --- |"]
-    lines.extend(f'| {cell(row["scene"])} | {cell(row["type"])} | {cell(row["verdict"])} |' for _, row, _ in sections)
+    lines = [f"# {text(title)}", "", f"生成时间：{generated}", "", f"共 {len(sections)} 条记录", "", "## 报告总览", ""]
+    lines.extend(f'{index}. {text(row["scene"])} · {text(row["type"])} · {text(row["verdict"])}' for index, row, _ in sections)
     for index, row, fields in sections:
-        lines.extend(["", f'## {index}. {cell(row["scene"])}', "", "| 项目 | 内容 |", "| --- | --- |"])
-        lines.extend(f"| {cell(label)} | {cell(value)} |" for label, value in fields)
+        lines.extend(["", f'## {index}. {text(row["scene"])}', ""])
+        for label, value in fields:
+            value = text(value)
+            if label == "判定条件":
+                value = value.replace("；", "\n")
+            parts = value.splitlines() or [""]
+            lines.append(f"- **{text(label)}**：{parts[0]}")
+            lines.extend(f"  {part}" for part in parts[1:])
+            lines.append("")
         if include_details and row["record"].get("kind") != "manual-performance":
             detail = reports._markdown({"generatedAt": generated, "record": row["record"]})
             detail = re.sub(r"^(#{1,4}) ", r"##\1 ", detail, flags=re.M)
@@ -531,6 +538,7 @@ def generate_performance_aggregate_report(body: dict) -> dict:
         for item, path in paths.items():
             staged[item].replace(path)
     result = {"ok": True, "includeDetails": include_details, "recordCount": len(records), "files": {key: str(value) for key, value in paths.items()}}
+    result["downloadNames"] = {"markdown" if key == "md" else key: f"{title}.{'zip' if key == 'originals' else key}" for key in paths}
     result.update({"markdown" if key == "md" else key: str(value) for key, value in paths.items()})
     if "html" in paths:
         result["viewUrl"] = "/reports/" + quote(paths["html"].name)

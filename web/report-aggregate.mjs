@@ -19,14 +19,14 @@ async function readSource(file) {
   return { name: file.name, content: await file.text() };
 }
 
-function reportLink(label, path, view = false) {
+function reportLink(label, path, view = false, downloadName = "") {
   if (!path) return null;
   const name = String(path).split(/[\\/]/).pop();
   const link = document.createElement("a");
   link.href = view ? path : `/reports/${encodeURIComponent(name)}`;
   link.textContent = label;
   if (view) { link.target = "_blank"; link.rel = "noopener"; }
-  else link.download = name;
+  else link.download = downloadName || name;
   return link;
 }
 
@@ -35,11 +35,11 @@ function renderLinks(result) {
   links.replaceChildren();
   const items = [
     ["查看 HTML", result.viewUrl, true],
-    ["下载 HTML", result.html],
-    ["下载 Markdown", result.markdown],
-    ["下载 JSON", result.json],
-    ["下载 XLSX", result.xlsx],
-    ["下载原报告（完整文件）", result.originals],
+    ["下载 HTML", result.html, false, result.downloadNames?.html],
+    ["下载 Markdown", result.markdown, false, result.downloadNames?.markdown],
+    ["下载 JSON", result.json, false, result.downloadNames?.json],
+    ["下载 XLSX", result.xlsx, false, result.downloadNames?.xlsx],
+    ["下载原报告（完整文件）", result.originals, false, result.downloadNames?.originals],
   ];
   for (const item of items) {
     const link = reportLink(...item);
@@ -73,6 +73,11 @@ function init() {
   const selectedList = byId("reportAggregateSelected");
   const selectedCount = byId("reportAggregateSelectedCount");
   const clearButton = byId("reportAggregateClear");
+  const nameInput = byId("reportAggregateName");
+  nameInput.addEventListener("input", () => {
+    renderLinks({});
+    setStatus("报告名称已修改，请重新生成报告");
+  });
   let selectedFiles = [];
   let busy = false;
   const setStatus = (message, error = false) => {
@@ -154,6 +159,9 @@ function init() {
       form.querySelector("[data-report-format]")?.focus();
       return;
     }
+    const reportName = nameInput.value.trim();
+    if (!reportName) { setStatus("请填写报告名称", true); nameInput.focus(); return; }
+    nameInput.disabled = true;
     busy = true;
     input.disabled = details.disabled = button.disabled = clearButton.disabled = true;
     selectedList.querySelectorAll("button").forEach((item) => { item.disabled = true; });
@@ -165,13 +173,14 @@ function init() {
     try {
       const sources = [];
       for (const file of files) sources.push(await readSource(file));
-      const result = await generate({ files: sources, formats, includeDetails: details.checked, reportName: byId("reportAggregateName").value.trim() });
+      const result = await generate({ files: sources, formats, includeDetails: details.checked, reportName });
       renderLinks(result);
       setStatus(`已汇总 ${result.recordCount} 份报告${result.includeDetails ? "，包含详细数据" : ""}`);
     } catch (error) {
       setStatus(error.message || "生成失败，请检查所选报告", true);
     } finally {
       busy = false;
+      nameInput.disabled = false;
       input.disabled = details.disabled = button.disabled = clearButton.disabled = false;
       form.querySelectorAll("[data-report-format]").forEach((item) => { item.disabled = false; });
       form.setAttribute("aria-busy", "false");
