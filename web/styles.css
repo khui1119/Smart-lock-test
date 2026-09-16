@@ -82,9 +82,9 @@ body {
 
 .consistency-workspace {
   width: 100%;
-  max-width: 1480px;
+  max-width: none;
   margin: 0 auto;
-  padding: 12px 14px 30px;
+  padding: 0;
 }
 
 .consistency-connection {
@@ -167,7 +167,7 @@ body {
 .performance-workspace {
   display: grid;
   grid-template-columns: minmax(300px, 0.9fr) minmax(0, 2fr);
-  max-width: 1480px;
+  max-width: none;
   margin: 0 auto;
   gap: 12px;
   align-items: start;
@@ -806,8 +806,9 @@ body {
 }
 
 .shell {
+  min-width: 0;
   min-height: 100vh;
-  padding: 18px;
+  padding: 12px;
 }
 
 .topbar {
@@ -815,7 +816,7 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-  max-width: 1480px;
+  max-width: none;
   margin: 0 auto 14px;
 }
 
@@ -873,7 +874,7 @@ span {
   display: flex;
   align-items: center;
   gap: 14px;
-  max-width: 1480px;
+  max-width: none;
   margin: 0 auto 14px;
   padding: 12px 14px;
 }
@@ -1550,7 +1551,7 @@ span {
 }
 
 .physical-group {
-  max-width: 1480px;
+  max-width: none;
   margin: 0 auto 14px;
   padding: 16px;
 }
@@ -1635,7 +1636,7 @@ span {
 .ble-config {
   display: grid;
   gap: 16px;
-  max-width: 1480px;
+  max-width: none;
   margin: 0 auto 14px;
   padding: 16px;
 }
@@ -1945,7 +1946,7 @@ select:not([multiple]) {
 .mqtt-upgrade-panel,
 .ble-resource-panel {
   display: block;
-  max-width: 1480px;
+  max-width: none;
   margin: 0 auto 14px;
   overflow: hidden;
 }
@@ -2155,7 +2156,7 @@ button:disabled {
   display: grid;
   grid-template-columns: 620px minmax(0, 1fr);
   gap: 12px;
-  max-width: 1480px;
+  max-width: none;
   margin: 0 auto;
 }
 
@@ -2201,12 +2202,6 @@ button:disabled {
 
 .report-actions {
   grid-template-columns: repeat(2, 1fr);
-}
-
-.shell:has(#reportAggregateWorkspace:not(.hidden)) > .topbar {
-  max-width: none;
-  margin-left: 0;
-  margin-right: 0;
 }
 
 .report-aggregate-workspace {
@@ -2700,8 +2695,10 @@ pre {
 
 .embedded-broker-workspace {
   display: grid;
-  gap: 18px;
-  padding: 20px 26px 32px;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 12px;
+  padding: 0;
   align-content: start;
 }
 
@@ -2717,6 +2714,7 @@ pre {
 
 .embedded-broker-control,
 .embedded-broker-card {
+  min-width: 0;
   padding: 20px 22px;
 }
 
@@ -2807,11 +2805,11 @@ pre {
 .embedded-broker-data-card .broker-table-wrap { margin-top: 14px; }
 
 @media (max-width: 1400px) {
-  .embedded-broker-grid { grid-template-columns: 1fr; }
+  .embedded-broker-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (max-width: 1100px) {
-  .embedded-broker-grid { grid-template-columns: 1fr; }
+  .embedded-broker-grid { grid-template-columns: minmax(0, 1fr); }
   .consistency-form-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -2872,7 +2870,7 @@ pre {
 }
 
 @media (max-width: 760px) {
-  .embedded-broker-workspace { padding: 12px; gap: 12px; }
+  .embedded-broker-workspace { padding: 0; gap: 12px; }
   .embedded-broker-control,
   .embedded-broker-card { padding: 16px; }
   .embedded-broker-head { align-items: flex-start; }
@@ -3020,7 +3018,7 @@ pre {
 
 @media (max-width: 760px) {
   .consistency-workspace {
-    padding: 12px;
+    padding: 0;
   }
 
   .consistency-connection {
