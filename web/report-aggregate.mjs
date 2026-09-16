@@ -170,6 +170,11 @@ function init() {
     button.textContent = "正在生成…";
     renderLinks({});
     setStatus("正在读取并汇总报告…");
+    const startedAt = Date.now();
+    const progressTimer = setInterval(() => {
+      const seconds = Math.floor((Date.now() - startedAt) / 1000);
+      setStatus(`正在生成${details.checked ? "详细" : "汇总"}报告，已用 ${seconds} 秒${details.checked ? "；大量原始事件需要更长时间，请勿重复提交" : ""}`);
+    }, 1000);
     try {
       const sources = [];
       for (const file of files) sources.push(await readSource(file));
@@ -179,6 +184,7 @@ function init() {
     } catch (error) {
       setStatus(error.message || "生成失败，请检查所选报告", true);
     } finally {
+      clearInterval(progressTimer);
       busy = false;
       nameInput.disabled = false;
       input.disabled = details.disabled = button.disabled = clearButton.disabled = false;

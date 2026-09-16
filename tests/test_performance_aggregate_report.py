@@ -355,3 +355,18 @@ def test_original_workbook_and_custom_name_are_preserved(tmp_path, monkeypatch):
     assert second["downloadNames"]["xlsx"] == "我的测试.xlsx"
     assert result["downloadNames"]["markdown"] == "我的测试.md"
     assert "&gt;" not in md and "&lt;" not in md and "<br>" not in md
+
+
+def test_detail_formatting_scans_dimensions_only_once(monkeypatch):
+    from openpyxl.worksheet.worksheet import Worksheet
+    sheet = Workbook().active
+    sheet.append(["序号", "内容"])
+    for index in range(2000):
+        sheet.append([index, "完整明细"])
+    scans = []
+    original = Worksheet.max_column.fget
+    monkeypatch.setattr(Worksheet, "max_column", property(lambda self: (scans.append(1), original(self))[1]))
+    aggregate._style_sheet(sheet, [12, 30])
+    assert len(scans) == 1
+    assert sheet.cell(2001, 2).value == "完整明细"
+    assert sheet.cell(2001, 2).alignment.wrap_text

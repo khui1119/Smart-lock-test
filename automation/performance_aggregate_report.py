@@ -421,22 +421,26 @@ def _style_sheet(sheet, widths: list[int]) -> None:
     header_fill = PatternFill("solid", fgColor="EAF0F6")
     thin = Side(style="thin", color="D5DEE8")
     border = Border(left=thin, right=thin, top=thin, bottom=thin)
-    for cell in sheet[1]:
+    row_count, column_count = sheet.max_row, sheet.max_column
+    header_font = Font(name="Microsoft YaHei", size=11, bold=True, color="17365D")
+    body_font = Font(name="Microsoft YaHei", size=10, color="17365D")
+    alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    for cell in next(sheet.iter_rows(min_row=1, max_row=1, max_col=column_count)):
         cell.fill = header_fill
-        cell.font = Font(name="Microsoft YaHei", size=11, bold=True, color="17365D")
-        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        cell.font = header_font
+        cell.alignment = alignment
         cell.border = border
     sheet.row_dimensions[1].height = 42
-    for row_index in range(2, sheet.max_row + 1):
+    for row_index, cells in enumerate(sheet.iter_rows(min_row=2, max_row=row_count, max_col=column_count), 2):
         wrapped_lines = max(
             1,
             *(max(1, (len(str(cell.value or "")) * 2 + max(width, 1) - 1) // max(width, 1))
-              for cell, width in zip(sheet[row_index], widths)),
+              for cell, width in zip(cells, widths)),
         )
         sheet.row_dimensions[row_index].height = min(90, max(30, wrapped_lines * 18))
-        for cell in sheet[row_index]:
-            cell.font = Font(name="Microsoft YaHei", size=10, color="17365D")
-            cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        for cell in cells:
+            cell.font = body_font
+            cell.alignment = alignment
             cell.border = border
     for index, width in enumerate(widths, 1):
         sheet.column_dimensions[sheet.cell(1, index).column_letter].width = width
