@@ -401,15 +401,26 @@ def _append_original_sheets(workbook, records, skip_first=False):
             source.close()
 
 
-def _flatten(value: object, prefix: str = ""):
-    if isinstance(value, dict):
-        for key, child in value.items():
-            yield from _flatten(child, f"{prefix}.{key}" if prefix else str(key))
-    elif isinstance(value, list):
-        for index, child in enumerate(value, 1):
-            yield from _flatten(child, f"{prefix}[{index}]")
-    else:
-        yield prefix, value
+def _detail_tables(record: dict):
+    summary = record.get("summary") or {}
+    kind, test_type = record.get("kind"), record.get("testType")
+    if kind == "ble-performance" and test_type in {"timing", "cycle"}:
+        headers, values = reports._ble_timing_detail_rows(record)
+        yield "连接明细", headers, values
+    if test_type == "ble-concurrency":
+        yield "客户端明细", ["并发数", "轮次", "串口", "客户端结果", "连接准备总时长（ms）", "心跳发送/成功/失败（次）", "心跳 RTT 最短/平均/P95/最长（ms）", "业务发送/成功/失败（次）", "业务 RTT 最短/平均/P95/最长（ms）", "断线/重连", "原因"], reports._ble_round_rows(summary.get("stages") or [])
+    if test_type == "mqtt-concurrency":
+        for label, table in zip(("并发结果", "回复质量", "链路耗时"), reports._mqtt_concurrency_tables((summary.get("mqtt") or {}).get("stages") or [])):
+            yield label, *table
+    stats = summary.get("instructionStats") or []
+    if stats:
+        yield "指令明细", ["指令", "发送次数", "成功次数", "失败次数", "平均 RTT（ms）", "最长 RTT（ms）", "失败原因"], [[item.get("name") or item.get("operation"), item.get("sent"), item.get("succeeded"), item.get("failed"), item.get("averageRttMs"), item.get("maxRttMs"), reports._ble_failure_reason_text(item)] for item in stats]
+    groups = [event for event in record.get("events") or [] if event.get("type") == "sweep-result"]
+    if groups:
+        yield "参数组合明细", ["组", "请求 MTU", "实际 MTU", "请求连接间隔（ms）", "实际连接间隔（ms）", "成功次数", "失败次数", "最长 RTT（ms）"], [[event.get("group"), event.get("requestedMtu"), event.get("actualMtu"), event.get("requestedConnectionIntervalMs"), event.get("actualConnectionIntervalMs"), (event.get("summary") or {}).get("querySucceeded"), (event.get("summary") or {}).get("queryFailed"), (event.get("summary") or {}).get("maxRttMs")] for event in groups]
+    if kind == "wifi-performance" and test_type in {"tcp", "stress", "mqtt-blocking"}:
+        headers, values = reports._wifi_tcp_connection_rows(record)
+        yield "TCP连接明细", headers, values
 
 
 def _style_sheet(sheet, widths: list[int]) -> None:
@@ -467,15 +478,24 @@ def _write_xlsx(records: list[dict], path: Path, include_details: bool) -> None:
     _style_sheet(summary, widths)
 
     if include_details:
-        details = workbook.create_sheet("详细数据")
-        details.append(["报告序号", "测试场景", "测试类型", "设备 SN", "数据路径", "值"])
+        detail_sheets = {}
         for row in rows:
-            source = row["source"]
-            record = row["record"]
-            for section in ("config", "summary", "evaluation"):
-                for key, value in _flatten(record.get(section) or {}, section):
-                    details.append([source, row["scene"], row["type"], row["target"], key, "-" if value is None else value if isinstance(value, (str, int, float, bool)) else json.dumps(value, ensure_ascii=False)])
-        _style_sheet(details, [12, 26, 20, 18, 42, 36])
+            tables = [(name, headers, values) for name, headers, values in _detail_tables(row["record"]) if values]
+            if not tables:
+                # Reports without per-round samples retain their actual result values.
+                metrics = row["metrics"]
+                tables = [(row["type"], ["判定", *metrics], [[row["verdict"], *metrics.values()]])]
+            for name, headers, values in tables:
+                key = (name, tuple(headers))
+                if key not in detail_sheets:
+                    sheet = workbook.create_sheet("详细数据" if not detail_sheets else name[:31])
+                    sheet.append(["报告序号", "测试场景", "测试类型", "设备 SN", *headers])
+                    detail_sheets[key] = sheet
+                sheet = detail_sheets[key]
+                for values_row in values:
+                    sheet.append([row["source"], row["scene"], row["type"], row["target"], *["-" if value is None else value for value in values_row]])
+        for sheet in detail_sheets.values():
+            _style_sheet(sheet, [12, 26, 24, 18] + [24] * (sheet.max_column - 4))
 
         raw_rows = []
         for row in rows:

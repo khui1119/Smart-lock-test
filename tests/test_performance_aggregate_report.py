@@ -118,7 +118,8 @@ def test_mixed_ble_wifi_aggregate_exports_selected_formats_and_details(tmp_path,
     assert {item["kind"] for item in payload["records"]} == {"ble-performance", "wifi-performance"}
 
     workbook = load_workbook(result["xlsx"], data_only=True)
-    assert workbook.sheetnames == ["性能汇总", "详细数据", "原始事件"]
+    assert workbook.sheetnames[0:2] == ["性能汇总", "详细数据"]
+    assert "原始事件" in workbook.sheetnames
     summary = workbook["性能汇总"]
     headers = [cell.value for cell in summary[1]]
     assert headers.index("判定条件") < headers.index("判定")
@@ -370,3 +371,18 @@ def test_detail_formatting_scans_dimensions_only_once(monkeypatch):
     assert len(scans) == 1
     assert sheet.cell(2001, 2).value == "完整明细"
     assert sheet.cell(2001, 2).alignment.wrap_text
+
+
+def test_xlsx_detail_rows_contain_samples_not_internal_paths(tmp_path, monkeypatch):
+    monkeypatch.setattr(reports, "REPORT_ROOT", tmp_path)
+    result = aggregate.generate_performance_aggregate_report({"files": [_source(_ble_record()), _source(_wifi_record())], "formats": ["xlsx"], "includeDetails": True})
+    book = load_workbook(result["xlsx"], data_only=True)
+    sheet = book["详细数据"]
+    headers = [cell.value for cell in sheet[1]]
+    assert "轮次" in headers
+    assert {"数据路径", "项目名称", "值"}.isdisjoint(headers)
+    assert sheet.max_row == 3
+    assert sheet.cell(2, 5).value == "1"
+    assert sheet.cell(3, 5).value == "2"
+    assert not any(str(cell.value).startswith(("config.", "summary.", "evaluation.")) for row in sheet for cell in row)
+    book.close()
