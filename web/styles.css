@@ -2203,6 +2203,12 @@ button:disabled {
   grid-template-columns: repeat(2, 1fr);
 }
 
+.shell:has(#reportAggregateWorkspace:not(.hidden)) > .topbar {
+  max-width: none;
+  margin-left: 0;
+  margin-right: 0;
+}
+
 .report-aggregate-workspace {
   width: 100%;
 }
