@@ -39,8 +39,10 @@ function renderClients(clients) {
   }
   clients.forEach((client) => {
     const row = body.insertRow();
-    [client.clientId, client.online ? "在线" : "离线", client.lastEvent || "-", client.disconnectReason ?? "-"].forEach((value) => row.insertCell().textContent = String(value));
-    row.classList.toggle("broker-client-online", Boolean(client.online));
+    const online = state.running && Boolean(client.online);
+    const brokerStopped = !state.running && (client.online || client.lastEvent === "broker-stopped");
+    [client.clientId, online ? "在线" : "离线", brokerStopped ? "Broker 已停止" : client.lastEvent || "-", brokerStopped ? "Broker 已停止" : client.disconnectReason ?? "-"].forEach((value) => row.insertCell().textContent = String(value));
+    row.classList.toggle("broker-client-online", online);
   });
 }
 
@@ -73,7 +75,7 @@ function renderStatus(payload, { announce = false } = {}) {
   setText("embeddedBrokerState", payload.running ? "Broker 已启动" : "Broker 已停止");
   setText("embeddedBrokerPid", payload.running ? `PID ${payload.pid}` : "-");
   setText("embeddedBrokerVersion", payload.version || "-");
-  setText("embeddedBrokerOnlineClients", payload.onlineClients || 0);
+  setText("embeddedBrokerOnlineClients", state.running ? payload.onlineClients || 0 : 0);
   setText("embeddedBrokerEventCount", payload.eventCount || 0);
   setText("embeddedBrokerFirewallHint", payload.firewallHint || "");
   byId("embeddedBrokerStart").disabled = payload.running;

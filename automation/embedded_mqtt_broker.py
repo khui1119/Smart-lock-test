@@ -622,6 +622,10 @@ class EmbeddedBrokerManager:
             self._read_trace()
             managed_pid = self._managed_pid()
             running = managed_pid is not None
+            if not running:
+                for client in self.clients.values():
+                    if client.get("online"):
+                        client.update(online=False, lastEvent="broker-stopped", disconnectReason="Broker 已停止")
             lan_addresses = self.lan_addresses()
             loopback_conflicts = self.loopback_conflict_pids()
             platform_host = lan_addresses[0] if loopback_conflicts and lan_addresses else "127.0.0.1"

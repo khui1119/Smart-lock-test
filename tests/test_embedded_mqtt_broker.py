@@ -135,6 +135,8 @@ def test_manager_reattaches_running_bundled_broker_after_platform_restart(monkey
 
     stopped = manager.stop()
     assert stopped["running"] is False
+    assert stopped["onlineClients"] == 0
+    assert stopped["clients"][0]["online"] is False
     assert taskkill_calls == [["taskkill", "/PID", "4321", "/T", "/F"]]
     assert not manager.state_path.exists()
 
@@ -160,6 +162,7 @@ def test_device_reconnect_supersedes_old_random_client_id(monkeypatch, tmp_path:
     monkeypatch.setattr(manager, "lan_addresses", lambda: [])
     monkeypatch.setattr(manager, "loopback_conflict_pids", lambda: [])
 
+    monkeypatch.setattr(manager, "_managed_pid", lambda: 1234)
     status = manager.status()
 
     assert manager.clients["EA8BD8_old001"]["online"] is False
@@ -248,3 +251,56 @@ def test_mqtt_concurrency_report_contains_broker_stage_breakdown():
     assert "阶梯结果对比" in markdown
     assert "阶梯链路耗时" in markdown
     assert "Broker 下行转发 T2-T1（ms）" in markdown
+
+
+def test_stopped_broker_invalidates_historical_connections(monkeypatch, tmp_path):
+    manager = EmbeddedBrokerManager(tmp_path, tmp_path / "work")
+    manager.work_root.mkdir(parents=True)
+    manager.trace_path.write_text('{"event":"connect","clientId":"lock-1","utcUs":100}\n', encoding="utf-8")
+    monkeypatch.setattr(manager, "_managed_pid", lambda: None)
+    monkeypatch.setattr(manager, "_version", lambda: "test")
+    monkeypatch.setattr(manager, "lan_addresses", lambda: [])
+    monkeypatch.setattr(manager, "loopback_conflict_pids", lambda: [])
+    status = manager.status()
+    assert status["onlineClients"] == 0
+    assert status["clients"][0]["online"] is False
+    assert status["clients"][0]["disconnectReason"] == "Broker 已停止"
+    assert list(manager.events)[0]["event"] == "connect"
+    assert manager.status()["onlineClients"] == 0
+    monkeypatch.setattr(manager, "_managed_pid", lambda: 1234)
+    with manager.trace_path.open("a", encoding="utf-8") as file:
+        file.write('{"event":"connect","clientId":"lock-1","utcUs":200}\n')
+    assert manager.status()["onlineClients"] == 1
+    monkeypatch.setattr(manager, "_managed_pid", lambda: None)
+    assert manager.status()["onlineClients"] == 0
+
+
+def test_client_table_never_shows_online_when_broker_is_stopped():
+    import shutil
+    import subprocess
+    import pytest
+    if not shutil.which("node"):
+        pytest.skip("Node.js is required")
+    source = (Path(__file__).parents[1] / "web/embedded-broker.mjs").read_text(encoding="utf-8")
+    render = source[source.index("function renderClients("):source.index("function renderEvents(")]
+    script = """
+const assert = require('node:assert/strict');
+const state = {running:false};
+const body = {rows:[], replaceChildren(){this.rows=[]}, insertRow(){
+ const row={cells:[],classList:{toggle(name,on){row.online=on}},insertCell(){const c={};this.cells.push(c);return c}};
+ this.rows.push(row);return row;
+}};
+const byId = () => body;
+""" + render + """
+const client={clientId:'lock-1',online:true,lastEvent:'connect'};
+renderClients([client]);
+assert.equal(body.rows[0].cells[1].textContent,'离线');
+assert.equal(body.rows[0].cells[2].textContent,'Broker 已停止');
+assert.equal(body.rows[0].online,false);
+state.running=true;
+renderClients([client]);
+assert.equal(body.rows[0].cells[1].textContent,'在线');
+assert.equal(body.rows[0].online,true);
+"""
+    result = subprocess.run(["node", "-e", script], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
