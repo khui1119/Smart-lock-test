@@ -28,6 +28,7 @@ import {
 } from "./domain.mjs";
 import { md5Bytes } from "./crypto.mjs";
 import {
+  bleEmptyQueryMessage,
   bleResourceFileType,
   judgeBleVerificationPayloads,
   judgeBleWifiList,
@@ -4697,7 +4698,8 @@ function bleFrameExchanges(record) {
     }
     const status = String(replyPayload.status || bleReplyStatusFromFrame(raw));
     const statusText = String(replyPayload.statusText || "");
-    const meaning = status === "0x00"
+    const emptyQuery = bleEmptyQueryMessage(replyPayload);
+    const meaning = emptyQuery ? `设备返回${action}：${emptyQuery}` : status === "0x00"
       ? `设备返回${action}成功（status=0x00）`
       : status
         ? `设备返回${action}失败（status=${status}${statusText ? `，${statusText}` : ""}）`
@@ -5313,6 +5315,8 @@ function judgeBleCaseData(item, request, result) {
   }
   const payload = firstBlePayload(result.received || [], request.cmd);
   if (!payload) return { passed: false, code: "", message: "BLE 成功回复缺少解析数据" };
+  const emptyQuery = bleEmptyQueryMessage(payload);
+  if (emptyQuery) return { passed: true, code: payload.status, message: emptyQuery };
   if (item?.id === "restore.reboot") {
     const reconnected = (result.steps || []).some(
       (step) => step?.label === "设备重启后重新扫描连接并认证" && step?.status === "ok",

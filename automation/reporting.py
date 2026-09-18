@@ -749,6 +749,10 @@ def ble_frame_exchanges(record: dict[str, Any]) -> list[dict[str, str]]:
         status_text = str(payload.get("statusText") or "")
         if status == "0x00":
             meaning = f"设备返回{action}成功（status=0x00）"
+        elif payload.get("command") == "0x13" and status in ("0x13", "0x21"):
+            meaning = f"设备返回{action}：status={status}，未查询到匹配的白名单，按空结果处理"
+        elif payload.get("command") == "0x14" and status in ("0x13", "0x26"):
+            meaning = f"设备返回{action}：status={status}，未查询到匹配的通行记录，按空结果处理"
         elif status:
             suffix = f"，{status_text}" if status_text else ""
             meaning = f"设备返回{action}失败（status={status}{suffix}）"

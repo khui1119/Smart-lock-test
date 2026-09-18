@@ -78,6 +78,18 @@ export function bleAbsenceStatusMeansMissing(payload = {}) {
   return ["0x13", "0x21"].includes(normalizeBleCode(payload?.status));
 }
 
+export function bleEmptyQueryMessage(payload = {}) {
+  const command = normalizeBleCode(payload.command);
+  const status = normalizeBleCode(payload.status);
+  if (command === "0x13" && ["0x13", "0x21"].includes(status)) {
+    return `status=${status}，未查询到匹配的白名单，按空结果处理`;
+  }
+  if (command === "0x14" && ["0x13", "0x26"].includes(status)) {
+    return `status=${status}，未查询到匹配的通行记录，按空结果处理`;
+  }
+  return "";
+}
+
 export function judgeBleVerificationPayloads(payloads = [], request = {}, kind = "", expected = {}) {
   const command = request?.command ?? request?.cmd ?? "";
   const payload = selectBleReplyPayload(payloads, command, ["0x00", "0x13", "0x21"]);
@@ -97,7 +109,8 @@ export function judgeBleVerificationPayloads(payloads = [], request = {}, kind =
     || Boolean(expectedText && JSON.stringify(payload).includes(expectedText));
   const label = expectedText || expected.valueHex || expectedHex;
   if (kind === "bleContainsHex") {
-    return contains ? { passed: true } : { passed: false, message: `未找到 ${label}` };
+    return contains && !bleAbsenceStatusMeansMissing(payload)
+      ? { passed: true } : { passed: false, message: `未找到 ${label}` };
   }
   if (bleAbsenceStatusMeansMissing(payload)) return { passed: true };
   return contains ? { passed: false, message: `${label} 仍存在` } : { passed: true };
