@@ -334,10 +334,12 @@ def _decode_device_info_tlv(tag: int, raw: bytes) -> str:
 
 def _decode_binding_tlv(tag: int, raw: bytes) -> str:
     if tag == 0x01 and len(raw) == 1:
-        action = {0x00: "解绑全部", 0x10: "解绑 APP", 0x11: "绑定 APP"}.get(
+        action = {0x00: "解绑全部", 0x10: "解绑 APP", 0x11: "绑定 APP", 0x20: "解绑设备", 0x22: "绑定设备"}.get(
             raw[0], f"未知绑定命令 {byte_hex(raw[0])}"
         )
         return f"绑定操作：{action}"
+    if tag == 0x03 and len(raw) == 12:
+        return f"绑定目标 SN：{_decode_text(raw[:6])}，MAC：{':'.join(f'{value:02X}' for value in raw[6:])}"
     if tag == 0x02:
         return f"设备 SN：{_decode_text(raw) or '(空)'}"
     return ""
@@ -384,6 +386,7 @@ def _decode_device_config_tlv(tag: int, raw: bytes) -> str:
         0x03: ("自动开锁", "关闭", "开启"),
         0x05: ("键盘", "禁用", "启用"),
         0x14: ("告警", "关闭", "开启"),
+        0x16: ("防拆报警", "关闭", "开启"),
     }
     if tag in switches and len(raw) == 1:
         label, off_text, on_text = switches[tag]

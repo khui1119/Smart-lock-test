@@ -1685,6 +1685,7 @@ span {
   display: grid;
   grid-template-columns: minmax(0, 0.9fr) minmax(460px, 1.35fr);
   gap: 14px;
+  align-items: start;
 }
 
 .mqtt-connection-card,
@@ -1812,6 +1813,36 @@ select:not([multiple]) {
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.ble-binding-panel {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+
+.ble-binding-panel .subsection-title {
+  margin-bottom: 0;
+}
+
+.ble-binding-panel h4 {
+  margin: 0 0 2px;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.ble-binding-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.ble-binding-panel small {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
 }
 
 .ble-auth-key-control {
@@ -2826,6 +2857,7 @@ pre {
   .ble-resource-grid,
   .ble-network-fields,
   .ble-mqtt-fields,
+  .ble-binding-fields,
   .mqtt-connection-fields,
   .layout,
   .split-sidebar,

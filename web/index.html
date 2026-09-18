@@ -367,13 +367,6 @@
               </div>
             </div>
           </div>
-          <div class="ble-network-card ble-advertise-card hidden" id="bleAdvertisePanel">
-            <div class="subsection-title"><div><h3>蓝牙广播间隔</h3><p>最小值不能大于最大值。</p></div><span>ms</span></div>
-            <div class="ble-network-fields">
-              <label>最小间隔（毫秒）<input id="bleAdvertiseMin" type="number" min="1" max="65535" step="1" value="1000" /></label>
-              <label>最大间隔（毫秒）<input id="bleAdvertiseMax" type="number" min="1" max="65535" step="1" value="2000" /></label>
-            </div>
-          </div>
           <div class="ble-connection-card shared-ble-connection ble-connection-card-primary" data-shared-ble-connection>
             <div class="subsection-title ble-connection-title">
               <div>
@@ -398,7 +391,21 @@
               </label>
               <label>等待回复秒数<input id="bleTimeout" data-shared-ble-timeout type="number" min="1" max="60" value="8" /></label>
             </div>
+            <div class="ble-binding-panel hidden" id="bleBindingPanel">
+              <div class="subsection-title"><div><h4>绑定参数</h4><p>用于按目标 SN 生成绑定目标 MAC。</p></div></div>
+              <div class="ble-binding-fields">
+                <label>绑定目标 SN<input id="bleBindingTargetSn" maxlength="6" placeholder="例如 000001" autocomplete="off" /></label>
+                <label>目标 MAC（自动生成）<input id="bleBindingTargetMac" readonly /></label>
+              </div>
+              <small>MAC 按 D85F77 + 目标 SN 生成；当前设备 SN 使用连接识别结果。</small>
+            </div>
             <div class="ble-connection-profile"><span>广播自动识别型号</span><output id="bleDetectedProfile">未识别</output></div>
+          <div class="ble-binding-panel ble-advertise-card hidden" id="bleAdvertisePanel">
+            <div class="subsection-title"><div><h3>蓝牙广播间隔</h3><p>最小值不能大于最大值。</p></div><span>ms</span></div>
+            <div class="ble-network-fields">
+              <label>最小间隔（毫秒）<input id="bleAdvertiseMin" type="number" min="1" max="65535" step="1" value="1000" /></label>
+              <label>最大间隔（毫秒）<input id="bleAdvertiseMax" type="number" min="1" max="65535" step="1" value="2000" /></label>
+          </div>
           </div>
         </div>
       </section>

@@ -94,16 +94,28 @@ def ble_preset_for_request(case_id: str, request: dict[str, Any]) -> dict[str, A
         preset["tlv"] = build_ble_net_mqtt_tlv(request.get("netMqtt") or {})
     if preset.get("requiresDeviceSn"):
         device_sn = str(request.get("uuid") or "").strip()
+        if case_id in {"bind.bindApp", "bind.unbindApp"}:
+            with BLE_SESSIONS_LOCK:
+                session = BLE_SESSIONS.get(request.get("sessionId"))
+            matched = getattr(session, "connection_metadata", {}).get("matchedDevice", {})
+            device_sn = str(matched.get("sn") or device_sn).strip()
+        sn_error = "绑定/解绑要求当前设备 SN 为 6 位 ASCII 字符" if case_id.startswith("bind.") else "设备重启/重置要求设备 UUID/SN 为 6 位 ASCII 字符"
         try:
             device_sn_bytes = device_sn.encode("ascii")
         except UnicodeEncodeError as exc:
-            raise ble_protocol.ProtocolError("设备重启/重置要求设备 UUID/SN 为 6 位 ASCII 字符") from exc
+            raise ble_protocol.ProtocolError(sn_error) from exc
         if len(device_sn_bytes) != 6:
-            raise ble_protocol.ProtocolError("设备重启/重置要求设备 UUID/SN 为 6 位 ASCII 字符")
+            raise ble_protocol.ProtocolError(sn_error)
         preset["tlv"] = [
             *list(preset.get("tlv") or []),
             {"tag": 0x02, "valueHex": device_sn_bytes.hex().upper()},
         ]
+    if case_id == "bind.bindApp":
+        target_sn = str(request.get("bleBindingTargetSn") or "").strip().upper()
+        if len(target_sn) != 6 or any(char not in "0123456789ABCDEF" for char in target_sn):
+            raise ble_protocol.ProtocolError("绑定目标 SN 必须为 6 位十六进制字符，保留前导零")
+        target_data = target_sn.encode("ascii") + bytes.fromhex("D85F77" + target_sn)
+        preset["tlv"].append({"tag": 0x03, "valueHex": target_data.hex().upper()})
     if preset.get("resourceFlow"):
         return preset
     return preset

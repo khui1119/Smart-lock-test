@@ -37,8 +37,8 @@ def test_confirmed_mutations_use_documented_tlv_shapes():
     assert BLE_PRESETS["config.setBleAdvertise"]["tlv"] == [
         {"tag": 0x08, "valueHex": "E803D007"}
     ]
-    assert BLE_PRESETS["bind.bindApp"]["tlv"] == [{"tag": 0x01, "value": 0x11}]
-    assert BLE_PRESETS["bind.unbindApp"]["tlv"] == [{"tag": 0x01, "value": 0x10}]
+    assert BLE_PRESETS["bind.bindApp"]["tlv"] == [{"tag": 0x01, "value": 0x22}]
+    assert BLE_PRESETS["bind.unbindApp"]["tlv"] == [{"tag": 0x01, "value": 0x20}]
 
 
 @pytest.mark.parametrize(

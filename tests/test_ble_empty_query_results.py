@@ -8,6 +8,7 @@ import pytest
 
 import ble_protocol
 from automation.cases import BLE_PRESETS
+from automation import ble_runtime
 from automation.reporting import render_ble_frame_exchange_text
 
 
@@ -25,7 +26,8 @@ const context = vm.createContext({...domain, ...workflow, automationJudgement, s
 const source = fs.readFileSync('web/app.js','utf8');
 for (const name of ['judgeResult','normalizeBleStatus','expectedBleStatuses',
   'judgeBleCaseData','expectedBleTags','normalizeBleTag','firstBlePayload',
-  'bleReplyPayloads','flattenBleReceived','judgeClosure','judgeBleVerificationData']) {
+  'bleReplyPayloads','flattenBleReceived','judgeClosure','judgeBleVerificationData',
+  'buildRequest','updateBleAdvertiseUi']) {
   const start = source.indexOf(`function ${name}(`);
   if (start < 0) throw new Error(`Missing production function ${name}`);
   const end = source.indexOf('\nfunction ',start + 1);
@@ -109,3 +111,72 @@ def test_report_frame_explanation_distinguishes_empty_query_from_device_error(ra
     })
     assert ("按空结果处理" in rendered) is empty
     assert ("失败（status=0x01，数据包错误）" in rendered) is not empty
+
+
+@pytest.mark.parametrize("case_id, expected", [
+    ("bind.bindApp", "55AA0F20000000300219000101220206303030303034030C303030303031D85F77000001C6E0"),
+    ("bind.unbindApp", "55AA0F1200000030020B00010120020630303030303429D2"),
+    ("devInfo.queryBindStatus", "55AA0F0900000030010200050006C9"),
+    ("config.queryAlerts", "55AA0F0900000030070200160013C9"),
+])
+def test_corrected_requests_match_user_verified_frames(case_id, expected):
+    result = ble_runtime.build_ble_message({
+        "caseId": case_id, "uuid": "000004", "bleBindingTargetSn": "000001",
+        "ble": {"headerMode": "none"},
+    })
+    assert result["payload"]["rawHex"].replace(" ", "") == expected
+
+
+@pytest.mark.parametrize("target", ["", "1", "00000G", "00000100", "00 001", 1])
+def test_binding_rejects_invalid_target_before_sending(target):
+    with pytest.raises(ble_protocol.ProtocolError, match="绑定目标 SN"):
+        ble_runtime.build_ble_message({"caseId":"bind.bindApp", "uuid":"000004", "bleBindingTargetSn":target})
+
+
+def test_binding_uses_session_sn_and_derives_each_target_mac(monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setitem(ble_runtime.BLE_SESSIONS, "offline-test", SimpleNamespace(
+        connection_metadata={"matchedDevice":{"sn":"000004"}}))
+    request = {"caseId":"bind.bindApp", "sessionId":"offline-test", "uuid":"999999",
+               "bleBindingTargetSn":"00abcd", "ble":{"headerMode":"none"}}
+    preset = ble_runtime.ble_preset_for_request(request["caseId"], request)
+    assert preset["tlv"][1]["valueHex"] == b"000004".hex().upper()
+    assert preset["tlv"][2]["valueHex"] == (b"00ABCD" + bytes.fromhex("D85F7700ABCD")).hex().upper()
+    assert BLE_PRESETS["bind.bindApp"]["tlv"] == [{"tag":1, "value":0x22}]
+    request.update(caseId="bind.unbindApp", bleBindingTargetSn="")
+    assert len(ble_runtime.ble_preset_for_request(request["caseId"], request)["tlv"]) == 2
+
+
+def test_tamper_query_and_switch_closures_use_tag_16():
+    raw = "55AA0F000B000000300700030016010013CB"
+    payload = ble_protocol.parse_outer_response(raw).as_dict()
+    assert "防拆报警：关闭" in payload["businessLines"]
+    for case_id, value in [("config.alertsOff", "00"), ("config.alertsOn", "01")]:
+        built = ble_runtime.build_ble_message({"caseId":case_id, "ble":{"headerMode":"none"}})
+        assert built["payload"]["dataHex"] == f"16 01 {value}"
+    results = run_judgement("['config.alertsOff','config.alertsOn'].map((id,index)=>{"
+        "const steps=buildBleVerificationRequests({id},{buildRequest:caseId=>({caseId,cmd:'0x07'})});"
+        "steps[0].result={ok:true,published:{payload:{command:'0x07'}},received:[{payload:"
+        "{command:'0x07',status:'0x00',tlv:[{tag:'0x16',valueHex:index?'01':'00'}]}}]};"
+        "return judgeClosure(steps);})")
+    assert all(result["passed"] for result in results)
+
+
+def test_binding_form_passes_target_and_connected_sn_without_affecting_unbind():
+    result = run_judgement("(() => {"
+        "globalThis.fields={bleBindingTargetSn:{value:'00abcd'},bleBindingTargetMac:{value:''},"
+        "uuid:{value:'999999'},bleTimeout:{value:5}};"
+        "globalThis.connectedBleDevice=()=>({sn:'000004'});"
+        "globalThis.buildBleConfig=()=>({});globalThis.protocolMqttConnection=()=>({});"
+        "globalThis.selectedCaseIds=()=>['bind.bindApp'];"
+        "state.presets={'bind.bindApp':{command:2},'bind.unbindApp':{command:2}};"
+        "updateBleAdvertiseUi();const mac=fields.bleBindingTargetMac.value;"
+        "const bind=buildRequest('bind.bindApp');fields.bleBindingTargetSn.value='';"
+        "const unbind=buildRequest('bind.unbindApp');"
+        "let invalid=false;try{buildRequest('bind.bindApp')}catch{invalid=true}"
+        "return {mac,bind,unbind,invalid};})()")
+    assert result["mac"] == "D85F7700ABCD"
+    assert result["bind"]["bleBindingTargetSn"] == "00ABCD"
+    assert result["bind"]["uuid"] == "000004"
+    assert "bleBindingTargetSn" not in result["unbind"]
+    assert result["invalid"] is True

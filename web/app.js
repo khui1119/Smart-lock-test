@@ -220,6 +220,9 @@ const fields = {
   bleAdvertisePanel: el("bleAdvertisePanel"),
   bleAdvertiseMin: el("bleAdvertiseMin"),
   bleAdvertiseMax: el("bleAdvertiseMax"),
+  bleBindingPanel: el("bleBindingPanel"),
+  bleBindingTargetSn: el("bleBindingTargetSn"),
+  bleBindingTargetMac: el("bleBindingTargetMac"),
   bleResourcePanel: el("bleResourcePanel"),
   bleResourceType0FileField: el("bleResourceType0FileField"),
   bleResourceType1FileField: el("bleResourceType1FileField"),
@@ -301,6 +304,7 @@ function bindActions() {
   fields.caseList.addEventListener("change", (event) => {
     if (event.target?.matches?.("[data-case-id]")) updateBleAdvertiseUi();
   });
+  fields.bleBindingTargetSn?.addEventListener("input", updateBleAdvertiseUi);
   fields.selectAllReports.addEventListener("click", () => setReportCaseSelection(() => true));
   fields.selectNoReports.addEventListener("click", () => setReportCaseSelection(() => false));
   fields.runSelected.addEventListener("click", runSelectedCases);
@@ -373,6 +377,7 @@ function persistentPageFields() {
     fields.bleTimeout,
     fields.bleAdvertiseMin,
     fields.bleAdvertiseMax,
+    fields.bleBindingTargetSn,
     fields.robotBaseUrl,
     fields.robotOpenWorkflow,
     fields.robotCloseWorkflow,
@@ -1237,6 +1242,13 @@ function updateBleAdvertiseUi() {
     "hidden",
     state.protocol !== "ble" || !selectedCaseIds().includes("config.setBleAdvertise"),
   );
+  fields.bleBindingPanel?.classList.toggle(
+    "hidden", state.protocol !== "ble" || !selectedCaseIds().includes("bind.bindApp"),
+  );
+  const targetSn = String(fields.bleBindingTargetSn?.value || "").trim().toUpperCase();
+  if (fields.bleBindingTargetMac) {
+    fields.bleBindingTargetMac.value = /^[0-9A-F]{6}$/.test(targetSn) ? `D85F77${targetSn}` : "";
+  }
 }
 
 function selectedCaseIds() {
@@ -1691,6 +1703,10 @@ function buildRequest(caseId) {
       : physicalPasswords.length ? { code: String(physicalPasswords[0]) } : {};
     const device = connectedBleDevice();
     const advertise = caseId === "config.setBleAdvertise" ? readBleAdvertiseIntervals() : null;
+    const targetSn = String(fields.bleBindingTargetSn?.value || "").trim().toUpperCase();
+    if (caseId === "bind.bindApp" && !/^[0-9A-F]{6}$/.test(targetSn)) {
+      throw new Error("请填写 6 位十六进制绑定目标 SN，保留前导零");
+    }
     return {
       caseId,
       direction: "ble",
@@ -1730,6 +1746,7 @@ function buildRequest(caseId) {
       broker: protocolMqttConnection(),
       advancedGroup: preset.advancedGroup || "",
       ...(advertise || {}),
+      ...(caseId === "bind.bindApp" ? { bleBindingTargetSn: targetSn } : {}),
     };
   }
   const cmd = preset.cmd || caseId;

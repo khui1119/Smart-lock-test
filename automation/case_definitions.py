@@ -67,8 +67,8 @@ BLE_PRESETS: dict[str, dict[str, Any]] = {
     "devInfo.queryReleaseTime": {"command": 0x01, "dataHex": "1000", "category": "设备信息", "title": "查询固件发布时间"},
     "devInfo.queryDoorStatus": {"command": 0x01, "dataHex": "0D00", "category": "设备信息", "title": "查询门状态"},
     "devInfo.queryAll": {"command": 0x01, "dataHex": "0100020005000600070008000B000D00", "category": "设备信息", "title": "查询常用设备信息"},
-    "bind.bindApp": {"command": 0x02, "tlv": [{"tag": 0x01, "value": 0x11}], "category": "设备绑定", "title": "绑定", "dangerous": True},
-    "bind.unbindApp": {"command": 0x02, "tlv": [{"tag": 0x01, "value": 0x10}], "category": "设备绑定", "title": "解绑", "dangerous": True},
+    "bind.bindApp": {"command": 0x02, "tlv": [{"tag": 0x01, "value": 0x22}], "requiresDeviceSn": True, "category": "设备绑定", "title": "绑定", "dangerous": True},
+    "bind.unbindApp": {"command": 0x02, "tlv": [{"tag": 0x01, "value": 0x20}], "requiresDeviceSn": True, "category": "设备绑定", "title": "解绑", "dangerous": True},
     "calibrate.startBolt": {"command": 0x05, "tlv": [{"tag": 0x02, "value": 0x01}], "category": "设备校准", "title": "开始锁舌校准", "dangerous": True},
     "calibrate.readLockedPosition": {"command": 0x05, "tlv": [{"tag": 0x02, "value": 0x02}], "category": "设备校准", "title": "读取关锁位置"},
     "calibrate.readUnlockedPosition": {"command": 0x05, "tlv": [{"tag": 0x02, "value": 0x03}], "category": "设备校准", "title": "读取开锁位置"},
@@ -103,9 +103,9 @@ BLE_PRESETS: dict[str, dict[str, Any]] = {
     "config.queryBleAdvertise": {"command": 0x07, "tlv": [{"tag": 0x08, "valueHex": ""}], "category": "设备配置", "title": "查询蓝牙广播间隔"},
     "config.setBleAdvertise": {"command": 0x07, "tlv": [{"tag": 0x08, "valueHex": "E803D007"}], "category": "设备配置", "title": "设置蓝牙广播间隔", "dangerous": True},
     "config.queryAuthKey": {"command": 0x07, "tlv": [{"tag": 0x0F, "valueHex": ""}], "category": "设备配置", "title": "查询设备密钥"},
-    "config.queryAlerts": {"command": 0x07, "tlv": [{"tag": 0x14, "valueHex": ""}], "category": "设备配置", "title": "查询防拆报警"},
+    "config.queryAlerts": {"command": 0x07, "tlv": [{"tag": 0x16, "valueHex": ""}], "category": "设备配置", "title": "查询防拆报警"},
     **build_ble_switch_cases(
-        [{"name": "alerts", "tag": 0x14, "offTitle": "关闭防拆报警", "onTitle": "开启防拆报警"}]
+        [{"name": "alerts", "tag": 0x16, "offTitle": "关闭防拆报警", "onTitle": "开启防拆报警"}]
     ),
     "config.queryOpenTimeout": {"command": 0x07, "tlv": [{"tag": 0x15, "valueHex": ""}], "category": "设备配置", "title": "查询开门超时时长"},
     "config.openTimeout15s": {"command": 0x07, "tlv": [{"tag": 0x15, "valueHex": "0F00"}], "category": "设备配置", "title": "配置开门超时 15 秒", "dangerous": True},
