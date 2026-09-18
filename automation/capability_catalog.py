@@ -84,6 +84,7 @@ _CAPABILITIES = (
         ("configuration.device_time.write", "设置设备系统时间", "shared"),
         ("configuration.timezone", "设备时区", "ble"),
         ("configuration.ble_advertising", "蓝牙广播间隔", "ble"),
+        ("configuration.ble_advertising.write", "修改蓝牙广播间隔", "ble"),
         ("configuration.alerts", "防拆报警开关", "ble"),
         ("configuration.open_timeout", "开门超时", "shared"),
     ),
@@ -403,6 +404,8 @@ def _ble_capabilities(case_id: str) -> list[str]:
         return ["remote_control.unlock"]
 
     if case_id.startswith("config"):
+        if case_id == "config.setBleAdvertise":
+            return ["configuration.ble_advertising.write"]
         feature_markers = (
             ("Sound", "configuration.sound"),
             ("sound", "configuration.sound"),

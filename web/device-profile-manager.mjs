@@ -287,7 +287,7 @@ export function createDeviceProfileManager({
       uuid: state.protocol === "ble"
         ? connectedBleDevice()?.sn || connectedBleDevice()?.address || "BLE"
         : fields.uuid.value.trim(),
-      status: eligibilityStatus === "not-supported" ? "不支持" : eligibilityStatus === "blocked" ? "已阻止" : "失败",
+      status: eligibilityStatus === "skipped" ? "已跳过" : eligibilityStatus === "not-supported" ? "不支持" : eligibilityStatus === "blocked" ? "已阻止" : "失败",
       message,
       replyCode: "",
       elapsedMs: 0,

@@ -114,10 +114,12 @@ def test_baseline_and_existing_profiles_cover_the_complete_catalog():
     assert template["capabilities"]["credential.nfc"] == "unknown"
     assert set(template["capabilities"].values()) == {"supported", "unknown"}
     for profile in payload["profiles"]:
-        assert profile["profileVersion"] == "2"
+        assert profile["profileVersion"] == ("3" if profile["modelId"] in {"004_FP", "K004"} else "2")
         assert profile["actor"] == "migration:capability_catalog_v2"
         assert set(profile["capabilities"]) == set(CAPABILITIES)
         expected_overrides = {"credential.nfc": "unsupported"}
+        if profile["modelId"] in {"004_FP", "K004"}:
+            expected_overrides["configuration.ble_advertising.write"] = "unsupported"
         if profile["modelId"] == "004_FP":
             expected_overrides["resource.type2"] = "unsupported"
         assert profile["capabilityOverrides"] == expected_overrides

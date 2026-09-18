@@ -108,7 +108,8 @@
             "event.access.bluetooth": "supported",
             "event.access.fingerprint": "supported",
             "event.ble.notify": "supported",
-            "event.alarm": "supported"
+            "event.alarm": "supported",
+            "configuration.ble_advertising.write": "supported"
           }
         },
         "capabilityOverrides": {
@@ -207,7 +208,8 @@
           "event.access.bluetooth": "supported",
           "event.access.fingerprint": "supported",
           "event.ble.notify": "supported",
-          "event.alarm": "supported"
+          "event.alarm": "supported",
+          "configuration.ble_advertising.write": "supported"
         },
         "createdAt": "2026-07-30T00:00:00+08:00",
         "updatedAt": "2026-07-30T15:23:58+08:00",
@@ -323,7 +325,8 @@
             "event.access.bluetooth": "supported",
             "event.access.fingerprint": "supported",
             "event.ble.notify": "supported",
-            "event.alarm": "supported"
+            "event.alarm": "supported",
+            "configuration.ble_advertising.write": "supported"
           }
         },
         "capabilityOverrides": {
@@ -422,7 +425,8 @@
           "event.access.bluetooth": "supported",
           "event.access.fingerprint": "supported",
           "event.ble.notify": "supported",
-          "event.alarm": "supported"
+          "event.alarm": "supported",
+          "configuration.ble_advertising.write": "supported"
         },
         "createdAt": "2026-07-30T00:00:00+08:00",
         "updatedAt": "2026-07-30T15:23:58+08:00",
@@ -440,7 +444,7 @@
           "K004_FP"
         ],
         "manufacturerId": 21,
-        "version": "2",
+        "version": "3",
         "status": "published",
         "templateSnapshot": {
           "templateId": "LOCK_BASELINE",
@@ -538,12 +542,14 @@
             "event.access.bluetooth": "supported",
             "event.access.fingerprint": "supported",
             "event.ble.notify": "supported",
-            "event.alarm": "supported"
+            "event.alarm": "supported",
+            "configuration.ble_advertising.write": "supported"
           }
         },
         "capabilityOverrides": {
           "credential.nfc": "unsupported",
-          "resource.type2": "unsupported"
+          "resource.type2": "unsupported",
+          "configuration.ble_advertising.write": "unsupported"
         },
         "finalCapabilities": {
           "device.status.read": "supported",
@@ -638,7 +644,8 @@
           "event.access.bluetooth": "supported",
           "event.access.fingerprint": "supported",
           "event.ble.notify": "supported",
-          "event.alarm": "supported"
+          "event.alarm": "supported",
+          "configuration.ble_advertising.write": "unsupported"
         },
         "createdAt": "2026-07-30T00:00:00+08:00",
         "updatedAt": "2026-07-30T15:23:58+08:00",
@@ -654,7 +661,7 @@
         "displayName": "004",
         "aliases": [],
         "manufacturerId": 3,
-        "version": "2",
+        "version": "3",
         "status": "published",
         "templateSnapshot": {
           "templateId": "LOCK_BASELINE",
@@ -752,11 +759,13 @@
             "event.access.bluetooth": "supported",
             "event.access.fingerprint": "supported",
             "event.ble.notify": "supported",
-            "event.alarm": "supported"
+            "event.alarm": "supported",
+            "configuration.ble_advertising.write": "supported"
           }
         },
         "capabilityOverrides": {
-          "credential.nfc": "unsupported"
+          "credential.nfc": "unsupported",
+          "configuration.ble_advertising.write": "unsupported"
         },
         "finalCapabilities": {
           "device.status.read": "supported",
@@ -851,7 +860,8 @@
           "event.access.bluetooth": "supported",
           "event.access.fingerprint": "supported",
           "event.ble.notify": "supported",
-          "event.alarm": "supported"
+          "event.alarm": "supported",
+          "configuration.ble_advertising.write": "unsupported"
         },
         "createdAt": "2026-07-30T00:00:00+08:00",
         "updatedAt": "2026-07-30T15:23:58+08:00",

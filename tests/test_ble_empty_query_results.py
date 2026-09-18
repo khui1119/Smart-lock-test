@@ -180,3 +180,31 @@ def test_binding_form_passes_target_and_connected_sn_without_affecting_unbind():
     assert result["bind"]["uuid"] == "000004"
     assert "bleBindingTargetSn" not in result["unbind"]
     assert result["invalid"] is True
+
+
+def test_empty_binding_parameters_are_skipped_for_both_selected_operations():
+    values = run_judgement("['bind.bindApp','bind.unbindApp','devInfo.queryBindStatus'].map(id=>"
+        "({missing:bleBindingInputIssue(id,''),invalid:bleBindingInputIssue(id,'00000Z'),"
+        "valid:bleBindingInputIssue(id,'000001')}))")
+    for value in values[:2]:
+        assert "未填写" in value["missing"]
+        assert "未发送设备命令" in value["invalid"]
+        assert value["valid"] == ""
+    assert values[2] == {"missing":"", "invalid":"", "valid":""}
+
+
+@pytest.mark.parametrize("model_id, writable", [('001', True), ('002', True), ('K004', False), ('004_FP', False)])
+def test_advertising_write_capability_does_not_disable_queries(monkeypatch, model_id, writable):
+    from types import SimpleNamespace
+    from automation.device_profiles import load_device_profile_catalog
+    catalog = load_device_profile_catalog()
+    # Use actual published manufacturer IDs so model aliases follow the same gate.
+    profile = catalog.get_profile(model_id)
+    monkeypatch.setitem(ble_runtime.BLE_SESSIONS, 'advertise-offline', SimpleNamespace(manufacturer_id=profile.manufacturer_id))
+    for case_id, allowed in [('config.queryBleAdvertise',True),('config.setBleAdvertise',writable)]:
+        decision = ble_runtime.ble_case_eligibility({'caseId':case_id,'sessionId':'advertise-offline'})
+        assert decision['sendAllowed'] is allowed
+        if not allowed:
+            monkeypatch.setattr(ble_runtime, 'run_ble_visual_case', lambda _: pytest.fail('transport called'))
+            result = ble_runtime.run_ble_visual_case_with_profile({'caseId':case_id,'sessionId':'advertise-offline'})
+            assert result['sent'] is False

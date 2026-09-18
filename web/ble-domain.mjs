@@ -16,6 +16,14 @@ export function normalizeBleDeviceId(deviceType) {
   return aliases[normalized] || normalized;
 }
 
+export function bleBindingInputIssue(caseId, targetSn) {
+  if (!["bind.bindApp", "bind.unbindApp"].includes(caseId)) return "";
+  const target = String(targetSn || "").trim();
+  if (!target) return "未填写绑定目标 SN，已跳过绑定/解绑，未发送设备命令";
+  if (!/^[0-9a-f]{6}$/i.test(target)) return "绑定目标 SN 必须为 6 位十六进制字符，已跳过，未发送设备命令";
+  return "";
+}
+
 export function resolveBleFirmwareProfile(deviceType, profiles = {}) {
   const deviceId = normalizeBleDeviceId(deviceType);
   const fallback = profiles.default || DEFAULT_FIRMWARE_PROFILE;

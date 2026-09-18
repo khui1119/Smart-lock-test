@@ -93,9 +93,11 @@ def test_initial_store_is_strictly_valid_and_contains_only_confirmed_facts():
         assert all(
             value is CapabilityStatus.SUPPORTED
             for capability, value in profile.capabilities.items()
-            if capability not in {"resource.type2", "credential.nfc"}
+            if capability not in {"resource.type2", "credential.nfc", "configuration.ble_advertising.write"}
         )
         expected_overrides = {"credential.nfc": CapabilityStatus.UNSUPPORTED}
+        if profile_id in {"004_FP", "K004"}:
+            expected_overrides["configuration.ble_advertising.write"] = CapabilityStatus.UNSUPPORTED
         if profile_id == "004_FP":
             expected_overrides["resource.type2"] = CapabilityStatus.UNSUPPORTED
         assert profile.capability_overrides == expected_overrides

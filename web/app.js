@@ -29,6 +29,7 @@ import {
 import { md5Bytes } from "./crypto.mjs";
 import {
   bleEmptyQueryMessage,
+  bleBindingInputIssue,
   bleResourceFileType,
   judgeBleVerificationPayloads,
   judgeBleWifiList,
@@ -1240,10 +1241,11 @@ function setCategorySelection(category, kind, checked, variant = "all") {
 function updateBleAdvertiseUi() {
   fields.bleAdvertisePanel?.classList.toggle(
     "hidden",
-    state.protocol !== "ble" || !selectedCaseIds().includes("config.setBleAdvertise"),
+    state.protocol !== "ble" || !selectedCaseIds().includes("config.setBleAdvertise")
+      || !deviceProfileManager.evaluateCase(state.cases.find(item => item.id === "config.setBleAdvertise")).sendAllowed,
   );
   fields.bleBindingPanel?.classList.toggle(
-    "hidden", state.protocol !== "ble" || !selectedCaseIds().includes("bind.bindApp"),
+    "hidden", state.protocol !== "ble" || !selectedCaseIds().some(id => ["bind.bindApp", "bind.unbindApp"].includes(id)),
   );
   const targetSn = String(fields.bleBindingTargetSn?.value || "").trim().toUpperCase();
   if (fields.bleBindingTargetMac) {
@@ -1432,6 +1434,15 @@ async function runSelectedCases() {
         continue;
       }
       const failedDependencies = failedCaseDependencies(item, caseOutcomes);
+      const bindingIssue = state.protocol === "ble" ? bleBindingInputIssue(id, fields.bleBindingTargetSn?.value) : "";
+      if (bindingIssue) {
+        deviceProfileManager.addSkippedRecord(item, bindingIssue, "skipped");
+        appendExecutionLog(`跳过${item.title}：${bindingIssue}`, "warn");
+        caseOutcomes.set(id, false);
+        completed += 1;
+        setStatus(`执行中：${completed}/${commandIds.length}，${bindingIssue}`, "warn");
+        continue;
+      }
       if (failedDependencies.length) {
         const dependencyNames = failedDependencies.map(
           (caseId) => state.cases.find((caseItem) => caseItem.id === caseId)?.title || caseId,
