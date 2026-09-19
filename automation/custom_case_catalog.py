@@ -61,7 +61,12 @@ def _mqtt_step(step: Any) -> dict[str, Any]:
 
 def _ble_command(value: Any) -> int:
     try:
-        command = int(str(value).strip().lower().removeprefix("0x"), 16)
+        if isinstance(value, int) and not isinstance(value, bool):
+            command = value
+        elif isinstance(value, str):
+            command = int(value.strip().lower().removeprefix("0x"), 16)
+        else:
+            raise ValueError("invalid command type")
     except (TypeError, ValueError) as exc:
         raise protocol.ProtocolError("BLE 命令字必须是 00~FF HEX") from exc
     if not 0 <= command <= 0xFF:

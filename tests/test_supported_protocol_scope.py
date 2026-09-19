@@ -45,7 +45,9 @@ def test_confirmed_mutations_use_documented_tlv_shapes():
     "case_id",
     ["control.unlock", "net.configWifiMqtt", "custom.ble.saved", "event.alarm"],
 )
-def test_removed_ble_cases_are_rejected_before_transport(case_id):
+def test_removed_ble_cases_are_rejected_before_transport(case_id, monkeypatch, tmp_path):
+    from automation import custom_case_catalog
+    monkeypatch.setattr(custom_case_catalog, "CATALOG_PATH", tmp_path / "custom_cases.json")
     request = {
         "caseId": case_id,
         "cmd": "06",
@@ -75,9 +77,9 @@ def test_mqtt_model_selectors_only_offer_001_and_002():
     assert '["001", "002"].includes(item.modelId)' in consistency
 
 
-def test_ble_custom_and_non_bluetooth_resource_ui_are_unreachable():
+def test_ble_custom_entry_is_available_without_expanding_builtin_resource_scope():
     app = ROOT.joinpath("web", "app.js").read_text(encoding="utf-8")
-    assert 'fields.bleOpenCustomCaseDialog.classList.add("hidden")' in app
-    assert 'state.cases = state.bleSourceCases.map' in app
+    assert 'fields.bleOpenCustomCaseDialog.classList.toggle("hidden", mqttMode)' in app
+    assert 'state.cases = [...state.bleSourceCases, ...customCases]' in app
     assert 'fields.bleResourceType1FileField?.classList.add("hidden")' in app
     assert 'fields.bleResourceType2FileField?.classList.add("hidden")' in app

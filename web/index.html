@@ -39,9 +39,11 @@
           <button type="button" id="fullSuite">MQTT 全流程自动化</button>
         </div>
         <p id="suiteDescription">执行 MQTT 纯协议测试，不调用机械臂。</p>
-        <button type="button" id="mqttOpenCustomCaseDialog" class="primary mqtt-case-entry">新增/管理 MQTT 用例</button>
-        <button type="button" id="bleOpenCustomCaseDialog" class="primary mqtt-case-entry hidden">新增/管理 BLE 用例</button>
-        <button type="button" id="openDeviceProfileDialog">型号管理</button>
+        <div class="automation-suite-actions" aria-label="用例与型号管理">
+          <button type="button" id="mqttOpenCustomCaseDialog" class="primary mqtt-case-entry">新增/管理 MQTT 用例</button>
+          <button type="button" id="bleOpenCustomCaseDialog" class="primary mqtt-case-entry hidden">新增/管理 BLE 用例</button>
+          <button type="button" id="openDeviceProfileDialog">型号管理</button>
+        </div>
       </section>
 
       <dialog class="mqtt-case-dialog" id="mqttCustomCaseDialog" aria-labelledby="mqttCustomCaseDialogTitle">

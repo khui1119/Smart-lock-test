@@ -12,6 +12,7 @@ from automation.connection_parameters import normalize_ble_connection
 from automation.cases import BLE_PRESETS, BLE_RESOURCE_FILE_TYPES, SUPPORTED_BLE_CASE_IDS
 from automation.ble_profiles import BLE_MANUFACTURER_MODELS, ble_firmware_target
 from automation.device_profiles import ProfileError, load_device_profile_catalog
+from automation.custom_case_catalog import load_custom_case_catalog
 
 
 BLE_SESSIONS: dict[str, "BleConnectionSession"] = {}
@@ -30,6 +31,10 @@ def ble_connect_wait_timeout(command_timeout: float) -> float:
 def custom_ble_preset_for_request(case_id: str, request: dict[str, Any]) -> dict[str, Any] | None:
     raw = request.get("customBlePreset")
     if not str(case_id or "").startswith("custom.ble.") or not isinstance(raw, dict):
+        return None
+    catalog = load_custom_case_catalog({"protocol": "ble"})["catalog"]
+    saved = next((item for item in catalog["cases"] if item["id"] == case_id), None)
+    if saved is None or case_id in catalog["hiddenCaseIds"]:
         return None
     command_value = raw.get("command")
     if command_value is None:
@@ -55,11 +60,17 @@ def custom_ble_preset_for_request(case_id: str, request: dict[str, Any]) -> dict
         raise ble_protocol.ProtocolError("BLE 自定义预期 status 必须是 00~FF HEX") from exc
     if not 0 <= status <= 0xFF:
         raise ble_protocol.ProtocolError("BLE 自定义预期 status 必须是 00~FF HEX")
-    capabilities = [
-        str(value).strip()
-        for value in raw.get("requiredCapabilities") or []
-        if str(value or "").strip()
-    ]
+    # Authorize only saved requests/steps; capability claims come from the catalog.
+    steps = saved.get("workflowSteps", []) if saved["caseType"] == "workflow" else [saved]
+    if not any(
+        command == step["command"]
+        and data_hex == step["dataHex"]
+        and f"0x{status:02X}" == step["expectedStatus"]
+        and expected_data_hex == step["expectedDataHex"]
+        for step in steps
+    ):
+        raise ble_protocol.ProtocolError("BLE 请求与已保存的自定义用例不一致，请刷新用例目录")
+    capabilities = saved.get("requiredCapabilities") or []
     return {
         "command": command,
         "dataHex": data_hex,
@@ -72,7 +83,7 @@ def custom_ble_preset_for_request(case_id: str, request: dict[str, Any]) -> dict
 
 def ble_preset_for_request(case_id: str, request: dict[str, Any]) -> dict[str, Any] | None:
     if case_id not in SUPPORTED_BLE_CASE_IDS:
-        return None
+        return custom_ble_preset_for_request(case_id, request)
     preset = BLE_PRESETS.get(case_id)
     if not preset:
         return None
@@ -1288,6 +1299,12 @@ def poll_ble_listen_session(request: dict[str, Any]) -> dict[str, Any]:
 def ble_case_eligibility(request: dict[str, Any]) -> dict[str, Any]:
     case_id = str(request.get("caseId") or "").strip()
     preset = BLE_PRESETS.get(case_id) if case_id in SUPPORTED_BLE_CASE_IDS else None
+    custom_error = ""
+    if preset is None:
+        try:
+            preset = custom_ble_preset_for_request(case_id, request)
+        except (ble_protocol.ProtocolError, protocol.ProtocolError) as exc:
+            custom_error = str(exc)
     if not preset:
         return {
             "status": "blocked",
@@ -1297,7 +1314,7 @@ def ble_case_eligibility(request: dict[str, Any]) -> dict[str, Any]:
             "source": "server-allowlist",
             "requiredCapabilities": [],
             "capabilityDecisions": [],
-            "reasons": ["BLE 测试项不受支持，未发送设备命令"],
+            "reasons": [custom_error or "BLE 测试项不受支持或未保存，未发送设备命令"],
         }
     required = list(preset.get("requiredCapabilities") or [])
     session_id = str(request.get("sessionId") or "")

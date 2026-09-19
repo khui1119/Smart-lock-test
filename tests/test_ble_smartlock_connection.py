@@ -1355,8 +1355,9 @@ def test_ble_presets_match_v12_document_payload_shapes():
     assert "31 33 35 37 39 30" in replace_password
 
 
-@pytest.mark.skip(reason="自定义 BLE 命令已禁用")
-def test_custom_ble_case_builds_and_runs_only_from_validated_request_preset():
+def test_custom_ble_case_builds_and_runs_only_from_validated_request_preset(monkeypatch, tmp_path):
+    from automation import custom_case_catalog
+    monkeypatch.setattr(custom_case_catalog, "CATALOG_PATH", tmp_path / "custom_cases.json")
     request = {
         "caseId": "custom.ble.nfc",
         "sessionId": "custom-session",
@@ -1370,6 +1371,9 @@ def test_custom_ble_case_builds_and_runs_only_from_validated_request_preset():
             "requiredCapabilities": ["credential.nfc"],
         },
     }
+    custom_case_catalog.save_custom_case_catalog({"protocol": "ble", "catalog": {"cases": [
+        {"id": request["caseId"], "title": "离线构帧", **request["customBlePreset"]},
+    ]}})
     built = ble_runtime.build_ble_message(request)
     assert built["payload"]["command"] == "0x10"
     assert built["payload"]["dataHex"] == "01 04 AA BB CC DD"
@@ -1398,8 +1402,12 @@ def test_custom_ble_case_builds_and_runs_only_from_validated_request_preset():
     assert result["published"]["payload"]["command"] == "0x10"
 
 
-@pytest.mark.skip(reason="自定义 BLE 命令已禁用")
-def test_custom_ble_case_rejects_invalid_hex_before_device_write():
+def test_custom_ble_case_rejects_invalid_hex_before_device_write(monkeypatch, tmp_path):
+    from automation import custom_case_catalog
+    monkeypatch.setattr(custom_case_catalog, "CATALOG_PATH", tmp_path / "custom_cases.json")
+    custom_case_catalog.save_custom_case_catalog({"protocol": "ble", "catalog": {"cases": [
+        {"id": "custom.ble.bad", "title": "离线 HEX 校验", "command": "10"},
+    ]}})
     with pytest.raises(ble_protocol.ProtocolError, match="偶数位 HEX"):
         ble_runtime.build_ble_message({
             "caseId": "custom.ble.bad",

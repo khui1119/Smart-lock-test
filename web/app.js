@@ -467,8 +467,14 @@ async function loadCases() {
 }
 
 function applyBleCaseCatalog() {
-  state.presets = { ...state.bleSourcePresets };
-  state.cases = state.bleSourceCases.map((item) => ({ ...item }));
+  const catalog = readBleCaseCatalog();
+  const hidden = new Set(catalog.hiddenCaseIds);
+  const customCases = catalog.cases.map(customBleCaseMetadata);
+  const customPresets = Object.fromEntries(catalog.cases.map((record) => [record.id, customBlePreset(record)]));
+  state.presets = { ...state.bleSourcePresets, ...customPresets };
+  state.cases = [...state.bleSourceCases, ...customCases]
+    .filter((item) => !hidden.has(item.id))
+    .map((item) => ({ ...item }));
   bleCaseManager?.setSourceCases(state.bleSourceCases);
 }
 
@@ -851,7 +857,8 @@ function updateAutomationModeUi() {
   fields.protocolSuite.classList.toggle("active", suite === "protocol");
   fields.fullSuite.classList.toggle("active", suite === "full");
   fields.mqttOpenCustomCaseDialog.classList.toggle("hidden", !mqttMode);
-  fields.bleOpenCustomCaseDialog.classList.add("hidden");
+  fields.bleOpenCustomCaseDialog.classList.toggle("hidden", mqttMode);
+  fields.mqttOpenCustomCaseDialog.disabled = fields.bleOpenCustomCaseDialog.disabled = state.running || Boolean(state.liveListenSessionId);
   fields.robotConfigGroup.classList.toggle("hidden", suite !== "full");
   const label = suiteLabel();
   const description = suiteDescription();
@@ -5704,6 +5711,7 @@ function setBusy(busy) {
   fields.protocolSuite.disabled = busy;
   fields.fullSuite.disabled = busy;
   fields.mqttOpenCustomCaseDialog.disabled = busy || state.protocol !== "mqtt";
+  fields.bleOpenCustomCaseDialog.disabled = busy || state.protocol !== "ble";
   fields.mqttDeleteCase.disabled = busy || !fields.mqttDeleteCaseSelect.value;
   fields.mqttRestoreCase.disabled = busy || !fields.mqttRestoreCaseSelect.value;
   fields.startLiveListen.disabled = busy || Boolean(state.liveListenSessionId);

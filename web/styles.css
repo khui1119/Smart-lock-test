@@ -895,9 +895,16 @@ span {
   font-size: 13px;
 }
 
+.automation-suite-actions {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 8px;
+  margin-left: auto;
+}
+
 .mqtt-case-entry {
   flex: 0 0 auto;
-  margin-left: auto;
 }
 
 .mqtt-case-manager-actions {
@@ -2920,6 +2927,7 @@ pre {
 @media (max-width: 620px) {
   .automation-suite-switch,
   .automation-suite-buttons,
+  .automation-suite-actions,
   .mqtt-config-head,
   .ble-config-head,
   .mqtt-upgrade-summary,
@@ -2949,6 +2957,7 @@ pre {
     width: 100%;
   }
 
+  .automation-suite-actions,
   .mqtt-case-entry {
     width: 100%;
     margin-left: 0;

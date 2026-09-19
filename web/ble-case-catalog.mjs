@@ -10,6 +10,10 @@ function normalizeHex(value, label, { allowEmpty = true } = {}) {
 }
 
 function normalizeCommand(value) {
+  if (typeof value === "number") {
+    if (Number.isInteger(value) && value >= 0 && value <= 0xFF) return value;
+    throw new Error("BLE 命令字必须是 00~FF HEX");
+  }
   const text = String(value || "").trim().replace(/^0x/i, "");
   if (!/^[0-9A-Fa-f]{1,2}$/.test(text)) throw new Error("BLE 命令字必须是 00~FF HEX");
   return Number.parseInt(text, 16);
