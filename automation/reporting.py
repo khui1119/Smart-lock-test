@@ -10,6 +10,10 @@ import ble_protocol
 import mqtt_protocol as protocol
 from automation.ble_profiles import ble_firmware_target
 from automation.runtime_paths import data_path
+from automation.result_diagnostics import (
+    RESULT_CATEGORIES, category_summary_text, result_category,
+    result_diagnostic_text, summarize_results,
+)
 
 
 REPORT_ROOT = data_path("reports")
@@ -166,6 +170,8 @@ def save_report(body: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(records, list):
         raise protocol.ProtocolError("报告 records 必须是数组")
 
+    records = [{**record, "resultCategory": result_category(record)} for record in records]
+    summary = {**summary, **summarize_results(records, summary.get("total", 0))}
     REPORT_ROOT.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     prefix = "ble" if report_protocol == "ble" else "mqtt"
@@ -199,6 +205,7 @@ def save_report(body: dict[str, Any]) -> dict[str, Any]:
 def render_markdown_report(report: dict[str, Any]) -> str:
     summary = report.get("summary") or {}
     records = report.get("records") or []
+    summary = {**summary, **summarize_results(records, summary.get("total", 0))}
     if report.get("protocol") == "ble":
         return render_ble_markdown_report(report)
     report_suite = str(report.get("suite") or "").strip()
@@ -216,7 +223,8 @@ def render_markdown_report(report: dict[str, Any]) -> str:
         f"- 总用例数：{summary.get('total', len(records))}",
         f"- 成功：{summary.get('passed', 0)}",
         f"- 失败：{summary.get('failed', 0)}",
-        f"- 未收到：{summary.get('noReply', 0)}",
+        f"- 失败中未收到回复：{summary.get('noReply', 0)}",
+        f"- 结果分类（各项互斥）：{category_summary_text(records)}",
         "",
         "## 目录",
         "",
@@ -258,6 +266,7 @@ def render_markdown_report(report: dict[str, Any]) -> str:
                     "",
                     f"- 结果：{markdown_status(record.get('status', ''))}",
                     f"- 成功/失败原因：{reason}",
+                    f"- {result_diagnostic_text(record)}",
                     f"- 时间：{record.get('time', '')}",
                     f"- CMD：{record.get('cmd', '')}",
                     f"- UUID：{record.get('uuid', '')}",
@@ -470,6 +479,7 @@ def render_html_report(report: dict[str, Any]) -> str:
         return render_ble_html_report(report)
     summary = report.get("summary") or {}
     records = report.get("records") or []
+    summary = {**summary, **summarize_results(records, summary.get("total", 0))}
     protocol_name = "BLE" if report.get("protocol") == "ble" else "MQTT"
     report_suite = str(report.get("suite") or "").strip()
     firmware_versions = report_firmware_versions(report)
@@ -487,8 +497,9 @@ def render_html_report(report: dict[str, Any]) -> str:
             details.append(
                 f"<details class=\"case-detail\" id=\"case-{index}\">"
                 f"<summary><span><b>用例 {index}</b>{html_text(record.get('name', ''))}<small>{html_text(record.get('cmd', ''))}</small></span>"
-                f"<span class=\"result {status_class}\">{html_text(status)}</span></summary>"
+                f"<span class=\"result {status_class}\">{html_text(status)} · {html_text(RESULT_CATEGORIES[result_category(record)])}</span></summary>"
                 f"<p><strong>判定说明：</strong>{html_text(report_reason(record))}</p>"
+                f"<p>{html_text(result_diagnostic_text(record))}</p>"
                 f"<p><strong>型号判定：</strong>{html_text(profile_evidence_text(record))}</p>"
                 f"<p><strong>MQTT 地址：</strong>{html_text(record.get('broker', {}).get('host', ''))}:{html_text(record.get('broker', {}).get('port', ''))}</p>"
                 "<h3>完整执行流程（按实际顺序）</h3>"
@@ -551,7 +562,8 @@ def render_html_report(report: dict[str, Any]) -> str:
       <span>总用例数：{html_text(summary.get('total', len(records)))}</span>
       <span>成功：{html_text(summary.get('passed', 0))}</span>
       <span>失败：{html_text(summary.get('failed', 0))}</span>
-      <span>未收到：{html_text(summary.get('noReply', 0))}</span>
+      <span>失败中未收到回复：{html_text(summary.get('noReply', 0))}</span>
+      <span>结果分类（各项互斥）：{html_text(category_summary_text(records))}</span>
     </section>
     <h2 class="directory-title">测试目录</h2>
     <section class="directory" aria-label="按大类折叠的测试目录">{''.join(sections)}</section>
@@ -568,6 +580,7 @@ def html_text(value: Any) -> str:
 def render_ble_html_report(report: dict[str, Any]) -> str:
     summary = report.get("summary") or {}
     records = report.get("records") or []
+    summary = {**summary, **summarize_results(records, summary.get("total", 0))}
     firmware_versions = report_firmware_versions(report)
     firmware_labels = firmware_version_labels(report)
     sections = []
@@ -581,8 +594,9 @@ def render_ble_html_report(report: dict[str, Any]) -> str:
             details.append(
                 f"<details class=\"case-detail\" id=\"case-{index}\">"
                 f"<summary><span><b>用例 {index}</b>{html_text(record.get('name', ''))}<small>{html_text(record.get('cmd', ''))}</small></span>"
-                f"<span class=\"result {status_class}\">{html_text(status)}</span></summary>"
+                f"<span class=\"result {status_class}\">{html_text(status)} · {html_text(RESULT_CATEGORIES[result_category(record)])}</span></summary>"
                 f"<p><strong>判定说明：</strong>{html_text(report_reason(record))}</p>"
+                f"<p>{html_text(result_diagnostic_text(record))}</p>"
                 f"<p><strong>型号判定：</strong>{html_text(profile_evidence_text(record))}</p>"
                 f"<p><strong>设备：</strong>{html_text(record.get('uuid', ''))}</p>"
                 "<h3>发送帧解析</h3>"
@@ -645,7 +659,8 @@ def render_ble_html_report(report: dict[str, Any]) -> str:
       <span>总用例数：{html_text(summary.get('total', len(records)))}</span>
       <span>成功：{html_text(summary.get('passed', 0))}</span>
       <span>失败：{html_text(summary.get('failed', 0))}</span>
-      <span>未收到：{html_text(summary.get('noReply', 0))}</span>
+      <span>失败中未收到回复：{html_text(summary.get('noReply', 0))}</span>
+      <span>结果分类（各项互斥）：{html_text(category_summary_text(records))}</span>
     </section>
     <h2 class="directory-title">测试目录</h2>
     <section class="directory" aria-label="按大类折叠的测试目录">{''.join(sections)}</section>
@@ -658,6 +673,7 @@ def render_ble_html_report(report: dict[str, Any]) -> str:
 def render_ble_markdown_report(report: dict[str, Any]) -> str:
     summary = report.get("summary") or {}
     records = report.get("records") or []
+    summary = {**summary, **summarize_results(records, summary.get("total", 0))}
     firmware_versions = report_firmware_versions(report)
     firmware_labels = firmware_version_labels(report)
     lines = [
@@ -671,7 +687,8 @@ def render_ble_markdown_report(report: dict[str, Any]) -> str:
         f"- 总用例数：{summary.get('total', len(records))}",
         f"- 成功：{summary.get('passed', 0)}",
         f"- 失败：{summary.get('failed', 0)}",
-        f"- 未收到：{summary.get('noReply', 0)}",
+        f"- 失败中未收到回复：{summary.get('noReply', 0)}",
+        f"- 结果分类（各项互斥）：{category_summary_text(records)}",
         "",
         "| 序号 | 时间 | 用例 | CMD | 设备 | 结果 | 耗时(ms) | 接收条数 |",
         "| --- | --- | --- | --- | --- | --- | ---: | ---: |",
@@ -697,7 +714,8 @@ def render_ble_markdown_report(report: dict[str, Any]) -> str:
                 f"## 用例 {index}：{record.get('name', '')}",
                 "",
                 f"- 结果：{markdown_status(record.get('status', ''))}",
-                f"- 说明：{record.get('message', '')}",
+                f"- 说明：{report_reason(record)}",
+                f"- {result_diagnostic_text(record)}",
                 f"- 设备：{record.get('uuid', '')}",
                 f"- 型号判定：{profile_evidence_text(record)}",
                 "### 发送帧解析",

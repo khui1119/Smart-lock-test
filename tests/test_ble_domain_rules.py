@@ -63,6 +63,7 @@ def test_wifi_list_still_fails_when_reply_cannot_be_parsed():
     assert verdict == {
         "passed": False,
         "code": "0x00",
+        "resultCategory": "malformed-reply",
         "message": "WiFi 列表回复未完成解析",
     }
 

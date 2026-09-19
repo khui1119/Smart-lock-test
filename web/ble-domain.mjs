@@ -131,6 +131,7 @@ export function judgeBleWifiList(caseId, payload = {}) {
     return {
       passed: false,
       code: payload?.status || "0x00",
+      resultCategory: "malformed-reply",
       message: "WiFi 列表回复未完成解析",
     };
   }

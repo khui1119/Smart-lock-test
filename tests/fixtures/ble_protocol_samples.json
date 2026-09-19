@@ -1,0 +1,163 @@
+[
+  {
+    "id": "bind-sn000004",
+    "model": null,
+    "firmware": null,
+    "provenance": "用户实测",
+    "operation": "bind",
+    "params": {
+      "target": "000001"
+    },
+    "expected": {
+      "requestHex": "55AA0F20000000300219000101220206303030303034030C303030303031D85F77000001C6E0",
+      "replyHex": null,
+      "verdict": "request-only"
+    },
+    "source": "用户提供的工具验证帧；未单独记录该帧的型号和固件"
+  },
+  {
+    "id": "unbind-sn000004",
+    "model": null,
+    "firmware": null,
+    "provenance": "用户实测",
+    "operation": "unbind",
+    "params": {
+      "target": "000004"
+    },
+    "expected": {
+      "requestHex": "55AA0F1200000030020B00010120020630303030303429D2",
+      "replyHex": null,
+      "verdict": "request-only"
+    },
+    "source": "用户提供的工具验证帧；未单独记录该帧的型号和固件"
+  },
+  {
+    "id": "query-bind-status",
+    "model": null,
+    "firmware": null,
+    "provenance": "用户实测",
+    "operation": "query-bind-status",
+    "params": {},
+    "expected": {
+      "requestHex": "55AA0F0900000030010200050006C9",
+      "replyHex": null,
+      "verdict": "request-only"
+    },
+    "source": "用户提供的工具验证帧；未单独记录该帧的型号和固件"
+  },
+  {
+    "id": "query-tamper",
+    "model": null,
+    "firmware": null,
+    "provenance": "用户实测",
+    "operation": "query-tamper",
+    "params": {},
+    "expected": {
+      "requestHex": "55AA0F0900000030070200160013C9",
+      "replyHex": "55AA0F000B000000300700030016010013CB",
+      "parsed": {
+        "command": "0x07",
+        "status": "0x00",
+        "dataHex": "16 01 00"
+      },
+      "verdict": "pass"
+    },
+    "source": "用户提供的工具验证帧；未单独记录该帧的型号和固件"
+  },
+  {
+    "id": "fingerprint-empty",
+    "model": "004_FP",
+    "firmware": "Debug_K004_FP_V31_2.0.22",
+    "provenance": "用户实测",
+    "operation": "query-fingerprint",
+    "params": {},
+    "expected": {
+      "requestHex": null,
+      "replyHex": "55AA0F000C00000030132104000000030035CC",
+      "parsed": {
+        "command": "0x13",
+        "status": "0x21",
+        "dataHex": "00 00 03 00"
+      },
+      "verdict": "empty-result"
+    },
+    "source": "2026-09-18 的 004_FP 测试报告脱敏摘录"
+  },
+  {
+    "id": "bind-old-error",
+    "model": "004_FP",
+    "firmware": "Debug_K004_FP_V31_2.0.22",
+    "provenance": "用户实测",
+    "operation": "bind",
+    "params": {
+      "target": "000001"
+    },
+    "expected": {
+      "requestHex": null,
+      "replyHex": "55AA0F000B000000300201030001011111CB",
+      "parsed": {
+        "command": "0x02",
+        "status": "0x01"
+      },
+      "verdict": "device-error"
+    },
+    "source": "2026-09-18 的 004_FP 测试报告脱敏摘录"
+  },
+  {
+    "id": "broadcast-interval-history",
+    "model": "004_FP",
+    "firmware": "Debug_K004_FP_V31_2.0.22",
+    "provenance": "用户实测",
+    "operation": "historical-replay",
+    "params": {
+      "writeRangeMs": [
+        1000,
+        2000
+      ],
+      "readRangeMs": [
+        750,
+        800
+      ],
+      "tag": "08"
+    },
+    "expected": {
+      "requestHex": null,
+      "replyHex": null,
+      "verdict": "unsupported-write-history-only"
+    },
+    "source": "2026-09-18 的 004_FP 测试报告摘要；不支持写入由用户确认"
+  },
+  {
+    "id": "synthetic-config-readback-mismatch",
+    "model": null,
+    "firmware": null,
+    "provenance": "synthetic",
+    "operation": "config-readback",
+    "params": {
+      "requestedRangeMs": [
+        1000,
+        2000
+      ],
+      "reportedRangeMs": [
+        750,
+        800
+      ]
+    },
+    "expected": {
+      "requestHex": null,
+      "replyHex": null,
+      "parsed": {
+        "requested": [
+          1000,
+          2000
+        ],
+        "reported": [
+          750,
+          800
+        ]
+      },
+      "verdict": "mismatch"
+    },
+    "source": "模拟成功应答后回查值不一致，仅用于离线判定回归"
+  }
+]

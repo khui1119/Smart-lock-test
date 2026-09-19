@@ -26,6 +26,7 @@ import {
   valuesEqual,
   verificationConfigValue,
 } from "./domain.mjs";
+import { resultCategory, resultCategoryLabel, resultDiagnosticText, summarizeResults, verdictFields, verdictStatus } from "./result-diagnostics.mjs";
 import { md5Bytes } from "./crypto.mjs";
 import {
   bleEmptyQueryMessage,
@@ -1447,7 +1448,7 @@ async function runSelectedCases() {
         const dependencyNames = failedDependencies.map(
           (caseId) => state.cases.find((caseItem) => caseItem.id === caseId)?.title || caseId,
         );
-        deviceProfileManager.addSkippedRecord(item, `前置用例失败，未发送设备命令：${dependencyNames.join("、")}`);
+        deviceProfileManager.addSkippedRecord(item, `前置用例失败，未发送设备命令：${dependencyNames.join("、")}`, "skipped");
         caseOutcomes.set(id, false);
         completed += 1;
         setStatus(`执行中：${completed}/${commandIds.length}`, "warn");
@@ -1455,7 +1456,7 @@ async function runSelectedCases() {
       }
       const firmwareCheck = validateFirmwareInputs(item);
       if (!firmwareCheck.ok) {
-        deviceProfileManager.addSkippedRecord(item, firmwareCheck.message);
+        deviceProfileManager.addSkippedRecord(item, firmwareCheck.message, "skipped");
         caseOutcomes.set(id, false);
         completed += 1;
         setStatus(`执行中：${completed}/${commandIds.length}`, "warn");
@@ -1531,15 +1532,15 @@ async function runSelectedCases() {
     }
     const summary = reportSummary();
     if (state.stopRequested) {
-      setStatus(`已终止：已显示 ${summary.total} 条，成功 ${summary.passed}，失败 ${summary.failed}`, "warn");
+      setStatus(`已终止：已显示 ${summary.completed} 条，成功 ${summary.passed}，失败 ${summary.failed}，跳过 ${summary.skipped}，不支持 ${summary.notSupported}，阻止 ${summary.blocked}`, "warn");
     } else {
-      setStatus(`完成：成功 ${summary.passed}，失败 ${summary.failed}`, summary.failed ? "bad" : "ok");
+      setStatus(`完成：成功 ${summary.passed}，失败 ${summary.failed}，跳过 ${summary.skipped}，不支持 ${summary.notSupported}，阻止 ${summary.blocked}`, summary.failed ? "bad" : summary.skipped + summary.notSupported + summary.blocked ? "warn" : "ok");
     }
   } catch (error) {
     if (error.name === "AbortError" || state.stopRequested) {
       state.plannedTotal = state.records.length;
       const summary = reportSummary();
-      setStatus(`已终止：已显示 ${summary.total} 条，成功 ${summary.passed}，失败 ${summary.failed}`, "warn");
+      setStatus(`已终止：已显示 ${summary.completed} 条，成功 ${summary.passed}，失败 ${summary.failed}，跳过 ${summary.skipped}，不支持 ${summary.notSupported}，阻止 ${summary.blocked}`, "warn");
     } else {
       setStatus(error.message || String(error), "bad");
     }
@@ -2350,6 +2351,7 @@ async function executeCustomMqttWorkflowStep(baseRequest, step, buildUrl, runUrl
         ? Boolean(stepRequest.customExpectedDataHex)
         : Boolean(stepRequest.customExpectedDataConfigured);
       verdict = replyVerdict.passed && checkReplyData ? judgeCaseData(null, stepRequest, result) : replyVerdict;
+      verdict = { ...verdict, ...verdictFields(verdict, replyVerdict.passed ? "业务数据" : "主请求") };
     }
   } catch (error) {
     if (error?.name === "AbortError" || state.stopRequested) throw error;
@@ -2377,6 +2379,7 @@ function judgeCustomMqttWorkflow(executions) {
   if (failed) {
     return {
       passed: false,
+      ...verdictFields(failed.verdict || {}, failed.phase === "cleanup" ? "清理" : "主流程", "execution-error"),
       code: failed.verdict?.code || "",
       message: `${failed.phase === "cleanup" ? "清理步骤" : "主流程步骤"}“${failed.label}”失败：${failed.verdict?.message || "未知错误"}`,
     };
@@ -3754,7 +3757,7 @@ function addRecord(item, request, built, result) {
   const received = result.received || [];
   const physicalOwnsPrimary = result.primaryReplyOwnedByPhysical === true;
   const published = result.published || { topic: built.topic, payload: built.payload };
-  const primarySent = result.mainRequestExecuted === false
+  const primarySent = result.mainRequestExecuted === false || result.sent === false
     ? { topic: "", payload: { 状态: "主请求未发送" } }
     : { ...published, payload: { ...(published.payload || {}) } };
   if (Array.isArray(result.steps) && result.steps.length) {
@@ -3784,7 +3787,7 @@ function addRecord(item, request, built, result) {
     ? []
     : buildMqttTimeline(item, request, built, result);
   const executionVerdict = result.executionError
-    ? { passed: false, code: "", message: result.executionError }
+    ? { passed: false, resultCategory: "execution-error", code: "", message: result.executionError }
     : null;
   const preparationVerdict = judgePreparations(preparations);
   const protocolVerdict = physicalOwnsPrimary
@@ -3838,7 +3841,12 @@ function addRecord(item, request, built, result) {
       : request.cmd,
     workflowId: request.advancedGroup ? item?.id || request.cmd : "",
     uuid: state.protocol === "ble" ? request.ble?.address || "BLE" : request.uuid,
-    status: finalVerdict.passed ? "成功" : "失败",
+    status: verdictStatus(finalVerdict),
+    ...verdictFields(finalVerdict,
+      !restorationVerdict.passed ? "恢复" : !preparationVerdict.passed ? "准备"
+        : !verdict.passed ? "主请求" : !dataVerdict.passed ? "业务数据"
+          : !closedVerdict.passed ? "回查" : request.physicalScenario ? "物理验证" : "完成",
+      result.executionError ? "execution-error" : "verification-mismatch"),
     message: finalVerdict.message,
     replyCode: finalVerdict.code,
     expectedCode: request.expectedCode || "000000",
@@ -3859,7 +3867,7 @@ function addRecord(item, request, built, result) {
 function addCustomMqttWorkflowRecord(item, request, result) {
   const executions = result.customWorkflowExecutions || [];
   const workflowVerdict = result.executionError
-    ? { passed: false, code: "", message: result.executionError }
+    ? { passed: false, resultCategory: "execution-error", code: "", message: result.executionError }
     : judgeCustomMqttWorkflow(executions);
   const timeline = buildCustomMqttWorkflowTimeline(executions);
   const sent = {
@@ -3895,7 +3903,8 @@ function addCustomMqttWorkflowRecord(item, request, result) {
     category: item?.category || "",
     cmd: "workflow",
     uuid: request.uuid,
-    status: workflowVerdict.passed ? "成功" : "失败",
+    status: verdictStatus(workflowVerdict),
+    ...verdictFields(workflowVerdict, "自定义流程", "execution-error"),
     message: workflowVerdict.message,
     replyCode: workflowVerdict.code,
     expectedCode: "每步独立校验",
@@ -3932,7 +3941,9 @@ function buildCustomMqttWorkflowTimeline(executions) {
 }
 
 function addErrorRecord(item, error) {
-  const request = item?.id ? buildRequest(item.id) : null;
+  // Error reporting must survive a request-construction error.
+  let request = null;
+  try { request = item?.id ? buildRequest(item.id) : null; } catch { /* Retain the original error. */ }
   const record = {
     id: `${Date.now()}-${state.records.length + 1}`,
     caseId: item?.id || "",
@@ -3944,6 +3955,8 @@ function addErrorRecord(item, error) {
     uuid: state.protocol === "ble" ? fields.bleDeviceSelect.value || fields.bleSearchSn.value.trim() || "BLE" : fields.uuid.value.trim(),
     status: "失败",
     message: error?.message || String(error || "执行异常"),
+    resultCategory: "execution-error",
+    resultStage: "执行",
     replyCode: "",
     elapsedMs: 0,
     broker: state.protocol === "ble" ? maskBroker(request?.ble || buildBleConfig()) : maskBroker(request?.broker || protocolMqttConnection()),
@@ -4409,8 +4422,9 @@ function judgePreparations(preparations) {
       const actual = verdicts[0]?.code || "无回复";
       return {
         passed: false,
+        ...verdictFields(verdicts[0] || {}, preparation.label || "准备", "execution-error"),
         code: actual === "无回复" ? "" : actual,
-        message: `${preparation.label}失败：期望 ${state.protocol === "ble" ? "status" : "code"}=${codes.join("/")}，实际 ${actual}`,
+        message: `${preparation.label}失败：期望 ${state.protocol === "ble" ? "status" : "code"}=${codes.join("/")}，实际 ${actual}；${verdicts[0]?.message || "未提供判定说明"}`,
       };
     }
     if (preparation.confirmation) {
@@ -4423,6 +4437,7 @@ function judgePreparations(preparations) {
       if (!confirmReply.passed || !confirmData.passed) {
         return {
           passed: false,
+          ...verdictFields(confirmReply.passed ? confirmData : confirmReply, confirmation.label || "回查"),
           code: confirmReply.code || "",
           message: `${confirmation.label}失败：${confirmReply.passed ? confirmData.message : confirmReply.message}`,
         };
@@ -4443,8 +4458,9 @@ function judgeRestorations(restorations) {
       const actual = verdicts[0]?.code || "无回复";
       return {
         passed: false,
+        ...verdictFields(verdicts[0] || {}, restoration.label || "恢复", "execution-error"),
         code: actual === "无回复" ? "" : actual,
-        message: `${restoration.label}失败：期望 ${state.protocol === "ble" ? "status" : "code"}=${codes.join("/")}，实际 ${actual}`,
+        message: `${restoration.label}失败：期望 ${state.protocol === "ble" ? "status" : "code"}=${codes.join("/")}，实际 ${actual}；${verdicts[0]?.message || "未提供判定说明"}`,
       };
     }
     if (restoration.confirmation) {
@@ -4461,6 +4477,7 @@ function judgeRestorations(restorations) {
       if (!confirmReply.passed || !confirmData.passed) {
         return {
           passed: false,
+          ...verdictFields(confirmReply.passed ? confirmData : confirmReply, confirmation.label || "回查"),
           code: confirmReply.code || "",
           message: `${confirmation.label}失败：${confirmReply.passed ? confirmData.message : confirmReply.message}`,
         };
@@ -4562,6 +4579,8 @@ function addMonitorStatusRecord(items, result, message) {
     uuid: ble ? fields.bleDeviceSelect.value || fields.bleSearchSn.value.trim() || "BLE" : fields.uuid.value.trim(),
     status: "失败",
     message: message || result.error || "监听窗口内未收到设备上报",
+    resultCategory: result.error || !result.ok ? "execution-error" : (result.received || []).length ? "verification-mismatch" : "no-reply",
+    resultStage: "上报监听",
     replyCode: "",
     elapsedMs: result.elapsedMs || 0,
     broker: ble ? maskBroker(buildBleConfig()) : maskBroker(protocolMqttConnection()),
@@ -4583,6 +4602,7 @@ function appendResultRecord(record) {
   record.message = String(record?.message || (record?.status === "成功" ? "符合用例预期" : "未提供失败原因"));
   record.replyCode = String(record?.replyCode || "");
   record.received = Array.isArray(record?.received) ? record.received : [];
+  record.resultCategory = resultCategory(record);
   state.records.push(record);
   renderSummary();
 }
@@ -4592,8 +4612,8 @@ function renderSummary() {
   fields.summaryText.innerHTML = `
     <span><strong>${summary.total}</strong> 总数</span>
     <span class="ok"><strong>${summary.passed}</strong> 成功</span>
-    <span class="bad"><strong>${summary.failed}</strong> 失败</span>
-    <span class="warn"><strong>${summary.noReply}</strong> 未收到</span>
+    <span class="bad"><strong>${summary.failed}</strong> 失败<small>其中未回复 ${summary.noReply}</small></span>
+    <span class="warn"><strong>${summary.skipped + summary.notSupported + summary.blocked}</strong> 未执行<small>跳过 ${summary.skipped} · 不支持 ${summary.notSupported} · 阻止 ${summary.blocked}</small></span>
   `;
   renderRows();
 }
@@ -4608,7 +4628,7 @@ function renderRows(selectedId, options = {}) {
     row.type = "button";
     row.innerHTML = `
       <span>${escapeHtml(record.name)}</span>
-      <strong>${record.status}</strong>
+      <strong>${escapeHtml(resultCategoryLabel(record))}</strong>
       <small>${escapeHtml(record.message)} · ${record.elapsedMs}ms · 收到 ${record.received.length}</small>
     `;
     row.addEventListener("click", () => {
@@ -5066,13 +5086,13 @@ function renderDetail(record) {
     fields.receivedPayload.textContent = "[]";
     return;
   }
-  fields.detailTitle.textContent = `${record.status} · ${record.name}${record.replyCode ? ` · code=${record.replyCode}` : ""}`;
+  fields.detailTitle.textContent = `${resultCategoryLabel(record)} · ${record.name}${record.replyCode ? ` · code=${record.replyCode}` : ""}`;
   if (bleMode) {
-    fields.sentPayload.textContent = formatBleSent(record);
+    fields.sentPayload.textContent = `${resultDiagnosticText(record)}\n\n${formatBleSent(record)}`;
     fields.receivedPayload.textContent = "";
     return;
   }
-  fields.sentPayload.textContent = formatMqttTimeline(record);
+  fields.sentPayload.textContent = `${resultDiagnosticText(record)}\n\n${formatMqttTimeline(record)}`;
   fields.receivedPayload.textContent = "";
 }
 
@@ -5119,39 +5139,37 @@ function clearReport() {
 }
 
 function reportSummary() {
-  const total = state.plannedTotal || state.records.length;
-  const completed = state.records.length;
-  const passed = state.records.filter((record) => record.status === "成功").length;
-  const noReply = state.records.filter((record) => record.message === "未收到回复" || record.message === "监听窗口内未收到设备上报").length;
-  const failed = state.records.filter((record) => record.status === "失败").length;
-  return { total, completed, passed, failed, noReply };
+  return summarizeResults(state.records, state.plannedTotal);
 }
 
 function judgeResult(result, sentPayload, expectedCode = "000000") {
   if (!result.ok) {
-    return { passed: false, code: "", message: result.error || "执行失败" };
+    if (result.sent === false && ["blocked", "not-supported", "skipped"].includes(result.status)) {
+      return { passed: false, resultCategory: result.status, resultStage: "型号能力检查", code: "", message: result.error || "未发送设备指令" };
+    }
+    return { passed: false, resultCategory: "execution-error", code: "", message: result.error || "执行失败" };
   }
   const received = result.received || [];
   if (String(expectedCode) === "NO_REPLY") {
     return received.length
-      ? { passed: false, code: "", message: "期望中间资源包无应答，但收到了回复" }
+      ? { passed: false, resultCategory: "verification-mismatch", code: "", diagnosticExpected: "无应答", diagnosticActual: "收到回复", message: "期望中间资源包无应答，但收到了回复" }
       : { passed: true, code: "NO_REPLY", message: "中间资源包按预期无应答" };
   }
   if (!received.length) {
-    return { passed: false, code: "", message: "未收到回复" };
+    return { passed: false, resultCategory: "no-reply", code: "", diagnosticExpected: String(expectedCode), diagnosticActual: "无回复", message: "未收到回复" };
   }
 
   if (state.protocol === "ble") {
     const expected = expectedBleStatuses(expectedCode);
     const payload = selectBleReplyPayload(bleReplyPayloads(received), sentPayload?.command, expected);
     if (!payload) {
-      return { passed: false, code: "", message: "BLE 回复未解析出 status" };
+      return { passed: false, resultCategory: "malformed-reply", code: "", message: "BLE 回复未解析出 status" };
     }
     const status = String(payload.status);
     if (expected.includes(normalizeBleStatus(status))) {
       return { passed: true, code: status, message: `按预期返回 status=${status}` };
     }
-    return { passed: false, code: status, message: `期望 status=${expected}，实际 status=${status}` };
+    return { passed: false, resultCategory: "device-error", code: status, diagnosticExpected: expected.join(" / "), diagnosticActual: status, message: `期望 status=${expected}，实际 status=${status}` };
   }
 
   const serialNo = sentPayload?.serialNo;
@@ -5162,7 +5180,7 @@ function judgeResult(result, sentPayload, expectedCode = "000000") {
   const payloadWithCode = candidates.find((item) => item?.payload && typeof item.payload === "object" && "code" in item.payload);
 
   if (!payloadWithCode) {
-    return { passed: false, code: "", message: "回复缺少 code" };
+    return { passed: false, resultCategory: "malformed-reply", code: "", message: "回复缺少 code" };
   }
 
   const code = String(payloadWithCode.payload.code);
@@ -5172,7 +5190,7 @@ function judgeResult(result, sentPayload, expectedCode = "000000") {
   if (code === expected) {
     return { passed: true, code, message: `按预期返回 code=${code}${actualLabel}` };
   }
-  return { passed: false, code, message: `期望 code=${expected}${expectedLabel}，实际 code=${code}${actualLabel}` };
+  return { passed: false, resultCategory: "device-error", code, diagnosticExpected: expected, diagnosticActual: code, message: `期望 code=${expected}${expectedLabel}，实际 code=${code}${actualLabel}` };
 }
 
 function normalizeBleStatus(value) {
@@ -5196,11 +5214,11 @@ function judgeClosure(verifications) {
     const sentPayload = verification.result?.published?.payload || verification.built?.payload;
     const replyVerdict = judgeResult(verification.result || {}, sentPayload, verification.expected?.code || "000000");
     if (!replyVerdict.passed) {
-      return { passed: false, code: replyVerdict.code, message: `${verification.label}失败：${replyVerdict.message}` };
+      return { ...replyVerdict, resultStage: verification.label || "回查", message: `${verification.label}失败：${replyVerdict.message}` };
     }
     const dataVerdict = state.protocol === "ble" ? judgeBleVerificationData(verification) : judgeVerificationData(verification);
     if (!dataVerdict.passed) {
-      return { passed: false, code: replyVerdict.code, message: `${verification.label}失败：${dataVerdict.message}` };
+      return { ...dataVerdict, ...verdictFields(dataVerdict, verification.label || "回查"), code: replyVerdict.code, message: `${verification.label}失败：${dataVerdict.message}` };
     }
   }
   const upgrade = verifications.find((verification) => verification.kind === "upgradeVersion");
@@ -5243,6 +5261,7 @@ function judgeCaseData(item, request, result) {
       return {
         passed: false,
         code: payload?.code || request.expectedCode,
+        resultCategory: "malformed-reply",
         message: "type 异常查询权限返回成功，但缺少可识别的权限列表",
       };
     }
@@ -5301,14 +5320,14 @@ function judgeCaseData(item, request, result) {
       return fields.filter((field) => !hasOwn(sectionData, field)).map((field) => `${sectionName}.${field}`);
     });
     return missing.length
-      ? { passed: false, code: payload?.code || "000000", message: `查询全部配置缺少：${missing.join("、")}` }
+      ? { passed: false, resultCategory: "malformed-reply", code: payload?.code || "000000", message: `查询全部配置缺少：${missing.join("、")}` }
       : { passed: true, code: payload?.code || "000000", message: "code=000000，四大类配置字段完整" };
   }
 
   if (typeof requested !== "string") return { passed: true };
   const section = configSectionData(data, requested);
   if (!section || typeof section !== "object") {
-    return { passed: false, code: payload?.code || "000000", message: `查询 ${requested} 成功返回，但未返回 ${requested} 数据` };
+    return { passed: false, resultCategory: "malformed-reply", code: payload?.code || "000000", message: `查询 ${requested} 成功返回，但未返回 ${requested} 数据` };
   }
 
   if (!Object.keys(section).length) {
@@ -5317,7 +5336,7 @@ function judgeCaseData(item, request, result) {
 
   const missingFields = (CONFIG_REQUIRED_FIELDS[requested] || []).filter((field) => !hasOwn(section, field));
   if (missingFields.length) {
-    return { passed: false, code: payload?.code || "000000", message: `查询 ${requested} 缺少字段：${missingFields.join("、")}` };
+    return { passed: false, resultCategory: "malformed-reply", code: payload?.code || "000000", message: `查询 ${requested} 缺少字段：${missingFields.join("、")}` };
   }
 
   if (request.expectedConfigKey) {
@@ -5326,7 +5345,7 @@ function judgeCaseData(item, request, result) {
       actual = extractConfigValue(section, request.expectedConfigKey.split(".").slice(1).join("."));
     }
     if (actual === undefined || actual === null || actual === "") {
-      return { passed: false, code: payload?.code || "000000", message: `查询 ${requested} 成功返回，但缺少字段 ${request.expectedConfigKey}` };
+      return { passed: false, resultCategory: "malformed-reply", code: payload?.code || "000000", message: `查询 ${requested} 成功返回，但缺少字段 ${request.expectedConfigKey}` };
     }
   }
   return { passed: true, code: payload?.code || "000000", message: "code=000000，业务数据校验通过" };
@@ -5342,7 +5361,7 @@ function judgeBleCaseData(item, request, result) {
     };
   }
   const payload = firstBlePayload(result.received || [], request.cmd);
-  if (!payload) return { passed: false, code: "", message: "BLE 成功回复缺少解析数据" };
+  if (!payload) return { passed: false, resultCategory: "malformed-reply", code: "", message: "BLE 成功回复缺少解析数据" };
   const emptyQuery = bleEmptyQueryMessage(payload);
   if (emptyQuery) return { passed: true, code: payload.status, message: emptyQuery };
   if (item?.id === "restore.reboot") {
@@ -5375,7 +5394,7 @@ function judgeBleCaseData(item, request, result) {
   const actualTags = new Set((payload.tlv || []).map((entry) => normalizeBleTag(entry.tag)));
   const missing = expectedTags.filter((tag) => !actualTags.has(tag));
   if (missing.length) {
-    return { passed: false, code: payload.status || "0x00", message: `status=0x00，但回复缺少 TLV ${missing.join("、")}` };
+    return { passed: false, resultCategory: "malformed-reply", code: payload.status || "0x00", message: `status=0x00，但回复缺少 TLV ${missing.join("、")}` };
   }
   return { passed: true, code: payload.status || "0x00", message: `status=0x00，已返回 TLV ${expectedTags.join("、")}` };
 }
@@ -5407,11 +5426,11 @@ function firstBlePayload(received, command = "") {
 
 function judgePermissionQueryData(request, payload, data) {
   if (data === null || data === undefined || typeof data !== "object") {
-    return { passed: false, code: payload?.code || "000000", message: "查询权限成功返回，但缺少权限业务数据" };
+    return { passed: false, resultCategory: "malformed-reply", code: payload?.code || "000000", message: "查询权限成功返回，但缺少权限业务数据" };
   }
   const entries = permissionEntries(data);
   if (!entries) {
-    return { passed: false, code: payload?.code || "000000", message: "查询权限成功返回，但缺少 content 权限列表" };
+    return { passed: false, resultCategory: "malformed-reply", code: payload?.code || "000000", message: "查询权限成功返回，但缺少 content 权限列表" };
   }
   const requestedPage = request.data?.page;
   const requestedSize = request.data?.size;
@@ -5477,7 +5496,7 @@ function judgeBleVerificationData(verification) {
   const received = verification.result?.received || [];
   const expectedCommand = verification.request?.command ?? verification.request?.cmd ?? "";
   const payload = firstBlePayload(received, expectedCommand);
-  if (!payload) return { passed: false, message: "验证回复为空" };
+  if (!payload) return { passed: false, resultCategory: "malformed-reply", message: "验证回复为空" };
   const domainVerdict = judgeBleVerificationPayloads(
     bleReplyPayloads(received),
     verification.request,
@@ -5490,11 +5509,11 @@ function judgeBleVerificationData(verification) {
   if (verification.kind === "bleTlvContains") {
     const actualTags = new Set(tlv.map((item) => normalizeBleTag(item.tag)));
     const missing = (verification.expected.expectedTags || []).map(normalizeBleTag).filter((tag) => !actualTags.has(tag));
-    return missing.length ? { passed: false, message: `未找到 TLV ${missing.join("、")}` } : { passed: true };
+    return missing.length ? { passed: false, resultCategory: "malformed-reply", message: `未找到 TLV ${missing.join("、")}` } : { passed: true };
   }
   const expectedTag = normalizeBleTag(verification.expected.tag);
   const actual = tlv.find((item) => normalizeBleTag(item.tag) === expectedTag);
-  if (!actual) return { passed: false, message: `未找到 ${verification.expected.tag}` };
+  if (!actual) return { passed: false, resultCategory: "malformed-reply", message: `未找到 ${verification.expected.tag}` };
   if (verification.kind === "bleTlvExists") return { passed: true };
   const expectedHex = String(verification.expected.valueHex || "").replace(/\s+/g, "").toUpperCase();
   const actualHex = String(actual.valueHex || "").replace(/\s+/g, "").toUpperCase();
@@ -5610,6 +5629,7 @@ function bestMonitorMatch(message, items) {
 
 function recordStatusClass(status) {
   if (status === "成功") return "pass";
+  if (["已跳过", "不支持", "已阻止"].includes(status)) return "skip";
   return "fail";
 }
 

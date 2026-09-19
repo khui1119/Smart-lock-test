@@ -50,6 +50,12 @@ pytest -m integration
 
 ## 自动质量检查
 
+协议测试结果现在区分设备返回不符、业务校验不符、回复格式/字段异常、未回复、跳过、不支持和阻止；页面与 JSON/HTML/Markdown 报告使用同一套分类。见 [结果分类说明](docs/RESULT_DIAGNOSTICS.md)。更新后台报告代码后需重启平台并刷新页面；已有历史报告不改写。
+
+型号能力继续在现有“型号管理”维护。四个已发布型号的 90 项能力声明、依据与待实测边界见 [设备能力核对](docs/DEVICE_CAPABILITY_REVIEW.md)。配置中的“支持”不等于已在当前固件实测通过。
+
+用户验证帧和报告摘录已整理为 [脱敏协议样本](docs/PROTOCOL_SAMPLES.md)，包含模拟样本的明确来源标记。新增协议修改时可直接回放构帧、解析及业务判定，不需要连接真实门锁。
+
 项目提供 `scripts/check_quality.ps1`，本地与 CI 共用同一套检查：
 
 ```powershell

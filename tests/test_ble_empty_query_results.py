@@ -20,14 +20,17 @@ def run_judgement(expression):
 import fs from 'node:fs';
 import vm from 'node:vm';
 import * as domain from './web/ble-domain.mjs';
+import * as common from './web/domain.mjs';
 import * as workflow from './web/ble-workflows.mjs';
+import * as diagnostics from './web/result-diagnostics.mjs';
 import * as automationJudgement from './web/automation-judgement.mjs';
-const context = vm.createContext({...domain, ...workflow, automationJudgement, state:{protocol:'ble'}});
+const context = vm.createContext({...common, ...domain, ...workflow, ...diagnostics, automationJudgement, state:{protocol:'ble'}});
 const source = fs.readFileSync('web/app.js','utf8');
 for (const name of ['judgeResult','normalizeBleStatus','expectedBleStatuses',
   'judgeBleCaseData','expectedBleTags','normalizeBleTag','firstBlePayload',
   'bleReplyPayloads','flattenBleReceived','judgeClosure','judgeBleVerificationData',
-  'buildRequest','updateBleAdvertiseUi']) {
+  'buildRequest','updateBleAdvertiseUi','judgePreparations','judgeRestorations',
+  'judgeCaseData','addRecord','recordStatusClass','resultCodeLabel','isSuccessExpectedCode']) {
   const start = source.indexOf(`function ${name}(`);
   if (start < 0) throw new Error(`Missing production function ${name}`);
   const end = source.indexOf('\nfunction ',start + 1);

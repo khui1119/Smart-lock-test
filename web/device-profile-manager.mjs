@@ -274,7 +274,7 @@ export function createDeviceProfileManager({
     return false;
   }
 
-  function addSkippedRecord(item, message, eligibilityStatus = "failed", eligibility = null) {
+  function addSkippedRecord(item, message, eligibilityStatus = "skipped", eligibility = null) {
     const profile = currentExecutionProfile();
     appendResultRecord({
       id: `${Date.now()}-${state.records.length + 1}`,
@@ -289,6 +289,7 @@ export function createDeviceProfileManager({
         : fields.uuid.value.trim(),
       status: eligibilityStatus === "skipped" ? "已跳过" : eligibilityStatus === "not-supported" ? "不支持" : eligibilityStatus === "blocked" ? "已阻止" : "失败",
       message,
+      resultStage: "执行前检查",
       replyCode: "",
       elapsedMs: 0,
       broker: maskBroker(readMqttConnection("protocol")),
@@ -417,7 +418,7 @@ export function createDeviceProfileManager({
       )),
     );
     fields.capabilitySummary.textContent = editor.counts.all
-      ? `共 ${editor.counts.all} 项功能；当前 ${editor.counts.differences} 项差异，${editor.counts.pending} 项待确认。`
+      ? `共 ${editor.counts.all} 项功能；当前 ${editor.counts.differences} 项差异，${editor.counts.pending} 项支持状态待确认。支持声明不代表已通过当前固件实测。`
       : "服务端暂未提供功能目录，当前参考配置也没有可调整功能。";
     updateCapabilityFilterUi(editor.counts);
     if (!editor.counts.all) {
@@ -438,7 +439,7 @@ export function createDeviceProfileManager({
         showAll.textContent = "查看全部功能";
       } else {
         title.textContent = "没有待确认功能";
-        message.textContent = "当前显示的功能都已有明确结论。";
+        message.textContent = "当前没有待确认的支持状态；实测结果仍需结合固件版本核对。";
         showAll.textContent = "查看全部功能";
       }
       empty.append(title, message, showAll);
