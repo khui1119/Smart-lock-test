@@ -868,7 +868,7 @@ class BleConnectionSession:
                 "resourceMetadata": resource_metadata,
             }
             if not ok and recovery_failure:
-                result.update({"stopBatch": True, "errorCode": "FIRMWARE_REBOOT_NOT_RECOVERED"})
+                result.update({"stopBatch": True, "errorCode": "FIRMWARE_COMMUNICATION_NOT_RECOVERED"})
             return result
 
         if file_type in {0, 2} and not ble_firmware_target(file_type, self.device_type):
@@ -967,28 +967,10 @@ class BleConnectionSession:
                         remaining_delay = push_interval_ms / 1000.0 - (step_result["elapsedMs"] / 1000.0)
                         if remaining_delay > 0:
                             time.sleep(remaining_delay)
-                if file_type == 2 and normalize_ble_device_id(self.device_type) == "002" and reconnect_required:
-                    try:
-                        restart_wait_started = time.time()
-                        self.wait_for_device_restart_disconnect(reconnect_timeout)
-                        steps.append({
-                            "label": "升级后等待后锁实际重启断开",
-                            "waitReply": True,
-                            "status": "ok",
-                            "elapsedMs": int((time.time() - restart_wait_started) * 1000),
-                        })
-                    except Exception:
-                        recovery_failure = True
-                        raise
 
             if version_preset and reconnect_required:
                 reconnect_started = time.time()
-                try:
-                    self.reconnect_after_device_restart(reconnect_timeout, "升级")
-                except Exception:
-                    if file_type == 2 and normalize_ble_device_id(self.device_type) == "002":
-                        recovery_failure = True
-                    raise
+                self.reconnect_after_device_restart(reconnect_timeout, "升级")
                 steps.append({
                     "label": "升级后重新扫描连接并认证",
                     "waitReply": True,
@@ -1007,7 +989,17 @@ class BleConnectionSession:
                     "elapsedMs": int((time.time() - recovery_started) * 1000),
                 })
             if version_preset:
-                after_result = self._query_resource_version(version_preset, timeout)
+                if file_type == 2 and normalize_ble_device_id(self.device_type) == "002":
+                    try:
+                        after_result = self._wait_resource_version_ready(
+                            version_preset, expected_version, timeout,
+                            float(resource.get("communicationRecoveryTimeout") or reconnect_timeout),
+                        )
+                    except Exception:
+                        recovery_failure = True
+                        raise
+                else:
+                    after_result = self._query_resource_version(version_preset, timeout)
                 actual_version = after_result["version"]
                 version_status = "ok" if actual_version == expected_version else "mismatch"
                 steps.append({
@@ -1051,24 +1043,28 @@ class BleConnectionSession:
     def reconnect_after_upgrade(self, timeout: float) -> None:
         self.reconnect_after_device_restart(timeout, "升级")
 
-    def wait_for_device_restart_disconnect(self, timeout: float) -> None:
-        """Wait for the rear lock's real reboot before starting reconnect."""
-        self._submit(self._wait_for_device_restart_disconnect(timeout), wait_timeout=max(timeout + 2, 5))
-
-    async def _wait_for_device_restart_disconnect(self, timeout: float) -> None:
-        import asyncio
-
-        if self.keepalive_task:
-            self.keepalive_task.cancel()
-            self.keepalive_task = None
-        deadline = time.monotonic() + max(float(timeout), self.timeout)
+    def _wait_resource_version_ready(
+        self, version_preset: dict[str, Any], expected_version: str,
+        query_timeout: float, recovery_timeout: float,
+    ) -> dict[str, Any]:
+        """Poll only the rear version while its MCU recovers; keep BLE connected."""
+        deadline = time.monotonic() + max(float(recovery_timeout), 0.1)
+        last_error = "未收到后锁版本回复"
         while time.monotonic() < deadline:
-            connected_attr = getattr(self.client, "is_connected", False) if self.client is not None else False
-            connected = connected_attr() if callable(connected_attr) else bool(connected_attr)
-            if not connected:
-                return
-            await asyncio.sleep(0.1)
-        raise ble_protocol.ProtocolError("升级后等待后锁设备重启断开超时")
+            try:
+                result = self._query_resource_version(
+                    version_preset, min(query_timeout, max(deadline - time.monotonic(), 0.1)),
+                )
+                if result["version"] == expected_version:
+                    return result
+                last_error = f"期望 {expected_version}，当前版本 {result['version']}"
+            except Exception as exc:
+                last_error = str(exc)
+            self.events.append({"type": "firmwareCommunicationWait", "message": last_error})
+            remaining = deadline - time.monotonic()
+            if remaining > 0:
+                time.sleep(min(2.0, remaining))
+        raise ble_protocol.ProtocolError(f"后锁升级后等待通讯恢复及目标版本超时：{last_error}")
 
     async def _write(self, frame: ble_protocol.BleFrame) -> None:
         await self._write_raw(ble_protocol.build_outer_transparent(frame.raw), response=self.write_with_response)

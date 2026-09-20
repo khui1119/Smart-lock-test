@@ -69,10 +69,8 @@ BLE_DEVICE_PROFILES = {
         firmware_targets={
             0: BleFirmwareTarget("前锁固件", "0200", "0x02", True),
             1: BleFirmwareTarget("WiFi 固件", "0900", "0x09", False),
-            # The rear lock reboots after a type-2 upgrade.  The runtime must
-            # complete its disconnect/scan/authentication wait before querying
-            # the new version or sending any subsequent command.
-            2: BleFirmwareTarget("后锁固件", "0800", "0x08", True),
+            # Rear firmware restarts while the BLE connection remains active.
+            2: BleFirmwareTarget("后锁固件", "0800", "0x08", False),
         },
         capabilities=frozenset({BLE_CAPABILITY_RESOURCE_TYPE2}),
     ),

@@ -844,7 +844,7 @@ def test_ble_firmware_resource_flow_defines_version_closure_and_reconnect():
     ("file_type", "a6_has_reply", "expected_reconnects", "waits_for_recovery"),
     [
         (0, False, [(90.0, "升级")], False),
-        (2, True, [(90.0, "升级")], True),
+        (2, True, [], True),
     ],
 )
 def test_firmware_upgrade_waits_for_model_specific_reboot(
@@ -861,8 +861,6 @@ def test_firmware_upgrade_waits_for_model_specific_reboot(
     session.notify_uuid = "notify"
     session.events = []
     session._drain_messages = lambda: None
-    restart_waits = []
-    session.wait_for_device_restart_disconnect = lambda timeout: restart_waits.append(timeout)
     reconnects = []
     sleep_calls = []
     versions = iter(["2.0.37", "2.0.38"])
@@ -917,12 +915,12 @@ def test_firmware_upgrade_waits_for_model_specific_reboot(
     assert reconnects == expected_reconnects
     recovery_steps = [
         step for step in result["steps"]
-        if step["label"] == "升级后等待后锁实际重启断开"
+        if step["label"] == "0x02 升级后等待设备恢复通讯"
     ]
     assert bool(recovery_steps) is waits_for_recovery
     if waits_for_recovery:
-        assert restart_waits == [90.0]
-        assert 5 not in sleep_calls
+        assert recovery_steps[0]["delayMs"] == 5000
+        assert 5 in sleep_calls
     else:
         assert any(step["label"] == "升级后重新扫描连接并认证" for step in result["steps"])
     assert result["steps"][-1]["actualVersion"] == "2.0.38"
