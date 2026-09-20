@@ -159,6 +159,12 @@ body {
   gap: 10px;
 }
 
+@media (min-width: 1101px) {
+  .consistency-connection .ble-connection-fields {
+    grid-template-columns: minmax(180px, 280px) minmax(150px, 220px) minmax(220px, 340px) 130px;
+  }
+}
+
 .consistency-layout {
   display: grid;
   grid-template-columns: 310px minmax(0, 1fr);
@@ -1726,7 +1732,7 @@ span {
 
 .mqtt-connection-fields {
   display: grid;
-  grid-template-columns: minmax(220px, 1.4fr) 110px repeat(2, minmax(150px, 1fr)) minmax(150px, 0.9fr) 130px;
+  grid-template-columns: minmax(120px, 240px) 80px repeat(3, minmax(90px, 160px)) 130px 110px;
   gap: 10px;
 }
 
