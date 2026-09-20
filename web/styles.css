@@ -2910,6 +2910,27 @@ pre {
 .embedded-broker-data-card .embedded-broker-section-head p { margin-bottom: 0; }
 .embedded-broker-data-card .broker-table-wrap { margin-top: 14px; }
 
+@media (min-width: 1101px) {
+  .consistency-workspace .consistency-layout { align-items: stretch; }
+  .case-panel,
+  .consistency-case-panel {
+    contain: size;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .case-panel > .side-head,
+  .consistency-case-panel > .side-head { flex-shrink: 0; }
+  .case-panel > .case-list,
+  .consistency-case-panel > .case-list {
+    flex: 1;
+    height: 0;
+    min-height: 0;
+    max-height: none;
+  }
+}
+
 @media (max-width: 1400px) {
   .embedded-broker-grid { grid-template-columns: minmax(0, 1fr); }
 }
