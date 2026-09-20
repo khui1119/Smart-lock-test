@@ -55,3 +55,41 @@ def test_unknown_model_is_blocked_for_visible_ble_cases():
     assert not result.allows_execution
     assert result.reason == "published profile is missing"
     assert result.evidence[0].reason == "no published profile is available"
+
+def test_001_and_002_tamper_is_hidden_and_blocked_for_all_aliases(monkeypatch):
+    import json
+    import subprocess
+    from pathlib import Path
+    from types import SimpleNamespace
+    from automation import ble_runtime
+    from automation.case_definitions import BLE_PRESETS, COMMAND_PRESETS
+    from automation.device_profile_service import device_profile_catalog_payload
+
+    catalog = load_device_profile_catalog(strict=True)
+    affected = {key: preset for key, preset in {**BLE_PRESETS, **COMMAND_PRESETS}.items()
+                if set(preset['requiredCapabilities']) & {'configuration.alerts', 'event.tamper'}}
+    assert {'config.queryAlerts', 'config.alertsOff', 'config.alertsOn', 'event.alarm.tamper'} <= affected.keys()
+    for alias in ('001', 'L001', '002', 'L002'):
+        profile = catalog.resolve_model(alias).profile
+        for preset in affected.values():
+            assert not evaluate_required_capabilities(profile, preset['requiredCapabilities']).allows_execution
+    for model in ('004_FP', 'K004'):
+        profile = catalog.resolve_model(model).profile
+        assert evaluate_required_capabilities(profile, ['configuration.alerts', 'event.tamper']).allows_execution
+    for manufacturer in (2, 4):
+        monkeypatch.setitem(ble_runtime.BLE_SESSIONS, 'no-tamper', SimpleNamespace(manufacturer_id=manufacturer))
+        for case in ('config.queryAlerts', 'config.alertsOff', 'config.alertsOn'):
+            result = ble_runtime.run_ble_visual_case_with_profile({'caseId':case,'sessionId':'no-tamper','modelId':'004_FP'})
+            assert result['sent'] is False
+            assert result['eligibility']['status'] == 'not-supported'
+    script = """
+import fs from 'node:fs';import assert from 'node:assert/strict';
+import {evaluateCaseCapabilities} from './web/device-profile-domain.mjs';
+const {cases,profiles}=JSON.parse(fs.readFileSync(0,'utf8'));
+for(const profile of profiles.filter(p=>['001','002'].includes(p.modelId)))
+ for(const item of cases) assert.equal(evaluateCaseCapabilities(item,profile).status,'not-supported');
+"""
+    result = subprocess.run(['node','--input-type=module','-e',script],
+        input=json.dumps({'cases':list(affected.values()),'profiles':device_profile_catalog_payload()['profiles']}),
+        cwd=Path(__file__).resolve().parents[1],capture_output=True,text=True,encoding='utf-8')
+    assert result.returncode == 0,result.stderr

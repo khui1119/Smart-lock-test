@@ -86,7 +86,7 @@ def test_mqtt_gate_attaches_backend_profile_evidence_on_allowed_case(monkeypatch
     assert result["ok"] is True
     assert result["eligibility"]["status"] == "allowed"
     assert result["eligibility"]["source"] == "manual"
-    assert result["profileEvidence"]["profile"]["version"] == "4"
+    assert result["profileEvidence"]["profile"]["version"] == "5"
 
 
 def test_mqtt_follow_up_requests_keep_originating_case_id():

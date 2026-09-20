@@ -114,10 +114,12 @@ def test_baseline_and_existing_profiles_cover_the_complete_catalog():
     assert template["capabilities"]["credential.nfc"] == "unknown"
     assert set(template["capabilities"].values()) == {"supported", "unknown"}
     for profile in payload["profiles"]:
-        assert profile["profileVersion"] == ("5" if profile["modelId"] in {"004_FP", "K004"} else "4")
-        assert profile["actor"] == "migration:auto_calibration_v4"
+        assert profile["profileVersion"] == "5"
+        assert profile["actor"] == ("migration:no_tamper_001_002_v5" if profile["modelId"] in {"001", "002"} else "migration:auto_calibration_v4")
         assert set(profile["capabilities"]) == set(CAPABILITIES)
         expected_overrides = {"credential.nfc": "unsupported"}
+        if profile["modelId"] in {"001", "002"}:
+            expected_overrides.update({"configuration.alerts": "unsupported", "event.tamper": "unsupported"})
         if profile["modelId"] == "002":
             expected_overrides["device.binding.write"] = "unsupported"
             expected_overrides["calibration.auto"] = "supported"

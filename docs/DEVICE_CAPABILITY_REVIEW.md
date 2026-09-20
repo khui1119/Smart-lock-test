@@ -26,6 +26,7 @@
 | `unsupported` | 004_FP、K004 | `configuration.ble_advertising.write` |
 | `unsupported` | 004_FP | `resource.type2` |
 | `unsupported` | 002 | `device.binding.write` |
+| `unsupported` | 001、002 | `configuration.alerts`、`event.tamper` |
 | `unknown` | 001、004_FP、K004 | `calibration.auto` |
 | `supported` | 001、002、004_FP、K004 | 其余配置目录能力（包括 `configuration.ble_advertising`） |
 
@@ -68,4 +69,6 @@
 - 保留用户已验证的设备绑定、APP 绑定和防拆字段；新固件变化时复核。绑定写入能力已按用户确认独立声明。
 - 本次修改及离线验证未访问真实设备、broker、凭据或秘密配置。
 
-002 的 `calibration.auto` 依据用户提供的 `05 / 0400` 开关锁校准请求与成功回复，以及失败码 `0x28`；仅离线回放验证。其他型号的该能力待确认，当前不开放此测试。基线模板 v4，001/002 发布版本 v4，004_FP/K004 发布版本 v5。
+002 的 `calibration.auto` 依据用户提供的 `05 / 0400` 开关锁校准请求与成功回复，以及失败码 `0x28`；仅离线回放验证。其他型号的该能力待确认，当前不开放此测试。基线模板 v4，001/002/004_FP/K004 发布版本 v5。
+
+用户明确确认 001/002 无防拆配置与功能：独立防拆查询、开关及 MQTT 防拆告警不展示、不执行。包含防拆字段的组合用例同样依据全部能力要求阻止；通用告警监听保留，因为它还覆盖其他告警类型。

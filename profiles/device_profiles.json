@@ -10,7 +10,7 @@
           "L001"
         ],
         "manufacturerId": 2,
-        "version": "4",
+        "version": "5",
         "status": "published",
         "templateSnapshot": {
           "templateId": "LOCK_BASELINE",
@@ -116,7 +116,9 @@
           }
         },
         "capabilityOverrides": {
-          "credential.nfc": "unsupported"
+          "credential.nfc": "unsupported",
+          "configuration.alerts": "unsupported",
+          "event.tamper": "unsupported"
         },
         "finalCapabilities": {
           "device.status.read": "supported",
@@ -148,7 +150,7 @@
           "configuration.device_time.write": "supported",
           "configuration.timezone": "supported",
           "configuration.ble_advertising": "supported",
-          "configuration.alerts": "supported",
+          "configuration.alerts": "unsupported",
           "configuration.open_timeout": "supported",
           "credential.nfc": "unsupported",
           "credential.password.query": "supported",
@@ -204,7 +206,7 @@
           "event.low_battery": "supported",
           "event.keyboard_lock": "supported",
           "event.motor_blocked": "supported",
-          "event.tamper": "supported",
+          "event.tamper": "unsupported",
           "event.fingerprint_lock": "supported",
           "event.access": "supported",
           "event.access.password": "supported",
@@ -218,9 +220,9 @@
           "calibration.auto": "unknown"
         },
         "createdAt": "2026-07-30T00:00:00+08:00",
-        "updatedAt": "2026-09-20T10:24:07+08:00",
-        "publishedAt": "2026-09-20T10:24:07+08:00",
-        "actor": "migration:auto_calibration_v4"
+        "updatedAt": "2026-09-20T06:37:21.760324+00:00",
+        "publishedAt": "2026-09-20T06:37:21.760324+00:00",
+        "actor": "migration:no_tamper_001_002_v5"
       },
       "draft": null
     },
@@ -233,7 +235,7 @@
           "L002"
         ],
         "manufacturerId": 4,
-        "version": "4",
+        "version": "5",
         "status": "published",
         "templateSnapshot": {
           "templateId": "LOCK_BASELINE",
@@ -341,7 +343,9 @@
         "capabilityOverrides": {
           "credential.nfc": "unsupported",
           "device.binding.write": "unsupported",
-          "calibration.auto": "supported"
+          "calibration.auto": "supported",
+          "configuration.alerts": "unsupported",
+          "event.tamper": "unsupported"
         },
         "finalCapabilities": {
           "device.status.read": "supported",
@@ -373,7 +377,7 @@
           "configuration.device_time.write": "supported",
           "configuration.timezone": "supported",
           "configuration.ble_advertising": "supported",
-          "configuration.alerts": "supported",
+          "configuration.alerts": "unsupported",
           "configuration.open_timeout": "supported",
           "credential.nfc": "unsupported",
           "credential.password.query": "supported",
@@ -429,7 +433,7 @@
           "event.low_battery": "supported",
           "event.keyboard_lock": "supported",
           "event.motor_blocked": "supported",
-          "event.tamper": "supported",
+          "event.tamper": "unsupported",
           "event.fingerprint_lock": "supported",
           "event.access": "supported",
           "event.access.password": "supported",
@@ -443,9 +447,9 @@
           "calibration.auto": "supported"
         },
         "createdAt": "2026-07-30T00:00:00+08:00",
-        "updatedAt": "2026-09-20T10:24:07+08:00",
-        "publishedAt": "2026-09-20T10:24:07+08:00",
-        "actor": "migration:auto_calibration_v4"
+        "updatedAt": "2026-09-20T06:37:21.760344+00:00",
+        "publishedAt": "2026-09-20T06:37:21.760344+00:00",
+        "actor": "migration:no_tamper_001_002_v5"
       },
       "draft": null
     },
