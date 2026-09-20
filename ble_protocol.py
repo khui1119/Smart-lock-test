@@ -15,6 +15,8 @@ HEADER_55AA = bytes.fromhex("55AA")
 OUTER_BLE_CMD = 0x0F
 OUTER_P3_TRANSPARENT = bytes.fromhex("000030")
 OUTER_P3_SN = bytes.fromhex("000040")
+# User-confirmed short response; its meaning is specific to the binding query.
+BLE_SHORT_UNBOUND_REPLY = bytes.fromhex("55AA0F0700000030FF0000FFC7")
 ONE_KEY_UNLOCK_COMMAND = 0x06
 ONE_KEY_UNLOCK_DATA = bytes.fromhex("02020500040B426C6554657374546F6F6C")
 SMARTLOCK_SERVICE_UUID = "00010000-e985-b7e8-b186-e5a49ae5bca6"
@@ -126,6 +128,9 @@ class BleResponse:
         }
         if tlv_error:
             result["tlvError"] = tlv_error
+        if self.raw == BLE_SHORT_UNBOUND_REPLY:
+            result["shortUnboundReply"] = True
+            result["statusText"] = "特殊短帧（仅 APP 绑定查询表示未绑定）"
         if self.command == 0x1A:
             result["wifiList"] = decode_wifi_list(self.data)
         if self.command == 0x01:
@@ -198,6 +203,10 @@ def parse_outer_transparent(raw: bytes | str, p3: bytes = OUTER_P3_TRANSPARENT) 
 
 
 def parse_outer_response(raw: bytes | str, p3: bytes = OUTER_P3_TRANSPARENT) -> BleResponse:
+    frame = bytes_from_hex(raw) if isinstance(raw, str) else bytes(raw)
+    if p3 == OUTER_P3_TRANSPARENT and frame == BLE_SHORT_UNBOUND_REPLY:
+        # Keep a non-success status: callers must interpret this in query context.
+        return BleResponse(command=0xFF, status=0xFF, data=b"", header=HEADER_55AA, raw=frame)
     return parse_response(parse_outer_transparent(raw, p3), b"")
 
 

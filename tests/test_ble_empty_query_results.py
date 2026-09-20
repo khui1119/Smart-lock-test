@@ -26,7 +26,7 @@ import * as diagnostics from './web/result-diagnostics.mjs';
 import * as automationJudgement from './web/automation-judgement.mjs';
 const context = vm.createContext({...common, ...domain, ...workflow, ...diagnostics, automationJudgement, state:{protocol:'ble'}});
 const source = fs.readFileSync('web/app.js','utf8');
-for (const name of ['judgeResult','normalizeBleStatus','expectedBleStatuses',
+for (const name of ['judgeResult','normalizeBleStatus','expectedBleStatuses','normalizeHexText',
   'judgeBleCaseData','expectedBleTags','normalizeBleTag','firstBlePayload',
   'bleReplyPayloads','flattenBleReceived','judgeClosure','judgeBleVerificationData',
   'buildRequest','updateBleAdvertiseUi','judgePreparations','judgeRestorations',

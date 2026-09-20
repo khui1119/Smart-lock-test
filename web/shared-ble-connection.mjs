@@ -58,7 +58,8 @@ function setConnected(connected, detail = {}) {
     field(card, "connect").disabled = connected;
     field(card, "disconnect").disabled = !connected;
   });
-  window.dispatchEvent(new CustomEvent("shared-ble-connection-change", { detail: { connected, sessionId: window.sharedBleSessionId, ...detail } }));
+  window.sharedBleConnectionState = { connected, sessionId: window.sharedBleSessionId, ...detail };
+  window.dispatchEvent(new CustomEvent("shared-ble-connection-change", { detail: window.sharedBleConnectionState }));
 }
 
 async function scan(card) {
@@ -111,6 +112,9 @@ cards.forEach((card) => {
 });
 window.addEventListener("shared-ble-connection-sync-request", () => {
   if (cards[0]) syncInputs(cards[0]);
+  if (window.sharedBleConnectionState) {
+    window.dispatchEvent(new CustomEvent("shared-ble-connection-change", { detail: window.sharedBleConnectionState }));
+  }
 });
 const restored = readSharedBleConnection();
 if (restored.address) devices = [{ address: restored.address, name: "上次选择的设备" }];

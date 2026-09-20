@@ -109,15 +109,17 @@ def test_baseline_and_existing_profiles_cover_the_complete_catalog():
     template = payload["templates"][0]
 
     assert template["modelId"] == "LOCK_BASELINE"
-    assert template["version"] == "2"
+    assert template["version"] == "3"
     assert set(template["capabilities"]) == set(CAPABILITIES)
     assert template["capabilities"]["credential.nfc"] == "unknown"
     assert set(template["capabilities"].values()) == {"supported", "unknown"}
     for profile in payload["profiles"]:
-        assert profile["profileVersion"] == ("3" if profile["modelId"] in {"004_FP", "K004"} else "2")
-        assert profile["actor"] == "migration:capability_catalog_v2"
+        assert profile["profileVersion"] == ("4" if profile["modelId"] in {"004_FP", "K004"} else "3")
+        assert profile["actor"] == "migration:binding_capabilities_v3"
         assert set(profile["capabilities"]) == set(CAPABILITIES)
         expected_overrides = {"credential.nfc": "unsupported"}
+        if profile["modelId"] == "002":
+            expected_overrides["device.binding.write"] = "unsupported"
         if profile["modelId"] in {"004_FP", "K004"}:
             expected_overrides["configuration.ble_advertising.write"] = "unsupported"
         if profile["modelId"] == "004_FP":
@@ -153,7 +155,7 @@ def test_no_clock_profile_keeps_plain_and_count_passwords_independent():
                 "modelId": "NO_CLOCK",
                 "displayName": "NO_CLOCK",
                 "templateId": "LOCK_BASELINE",
-                "templateVersion": "2",
+                "templateVersion": "3",
                 "manufacturerIds": [],
                 "capabilityOverrides": unsupported,
             }

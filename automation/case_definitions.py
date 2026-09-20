@@ -58,7 +58,7 @@ BLE_RESOURCE_FILE_TYPES: dict[int, str] = {
 BLE_PRESETS: dict[str, dict[str, Any]] = {
     "devInfo.queryStatus": {"command": 0x01, "dataHex": "0100", "category": "设备信息", "title": "查询设备状态"},
     "devInfo.queryVersion": {"command": 0x01, "dataHex": "0200", "category": "设备信息", "title": "查询设备版本"},
-    "devInfo.queryBindStatus": {"command": 0x01, "dataHex": "0500", "category": "设备信息", "title": "查询绑定状态"},
+    "devInfo.queryBindStatus": {"command": 0x01, "dataHex": "0500", "category": "APP 绑定", "title": "查询 APP 绑定状态"},
     "devInfo.queryLockStatus": {"command": 0x01, "dataHex": "0600", "category": "设备信息", "title": "查询锁体状态"},
     "devInfo.queryMac": {"command": 0x01, "dataHex": "0700", "category": "设备信息", "title": "查询蓝牙 MAC"},
     "devInfo.querySubVersion": {"command": 0x01, "dataHex": "0800", "category": "设备信息", "title": "查询子设备版本"},
@@ -67,8 +67,10 @@ BLE_PRESETS: dict[str, dict[str, Any]] = {
     "devInfo.queryReleaseTime": {"command": 0x01, "dataHex": "1000", "category": "设备信息", "title": "查询固件发布时间"},
     "devInfo.queryDoorStatus": {"command": 0x01, "dataHex": "0D00", "category": "设备信息", "title": "查询门状态"},
     "devInfo.queryAll": {"command": 0x01, "dataHex": "0100020005000600070008000B000D00", "category": "设备信息", "title": "查询常用设备信息"},
-    "bind.bindApp": {"command": 0x02, "tlv": [{"tag": 0x01, "value": 0x22}], "requiresDeviceSn": True, "category": "设备绑定", "title": "绑定", "dangerous": True},
-    "bind.unbindApp": {"command": 0x02, "tlv": [{"tag": 0x01, "value": 0x20}], "requiresDeviceSn": True, "category": "设备绑定", "title": "解绑", "dangerous": True},
+    "bind.bindApp": {"command": 0x02, "tlv": [{"tag": 0x01, "value": 0x22}], "requiresDeviceSn": True, "category": "设备绑定", "title": "绑定设备", "dangerous": True},
+    "bind.unbindApp": {"command": 0x02, "tlv": [{"tag": 0x01, "value": 0x20}], "requiresDeviceSn": True, "category": "设备绑定", "title": "解绑设备", "dangerous": True},
+    "appBinding.bind": {"command": 0x02, "tlv": [{"tag": 0x01, "value": 0x11}], "requiresDeviceSn": True, "category": "APP 绑定", "title": "绑定 APP", "dangerous": True},
+    "appBinding.unbind": {"command": 0x02, "tlv": [{"tag": 0x01, "value": 0x10}], "requiresDeviceSn": True, "category": "APP 绑定", "title": "解绑 APP", "dangerous": True},
     "calibrate.startBolt": {"command": 0x05, "tlv": [{"tag": 0x02, "value": 0x01}], "category": "设备校准", "title": "开始锁舌校准", "dangerous": True},
     "calibrate.readLockedPosition": {"command": 0x05, "tlv": [{"tag": 0x02, "value": 0x02}], "category": "设备校准", "title": "读取关锁位置"},
     "calibrate.readUnlockedPosition": {"command": 0x05, "tlv": [{"tag": 0x02, "value": 0x03}], "category": "设备校准", "title": "读取开锁位置"},
@@ -1272,6 +1274,8 @@ SUPPORTED_BLE_CASE_IDS = frozenset({
     "resource.type0.full",
     "bind.bindApp",
     "bind.unbindApp",
+    "appBinding.bind",
+    "appBinding.unbind",
 })
 
 BLE_FULL_FLOW_REPLACEMENTS.clear()

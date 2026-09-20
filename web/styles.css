@@ -1755,9 +1755,9 @@ span {
   align-items: center;
   flex: 0 1 auto;
   width: fit-content;
-  max-width: min(240px, 100%);
+  max-width: min(560px, 100%);
   min-height: 24px;
-  overflow: hidden;
+  overflow-wrap: anywhere;
   border: 1px solid var(--line);
   border-radius: 999px;
   padding: 2px 8px;
@@ -1766,8 +1766,7 @@ span {
   font-size: 12px;
   font-weight: 600;
   line-height: 18px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: pre-wrap;
 }
 
 .ble-connection-status.ok {

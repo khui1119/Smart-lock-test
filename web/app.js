@@ -864,7 +864,8 @@ function updateAutomationModeUi() {
   const description = suiteDescription();
   const visibleCases = state.cases.filter(
     (item) => !isMonitorCase(item)
-      && caseSupportsActiveSuite(item),
+      && caseSupportsActiveSuite(item)
+      && deviceProfileManager.evaluateCase(item).status !== "not-supported",
   );
   const executableCount = visibleCases.filter((item) => deviceProfileManager.evaluateCase(item).sendAllowed).length;
   const physicalCount = visibleCases.filter((item) => item.physicalScenario).length;
@@ -882,11 +883,17 @@ function syncSharedBleConnection(event) {
   const detail = event.detail || {};
   state.bleSessionId = detail.connected ? String(detail.sessionId || "") : "";
   window.sharedBleSessionId = state.bleSessionId;
-  if (detail.matchedDevice?.address) {
-    upsertBleDevice(detail.matchedDevice);
-    fields.bleDeviceSelect.value = detail.matchedDevice.address;
+  state.bleConnectedDevice = detail.connected ? {
+    ...(detail.matchedDevice || {}),
+    address: detail.address || detail.matchedDevice?.address || "",
+    modelId: detail.matchedDevice?.modelId || detail.profile?.modelId || "",
+    deviceType: detail.matchedDevice?.deviceType || detail.profile?.modelId || "",
+  } : null;
+  if (state.bleConnectedDevice?.address) {
+    upsertBleDevice(state.bleConnectedDevice);
+    fields.bleDeviceSelect.value = state.bleConnectedDevice.address;
   }
-  if (detail.profile) deviceProfileManager.setConnectedBleProfile(detail.profile);
+  if (detail.connected && detail.profile) deviceProfileManager.setConnectedBleProfile(detail.profile);
   else deviceProfileManager.clearConnectedBleProfile();
   renderCases();
   updateAutomationModeUi();
@@ -976,6 +983,7 @@ function deviceLabelByAddress(address) {
 }
 
 function connectedBleDevice() {
+  if (state.bleSessionId) return state.bleConnectedDevice || null;
   const address = fields.bleDeviceSelect.value || "";
   return state.bleDevices.find((item) => item.address === address) || null;
 }
@@ -1098,21 +1106,17 @@ function bytesToHex(bytes) {
 function renderCases() {
   const commandCases = state.cases.filter(
     (item) => !isMonitorCase(item)
-      && caseSupportsActiveSuite(item),
+      && caseSupportsActiveSuite(item)
+      // Unsupported means the operation has no implementation for this
+      // model/protocol; keep unknown and blocked entries visible for diagnosis.
+      && deviceProfileManager.evaluateCase(item).status !== "not-supported",
   );
   renderCommandCaseGroups(fields.caseList, commandCases);
   updateBleAdvertiseUi();
-  if (state.protocol === "ble") {
-    renderCaseGroups(
-      fields.reportCaseList,
-      state.cases.filter((item) => isMonitorCase(item)),
-      "report",
-    );
-    return;
-  }
   renderCaseGroups(
     fields.reportCaseList,
-    state.cases.filter((item) => isMonitorCase(item)),
+    state.cases.filter((item) => isMonitorCase(item)
+      && deviceProfileManager.evaluateCase(item).status !== "not-supported"),
     "report",
   );
 }
@@ -5173,6 +5177,33 @@ function judgeResult(result, sentPayload, expectedCode = "000000") {
       return { passed: false, resultCategory: "malformed-reply", code: "", message: "BLE 回复未解析出 status" };
     }
     const status = String(payload.status);
+    const command = normalizeBleTag(sentPayload?.command);
+    const sentDataHex = normalizeHexText(sentPayload?.dataHex);
+    const replyDataHex = normalizeHexText(payload.dataHex);
+    // 查询 APP 绑定状态允许后端识别到的短帧（0500）表示未绑定；
+    // 普通回包必须包含 TLV 05，避免把任意 status=0x00 当成成功。
+    if (command === "0x01" && sentDataHex === "0500") {
+      if (payload.shortUnboundReply === true && expected.includes("0x00")) return { passed: true, code: status, message: "APP 未绑定" };
+      if (!expected.includes(normalizeBleStatus(status))) {
+        return { passed: false, resultCategory: "device-error", code: status, diagnosticExpected: expected.join(" / "), diagnosticActual: status, message: `期望 status=${expected}，实际 status=${status}` };
+      }
+      const bindingTlv = (payload.tlv || []).find((entry) => normalizeBleTag(entry.tag) === "0x05");
+      const bindingValue = normalizeHexText(bindingTlv?.valueHex);
+      const bindingLength = bindingTlv?.length === undefined || Number(bindingTlv.length) === 1;
+      if (payload.command !== "0x01" || !bindingTlv || !bindingLength || !["00", "01"].includes(bindingValue)) {
+        return { passed: false, resultCategory: "malformed-reply", code: status, message: "APP 绑定状态回复缺少有效 TLV 05" };
+      }
+      return { passed: true, code: status, message: bindingValue === "01" ? "APP 已绑定" : "APP 未绑定" };
+    }
+    // APP 绑定/解绑（0x02）必须回显发送的数据区，防止仅凭 status=0x00 判定成功。
+    if (command === "0x02" && /^01011[01]0206[0-9a-f]{12}$/i.test(sentDataHex) && normalizeBleStatus(status) === "0x00") {
+      if (!expected.includes(normalizeBleStatus(status))) {
+        return { passed: false, resultCategory: "device-error", code: status, diagnosticExpected: expected.join(" / "), diagnosticActual: status, message: `期望 status=${expected}，实际 status=${status}` };
+      }
+      if (payload.command !== "0x02" || replyDataHex !== sentDataHex) {
+        return { passed: false, resultCategory: "verification-mismatch", code: status, diagnosticExpected: sentDataHex, diagnosticActual: replyDataHex || "(空)", message: `APP 绑定回包数据区未回显，期望 ${sentDataHex}，实际 ${replyDataHex || "(空)"}` };
+      }
+    }
     if (expected.includes(normalizeBleStatus(status))) {
       return { passed: true, code: status, message: `按预期返回 status=${status}` };
     }
@@ -5369,6 +5400,9 @@ function judgeBleCaseData(item, request, result) {
   }
   const payload = firstBlePayload(result.received || [], request.cmd);
   if (!payload) return { passed: false, resultCategory: "malformed-reply", code: "", message: "BLE 成功回复缺少解析数据" };
+  if (item?.id === "devInfo.queryBindStatus") {
+    return judgeResult(result, { command: "0x01", dataHex: "0500" }, "0x00");
+  }
   const emptyQuery = bleEmptyQueryMessage(payload);
   if (emptyQuery) return { passed: true, code: payload.status, message: emptyQuery };
   if (item?.id === "restore.reboot") {
@@ -5513,6 +5547,14 @@ function judgeBleVerificationData(verification) {
   if (domainVerdict) return domainVerdict;
   if (verification.kind === "bleStatusOnly") return { passed: true };
   const tlv = Array.isArray(payload.tlv) ? payload.tlv : [];
+  if (verification.kind === "appBindingState") {
+    if (payload.shortUnboundReply === true) {
+      return verification.expected.valueHex === "00" ? { passed: true, message: "APP 未绑定" } : { passed: false, resultCategory: "verification-mismatch", message: "期望 APP 已绑定，实际未绑定" };
+    }
+    const binding = tlv.find((item) => normalizeBleTag(item.tag) === "0x05");
+    const actual = normalizeHexText(binding?.valueHex);
+    return actual === verification.expected.valueHex ? { passed: true, message: actual === "01" ? "APP 已绑定" : "APP 未绑定" } : { passed: false, resultCategory: "verification-mismatch", message: `APP 绑定状态期望 ${verification.expected.valueHex}，实际 ${actual || "(缺失)"}` };
+  }
   if (verification.kind === "bleTlvContains") {
     const actualTags = new Set(tlv.map((item) => normalizeBleTag(item.tag)));
     const missing = (verification.expected.expectedTags || []).map(normalizeBleTag).filter((tag) => !actualTags.has(tag));

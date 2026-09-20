@@ -105,12 +105,12 @@ def ble_preset_for_request(case_id: str, request: dict[str, Any]) -> dict[str, A
         preset["tlv"] = build_ble_net_mqtt_tlv(request.get("netMqtt") or {})
     if preset.get("requiresDeviceSn"):
         device_sn = str(request.get("uuid") or "").strip()
-        if case_id in {"bind.bindApp", "bind.unbindApp"}:
+        if case_id in {"bind.bindApp", "bind.unbindApp", "appBinding.bind", "appBinding.unbind"}:
             with BLE_SESSIONS_LOCK:
                 session = BLE_SESSIONS.get(request.get("sessionId"))
             matched = getattr(session, "connection_metadata", {}).get("matchedDevice", {})
             device_sn = str(matched.get("sn") or device_sn).strip()
-        sn_error = "绑定/解绑要求当前设备 SN 为 6 位 ASCII 字符" if case_id.startswith("bind.") else "设备重启/重置要求设备 UUID/SN 为 6 位 ASCII 字符"
+        sn_error = "绑定/解绑要求当前设备 SN 为 6 位 ASCII 字符" if case_id.startswith(("bind.", "appBinding.")) else "设备重启/重置要求设备 UUID/SN 为 6 位 ASCII 字符"
         try:
             device_sn_bytes = device_sn.encode("ascii")
         except UnicodeEncodeError as exc:
@@ -1662,6 +1662,15 @@ def split_ble_notify_frames(raw_messages: list[bytes]) -> tuple[list[bytes], byt
                 break
             if start > 0:
                 buffer = buffer[start:]
+            # The documented unbound reply omits both response status bytes.
+            # Recognize only its exact, checksum-valid frame, including fragments.
+            short_reply = ble_protocol.BLE_SHORT_UNBOUND_REPLY
+            if buffer.startswith(short_reply):
+                frames.append(buffer[:len(short_reply)])
+                buffer = buffer[len(short_reply):]
+                continue
+            if short_reply.startswith(buffer):
+                break
             if len(buffer) < 6:
                 break
             data_len = int.from_bytes(buffer[4:6], "little")

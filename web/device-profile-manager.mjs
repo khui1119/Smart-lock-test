@@ -247,8 +247,10 @@ export function createDeviceProfileManager({
   }
 
   function selectedBleProfile() {
-    return bleConnectedProfile
-      || profileForBleDevice(connectedBleDevice(), publishedProfiles());
+    // Resolve the connected device against the latest catalog, not a previous
+    // selection or a capability snapshot captured before a profile was updated.
+    return profileForBleDevice(connectedBleDevice(), publishedProfiles())
+      || bleConnectedProfile;
   }
 
   function currentExecutionProfile() {

@@ -55,6 +55,8 @@ _CAPABILITIES = (
         ("device.status.read", "读取设备状态", "shared"),
         ("device.identity.read", "读取设备身份", "shared"),
         ("device.binding.read", "读取绑定状态", "ble"),
+        ("device.binding.write", "绑定或解绑设备", "ble"),
+        ("app.binding.write", "绑定或解绑 APP", "ble"),
         ("door.state.read", "读取门状态", "shared"),
         ("lock.state.read", "读取锁状态", "shared"),
         ("battery.level.read", "读取电池电量", "shared"),
@@ -388,7 +390,9 @@ def _ble_capabilities(case_id: str) -> list[str]:
         return device_info[case_id]
 
     if case_id in {"bind.bindApp", "bind.unbindApp"}:
-        return ["device.binding.read"]
+        return ["device.binding.write"]
+    if case_id in {"appBinding.bind", "appBinding.unbind"}:
+        return ["app.binding.write"]
 
     if case_id in {
         "calibrate.readLockedPosition",
