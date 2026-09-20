@@ -643,8 +643,11 @@
         <section class="automation-suite-switch panel"><div class="automation-suite-buttons"><button type="button" class="active">BLE/MQTT 一致性</button></div><p>配置与权限跨协议回查</p><div class="automation-suite-actions"><button type="button" id="consistencyModelManager">型号管理</button></div></section>
         <section class="panel consistency-connection">
           <header class="consistency-panel-head"><div><span class="section-kicker">BLE + MQTT CONSISTENCY</span><h2 id="consistencyTitle">设备与 BLE/MQTT 连接</h2><p>连接同一台设备，按步骤验证 BLE 与 MQTT 的配置和权限是否一致。</p></div><output id="consistencyState" class="performance-state">未运行</output></header>
+          <div class="mqtt-connection-card">
+            <div class="subsection-title"><div><h3>Broker 连接</h3><p>用户名和密码按 Broker 实际认证配置填写。</p></div></div>
           <div class="performance-form-grid consistency-form-grid" aria-label="MQTT 连接参数">
             <label>MQTT 地址<input id="consistencyBroker" autocomplete="off" /></label><label>MQTT 端口<input id="consistencyBrokerPort" type="number" min="1" max="65535" value="1883" /></label><label>用户名<input id="consistencyUsername" autocomplete="off" /></label><label>密码<input id="consistencyPassword" type="password" autocomplete="off" /></label><label>等待回复秒数<input id="consistencyTimeout" type="number" min="1" max="30" value="8" /></label>
+          </div>
           </div>
           <div class="shared-ble-connection" data-shared-ble-connection>
             <div class="subsection-title ble-connection-title"><div><h3>BLE 门锁连接 <span class="ble-connection-status" data-shared-ble-status>未连接</span></h3><p>输入设备 SN/名称可直接连接；也可先扫描，再从列表选择设备。</p></div><div class="ble-actions"><button type="button" data-shared-ble-scan>扫描设备</button><button type="button" class="primary" data-shared-ble-connect>连接设备</button><button type="button" class="danger" data-shared-ble-disconnect disabled>断开连接</button></div></div>
