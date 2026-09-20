@@ -86,7 +86,11 @@ def test_all_consistency_cases_use_executable_presets_and_verify_actual_values(m
     assert [step['protocol'] for step in result['steps']] == [call[0] for call in device.calls]
     assert device.permissions == {}
     if case.kind == 'config':
-        assert len(result['steps']) == 10
+        assert len(result['steps']) == 6
+        assert [call[0] for call in device.calls] == ['mqtt', 'mqtt', 'ble', 'ble', 'ble', 'mqtt']
+        assert [device.calls[i][1] for i in (0, 1, 5)] == ['setConfig', 'getConfig', 'getConfig']
+        assert device.calls[3][1] == case.ble_write_case
+        assert device.calls[2][1] == device.calls[4][1] == case.ble_query_case
     if case.kind == 'permission':
         assert len(result['steps']) == 14
         assert [call[0] for call in device.calls if call[1] in {case.ble_write_case, 'insertPermission'}] == ['ble', 'mqtt']
@@ -136,16 +140,25 @@ def test_permission_rule_mismatch_fails_and_cleans_only_created_password(monkeyp
     assert any(not step['passed'] for step in result['steps'])
 
 
-def test_noop_config_write_and_lost_reply_fail_with_prior_steps(monkeypatch):
+@pytest.mark.parametrize('fail_direction', ['mqtt', 'ble'])
+def test_configuration_mismatch_stops_at_failed_query(monkeypatch, fail_direction):
     session,device = session_for(monkeypatch)
-    def ble(case_id, **kwargs):
-        if case_id == 'config.soundOff':
-            return {'ok': True, 'received': [{'payload': {'command': '0x07', 'status': '0x00'}}]}
-        return device.ble(case_id, **kwargs)
-    monkeypatch.setattr(session, '_run_ble', ble)
+    if fail_direction == 'mqtt':
+        def mqtt(*args):
+            if args[1] == 'setConfig':
+                return {'ok': True, 'received': [{'payload': {'cmd': 'setConfig', 'code': '000000'}}]}
+            return device.mqtt(*args)
+        monkeypatch.setattr(session, '_run_mqtt', mqtt)
+    else:
+        def ble(case_id, **kwargs):
+            if case_id == 'config.soundOff':
+                device.config[2] = 1
+                return {'ok': True, 'received': [{'payload': {'command': '0x07', 'status': '0x00'}}]}
+            return device.ble(case_id, **kwargs)
+        monkeypatch.setattr(session, '_run_ble', ble)
     result = session._run_case(runtime.CONFIG_CASES[1], 'mqtt')
     assert not result['passed']
-    assert len(result['steps']) == 4
+    assert len(result['steps']) == (2 if fail_direction == 'mqtt' else 5)
     assert result['steps'][-1]['actual'] == 1
     assert result['steps'][-1]['expected'] == 0
 

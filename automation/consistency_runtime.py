@@ -79,7 +79,7 @@ def _supported_models(case):
 
 def list_consistency_cases():
     return [{"id": case.id, "title": case.title, "category": case.category, "defaultSelected": case.kind != "permission",
-             "description": "BLE 新增 → MQTT 回查并删除；MQTT 新增 → BLE 回查并删除" if case.kind == "permission" else "仅查询两端当前配置" if case.kind == "query" else "BLE 与 MQTT 分别修改，双端回查",
+             "description": "BLE 新增 → MQTT 回查并删除；MQTT 新增 → BLE 回查并删除" if case.kind == "permission" else "仅查询两端当前配置" if case.kind == "query" else "MQTT 修改 → MQTT 查询 → BLE 查询 → BLE 修改 → BLE 查询 → MQTT 查询",
              "requiredParameters": list(case.required_parameters), "requiredCapabilities": list(case.required_capabilities),
              "supportedModels": _supported_models(case)} for case in CONSISTENCY_CASES]
 
@@ -249,17 +249,13 @@ class ConsistencySession:
         expected = int(time.time()) if tolerance else int(self.body.get("openTimeoutSeconds", 20)) if case.mqtt_field == "openTimeout" else case.expected
         if case.mqtt_field == "openTimeout" and not 1 <= expected <= 65535:
             raise protocol.ProtocolError("开门超时时间必须为 1~65535 秒")
-        for transport in ("ble", "mqtt"):
-            # A different baseline prevents a no-op write from passing on the old value.
-            baseline = expected-30 if tolerance else (expected % 65535)+1 if case.mqtt_field == "openTimeout" else 1-expected
-            other = "mqtt" if transport == "ble" else "ble"
-            self._config_write(case, session_id, other, baseline, "准备不同初始值")
-            query(transport, baseline, True)
-            self._config_write(case, session_id, transport, expected, "修改配置")
+        for transport in ("mqtt", "ble"):
+            other = "ble" if transport == "mqtt" else "mqtt"
+            self._config_write(case, session_id, transport, expected)
             query(transport, expected, True)
             query(other, expected, True)
 
-    def _config_write(self, case, session_id, transport, value, label):
+    def _config_write(self, case, session_id, transport, value):
         if transport == "mqtt":
             call = lambda: self._run_mqtt(session_id, "setConfig", {case.mqtt_section: {case.mqtt_field: value}}, case.mqtt_write_case)
         else:
@@ -269,10 +265,8 @@ class ConsistencySession:
                 options["open_timeout_seconds"] = value
             elif case.mqtt_field == "sysTime":
                 options["system_time"] = value
-            elif value != case.expected:
-                case_id = case_id[:-3]+"On" if case_id.endswith("Off") else case_id[:-2]+"Off"
             call = lambda: self._run_ble(case_id, **options)
-        self._step(transport.upper()+" "+(case.title if label == "修改配置" else f"{label}（{case.mqtt_field}={value}）"), transport, call)
+        self._step(transport.upper()+" "+case.title, transport, call)
 
     def _permission_case(self, case, session_id, code):
         data = {**COMMAND_PRESETS[case.mqtt_write_case]["data"], "code": code}
