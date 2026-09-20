@@ -86,7 +86,7 @@ def test_mqtt_gate_attaches_backend_profile_evidence_on_allowed_case(monkeypatch
     assert result["ok"] is True
     assert result["eligibility"]["status"] == "allowed"
     assert result["eligibility"]["source"] == "manual"
-    assert result["profileEvidence"]["profile"]["version"] == "3"
+    assert result["profileEvidence"]["profile"]["version"] == "4"
 
 
 def test_mqtt_follow_up_requests_keep_originating_case_id():
@@ -497,7 +497,7 @@ def test_profile_service_serializes_concurrent_store_updates(
                     "modelId": model_id,
                     "displayName": model_id,
                     "templateId": "LOCK_BASELINE",
-                    "templateVersion": "3",
+                    "templateVersion": "4",
                     "manufacturerIds": [manufacturer_id],
                     "capabilityOverrides": {},
                 }
@@ -523,7 +523,7 @@ def test_profile_preview_lists_capability_case_impacts():
                 "modelId": "007",
                 "displayName": "007",
                 "templateId": "LOCK_BASELINE",
-                "templateVersion": "3",
+                "templateVersion": "4",
                 "manufacturerIds": [0x0777],
                 "capabilityOverrides": {
                     "resource.type2": "unsupported",

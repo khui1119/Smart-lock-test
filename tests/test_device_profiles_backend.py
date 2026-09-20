@@ -81,23 +81,24 @@ def test_initial_store_is_strictly_valid_and_contains_only_confirmed_facts():
         assert profile.status is ProfileStatus.PUBLISHED
         assert set(profile.capabilities) == set(CAPABILITIES)
         assert set(profile.template_snapshot.capabilities) == set(CAPABILITIES)
-        assert profile.template_snapshot.template_version == "3"
+        assert profile.template_snapshot.template_version == "4"
         assert profile.template_snapshot.capabilities["credential.nfc"] is CapabilityStatus.UNKNOWN
         assert all(
             value is CapabilityStatus.SUPPORTED
             for capability, value in profile.template_snapshot.capabilities.items()
-            if capability != "credential.nfc"
+            if capability not in {"credential.nfc", "calibration.auto"}
         )
         assert profile.capabilities["credential.nfc"] is CapabilityStatus.UNSUPPORTED
         assert profile.capabilities["resource.type2"] is status
         assert all(
             value is CapabilityStatus.SUPPORTED
             for capability, value in profile.capabilities.items()
-            if capability not in {"resource.type2", "credential.nfc", "configuration.ble_advertising.write", "device.binding.write"}
+            if capability not in {"resource.type2", "credential.nfc", "configuration.ble_advertising.write", "device.binding.write", "calibration.auto"}
         )
         expected_overrides = {"credential.nfc": CapabilityStatus.UNSUPPORTED}
         if profile_id == "002":
             expected_overrides["device.binding.write"] = CapabilityStatus.UNSUPPORTED
+            expected_overrides["calibration.auto"] = CapabilityStatus.SUPPORTED
         if profile_id in {"004_FP", "K004"}:
             expected_overrides["configuration.ble_advertising.write"] = CapabilityStatus.UNSUPPORTED
         if profile_id == "004_FP":
@@ -144,7 +145,7 @@ def test_preview_and_saved_draft_do_not_affect_published_resolution(tmp_path):
         model_id="001",
         alias="NEW_001",
         manufacturer_id=0x0201,
-        version="4",
+        version="5",
         status="unsupported",
     )
     before = catalog.path.read_text(encoding="utf-8")
@@ -160,11 +161,11 @@ def test_preview_and_saved_draft_do_not_affect_published_resolution(tmp_path):
     saved = catalog.save_draft("001", definition, actor="maintainer", now=NOW)
 
     assert saved == preview
-    assert catalog.resolve_model("L001").profile.version == "3"
+    assert catalog.resolve_model("L001").profile.version == "4"
     assert catalog.resolve_model("NEW_001").blocked is True
     reloaded = load_device_profile_catalog(catalog.path, strict=True)
-    assert reloaded.get_profile("001", "draft").version == "4"
-    assert reloaded.get_profile("001", "published").version == "3"
+    assert reloaded.get_profile("001", "draft").version == "5"
+    assert reloaded.get_profile("001", "published").version == "4"
 
 
 def test_publish_replaces_current_snapshot_atomically_and_clears_draft(tmp_path):
@@ -173,7 +174,7 @@ def test_publish_replaces_current_snapshot_atomically_and_clears_draft(tmp_path)
         model_id="001",
         alias="NEW_001",
         manufacturer_id=0x0201,
-        version="4",
+        version="5",
         status="unsupported",
     )
     catalog.save_draft("001", definition, actor="maintainer", now=NOW)
@@ -181,12 +182,12 @@ def test_publish_replaces_current_snapshot_atomically_and_clears_draft(tmp_path)
     published = catalog.publish("001", actor="publisher", now=NOW)
 
     assert published.status is ProfileStatus.PUBLISHED
-    assert published.version == "4"
+    assert published.version == "5"
     assert published.actor == "publisher"
     assert published.published_at == NOW.isoformat(timespec="seconds")
     assert catalog.get_profile("001", "draft") is None
     assert catalog.resolve_model("L001").blocked is True
-    assert catalog.resolve_model("NEW-001").profile.version == "4"
+    assert catalog.resolve_model("NEW-001").profile.version == "5"
     assert catalog.resolve_manufacturer(0x0201).profile.profile_id == "001"
     reloaded = load_device_profile_catalog(catalog.path, strict=True)
     assert reloaded.get_profile("001").to_dict() == published.to_dict()
@@ -269,7 +270,7 @@ def test_capability_decisions_preserve_all_evidence_and_profile_version():
     )
 
     assert supported_decision.allows_execution is True
-    assert supported_decision.profile_version == "3"
+    assert supported_decision.profile_version == "4"
     assert unsupported_decision.outcome == "not-supported"
     assert unsupported_decision.evidence[0].status is CapabilityStatus.UNSUPPORTED
     assert mixed_decision.outcome == "blocked"

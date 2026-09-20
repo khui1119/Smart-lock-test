@@ -166,3 +166,24 @@ function textToHex(text) {
     .join("")
     .toUpperCase();
 }
+
+// A configuration acknowledgement does not establish either network connection.
+export function bleProvisionReplyMeaning(payload, raw = "") {
+  const bytes = String(raw).replace(/\s+/g, "").toUpperCase();
+  const command = payload?.command || (bytes.startsWith("55AA0F") ? `0x${bytes.slice(18, 20)}` : "");
+  const status = payload?.status || (bytes.startsWith("55AA0F") ? `0x${bytes.slice(20, 22)}` : "");
+  if (command === "0x17" && status === "0x00") {
+    return "设备已接收 WiFi/MQTT 配置（status=0x00）；连接结果以网络状态上报为准";
+  }
+  const event = payload?.networkEvent;
+  if (!event) return "";
+  const wifiOnly = event.wifiConnected || ["0x04", "0x05", "0x06"].includes(event.code);
+  return `设备上报${event.text || event.code || "未知网络状态"}${event.code ? `（code=${event.code}）` : ""}${wifiOnly && !event.mqttConnected ? "；WiFi 已连接，MQTT 尚未连接成功" : ""}`;
+}
+
+export function judgeBleCalibration(caseId, payload) {
+  if (caseId !== "calibrate.autoLock") return null;
+  const passed = payload?.command === "0x05" && payload.status === "0x00"
+    && String(payload.dataHex || "").replace(/\s+/g, "").toUpperCase() === "0400";
+  return { passed, code: payload?.status || "", message: passed ? "开关锁校准成功" : "开关锁校准失败或缺少 0400 校准确认" };
+}

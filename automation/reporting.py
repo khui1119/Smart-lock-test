@@ -762,9 +762,12 @@ def ble_frame_exchanges(record: dict[str, Any]) -> list[dict[str, str]]:
         if isinstance(network_event, dict):
             code = str(network_event.get("code") or "")
             text = str(network_event.get("text") or code or "未知网络状态")
-            return f"设备上报{text}{f'（code={code}）' if code else ''}"
+            wifi_only = network_event.get("wifiConnected") and not network_event.get("mqttConnected")
+            return f"设备上报{text}{f'（code={code}）' if code else ''}" + ("；WiFi 已连接，MQTT 尚未连接成功" if wifi_only else "")
         status = str(payload.get("status") or "")
         status_text = str(payload.get("statusText") or "")
+        if status == "0x00" and payload.get("command") == "0x17":
+            return "设备已接收 WiFi/MQTT 配置（status=0x00）；连接结果以网络状态上报为准"
         if status == "0x00":
             meaning = f"设备返回{action}成功（status=0x00）"
         elif payload.get("command") == "0x13" and status in ("0x13", "0x21"):
@@ -802,7 +805,9 @@ def ble_frame_exchanges(record: dict[str, Any]) -> list[dict[str, str]]:
             ),
             None,
         )
-        if generic_error and successful_business:
+        if generic_error and successful_business and not any(
+            item.get("command") == "0x17" or item.get("networkEvent") for item in payloads
+        ):
             plain_lines = ble_plain_lines(successful_business)
             detail = f"；{'；'.join(plain_lines)}" if plain_lines else ""
             return f"设备返回{action}成功（status=0x00）{detail}"

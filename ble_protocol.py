@@ -368,7 +368,7 @@ def _decode_calibration_tlv(tag: int, raw: bytes) -> str:
     if tag == 0x03 and not raw:
         return "门角度：已重置为 0°"
     if tag == 0x04 and not raw:
-        return "锁舌自动校准：已启动"
+        return "开关锁校准"
     return ""
 
 

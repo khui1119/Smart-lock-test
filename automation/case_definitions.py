@@ -71,6 +71,7 @@ BLE_PRESETS: dict[str, dict[str, Any]] = {
     "bind.unbindApp": {"command": 0x02, "tlv": [{"tag": 0x01, "value": 0x20}], "requiresDeviceSn": True, "category": "设备绑定", "title": "解绑设备", "dangerous": True},
     "appBinding.bind": {"command": 0x02, "tlv": [{"tag": 0x01, "value": 0x11}], "requiresDeviceSn": True, "category": "APP 绑定", "title": "绑定 APP", "dangerous": True},
     "appBinding.unbind": {"command": 0x02, "tlv": [{"tag": 0x01, "value": 0x10}], "requiresDeviceSn": True, "category": "APP 绑定", "title": "解绑 APP", "dangerous": True},
+    "calibrate.autoLock": {"command": 0x05, "dataHex": "0400", "category": "设备校准", "title": "开关锁校准", "dangerous": True},
     "calibrate.startBolt": {"command": 0x05, "tlv": [{"tag": 0x02, "value": 0x01}], "category": "设备校准", "title": "开始锁舌校准", "dangerous": True},
     "calibrate.readLockedPosition": {"command": 0x05, "tlv": [{"tag": 0x02, "value": 0x02}], "category": "设备校准", "title": "读取关锁位置"},
     "calibrate.readUnlockedPosition": {"command": 0x05, "tlv": [{"tag": 0x02, "value": 0x03}], "category": "设备校准", "title": "读取开锁位置"},

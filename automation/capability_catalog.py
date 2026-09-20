@@ -67,6 +67,7 @@ _CAPABILITIES = (
         ("firmware.release_time.read", "读取固件发布时间", "ble"),
         ("electrical.telemetry.read", "读取电压电流", "ble"),
         ("ble.rssi.read", "读取蓝牙信号强度", "ble"),
+        ("calibration.auto", "开关锁校准", "ble"),
         ("calibration.position.read", "读取锁体校准位置", "ble"),
     ),
     *_definitions(
@@ -502,6 +503,9 @@ def _ble_capabilities(case_id: str) -> list[str]:
         if "TimeRange" in case_id:
             capabilities.append("access_record.filter.time")
         return capabilities
+
+    if case_id == "calibrate.autoLock":
+        return ["calibration.auto"]
 
     if case_id == "net.queryWifiMqtt":
         return ["network.provision.read"]

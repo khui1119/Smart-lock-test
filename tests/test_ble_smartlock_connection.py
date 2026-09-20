@@ -494,9 +494,8 @@ def test_ble_switch_pairs_run_off_before_on():
     assert cases["control.lock"]["dependencies"] == ["control.unlock"]
 
 
-@pytest.mark.skip(reason="BLE 配网用例已删除")
 def test_ble_wifi_scan_and_network_configuration_follow_safe_sequence():
-    cases = {case["id"]: case for case in list_ble_cases()}
+    cases = {case["id"]: case for case in list_ble_cases("002")}
     ordered = ["wifi.scanOn", "wifi.list", "wifi.scanOff", "net.configWifiMqtt"]
 
     assert [cases[case_id]["runOrder"] for case_id in ordered] == sorted(
@@ -1094,9 +1093,9 @@ def test_ble_reboot_packet_error_does_not_trigger_reconnect():
 
 
 @pytest.mark.parametrize("mqtt_connected", [True, False])
-@pytest.mark.skip(reason="BLE 配网用例已删除")
 def test_ble_wifi_mqtt_config_waits_for_terminal_event_before_query(mqtt_connected):
     class FakeSession:
+        manufacturer_id = 4
         def __init__(self):
             self.events = []
             self.timeout = 0
@@ -1147,9 +1146,9 @@ def test_ble_wifi_mqtt_config_waits_for_terminal_event_before_query(mqtt_connect
         assert "设备最后上报：网络连接成功，已成功分配ip（0x04）" in result["error"]
 
 
-@pytest.mark.skip(reason="BLE 配网用例已删除")
 def test_ble_wifi_mqtt_config_uses_last_terminal_network_event():
     class FakeSession:
+        manufacturer_id = 4
         events = []
 
         def write_and_collect_with_keepalive(self, frame, timeout, completion_predicate):
@@ -1462,9 +1461,9 @@ def test_ble_password_whitelist_limit_variants_are_explicit_cases():
     assert combined[62:64] == "1F"
 
 
-@pytest.mark.skip(reason="BLE 配网用例已删除")
 def test_ble_wifi_mqtt_config_uses_request_values():
     built = ble_runtime.build_ble_message({
+        "modelId": "002",
         "caseId": "net.configWifiMqtt",
         "ble": {"headerMode": "none"},
         "netMqtt": {

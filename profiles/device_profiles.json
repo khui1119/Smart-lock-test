@@ -10,11 +10,11 @@
           "L001"
         ],
         "manufacturerId": 2,
-        "version": "3",
+        "version": "4",
         "status": "published",
         "templateSnapshot": {
           "templateId": "LOCK_BASELINE",
-          "templateVersion": "3",
+          "templateVersion": "4",
           "capabilities": {
             "device.status.read": "supported",
             "device.identity.read": "supported",
@@ -111,7 +111,8 @@
             "event.alarm": "supported",
             "configuration.ble_advertising.write": "supported",
             "device.binding.write": "supported",
-            "app.binding.write": "supported"
+            "app.binding.write": "supported",
+            "calibration.auto": "unknown"
           }
         },
         "capabilityOverrides": {
@@ -213,12 +214,13 @@
           "event.alarm": "supported",
           "configuration.ble_advertising.write": "supported",
           "device.binding.write": "supported",
-          "app.binding.write": "supported"
+          "app.binding.write": "supported",
+          "calibration.auto": "unknown"
         },
         "createdAt": "2026-07-30T00:00:00+08:00",
         "updatedAt": "2026-09-20T10:24:07+08:00",
         "publishedAt": "2026-09-20T10:24:07+08:00",
-        "actor": "migration:binding_capabilities_v3"
+        "actor": "migration:auto_calibration_v4"
       },
       "draft": null
     },
@@ -231,11 +233,11 @@
           "L002"
         ],
         "manufacturerId": 4,
-        "version": "3",
+        "version": "4",
         "status": "published",
         "templateSnapshot": {
           "templateId": "LOCK_BASELINE",
-          "templateVersion": "3",
+          "templateVersion": "4",
           "capabilities": {
             "device.status.read": "supported",
             "device.identity.read": "supported",
@@ -332,12 +334,14 @@
             "event.alarm": "supported",
             "configuration.ble_advertising.write": "supported",
             "device.binding.write": "supported",
-            "app.binding.write": "supported"
+            "app.binding.write": "supported",
+            "calibration.auto": "unknown"
           }
         },
         "capabilityOverrides": {
           "credential.nfc": "unsupported",
-          "device.binding.write": "unsupported"
+          "device.binding.write": "unsupported",
+          "calibration.auto": "supported"
         },
         "finalCapabilities": {
           "device.status.read": "supported",
@@ -435,12 +439,13 @@
           "event.alarm": "supported",
           "configuration.ble_advertising.write": "supported",
           "device.binding.write": "unsupported",
-          "app.binding.write": "supported"
+          "app.binding.write": "supported",
+          "calibration.auto": "supported"
         },
         "createdAt": "2026-07-30T00:00:00+08:00",
         "updatedAt": "2026-09-20T10:24:07+08:00",
         "publishedAt": "2026-09-20T10:24:07+08:00",
-        "actor": "migration:binding_capabilities_v3"
+        "actor": "migration:auto_calibration_v4"
       },
       "draft": null
     },
@@ -453,11 +458,11 @@
           "K004_FP"
         ],
         "manufacturerId": 21,
-        "version": "4",
+        "version": "5",
         "status": "published",
         "templateSnapshot": {
           "templateId": "LOCK_BASELINE",
-          "templateVersion": "3",
+          "templateVersion": "4",
           "capabilities": {
             "device.status.read": "supported",
             "device.identity.read": "supported",
@@ -554,7 +559,8 @@
             "event.alarm": "supported",
             "configuration.ble_advertising.write": "supported",
             "device.binding.write": "supported",
-            "app.binding.write": "supported"
+            "app.binding.write": "supported",
+            "calibration.auto": "unknown"
           }
         },
         "capabilityOverrides": {
@@ -658,12 +664,13 @@
           "event.alarm": "supported",
           "configuration.ble_advertising.write": "unsupported",
           "device.binding.write": "supported",
-          "app.binding.write": "supported"
+          "app.binding.write": "supported",
+          "calibration.auto": "unknown"
         },
         "createdAt": "2026-07-30T00:00:00+08:00",
         "updatedAt": "2026-09-20T10:24:07+08:00",
         "publishedAt": "2026-09-20T10:24:07+08:00",
-        "actor": "migration:binding_capabilities_v3"
+        "actor": "migration:auto_calibration_v4"
       },
       "draft": null
     },
@@ -674,11 +681,11 @@
         "displayName": "004",
         "aliases": [],
         "manufacturerId": 3,
-        "version": "4",
+        "version": "5",
         "status": "published",
         "templateSnapshot": {
           "templateId": "LOCK_BASELINE",
-          "templateVersion": "3",
+          "templateVersion": "4",
           "capabilities": {
             "device.status.read": "supported",
             "device.identity.read": "supported",
@@ -775,7 +782,8 @@
             "event.alarm": "supported",
             "configuration.ble_advertising.write": "supported",
             "device.binding.write": "supported",
-            "app.binding.write": "supported"
+            "app.binding.write": "supported",
+            "calibration.auto": "unknown"
           }
         },
         "capabilityOverrides": {
@@ -878,12 +886,13 @@
           "event.alarm": "supported",
           "configuration.ble_advertising.write": "unsupported",
           "device.binding.write": "supported",
-          "app.binding.write": "supported"
+          "app.binding.write": "supported",
+          "calibration.auto": "unknown"
         },
         "createdAt": "2026-07-30T00:00:00+08:00",
         "updatedAt": "2026-09-20T10:24:07+08:00",
         "publishedAt": "2026-09-20T10:24:07+08:00",
-        "actor": "migration:binding_capabilities_v3"
+        "actor": "migration:auto_calibration_v4"
       },
       "draft": null
     }

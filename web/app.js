@@ -30,10 +30,12 @@ import { resultCategory, resultCategoryLabel, resultDiagnosticText, summarizeRes
 import { md5Bytes } from "./crypto.mjs";
 import {
   bleEmptyQueryMessage,
+  bleProvisionReplyMeaning,
   bleBindingInputIssue,
   bleResourceFileType,
   judgeBleVerificationPayloads,
   judgeBleWifiList,
+  judgeBleCalibration,
   resolveBleFirmwareProfile,
   selectBleReplyPayload,
 } from "./ble-domain.mjs";
@@ -294,9 +296,13 @@ async function init() {
 }
 
 function bindActions() {
+  window.addEventListener("platform-workspace-change", (event) => {
+    const workspace = event.detail?.workspace;
+    if (workspace === "mqtt" || workspace === "ble") updateAutomationModeUi();
+  });
   [fields.mqttTab, fields.bleTab].forEach((button) => {
     button.addEventListener("click", (event) => {
-      if (state.running || state.liveListenSessionId) {
+      if ((state.running || state.liveListenSessionId) && button.dataset.workspace !== state.protocol) {
         event.preventDefault();
         setStatus("请先停止当前任务再切换协议", "warn");
         return;
@@ -789,10 +795,11 @@ async function restoreSelectedMqttCase() {
 }
 
 async function switchProtocol(protocol) {
-  if (state.running || state.liveListenSessionId) {
+  if ((state.running || state.liveListenSessionId) && protocol !== state.protocol) {
     setStatus("请先停止当前任务再切换协议", "warn");
     return;
   }
+  if (protocol === state.protocol) return;
   state.protocolResults[state.protocol] = {
     records: state.records,
     plannedTotal: state.plannedTotal,
@@ -4756,6 +4763,8 @@ function bleFrameExchanges(record) {
   const payload = record?.sent?.payload || {};
   const exchanges = [];
   const describeReply = (action, replyPayload, raw) => {
+    const provisionMeaning = bleProvisionReplyMeaning(replyPayload, raw);
+    if (provisionMeaning) return provisionMeaning;
     if (!replyPayload || typeof replyPayload !== "object") {
       const status = bleReplyStatusFromFrame(raw);
       return !raw
@@ -4801,7 +4810,7 @@ function bleFrameExchanges(record) {
     let replyMeaning;
     if (options.replyMeaning) {
       replyMeaning = options.replyMeaning;
-    } else if (genericError && successfulBusiness) {
+    } else if (genericError && successfulBusiness && !payloads.some((item) => item?.command === "0x17" || item?.networkEvent)) {
       const plain = formatBlePlain(successfulBusiness)
         .split("\n")
         .map((line) => line.trim())
@@ -5420,6 +5429,8 @@ function judgeBleCaseData(item, request, result) {
   if (item?.id === "devInfo.queryBindStatus") {
     return judgeResult(result, { command: "0x01", dataHex: "0500" }, "0x00");
   }
+  const calibration = judgeBleCalibration(item?.id, payload);
+  if (calibration) return calibration;
   const emptyQuery = bleEmptyQueryMessage(payload);
   if (emptyQuery) return { passed: true, code: payload.status, message: emptyQuery };
   if (item?.id === "restore.reboot") {
