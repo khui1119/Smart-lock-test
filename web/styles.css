@@ -160,6 +160,12 @@ body {
 }
 
 @media (min-width: 1101px) {
+  .ble-network-card .ble-network-fields {
+    grid-template-columns: repeat(2, minmax(180px, 280px));
+  }
+  .ble-network-card .ble-mqtt-fields {
+    grid-template-columns: minmax(140px, 240px) 90px repeat(2, minmax(100px, 180px)) 80px 130px 90px;
+  }
   .consistency-connection .ble-connection-fields,
   .ble-config-body .ble-connection-fields {
     grid-template-columns: minmax(180px, 280px) minmax(150px, 220px) minmax(220px, 340px) 130px;

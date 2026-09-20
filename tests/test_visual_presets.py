@@ -1060,7 +1060,8 @@ def test_ble_page_uses_grouped_connection_collapsible_resources_and_shared_robot
     assert 'class="ble-config-body"' in index_html
     assert 'class="ble-connection-card shared-ble-connection ble-connection-card-primary"' in index_html
     assert 'class="ble-network-card"' in index_html
-    assert index_html.index('class="ble-network-card"') < index_html.index('class="ble-connection-card shared-ble-connection ble-connection-card-primary"')
+    assert index_html.index('class="ble-network-card"') > index_html.index('class="ble-connection-card shared-ble-connection ble-connection-card-primary"')
+    assert '<details class="ble-network-card" id="bleNetworkPanel">' in index_html
     connection_card = index_html.split('class="ble-connection-card shared-ble-connection ble-connection-card-primary"', 1)[1].split("</div>\n        </div>", 1)[0]
     assert 'class="subsection-title ble-connection-title"' in connection_card
     assert 'class="ble-actions"' in connection_card

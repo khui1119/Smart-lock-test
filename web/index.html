@@ -341,34 +341,6 @@
           </div>
         </header>
         <div class="ble-config-body">
-          <details class="ble-network-card" id="bleNetworkPanel">
-            <summary class="subsection-title ble-resource-summary">
-              <div>
-                <h3>设备入网参数</h3>
-                <p>仅用于 BLE 配网指令，不参与 MQTT 测试连接。</p>
-              </div>
-              <span>按需填写</span>
-            </summary>
-            <div class="ble-network-section">
-              <h4>WiFi 配置</h4>
-              <div class="ble-network-fields">
-                <label>WiFi SSID<input id="wifiSsid" placeholder="门锁需要连接的 WiFi" autocomplete="off" /></label>
-                <label>WiFi 密码<input id="wifiPassword" type="text" placeholder="WiFi 认证密码" autocomplete="off" /></label>
-              </div>
-            </div>
-            <div class="ble-network-section">
-              <h4>MQTT 配置</h4>
-              <div class="ble-mqtt-fields">
-                <label class="ble-mqtt-host">MQTT 地址<input id="bleMqttHost" value="127.0.0.1" autocomplete="off" /></label>
-                <label>MQTT 端口<input id="bleMqttPort" type="number" min="1" max="65535" value="1883" /></label>
-                <label>用户名<input id="bleMqttUsername" autocomplete="off" /></label>
-                <label>密码<input id="bleMqttPassword" type="text" autocomplete="off" /></label>
-                <label>QoS<select id="bleMqttQos"><option value="0">0</option><option value="1">1</option><option value="2">2</option></select></label>
-                <label>Keep Alive 秒数<input id="bleMqttKeepAlive" type="number" min="1" max="65535" value="60" /></label>
-                <label>TLS<select id="bleMqttTls"><option value="0">关闭</option><option value="1">开启</option></select></label>
-              </div>
-            </div>
-          </details>
           <div class="ble-connection-card shared-ble-connection ble-connection-card-primary" data-shared-ble-connection>
             <div class="subsection-title ble-connection-title">
               <div>
@@ -410,6 +382,34 @@
           </div>
           </div>
         </div>
+          <details class="ble-network-card" id="bleNetworkPanel">
+            <summary class="subsection-title ble-resource-summary">
+              <div>
+                <h3>设备入网参数</h3>
+                <p>仅用于 BLE 配网指令，不参与 MQTT 测试连接。</p>
+              </div>
+              <span>按需填写</span>
+            </summary>
+            <div class="ble-network-section">
+              <h4>WiFi 配置</h4>
+              <div class="ble-network-fields">
+                <label>WiFi SSID<input id="wifiSsid" placeholder="门锁需要连接的 WiFi" autocomplete="off" /></label>
+                <label>WiFi 密码<input id="wifiPassword" type="text" placeholder="WiFi 认证密码" autocomplete="off" /></label>
+              </div>
+            </div>
+            <div class="ble-network-section">
+              <h4>MQTT 配置</h4>
+              <div class="ble-mqtt-fields">
+                <label class="ble-mqtt-host">MQTT 地址<input id="bleMqttHost" value="127.0.0.1" autocomplete="off" /></label>
+                <label>MQTT 端口<input id="bleMqttPort" type="number" min="1" max="65535" value="1883" /></label>
+                <label>用户名<input id="bleMqttUsername" autocomplete="off" /></label>
+                <label>密码<input id="bleMqttPassword" type="text" autocomplete="off" /></label>
+                <label>QoS<select id="bleMqttQos"><option value="0">0</option><option value="1">1</option><option value="2">2</option></select></label>
+                <label>Keep Alive 秒数<input id="bleMqttKeepAlive" type="number" min="1" max="65535" value="60" /></label>
+                <label>TLS<select id="bleMqttTls"><option value="0">关闭</option><option value="1">开启</option></select></label>
+              </div>
+            </div>
+          </details>
         </div>
       </section>
       <details class="ble-resource-panel panel hidden" id="bleResourcePanel">
