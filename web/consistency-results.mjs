@@ -18,10 +18,12 @@ export function consistencyRecord(record, context = {}) {
     };
   });
   const resultCategory = record.resultCategory === "failed" ? "verification-mismatch" : record.resultCategory || (record.passed ? "passed" : "verification-mismatch");
+  const parameterText = record.parameters?.permissionCode ? `本次测试密码：${record.parameters.permissionCode}；` : record.parameters?.openTimeoutSeconds != null ? `本次开门超时：${record.parameters.openTimeoutSeconds} 秒；` : "";
   return {
+    parameters: record.parameters || {},
     id: record.id, name: record.title, category: record.category,
     status: verdictStatus({ passed: record.passed, resultCategory }), resultCategory,
-    message: record.error || record.message || (record.passed ? "各步骤应答及跨协议回查均符合预期" : "步骤校验未通过"),
+    message: parameterText + (record.error || record.message || (record.passed ? "各步骤应答及跨协议回查均符合预期" : "步骤校验未通过")),
     error: record.error || "", elapsedMs: record.elapsedMs ?? timeline.reduce((sum, step) => sum + step.elapsedMs, 0),
     time: record.time || context.time || "", uuid: context.uuid || "", modelId: context.modelId || "",
     cmd: "BLE/MQTT 一致性", timeline,

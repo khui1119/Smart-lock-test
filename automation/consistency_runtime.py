@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import secrets
 import threading
 import time
 import uuid
@@ -80,7 +81,7 @@ def _supported_models(case):
 def list_consistency_cases():
     return [{"id": case.id, "title": case.title, "category": case.category, "defaultSelected": case.kind != "permission",
              "description": "BLE 新增 → MQTT 回查并删除；MQTT 新增 → BLE 回查并删除" if case.kind == "permission" else "仅查询两端当前配置" if case.kind == "query" else "MQTT 修改 → MQTT 查询 → BLE 查询 → BLE 修改 → BLE 查询 → MQTT 查询",
-             "requiredParameters": list(case.required_parameters), "requiredCapabilities": list(case.required_capabilities),
+             "requiredParameters": [], "requiredCapabilities": list(case.required_capabilities),
              "supportedModels": _supported_models(case)} for case in CONSISTENCY_CASES]
 
 
@@ -213,7 +214,8 @@ class ConsistencySession:
                 record.update(resultCategory="not-supported" if "not-supported" in decision.result_statuses else "blocked", error=decision.reason or "型号能力不支持或待确认")
                 return record
             if case.kind == "permission":
-                code = str(self.body.get("permissionCode") or "").strip()
+                code = str(self.body.get("permissionCode") or f"{secrets.randbelow(900000) + 100000}").strip()
+                record["parameters"] = {"permissionCode": code}
                 if len(code) != 6 or not code.isascii() or not code.isdigit():
                     record.update(resultCategory="skipped", error="请填写 6 位专用权限测试密码，本用例已跳过")
                     return record
@@ -221,7 +223,11 @@ class ConsistencySession:
                     record.update(resultCategory="skipped", error="测试密码已存在，未修改该权限")
                     return record
             else:
-                self._config_case(case, mqtt_session_id)
+                timeout = self.body.get("openTimeoutSeconds")
+                if case.kind == "config" and case.mqtt_field == "openTimeout":
+                    timeout = timeout if timeout is not None else secrets.randbelow(56) + 5
+                    record["parameters"] = {"openTimeoutSeconds": timeout}
+                self._config_case(case, mqtt_session_id, timeout)
             record.update(passed=True, resultCategory="passed")
         except Exception as exc:
             record["error"] = str(exc)
@@ -236,7 +242,7 @@ class ConsistencySession:
             raise protocol.ProtocolError("配置回查缺少整数状态字段")
         return value
 
-    def _config_case(self, case, session_id):
+    def _config_case(self, case, session_id, open_timeout_seconds=None):
         tolerance = 5 if case.mqtt_field == "sysTime" else 0
         def query(transport, expected=None, check=False):
             call = (lambda: self._run_ble(case.ble_query_case)) if transport == "ble" else (lambda: self._run_mqtt(session_id, "getConfig", case.mqtt_section, case.mqtt_case_id))
@@ -246,7 +252,7 @@ class ConsistencySession:
             expected = query("ble")
             query("mqtt", expected, True)
             return
-        expected = int(time.time()) if tolerance else int(self.body.get("openTimeoutSeconds", 20)) if case.mqtt_field == "openTimeout" else case.expected
+        expected = int(time.time()) if tolerance else int(open_timeout_seconds if open_timeout_seconds is not None else secrets.randbelow(56) + 5) if case.mqtt_field == "openTimeout" else case.expected
         if case.mqtt_field == "openTimeout" and not 1 <= expected <= 65535:
             raise protocol.ProtocolError("开门超时时间必须为 1~65535 秒")
         for transport in ("mqtt", "ble"):

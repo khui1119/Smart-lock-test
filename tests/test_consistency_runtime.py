@@ -98,7 +98,7 @@ def test_all_consistency_cases_use_executable_presets_and_verify_actual_values(m
 
 def test_unsupported_model_and_missing_password_send_nothing(monkeypatch):
     case = runtime.PERMISSION_CASES[0]
-    for body in ({'modelId': 'L001'}, {'permissionCode': ''}, {'permissionCode': 'bad'}):
+    for body in ({'modelId': 'L001'}, {'permissionCode': 'bad'}):
         session,device = session_for(monkeypatch, **body)
         result = session._run_case(case, 'mqtt')
         assert result['resultCategory'] in {'not-supported', 'skipped'}
@@ -220,3 +220,19 @@ def test_execution_events_include_real_time_level_and_response_summary(monkeypat
     assert any(event['kind'] == 'ok' and 'code=000000' in event['message'] for event in events)
     assert any(event['kind'] == 'ok' and 'status=0x00' in event['message'] for event in events)
     assert all('返回' in event['message'] and 'ms' in event['message'] for event in events if event['kind'] == 'ok')
+
+
+def test_random_parameters_generated_and_used_without_manual_input(monkeypatch):
+    session, device = session_for(monkeypatch)
+    session.body.pop('permissionCode')
+    session.body.pop('openTimeoutSeconds')
+    monkeypatch.setattr(runtime.secrets, 'randbelow', lambda limit: limit-1)
+    result = session._run_case(runtime.CONFIG_CASES[0], 'mqtt')
+    assert result['passed']
+    assert result['parameters']['openTimeoutSeconds'] == 60
+    assert device.config[21] == 60
+    result = session._run_case(runtime.PERMISSION_CASES[0], 'mqtt')
+    assert result['passed']
+    assert result['parameters']['permissionCode'] == '999999'
+    assert device.permissions == {}
+    assert any(call[0] == 'mqtt' and call[1] == 'insertPermission' and call[2]['code'] == '999999' for call in device.calls)

@@ -72,7 +72,7 @@ def test_consistency_page_reuses_protocol_automation_layout():
     assert 'id="consistencyResults" class="result-list"' in index
     assert 'id="consistencyLog" class="event-log"' in index
     assert "grid-template-columns: 310px minmax(0, 1fr)" in styles
-    assert 'id="consistencyOpenTimeoutSeconds"' in index
+    assert 'id="consistencyOpenTimeoutSeconds"' not in index
     assert index.count('data-shared-ble-connection') == 3
     assert 'src="/shared-ble-connection.mjs"' in index
     shared_ble = (ROOT / "web" / "shared-ble-connection.mjs").read_text(encoding="utf-8")
@@ -91,7 +91,7 @@ def test_consistency_page_reuses_protocol_automation_layout():
     mqtt_grid_start = index.index('aria-label="MQTT 连接参数"')
     mqtt_grid_end = index.index('</div>', mqtt_grid_start)
     assert 'consistencyOpenTimeoutSeconds' not in index[mqtt_grid_start:mqtt_grid_end]
-    assert index.index('id="consistencyOpenTimeoutSeconds"') > mqtt_grid_end
+    assert 'id="consistencyPermissionCode"' not in index
 
     for field_ids in (
         ("host", "port", "username", "password", "uuid", "mqttDeviceProfile", "timeout"),
