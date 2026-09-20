@@ -77,9 +77,9 @@ def test_mqtt_model_selectors_only_offer_001_and_002():
     assert '["001", "002"].includes(item.modelId)' in consistency
 
 
-def test_ble_custom_entry_is_available_without_expanding_builtin_resource_scope():
+def test_ble_custom_entry_and_model_scoped_resource_controls_are_available():
     app = ROOT.joinpath("web", "app.js").read_text(encoding="utf-8")
     assert 'fields.bleOpenCustomCaseDialog.classList.toggle("hidden", mqttMode)' in app
     assert 'state.cases = [...state.bleSourceCases, ...customCases]' in app
-    assert 'fields.bleResourceType1FileField?.classList.add("hidden")' in app
-    assert 'fields.bleResourceType2FileField?.classList.add("hidden")' in app
+    assert '!type1Case || !deviceProfileManager.evaluateCase(type1Case).sendAllowed' in app
+    assert '!type2Case || !deviceProfileManager.evaluateCase(type2Case).sendAllowed' in app

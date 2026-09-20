@@ -368,12 +368,13 @@ class Handler(BaseHTTPRequestHandler):
             self.write_json({"presets": COMMAND_PRESETS, "safeBatch": safe_batch, "cases": cases})
             return
         if parsed.path == "/api/ble/presets":
-            presets = {key: BLE_PRESETS[key] for key in SUPPORTED_BLE_CASE_IDS}
-            safe_batch = [key for key, value in presets.items() if not is_dangerous_ble_preset(key, value) and not value.get("allowInvalid")]
+            presets = BLE_PRESETS
+            cases = list_ble_cases("002")
+            safe_batch = [item["id"] for item in cases if item["defaultSelected"] and item["direction"] != "event"]
             self.write_json({
                 "presets": presets,
                 "safeBatch": safe_batch,
-                "cases": list_ble_cases(),
+                "cases": cases,
                 "firmwareProfiles": ble_firmware_profiles_payload(),
             })
             return

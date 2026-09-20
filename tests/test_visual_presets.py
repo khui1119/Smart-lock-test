@@ -48,7 +48,7 @@ def test_integrated_automation_cases_are_in_existing_protocol_catalogs():
     assert "advanced.bleResource" not in ble
 
 
-def test_ble_presets_endpoint_only_returns_supported_cases():
+def test_ble_presets_endpoint_returns_model_scoped_complete_catalog():
     payload = {}
     handler = object.__new__(visual_runner.Handler)
     handler.path = "/api/ble/presets"
@@ -56,9 +56,12 @@ def test_ble_presets_endpoint_only_returns_supported_cases():
 
     handler.do_GET()
 
-    assert set(payload["presets"]) == set(SUPPORTED_BLE_CASE_IDS)
-    assert {item["id"] for item in payload["cases"]} == set(SUPPORTED_BLE_CASE_IDS)
-    assert not any(preset.get("physicalScenario") for preset in payload["presets"].values())
+    assert set(SUPPORTED_BLE_CASE_IDS) < set(payload["presets"])
+    assert "whitelist.queryPassword" in payload["presets"]
+    assert "config.openTimeout20s" in payload["presets"]
+    assert "config.openTimeout20s" not in {item["id"] for item in payload["cases"]}
+    for item in payload["cases"]:
+        assert item["supportedModels"] == ([] if item["id"] in SUPPORTED_BLE_CASE_IDS else ["002"])
 
 
 def test_advanced_mqtt_request_does_not_reuse_robot_event_timeout():

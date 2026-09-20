@@ -1248,10 +1248,7 @@ CASE_RUN_ORDER = {
     "control.reset": 999990,
 }
 
-# The BLE protocol page intentionally exposes only the device commands that
-# are confirmed for the current product scope.  Keep this server-owned set as
-# the single execution/catalog boundary so stale pages and saved custom cases
-# cannot reach removed commands.
+# Compact catalog retained for models other than 002.
 SUPPORTED_BLE_CASE_IDS = frozenset({
     "devInfo.queryStatus",
     "devInfo.queryBindStatus",
@@ -1280,6 +1277,12 @@ SUPPORTED_BLE_CASE_IDS = frozenset({
 
 BLE_FULL_FLOW_REPLACEMENTS.clear()
 
+
+def ble_case_ids_for_model(model_id: str = "") -> frozenset[str]:
+    if normalize_ble_device_id(model_id) == "002":
+        return frozenset({**BLE_PRESETS, **BLE_EVENT_PRESETS})
+    return SUPPORTED_BLE_CASE_IDS
+
 for _case_id, _preset in COMMAND_PRESETS.items():
     _preset["requiredCapabilities"] = required_capabilities_for_case(
         "mqtt",
@@ -1287,6 +1290,7 @@ for _case_id, _preset in COMMAND_PRESETS.items():
     )
 
 for _case_id, _preset in {**BLE_PRESETS, **BLE_EVENT_PRESETS}.items():
+    _preset["supportedModels"] = [] if _case_id in SUPPORTED_BLE_CASE_IDS else ["002"]
     _preset["requiredCapabilities"] = required_capabilities_for_case(
         "ble",
         _case_id,
@@ -1486,11 +1490,11 @@ def ble_case_suites(key: str, preset: dict[str, Any]) -> list[str]:
     return [BLE_SUITE_PROTOCOL, BLE_SUITE_FULL]
 
 
-def list_ble_cases() -> list[dict[str, Any]]:
+def list_ble_cases(model_id: str = "") -> list[dict[str, Any]]:
     visible_presets = [
         (key, preset)
         for key, preset in {**BLE_PRESETS, **BLE_EVENT_PRESETS}.items()
-        if key in SUPPORTED_BLE_CASE_IDS and not preset.get("internal")
+        if key in ble_case_ids_for_model(model_id) and not preset.get("internal")
     ]
     default_run_orders = {key: index * 100 for index, (key, _preset) in enumerate(visible_presets)}
     visible_by_key = {key: preset for key, preset in visible_presets}
@@ -1542,6 +1546,7 @@ def list_ble_cases() -> list[dict[str, Any]]:
                 "cmd": "*" if command < 0 else f"0x{command:02X}",
                 "matchData": preset.get("dataHex") or preset.get("tlv") or [],
                 "requiredCapabilities": list(preset.get("requiredCapabilities") or []),
+                "supportedModels": [] if key in SUPPORTED_BLE_CASE_IDS else ["002"],
                 "allowInvalid": allow_invalid,
                 "physicalScenario": preset.get("physicalScenario"),
                 "physicalDigit": preset.get("physicalDigit"),

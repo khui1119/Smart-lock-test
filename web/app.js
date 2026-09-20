@@ -996,7 +996,7 @@ function bleFirmwareLabels() {
 }
 
 function updateBleUpgradeUi() {
-  const labels = { ...bleFirmwareLabels(), type0: "蓝牙固件" };
+  const labels = bleFirmwareLabels();
   const type0Label = fields.bleResourceType0FileField?.querySelector("[data-ble-resource-label]");
   const type1Label = fields.bleResourceType1FileField?.querySelector("[data-ble-resource-label]");
   const type2Label = fields.bleResourceType2FileField?.querySelector("[data-ble-resource-label]");
@@ -1016,9 +1016,10 @@ function updateBleUpgradeUi() {
     "hidden",
     !type2Case || !deviceProfileManager.evaluateCase(type2Case).sendAllowed,
   );
-  fields.bleResourceType1FileField?.classList.add("hidden");
-  fields.bleResourceType2FileField?.classList.add("hidden");
-  if (type0Case) type0Case.title = "升级蓝牙固件";
+  fields.bleResourceType1FileField?.classList.toggle(
+    "hidden", !type1Case || !deviceProfileManager.evaluateCase(type1Case).sendAllowed,
+  );
+  if (type0Case) type0Case.title = `升级${labels.type0}`;
   if (type1Case) type1Case.title = `资源传输完整流程：0x01 ${labels.type1}`;
   if (type2Case) type2Case.title = `资源传输完整流程：0x02 ${labels.type2}`;
   if (state.protocol === "ble") renderCases();
@@ -1733,6 +1734,7 @@ function buildRequest(caseId) {
     return {
       caseId,
       direction: "ble",
+      modelId: device?.modelId || "",
       cmd: command < 0 ? "*" : `0x${command.toString(16).padStart(2, "0").toUpperCase()}`,
       uuid: String(device?.sn || fields.uuid.value || "").trim(),
       timeout: Number(fields.bleTimeout.value || 5),

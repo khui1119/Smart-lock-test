@@ -199,6 +199,15 @@ export function evaluateCaseCapabilities(item, profile, source = "") {
     capability,
     status: normalizedProfile.capabilities[capability] || "unknown",
   }));
+  if (Array.isArray(item?.supportedModels) && item.supportedModels.length
+      && !item.supportedModels.includes(normalizedProfile.modelId)) {
+    return {
+      status: "not-supported", sendAllowed: false, modelId: normalizedProfile.modelId,
+      profileVersion: normalizedProfile.profileVersion, source: text(source), requiredCapabilities,
+      resultStatuses: ["not-supported"], capabilityDecisions: decisions, decisions,
+      reasons: ["此测试项不属于当前型号的协议目录"],
+    };
+  }
   const unsupported = decisions.filter((decision) => decision.status === "unsupported");
   const unknown = decisions.filter((decision) => decision.status !== "supported" && decision.status !== "unsupported");
   const reasons = [

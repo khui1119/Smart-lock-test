@@ -9,7 +9,7 @@ from typing import Any, Callable
 import ble_protocol
 import mqtt_protocol as protocol
 from automation.connection_parameters import normalize_ble_connection
-from automation.cases import BLE_PRESETS, BLE_RESOURCE_FILE_TYPES, SUPPORTED_BLE_CASE_IDS
+from automation.cases import BLE_PRESETS, BLE_RESOURCE_FILE_TYPES, SUPPORTED_BLE_CASE_IDS, ble_case_ids_for_model
 from automation.ble_profiles import BLE_MANUFACTURER_MODELS, ble_firmware_target
 from automation.device_profiles import ProfileError, load_device_profile_catalog
 from automation.custom_case_catalog import load_custom_case_catalog
@@ -81,8 +81,26 @@ def custom_ble_preset_for_request(case_id: str, request: dict[str, Any]) -> dict
     }
 
 
+def ble_request_case_ids(request: dict[str, Any]) -> frozenset[str]:
+    with BLE_SESSIONS_LOCK:
+        session = BLE_SESSIONS.get(request.get("sessionId"))
+    if session is not None:
+        try:
+            resolution = load_device_profile_catalog(strict=True).resolve_manufacturer(
+                getattr(session, "manufacturer_id", None)
+            )
+            model_id = resolution.profile.model_id if resolution.profile else ""
+        except ProfileError:
+            model_id = ""
+    else:
+        # Offline frame previews may select a model; execution still requires
+        # the actual session manufacturer and capability checks below.
+        model_id = str(request.get("modelId") or "")
+    return ble_case_ids_for_model(model_id)
+
+
 def ble_preset_for_request(case_id: str, request: dict[str, Any]) -> dict[str, Any] | None:
-    if case_id not in SUPPORTED_BLE_CASE_IDS:
+    if case_id not in ble_request_case_ids(request):
         return custom_ble_preset_for_request(case_id, request)
     preset = BLE_PRESETS.get(case_id)
     if not preset:
@@ -1298,7 +1316,7 @@ def poll_ble_listen_session(request: dict[str, Any]) -> dict[str, Any]:
 
 def ble_case_eligibility(request: dict[str, Any]) -> dict[str, Any]:
     case_id = str(request.get("caseId") or "").strip()
-    preset = BLE_PRESETS.get(case_id) if case_id in SUPPORTED_BLE_CASE_IDS else None
+    preset = BLE_PRESETS.get(case_id) if case_id in ble_request_case_ids(request) else None
     custom_error = ""
     if preset is None:
         try:

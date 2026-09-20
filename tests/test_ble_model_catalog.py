@@ -1,0 +1,111 @@
+"""002 must receive its catalog, not the compact 004-family catalog."""
+import json
+import subprocess
+from types import SimpleNamespace
+
+import pytest
+
+from automation import ble_runtime
+from automation.case_definitions import BLE_PRESETS, SUPPORTED_BLE_CASE_IDS, list_ble_cases
+from automation.device_profile_service import device_profile_catalog_payload
+from test_device_profile_domain import ROOT
+
+EXTRA_CASES = ['whitelist.addPassword', 'whitelist.queryPassword', 'access.queryRecords',
+               'net.configWifiMqtt', 'config.queryAutoLock', 'resource.type1.full', 'resource.type2.full']
+
+
+def test_full_catalog_retains_compact_scope_metadata():
+    compact = {case['id'] for case in list_ble_cases()}
+    full = {case['id']: case for case in list_ble_cases('002')}
+    assert compact == SUPPORTED_BLE_CASE_IDS
+    assert len(full) > 100
+    assert set(EXTRA_CASES) <= full.keys()
+    for case_id, case in full.items():
+        assert case['supportedModels'] == ([] if case_id in compact else ['002'])
+    assert {c['id'] for c in list_ble_cases('004_FP')} == compact
+    assert 'config.openTimeout20s' not in full  # internal readback request
+
+
+def test_real_catalog_filtered_with_real_profiles_matches_each_model():
+    cases = list_ble_cases('002')
+    profiles = device_profile_catalog_payload()['profiles']
+    script = """
+import fs from 'node:fs';
+import {evaluateCaseCapabilities} from './web/device-profile-domain.mjs';
+const {cases,profiles}=JSON.parse(fs.readFileSync(0,'utf8'));
+console.log(JSON.stringify(Object.fromEntries(profiles.map(profile=>[profile.modelId,
+  cases.filter(item=>evaluateCaseCapabilities(item,profile).sendAllowed).map(item=>item.id)]))));
+"""
+    completed = subprocess.run(['node', '--input-type=module', '--eval', script],
+        input=json.dumps({'cases':cases,'profiles':profiles}), cwd=ROOT,
+        capture_output=True, text=True, encoding='utf-8', check=True)
+    result = json.loads(completed.stdout)
+    assert set(EXTRA_CASES) <= set(result['002'])
+    assert 'bind.bindApp' not in result['002']
+    for model in ('001', '004_FP', 'K004'):
+        assert set(result[model]) <= SUPPORTED_BLE_CASE_IDS
+        assert not (set(EXTRA_CASES) & set(result[model]))
+    assert 'config.setBleAdvertise' in result['002']
+    assert 'config.setBleAdvertise' not in result['004_FP']
+
+
+@pytest.mark.parametrize('case_id', ['whitelist.queryPassword', 'access.queryRecords', 'config.queryAutoLock', 'config.openTimeout20s'])
+def test_002_build_and_execute_gate_use_actual_session(case_id, monkeypatch):
+    monkeypatch.setitem(ble_runtime.BLE_SESSIONS, '002-session', SimpleNamespace(manufacturer_id=4))
+    request = {'caseId':case_id,'sessionId':'002-session','modelId':'004_FP','ble':{'headerMode':'none'}}
+    assert ble_runtime.ble_case_eligibility(request)['sendAllowed'] is True
+    assert ble_runtime.build_ble_message(request)['ok'] is True
+    monkeypatch.setattr(ble_runtime, 'run_ble_visual_case', lambda _: {'ok':True,'received':[]})
+    result = ble_runtime.run_ble_visual_case_with_profile(request)
+    assert result['ok'] and result['eligibility']['modelId'] == '002'
+    monkeypatch.setitem(ble_runtime.BLE_SESSIONS, '004-session', SimpleNamespace(manufacturer_id=21))
+    request.update(sessionId='004-session',modelId='002')
+    assert ble_runtime.ble_case_eligibility(request)['sendAllowed'] is False
+    assert ble_runtime.run_ble_visual_case_with_profile(request)['sent'] is False
+
+
+def test_002_offline_preview_and_non_002_protection():
+    assert ble_runtime.build_ble_message({'caseId':'whitelist.queryPassword','modelId':'002'})['ok']
+    from ble_protocol import ProtocolError
+    with pytest.raises(ProtocolError):
+        ble_runtime.build_ble_message({'caseId':'whitelist.queryPassword','modelId':'004_FP'})
+
+
+def test_restored_verification_dependencies_exist_in_002_catalog():
+    from test_ble_empty_query_results import run_judgement
+    ids = [case['id'] for case in list_ble_cases('002')]
+    references = run_judgement(f'{json.dumps(ids)}.flatMap(id=>buildBleVerificationRequests({{id}},{{presets:{{}},buildRequest:caseId=>({{caseId}})}}).map(v=>v.request.caseId))')
+    assert set(references) <= set(BLE_PRESETS)
+
+
+def test_rendered_protocol_list_changes_with_real_model_catalog():
+    script = r"""
+import fs from 'node:fs';
+import vm from 'node:vm';
+import assert from 'node:assert/strict';
+import {evaluateCaseCapabilities} from './web/device-profile-domain.mjs';
+const {cases,profiles}=JSON.parse(fs.readFileSync(0,'utf8'));
+let profile,shown=[];
+const context=vm.createContext({state:{protocol:'ble',cases},fields:{caseList:{},reportCaseList:{}},activeSuite:()=> 'protocol',
+ deviceProfileManager:{evaluateCase:item=>evaluateCaseCapabilities(item,profile)},
+ renderCommandCaseGroups:(_,items)=>shown=items.map(x=>x.id),renderCaseGroups:()=>{},updateBleAdvertiseUi:()=>{}});
+const source=fs.readFileSync('web/app.js','utf8');
+for(const name of ['renderCases','caseSupportsActiveSuite','isMonitorCase']){
+ const start=source.indexOf(`function ${name}(`),end=source.indexOf('\nfunction ',start+1);vm.runInContext(source.slice(start,end),context);
+}
+const counts={};
+for(const model of ['004_FP','002','004_FP']){
+ profile=profiles.find(p=>p.modelId===model);vm.runInContext('renderCases()',context);counts[model]=shown.length;
+ assert.equal(shown.includes('whitelist.queryPassword'),model==='002');
+ assert.equal(shown.includes('access.queryRecords'),model==='002');
+ assert.equal(shown.includes('net.configWifiMqtt'),model==='002');
+ assert.equal(shown.includes('bind.bindApp'),model!=='002');
+}
+assert(counts['002']>counts['004_FP']+50);
+console.log(JSON.stringify(counts));
+"""
+    result = subprocess.run(['node', '--input-type=module', '--eval', script],
+        input=json.dumps({'cases':list_ble_cases('002'),'profiles':device_profile_catalog_payload()['profiles']}),
+        cwd=ROOT, capture_output=True, text=True, encoding='utf-8', check=True)
+    counts = json.loads(result.stdout)
+    assert counts['002'] > counts['004_FP']

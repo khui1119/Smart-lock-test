@@ -32,7 +32,7 @@
 
 ## 可见 BLE 用例与引用核对
 
-当前注册表有 23 个可见 BLE 用例。构建时每个用例由
+精简目录有 23 个可见 BLE 用例；002 的完整目录有 120 个，实际页面还会按能力及测试方案筛选。002 专属用例通过 supportedModels 元数据隔离，后端按实际连接型号放行。构建时每个用例由
 `required_capabilities_for_case` 产生 `requiredCapabilities`；离线测试覆盖全部
 用例，并验证每个引用都存在于能力目录。前后端运行时使用同一份 profile catalog。
 
