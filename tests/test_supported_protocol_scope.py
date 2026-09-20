@@ -74,7 +74,7 @@ def test_mqtt_model_selectors_only_offer_001_and_002():
     manager = ROOT.joinpath("web", "device-profile-manager.mjs").read_text(encoding="utf-8")
     consistency = ROOT.joinpath("web", "consistency.mjs").read_text(encoding="utf-8")
     assert '["001", "002"].includes(profile.modelId)' in manager
-    assert '["001", "002"].includes(item.modelId)' in consistency
+    assert '["001", "002"].includes(model)' in consistency
 
 
 def test_ble_custom_entry_and_model_scoped_resource_controls_are_available():

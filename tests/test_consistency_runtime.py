@@ -191,18 +191,30 @@ def test_start_uses_actual_ble_model_and_rejects_overlap(monkeypatch):
     from automation.ble_profiles import BLE_MANUFACTURER_MODELS
     from automation.device_profiles import load_device_profile_catalog
     manufacturer = load_device_profile_catalog().resolve_model('002').profile.manufacturer_id
-    ble = SimpleNamespace(manufacturer_id=manufacturer, status=lambda: {'connected': True, 'authenticated': True})
+    ble = SimpleNamespace(connection_metadata={"matchedDevice": {"sn": "ABC123"}}, manufacturer_id=manufacturer, status=lambda: {'connected': True, 'authenticated': True})
     monkeypatch.setitem(ble_runtime.BLE_SESSIONS, 'mock', ble)
     monkeypatch.setattr(runtime, '_SESSIONS', {})
     monkeypatch.setattr(runtime.ConsistencySession, 'start', lambda self: None)
     body = {'broker': {'host': 'localhost'}, 'bleSessionId': 'mock', 'uuid': 'test-device', 'modelId': '001', 'caseIds': ['query.sound']}
-    with pytest.raises(mqtt_protocol.ProtocolError, match='不一致'):
-        runtime.start_consistency_session(body)
-    body['modelId'] = 'L002'
     result = runtime.start_consistency_session(body)
     assert runtime._SESSIONS[result['sessionId']].body['modelId'] == '002'
+    assert runtime._SESSIONS[result['sessionId']].body['uuid'] == 'ABC123'
+    assert result['uuid'] == 'ABC123' and result['total'] == 1
     with pytest.raises(mqtt_protocol.ProtocolError, match='正在运行'):
         runtime.start_consistency_session(body)
+    runtime._SESSIONS.clear()
+    body.pop('uuid')
+    body.pop('modelId')
+    assert runtime.start_consistency_session(body)['uuid'] == 'ABC123'
+    runtime._SESSIONS.clear()
+    ble.connection_metadata = {}
+    with pytest.raises(mqtt_protocol.ProtocolError, match='缺少设备 SN'):
+        runtime.start_consistency_session(body)
+    ble.status = lambda: {'connected': False, 'authenticated': True}
+    with pytest.raises(mqtt_protocol.ProtocolError, match='连接并认证'):
+        runtime.start_consistency_session(body)
+    assert not runtime._SESSIONS
+
 
 
 def test_dynamic_permission_data_cannot_change_case_constraint_kind():

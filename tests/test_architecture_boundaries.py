@@ -95,7 +95,7 @@ def test_consistency_page_reuses_protocol_automation_layout():
 
     for field_ids in (
         ("host", "port", "username", "password", "uuid", "mqttDeviceProfile", "timeout"),
-        ("consistencyBroker", "consistencyBrokerPort", "consistencyUsername", "consistencyPassword", "consistencyUuid", "consistencyDeviceProfile", "consistencyTimeout"),
+        ("consistencyBroker", "consistencyBrokerPort", "consistencyUsername", "consistencyPassword", "consistencyTimeout"),
         ("wifiBlockingBroker", "wifiBlockingBrokerPort", "wifiBlockingUsername", "wifiBlockingPassword", "wifiBlockingUuid"),
         ("wifiMqttBroker", "wifiMqttBrokerPort", "wifiMqttUsername", "wifiMqttPassword", "wifiMqttUuid"),
         ("wifiStabilityBroker", "wifiStabilityBrokerPort", "wifiStabilityUsername", "wifiStabilityPassword", "wifiStabilityUuid"),

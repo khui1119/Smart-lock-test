@@ -21,7 +21,7 @@ const FALLBACK_SCHEMA = Object.freeze({
 export const MQTT_CONNECTION_GROUPS = Object.freeze([
   { id: "protocol", name: "MQTT 协议自动化", fields: { host: "host", port: "port", username: "username", password: "password", uuid: "uuid", modelId: "mqttDeviceProfile", timeout: "timeout" } },
   { id: "ble-provisioning", name: "BLE 设备入网参数", fields: { host: "bleMqttHost", port: "bleMqttPort", username: "bleMqttUsername", password: "bleMqttPassword" } },
-  { id: "consistency", name: "BLE/MQTT 一致性", fields: { host: "consistencyBroker", port: "consistencyBrokerPort", username: "consistencyUsername", password: "consistencyPassword", uuid: "consistencyUuid", modelId: "consistencyDeviceProfile", timeout: "consistencyTimeout" } },
+  { id: "consistency", name: "BLE/MQTT 一致性", fields: { host: "consistencyBroker", port: "consistencyBrokerPort", username: "consistencyUsername", password: "consistencyPassword", timeout: "consistencyTimeout" } },
   { id: "mqtt-blocking", name: "MQTT 消息堵塞", fields: { host: "wifiBlockingBroker", port: "wifiBlockingBrokerPort", username: "wifiBlockingUsername", password: "wifiBlockingPassword", uuid: "wifiBlockingUuid" } },
   { id: "mqtt-concurrency", name: "MQTT 业务并发", fields: { host: "wifiMqttBroker", port: "wifiMqttBrokerPort", username: "wifiMqttUsername", password: "wifiMqttPassword", uuid: "wifiMqttUuid" } },
   { id: "wifi-stability", name: "WiFi 稳定性", fields: { host: "wifiStabilityBroker", port: "wifiStabilityBrokerPort", username: "wifiStabilityUsername", password: "wifiStabilityPassword", uuid: "wifiStabilityUuid" } },

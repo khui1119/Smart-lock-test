@@ -4,8 +4,6 @@ import { hydrateMqttConnectionDefaults, readMqttConnection } from "./shared-conn
 import {
   normalizeProfileCatalog,
   evaluateCaseCapabilities,
-  publishedProfileOptionLabel,
-  sortPublishedProfiles,
 } from "./device-profile-domain.mjs";
 
 const byId = (id) => document.getElementById(id);
@@ -39,12 +37,11 @@ function selectedCaseIds() {
 function config() {
   syncConnectionDefaults();
   const mqtt = readMqttConnection("consistency");
+  if (!window.sharedBleConnectionState?.connected || !window.sharedBleSessionId) throw new Error("请先连接并认证 BLE 设备");
   return {
-    uuid: mqtt.uuid,
     timeout: mqtt.timeout || 8,
     bleSessionId: window.sharedBleSessionId || "",
     caseIds: selectedCaseIds(),
-    modelId: mqtt.modelId,
     broker: mqtt,
   };
 }
@@ -56,14 +53,22 @@ function syncConnectionDefaults() {
 function renderCases() {
   const container = byId("consistencyCaseList");
   const groups = new Map();
-  const profile = profiles.find(item => item.modelId === byId("consistencyDeviceProfile").value);
+  const model = String(window.sharedBleConnectionState?.profile?.modelId || "").replace(/^L(?=00[12]$)/, "");
+  const profile = profiles.find(item => item.modelId === model);
+  if (!window.sharedBleConnectionState?.connected || !profile || !["001", "002"].includes(model)) {
+    container.innerHTML = '<p class="performance-hint">请连接支持 MQTT 的 BLE 设备后选择测试项。</p>';
+    renderRecords();
+    return;
+  }
   cases.filter(item => !evaluateCaseCapabilities(item, profile).resultStatuses.includes("not-supported")).forEach((item) => { if (!groups.has(item.category)) groups.set(item.category, []); groups.get(item.category).push(item); });
   container.innerHTML = [...groups].map(([category, items]) => `<section class="case-group"><div class="case-group-head"><h3>${escapeHtml(category)}</h3><div><button type="button" data-consistency-select-category="${escapeHtml(category)}">选择本类</button><button type="button" data-consistency-clear-category="${escapeHtml(category)}">清空本类</button></div></div>${items.map((item) => `<label class="case-row"><input type="checkbox" data-consistency-case="${escapeHtml(item.id)}"${item.defaultSelected ? " checked" : ""} /><span><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.description || "BLE 与 MQTT 写入、跨协议回查")}</small></span><span class="case-tags"><em class="workflow-tag">双向</em></span></label>`).join("")}</section>`).join("");
   container.querySelectorAll("[data-consistency-select-category],[data-consistency-clear-category]").forEach((button) => button.addEventListener("click", () => {
     const category = button.dataset.consistencySelectCategory || button.dataset.consistencyClearCategory;
     const checked = Boolean(button.dataset.consistencySelectCategory);
     cases.filter((item) => item.category === category).forEach((item) => { const input = container.querySelector(`[data-consistency-case="${item.id}"]`); if (input) input.checked = checked; });
+    renderRecords();
   }));
+  renderRecords();
 }
 
 function renderLog(lines) {
@@ -85,12 +90,12 @@ function showDetail(index, selected = false) {
 
 function setBusy(busy) {
   ["consistencyRun", "consistencyClear", "consistencySelectAll", "consistencySelectNone", "consistencyModelManager"].forEach(id => { byId(id).disabled = busy; });
-  workspace.querySelectorAll("[data-consistency-case], [data-consistency-select-category], [data-consistency-clear-category], .consistency-test-parameters input, #consistencyDeviceProfile").forEach(input => { input.disabled = busy; });
+  workspace.querySelectorAll("[data-consistency-case], [data-consistency-select-category], [data-consistency-clear-category]").forEach(input => { input.disabled = busy; });
 }
 
 function renderRecords() {
   const summary = consistencySummary(records);
-  byId("consistencySummary").innerHTML = [["已完成", summary.completed], ["通过", summary.passed], ["失败", summary.failed], ["已跳过 / 不支持", summary.skipped + summary.notSupported + summary.blocked]].map(([label, value]) => `<span><strong>${value}</strong>${label}</span>`).join("");
+  byId("consistencySummary").innerHTML = [["总数", runContext.total ?? selectedCaseIds().length], ["已完成", summary.completed], ["通过", summary.passed], ["失败", summary.failed], ["已跳过 / 不支持", summary.skipped + summary.notSupported + summary.blocked]].map(([label, value]) => `<span><strong>${value}</strong>${label}</span>`).join("");
   byId("consistencyExport").disabled = !records.length;
   if (renderedRecordCount === records.length) return;
   renderedRecordCount = records.length;
@@ -151,11 +156,6 @@ async function load() {
     renderCases();
     const catalog = normalizeProfileCatalog(await json("/api/device-profiles"));
     profiles = catalog.publishedProfiles;
-    sortPublishedProfiles(profiles)
-      .filter((item) => ["001", "002"].includes(item.modelId))
-      .forEach((item) => {
-      const option = document.createElement("option"); option.value = item.modelId; option.textContent = publishedProfileOptionLabel(item); byId("consistencyDeviceProfile").append(option);
-    });
     syncConnectionDefaults(); renderCases();
   } catch (error) { byId("consistencyMessage").textContent = error.message; }
 }
@@ -163,20 +163,18 @@ async function load() {
 byId("consistencyRun").addEventListener("click", async () => {
   setBusy(true); records = []; activeRecord = -1; renderedDetailKey = ""; renderedRecordCount = -1; clearedLogCount = 0; renderRecords(); renderLog([]); byId("consistencyState").textContent = "启动中";
   byId("consistencyReportLinks").replaceChildren();
-  try { const request = config(); runContext = { uuid: request.uuid, modelId: request.modelId, time: new Date().toLocaleString() }; sessionId = (await postJson("/api/consistency/start", request)).sessionId; poll(); }
+  try { const request = config(); runContext = { total: request.caseIds.length, time: new Date().toLocaleString() }; renderRecords(); const result = await postJson("/api/consistency/start", request); runContext = { ...runContext, uuid: result.uuid, modelId: result.modelId, total: result.total }; sessionId = result.sessionId; poll(); }
   catch (error) { byId("consistencyState").textContent = "失败"; byId("consistencyMessage").textContent = error.message; setBusy(false); }
 });
-byId("consistencySelectAll").addEventListener("click", () => workspace.querySelectorAll("[data-consistency-case]").forEach((input) => { input.checked = true; }));
-byId("consistencySelectNone").addEventListener("click", () => workspace.querySelectorAll("[data-consistency-case]").forEach((input) => { input.checked = false; }));
-byId("consistencyClear").addEventListener("click", () => { records = []; activeRecord = -1; renderedDetailKey = ""; renderedRecordCount = -1; renderRecords(); byId("consistencyReportLinks").replaceChildren(); });
+byId("consistencySelectAll").addEventListener("click", () => { workspace.querySelectorAll("[data-consistency-case]").forEach((input) => { input.checked = true; }); renderRecords(); });
+byId("consistencySelectNone").addEventListener("click", () => { workspace.querySelectorAll("[data-consistency-case]").forEach((input) => { input.checked = false; }); renderRecords(); });
+byId("consistencyClear").addEventListener("click", () => { runContext = {}; records = []; activeRecord = -1; renderedDetailKey = ""; renderedRecordCount = -1; renderRecords(); byId("consistencyReportLinks").replaceChildren(); });
 byId("consistencyClearLog").addEventListener("click", () => { clearedLogCount = logLines.length; renderLog([]); });
 byId("consistencyExport").addEventListener("click", exportReport);
 byId("consistencyRetryPoll").addEventListener("click", () => { byId("consistencyRetryPoll").hidden = true; poll(); });
-byId("consistencyDeviceProfile").addEventListener("change", () => { if (!sessionId) renderCases(); });
-window.addEventListener("shared-ble-connection-change", event => {
-  if (sessionId || !event.detail?.connected) return;
-  const model = String(event.detail.profile?.modelId || "").replace(/^L(?=00[12]$)/, "");
-  if (["001", "002"].includes(model)) { byId("consistencyDeviceProfile").value = model; renderCases(); }
+byId("consistencyCaseList").addEventListener("change", renderRecords);
+window.addEventListener("shared-ble-connection-change", () => {
+  if (!sessionId) renderCases();
 });
 byId("consistencyTab").addEventListener("click", syncConnectionDefaults);
 byId("consistencyModelManager").addEventListener("click", () => {

@@ -332,8 +332,6 @@ def start_consistency_session(body: dict[str, Any]) -> dict[str, Any]:
         if len(sessions) != 1:
             raise protocol.ProtocolError("请先在 BLE 自动化页面连接并认证唯一的门锁")
         body = dict(body, bleSessionId=sessions[0])
-    if not str(body.get("uuid") or "").strip():
-        raise protocol.ProtocolError("请填写设备 UUID")
     if not body.get("caseIds"):
         raise protocol.ProtocolError("请至少选择一个一致性验证项目")
     if not isinstance(body["caseIds"], list) or any(case_id not in {case.id for case in CONSISTENCY_CASES} for case_id in body["caseIds"]):
@@ -345,11 +343,12 @@ def start_consistency_session(body: dict[str, Any]) -> dict[str, Any]:
         raise protocol.ProtocolError("请先连接并认证 BLE 设备")
     catalog = load_device_profile_catalog(strict=True)
     actual = catalog.resolve_manufacturer(getattr(ble_session, "manufacturer_id", None)).profile
-    model = _canonical_model(body.get("modelId"))
     if not actual or actual.model_id not in {"001", "002"}:
         raise protocol.ProtocolError("当前 BLE 型号不支持 MQTT 一致性测试")
-    if model and model != actual.model_id:
-        raise protocol.ProtocolError("所选 MQTT 型号与实际 BLE 设备不一致")
+    matched = getattr(ble_session, "connection_metadata", {}).get("matchedDevice") or {}
+    body["uuid"] = str(matched.get("sn") or "").strip()
+    if not body["uuid"]:
+        raise protocol.ProtocolError("当前 BLE 连接缺少设备 SN，请重新扫描并连接")
     body["modelId"] = actual.model_id
     session = ConsistencySession(uuid.uuid4().hex[:8], body)
     with _LOCK:
@@ -357,7 +356,7 @@ def start_consistency_session(body: dict[str, Any]) -> dict[str, Any]:
             raise protocol.ProtocolError("已有一致性测试正在运行")
         _SESSIONS[session.session_id] = session
     session.start()
-    return {"ok": True, "sessionId": session.session_id}
+    return {"ok": True, "sessionId": session.session_id, "uuid": body["uuid"], "modelId": body["modelId"], "total": len(body["caseIds"])}
 
 
 def poll_consistency_session(body: dict[str, Any]) -> dict[str, Any]:
