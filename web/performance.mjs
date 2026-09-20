@@ -142,7 +142,9 @@ function setWorkspace(workspace) {
   if (workspace === "embedded-broker") { pageTitle.textContent = "MQTT Broker"; subtitle.textContent = "Mosquitto 运行管理、客户端状态与原生链路耗时追踪"; }
   window.dispatchEvent(new CustomEvent("platform-workspace-change", { detail: { workspace } }));
 }
-navButtons.forEach((button) => button.addEventListener("click", () => setWorkspace(button.dataset.workspace)));
+navButtons.forEach((button) => button.addEventListener("click", (event) => {
+  if (!event.defaultPrevented) setWorkspace(button.dataset.workspace);
+}));
 function bindPerformanceTabs(workspace) {
   const buttons = [...workspace.querySelectorAll("[data-performance-panel]")];
   const pages = [...workspace.querySelectorAll("[data-performance-page]")];

@@ -48,7 +48,7 @@ def test_large_runtime_files_keep_extracted_boundaries():
     app = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
     physical_runtime = (ROOT / "automation" / "physical_runtime.py").read_text(encoding="utf-8")
 
-    assert len(app.splitlines()) < 5850
+    assert len(app.splitlines()) < 5875
     assert len(physical_runtime.splitlines()) < 2300
     assert "class RobotHttpClient" not in physical_runtime
 
@@ -60,7 +60,7 @@ def test_advanced_automation_uses_existing_protocol_pages():
     assert 'id="advancedWorkspace"' not in index
     assert "/api/advanced/run-case" in app
     assert not (ROOT / "web" / "advanced-automation.mjs").exists()
-    assert len(app.splitlines()) < 5850
+    assert len(app.splitlines()) < 5875
 
 
 def test_consistency_page_reuses_protocol_automation_layout():

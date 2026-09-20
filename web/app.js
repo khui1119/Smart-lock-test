@@ -294,8 +294,16 @@ async function init() {
 }
 
 function bindActions() {
-  fields.mqttTab.addEventListener("click", () => switchProtocol("mqtt"));
-  fields.bleTab.addEventListener("click", () => switchProtocol("ble"));
+  [fields.mqttTab, fields.bleTab].forEach((button) => {
+    button.addEventListener("click", (event) => {
+      if (state.running || state.liveListenSessionId) {
+        event.preventDefault();
+        setStatus("请先停止当前任务再切换协议", "warn");
+        return;
+      }
+      switchProtocol(button.dataset.workspace);
+    }, { capture: true });
+  });
   fields.protocolSuite.addEventListener("click", () => switchAutomationSuite("protocol"));
   fields.fullSuite.addEventListener("click", () => switchAutomationSuite("full"));
   fields.selectAll.addEventListener("click", () => setCaseSelection(() => true));
@@ -448,22 +456,31 @@ async function restoreBleResources() {
   }
 }
 
+let caseLoadVersion = 0;
+
 async function loadCases() {
-  const response = await fetch(state.protocol === "ble" ? "/api/ble/presets" : "/api/presets");
+  const version = ++caseLoadVersion;
+  const protocol = state.protocol;
+  const isCurrent = () => version === caseLoadVersion && protocol === state.protocol;
+  const response = await fetch(protocol === "ble" ? "/api/ble/presets" : "/api/presets");
   const data = await response.json();
-  if (state.protocol === "mqtt") {
+  if (!isCurrent()) return false;
+  if (protocol === "mqtt") {
     state.mqttSourcePresets = data.presets || {};
     state.mqttSourceCases = data.cases || [];
     await loadMqttCaseCatalog();
+    if (!isCurrent()) return false;
     applyMqttCaseCatalog();
-    return;
+    return true;
   }
   state.bleSourcePresets = data.presets || {};
   state.bleSourceCases = data.cases || [];
   await loadBleCaseCatalog();
+  if (!isCurrent()) return false;
   applyBleCaseCatalog();
   state.bleFirmwareProfiles = data.firmwareProfiles || {};
   updateBleUpgradeUi();
+  return true;
 }
 
 function applyBleCaseCatalog() {
@@ -776,10 +793,6 @@ async function switchProtocol(protocol) {
     setStatus("请先停止当前任务再切换协议", "warn");
     return;
   }
-  if (state.bleSessionId && protocol !== "ble") {
-    setStatus("请先断开 BLE 设备再切换协议", "warn");
-    return;
-  }
   state.protocolResults[state.protocol] = {
     records: state.records,
     plannedTotal: state.plannedTotal,
@@ -805,7 +818,7 @@ async function switchProtocol(protocol) {
   fields.reportPanel.classList.toggle("hidden", false);
   fields.startLiveListen.classList.toggle("hidden", false);
   fields.stopLiveListen.classList.toggle("hidden", false);
-  await loadCases();
+  if (!await loadCases()) return;
   updateAutomationModeUi();
   renderCases();
   renderSummary();
@@ -869,8 +882,10 @@ function updateAutomationModeUi() {
   );
   const executableCount = visibleCases.filter((item) => deviceProfileManager.evaluateCase(item).sendAllowed).length;
   const physicalCount = visibleCases.filter((item) => item.physicalScenario).length;
-  fields.pageTitle.textContent = label;
-  fields.subtitle.textContent = description;
+  if (!document.getElementById("protocolWorkspace").classList.contains("hidden")) {
+    fields.pageTitle.textContent = label;
+    fields.subtitle.textContent = description;
+  }
   fields.commandPanelTitle.textContent = label;
   fields.commandPanelDescription.textContent = suite === "full"
     ? `共 ${visibleCases.length} 项，当前型号可执行 ${executableCount} 项，其中 ${physicalCount} 项调用机械臂。`
