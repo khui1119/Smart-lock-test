@@ -138,6 +138,10 @@ body {
 }
 
 .consistency-panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
   padding-bottom: 18px;
   border-bottom: 1px solid var(--line);
 }
@@ -152,13 +156,13 @@ body {
 }
 
 .consistency-form-grid {
-  grid-template-columns: minmax(220px, 1.35fr) minmax(220px, 1.35fr) minmax(120px, .65fr);
-  gap: 14px 16px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
 }
 
 .consistency-layout {
   display: grid;
-  grid-template-columns: minmax(300px, .9fr) minmax(0, 2fr);
+  grid-template-columns: 310px minmax(0, 1fr);
   gap: 12px;
   align-items: start;
   margin-top: 12px;
@@ -170,7 +174,14 @@ body {
 }
 
 .consistency-case-panel .case-list { max-height: calc(100vh - 330px); }
-.consistency-result-row { grid-template-columns: minmax(0, 1fr) auto; }
+.consistency-step { margin: 16px 0; }
+.consistency-log-entry { grid-template-columns: minmax(0, 1fr); }
+.consistency-step h3 { overflow-wrap: anywhere; font-size: 13px; }
+.consistency-step pre { max-height: 360px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.consistency-result-panel .result-layout { grid-template-columns: minmax(190px, 240px) minmax(0, 1fr); }
+.consistency-result-panel .performance-hint { padding: 10px; }
+.consistency-case-panel .case-row small { white-space: normal; }
+#consistencyReportLinks:empty { display: none; }
 
 .performance-workspace {
   display: grid;
@@ -2873,8 +2884,9 @@ pre {
   }
 
   .consistency-layout {
-    grid-template-columns: minmax(280px, .8fr) minmax(0, 1.5fr);
+    grid-template-columns: 1fr;
   }
+  .consistency-result-panel .result-layout { grid-template-columns: 1fr; }
 
   .ble-config-body,
   .ble-resource-grid,

@@ -111,6 +111,30 @@ def ble_preset_for_request(case_id: str, request: dict[str, Any]) -> dict[str, A
         if not 1 <= seconds <= 65535:
             raise ble_protocol.ProtocolError("开门超时时间必须为 1~65535 秒")
         preset["tlv"] = [{"tag": 0x15, "valueHex": seconds.to_bytes(2, "little").hex().upper()}]
+    if case_id == "config.setTime" and request.get("systemTime") is not None:
+        stamp = request["systemTime"]
+        if not isinstance(stamp, int) or isinstance(stamp, bool) or not 0 <= stamp < 2**40:
+            raise ble_protocol.ProtocolError("系统时间必须是有效整数时间戳")
+        preset["tlv"] = [{"tag": 0x06, "valueHex": stamp.to_bytes(5, "little").hex().upper()}]
+    if "permissionCode" in request and case_id in {"whitelist.addPassword", "whitelist.deletePassword", "whitelist.queryPassword", "whitelist.queryPrimaryAnyType"} | {f"whitelist.addPassword.{kind}" for kind in ("effectiveTime", "count", "period", "period2", "period3", "week", "combined")}:
+        from automation.ble_case_data import ble_query_credential
+        from automation.consistency_protocol import permission_ble_data
+        code = str(request["permissionCode"])
+        if len(code) != 6 or not code.isascii() or not code.isdigit():
+            raise ble_protocol.ProtocolError("权限测试密码必须是 6 位数字")
+        if case_id.startswith("whitelist.addPassword"):
+            data = request.get("permissionData") or {"code": code, "type": 0, "repeat": 0}
+            if data.get("code") != code:
+                raise ble_protocol.ProtocolError("权限数据与测试密码不一致")
+            variant = case_id.removeprefix("whitelist.addPassword").lstrip(".")
+            expected_repeat = {"": 0, "effectiveTime": 0, "count": 16, "period": 2, "period2": 4, "period3": 8, "week": 1, "combined": 31}[variant]
+            if data.get("repeat") != expected_repeat or (bool(data.get("beginTime") or data.get("endTime")) != (variant in {"effectiveTime", "combined"})):
+                raise ble_protocol.ProtocolError("权限规则与所选用例类型不一致")
+            preset["dataHex"] = permission_ble_data(data)
+        elif case_id == "whitelist.deletePassword":
+            preset["dataHex"] = "0006" + code.encode("ascii").hex().upper()
+        else:
+            preset["dataHex"] = ble_query_credential(code, 0xFF if case_id == "whitelist.queryPrimaryAnyType" else 0)
     if case_id == "config.setBleAdvertise":
         minimum = request.get("bleAdvertiseMin", 1000)
         maximum = request.get("bleAdvertiseMax", 2000)

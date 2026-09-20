@@ -1,6 +1,8 @@
+import { consistencyRecord, consistencySummary, renderConsistencyDetail, escapeHtml } from "./consistency-results.mjs";
 import { hydrateMqttConnectionDefaults, readMqttConnection } from "./shared-connection-parameters.mjs";
 import {
   normalizeProfileCatalog,
+  evaluateCaseCapabilities,
   publishedProfileOptionLabel,
   sortPublishedProfiles,
 } from "./device-profile-domain.mjs";
@@ -9,7 +11,12 @@ const byId = (id) => document.getElementById(id);
 const workspace = byId("consistencyWorkspace");
 let sessionId = "";
 let cases = [];
+let profiles = [];
 let records = [];
+let activeRecord = -1;
+let runContext = {};
+let logLines = [];
+let clearedLogCount = 0;
 
 async function json(url, options = {}) {
   const response = await fetch(url, options);
@@ -20,10 +27,6 @@ async function json(url, options = {}) {
 
 function postJson(url, body) {
   return json(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-}
-
-function escapeHtml(value) {
-  return String(value ?? "").replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]);
 }
 
 function selectedCaseIds() {
@@ -37,6 +40,7 @@ function config() {
     uuid: mqtt.uuid,
     timeout: mqtt.timeout || 8,
     bleSessionId: window.sharedBleSessionId || "",
+    permissionCode: byId("consistencyPermissionCode").value.trim(),
     openTimeoutSeconds: Number(byId("consistencyOpenTimeoutSeconds").value) || 20,
     caseIds: selectedCaseIds(),
     modelId: mqtt.modelId,
@@ -51,8 +55,9 @@ function syncConnectionDefaults() {
 function renderCases() {
   const container = byId("consistencyCaseList");
   const groups = new Map();
-  cases.forEach((item) => { if (!groups.has(item.category)) groups.set(item.category, []); groups.get(item.category).push(item); });
-  container.innerHTML = [...groups].map(([category, items]) => `<section class="case-group"><div class="case-group-head"><h3>${escapeHtml(category)}</h3><div><button type="button" data-consistency-select-category="${escapeHtml(category)}">选择本类</button><button type="button" data-consistency-clear-category="${escapeHtml(category)}">清空本类</button></div></div>${items.map((item) => `<label class="case-row"><input type="checkbox" data-consistency-case="${escapeHtml(item.id)}" checked /><span><strong>${escapeHtml(item.title)}</strong><small>BLE 写入 + 双端回查；MQTT 写入 + 双端回查</small></span><span class="case-tags"><em class="workflow-tag">双向</em></span></label>`).join("")}</section>`).join("");
+  const profile = profiles.find(item => item.modelId === byId("consistencyDeviceProfile").value);
+  cases.filter(item => !evaluateCaseCapabilities(item, profile).resultStatuses.includes("not-supported")).forEach((item) => { if (!groups.has(item.category)) groups.set(item.category, []); groups.get(item.category).push(item); });
+  container.innerHTML = [...groups].map(([category, items]) => `<section class="case-group"><div class="case-group-head"><h3>${escapeHtml(category)}</h3><div><button type="button" data-consistency-select-category="${escapeHtml(category)}">选择本类</button><button type="button" data-consistency-clear-category="${escapeHtml(category)}">清空本类</button></div></div>${items.map((item) => `<label class="case-row"><input type="checkbox" data-consistency-case="${escapeHtml(item.id)}"${item.defaultSelected ? " checked" : ""} /><span><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.description || "BLE 与 MQTT 写入、跨协议回查")}</small></span><span class="case-tags"><em class="workflow-tag">双向</em></span></label>`).join("")}</section>`).join("");
   container.querySelectorAll("[data-consistency-select-category],[data-consistency-clear-category]").forEach((button) => button.addEventListener("click", () => {
     const category = button.dataset.consistencySelectCategory || button.dataset.consistencyClearCategory;
     const checked = Boolean(button.dataset.consistencySelectCategory);
@@ -61,7 +66,7 @@ function renderCases() {
 }
 
 function renderLog(lines) {
-  byId("consistencyLog").innerHTML = lines.length ? lines.map((line) => `<p>${escapeHtml(line)}</p>`).join("") : '<p class="event-log-empty">等待执行测试</p>';
+  byId("consistencyLog").innerHTML = lines.length ? lines.map((line) => `<div class="event-log-entry consistency-log-entry"><span>${escapeHtml(line)}</span></div>`).join("") : '<p class="event-log-empty">等待执行测试</p>';
   byId("consistencyLog").scrollTop = byId("consistencyLog").scrollHeight;
 }
 
@@ -69,16 +74,45 @@ function showDetail(index) {
   const item = records[index];
   if (!item) return;
   byId("consistencyDetailTitle").textContent = item.title;
-  byId("consistencyDetail").textContent = JSON.stringify(item, null, 2);
-  workspace.querySelectorAll(".consistency-result-row").forEach((row, rowIndex) => row.classList.toggle("active", rowIndex === index));
+  activeRecord = index;
+  byId("consistencyDetail").innerHTML = renderConsistencyDetail(item, runContext);
+  workspace.querySelectorAll(".consistency-result-row").forEach((row, rowIndex) => { row.classList.toggle("active", rowIndex === index); row.setAttribute("aria-pressed", String(rowIndex === index)); });
+}
+
+function setBusy(busy) {
+  ["consistencyRun", "consistencyClear", "consistencySelectAll", "consistencySelectNone", "consistencyModelManager"].forEach(id => { byId(id).disabled = busy; });
+  workspace.querySelectorAll("[data-consistency-case], [data-consistency-select-category], [data-consistency-clear-category], .consistency-test-parameters input, #consistencyDeviceProfile").forEach(input => { input.disabled = busy; });
 }
 
 function renderRecords() {
-  const passed = records.filter((item) => item.passed).length;
-  byId("consistencySummary").innerHTML = records.length ? `<div><strong>${records.length}</strong><span>已完成</span></div><div><strong>${passed}</strong><span>通过</span></div><div><strong>${records.length - passed}</strong><span>失败</span></div>` : "";
-  byId("consistencyResults").innerHTML = records.map((item, index) => `<button type="button" class="result-row consistency-result-row ${item.passed ? "pass" : ""}" data-consistency-result="${index}"><span>${escapeHtml(item.title)}</span><strong>${item.passed ? "通过" : "失败"}</strong></button>`).join("");
-  workspace.querySelectorAll("[data-consistency-result]").forEach((button) => button.addEventListener("click", () => showDetail(Number(button.dataset.consistencyResult))));
-  if (records.length) showDetail(records.length - 1);
+  const summary = consistencySummary(records);
+  byId("consistencySummary").innerHTML = [["已完成", summary.completed], ["通过", summary.passed], ["失败", summary.failed], ["已跳过 / 不支持", summary.skipped + summary.notSupported + summary.blocked]].map(([label, value]) => `<span><strong>${value}</strong>${label}</span>`).join("");
+  byId("consistencyExport").disabled = !records.length;
+  byId("consistencyResults").innerHTML = records.length ? records.map((item, index) => {
+    const record = consistencyRecord(item);
+    return `<button type="button" class="result-row consistency-result-row ${item.passed ? "pass" : record.status !== "失败" ? "skip" : ""}" data-consistency-result="${index}" aria-pressed="${activeRecord === index}"><span>${escapeHtml(item.title)}</span><strong>${escapeHtml(record.status === "成功" ? "通过" : record.status)}</strong></button>`;
+  }).join("") : '<p class="performance-hint">选择左侧测试项后执行，结果将在这里显示。</p>';
+  workspace.querySelectorAll("[data-consistency-result]").forEach(button => button.addEventListener("click", () => showDetail(Number(button.dataset.consistencyResult))));
+  if (records.length) showDetail(activeRecord >= 0 && activeRecord < records.length ? activeRecord : records.length - 1);
+  else { byId("consistencyDetailTitle").textContent = "暂无结果"; byId("consistencyDetail").innerHTML = '<p class="performance-hint">选择结果查看每一步发送、回复和校验结论。</p>'; }
+}
+
+async function exportReport() {
+  if (!records.length) return;
+  const preview = window.open("", "_blank");
+  if (preview) preview.document.body.textContent = "正在生成测试报告…";
+  byId("consistencyExport").disabled = true;
+  try {
+    const snapshot = records.map(record => consistencyRecord(record, runContext));
+    const result = await postJson("/api/report", { protocol: "consistency", suite: "BLE/MQTT 一致性", records: snapshot });
+    if (preview && result.viewUrl) preview.location.replace(result.viewUrl);
+    byId("consistencyMessage").textContent = "报告已导出（HTML / Markdown / JSON）";
+    byId("consistencyReportLinks").innerHTML = [["HTML", result.html], ["Markdown", result.markdown], ["JSON", result.json]].map(([label,path]) => {
+      const name = String(path || "").split(/[\\/]/).at(-1);
+      return `<a href="/reports/${encodeURIComponent(name)}" target="_blank" rel="noopener" ${label === "HTML" ? "" : "download"}>${label} 报告</a>`;
+    }).join(" · ");
+  } catch (error) { if (preview) preview.close(); byId("consistencyMessage").textContent = `导出失败：${error.message}`; }
+  finally { byId("consistencyExport").disabled = !records.length; }
 }
 
 async function poll() {
@@ -87,15 +121,17 @@ async function poll() {
     const result = await postJson("/api/consistency/poll", { sessionId });
     records = result.records || [];
     renderRecords();
-    renderLog(result.lines || []);
+    logLines = result.lines || [];
+    renderLog(logLines.slice(clearedLogCount));
     byId("consistencyState").textContent = result.state === "completed" ? "完成" : result.state === "failed" ? "失败" : "运行中";
     byId("consistencyMessage").textContent = result.error || result.lines?.at(-1) || "运行中";
-    if (["completed", "failed"].includes(result.state)) { byId("consistencyRun").disabled = false; sessionId = ""; return; }
+    if (["completed", "failed"].includes(result.state)) { setBusy(false); sessionId = ""; return; }
     setTimeout(poll, 400);
   } catch (error) {
     byId("consistencyState").textContent = "失败";
     byId("consistencyMessage").textContent = error.message;
-    byId("consistencyRun").disabled = false;
+    byId("consistencyMessage").textContent += "；点击重试获取当前进度";
+    byId("consistencyRetryPoll").hidden = false;
   }
 }
 
@@ -104,22 +140,38 @@ async function load() {
     cases = (await json("/api/consistency/cases")).cases || [];
     renderCases();
     const catalog = normalizeProfileCatalog(await json("/api/device-profiles"));
-    sortPublishedProfiles(catalog.publishedProfiles)
+    profiles = catalog.publishedProfiles;
+    sortPublishedProfiles(profiles)
       .filter((item) => ["001", "002"].includes(item.modelId))
       .forEach((item) => {
       const option = document.createElement("option"); option.value = item.modelId; option.textContent = publishedProfileOptionLabel(item); byId("consistencyDeviceProfile").append(option);
     });
+    syncConnectionDefaults(); renderCases();
   } catch (error) { byId("consistencyMessage").textContent = error.message; }
 }
 
 byId("consistencyRun").addEventListener("click", async () => {
-  byId("consistencyRun").disabled = true; records = []; renderRecords(); renderLog([]); byId("consistencyState").textContent = "启动中";
-  try { sessionId = (await postJson("/api/consistency/start", config())).sessionId; poll(); }
-  catch (error) { byId("consistencyState").textContent = "失败"; byId("consistencyMessage").textContent = error.message; byId("consistencyRun").disabled = false; }
+  setBusy(true); records = []; activeRecord = -1; clearedLogCount = 0; renderRecords(); renderLog([]); byId("consistencyState").textContent = "启动中";
+  byId("consistencyReportLinks").replaceChildren();
+  try { const request = config(); runContext = { uuid: request.uuid, modelId: request.modelId, time: new Date().toLocaleString() }; sessionId = (await postJson("/api/consistency/start", request)).sessionId; poll(); }
+  catch (error) { byId("consistencyState").textContent = "失败"; byId("consistencyMessage").textContent = error.message; setBusy(false); }
 });
 byId("consistencySelectAll").addEventListener("click", () => workspace.querySelectorAll("[data-consistency-case]").forEach((input) => { input.checked = true; }));
 byId("consistencySelectNone").addEventListener("click", () => workspace.querySelectorAll("[data-consistency-case]").forEach((input) => { input.checked = false; }));
-byId("consistencyClear").addEventListener("click", () => { records = []; renderRecords(); byId("consistencyDetailTitle").textContent = "暂无结果"; byId("consistencyDetail").textContent = "{}"; });
-byId("consistencyClearLog").addEventListener("click", () => renderLog([]));
+byId("consistencyClear").addEventListener("click", () => { records = []; activeRecord = -1; renderRecords(); byId("consistencyReportLinks").replaceChildren(); });
+byId("consistencyClearLog").addEventListener("click", () => { clearedLogCount = logLines.length; renderLog([]); });
+byId("consistencyExport").addEventListener("click", exportReport);
+byId("consistencyRetryPoll").addEventListener("click", () => { byId("consistencyRetryPoll").hidden = true; poll(); });
+byId("consistencyDeviceProfile").addEventListener("change", () => { if (!sessionId) renderCases(); });
+window.addEventListener("shared-ble-connection-change", event => {
+  if (sessionId || !event.detail?.connected) return;
+  const model = String(event.detail.profile?.modelId || "").replace(/^L(?=00[12]$)/, "");
+  if (["001", "002"].includes(model)) { byId("consistencyDeviceProfile").value = model; renderCases(); }
+});
 byId("consistencyTab").addEventListener("click", syncConnectionDefaults);
+byId("consistencyModelManager").addEventListener("click", () => {
+  document.body.append(byId("deviceProfileDialog"));
+  byId("openDeviceProfileDialog").click();
+});
+renderRecords();
 load();

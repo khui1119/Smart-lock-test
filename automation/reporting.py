@@ -174,7 +174,7 @@ def save_report(body: dict[str, Any]) -> dict[str, Any]:
     summary = {**summary, **summarize_results(records, summary.get("total", 0))}
     REPORT_ROOT.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    prefix = "ble" if report_protocol == "ble" else "mqtt"
+    prefix = report_protocol if report_protocol in {"ble", "consistency"} else "mqtt"
     json_path = REPORT_ROOT / f"{prefix}_report_{stamp}.json"
     md_path = REPORT_ROOT / f"{prefix}_report_{stamp}.md"
     html_path = REPORT_ROOT / f"{prefix}_report_{stamp}.html"
@@ -412,6 +412,9 @@ def render_mqtt_timeline_text(record: dict[str, Any]) -> str:
         label = str(step.get("label") or "未命名步骤")
         kind = str(step.get("kind") or "result")
         lines = [f"步骤 {index}｜{label}"]
+        for field, field_label in (("expected", "预期"), ("actual", "实际")):
+            if field in step:
+                lines.append(f"{field_label}：{json.dumps(step[field], ensure_ascii=False)}")
         if kind == "mqtt":
             sent = step.get("sent") if isinstance(step.get("sent"), dict) else {}
             received = step.get("received") if isinstance(step.get("received"), list) else []

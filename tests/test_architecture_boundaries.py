@@ -71,7 +71,7 @@ def test_consistency_page_reuses_protocol_automation_layout():
     assert 'id="consistencyCaseList" class="case-list"' in index
     assert 'id="consistencyResults" class="result-list"' in index
     assert 'id="consistencyLog" class="event-log"' in index
-    assert "grid-template-columns: minmax(300px, .9fr) minmax(0, 2fr)" in styles
+    assert "grid-template-columns: 310px minmax(0, 1fr)" in styles
     assert 'id="consistencyOpenTimeoutSeconds"' in index
     assert index.count('data-shared-ble-connection') == 3
     assert 'src="/shared-ble-connection.mjs"' in index
