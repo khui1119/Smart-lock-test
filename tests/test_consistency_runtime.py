@@ -195,3 +195,15 @@ def test_start_uses_actual_ble_model_and_rejects_overlap(monkeypatch):
 def test_dynamic_permission_data_cannot_change_case_constraint_kind():
     with pytest.raises(ble_protocol.ProtocolError, match='类型不一致'):
         ble_preset_for_request('whitelist.addPassword', {'modelId': '002', 'permissionCode': '987654', 'permissionData': {'code': '987654', 'type': 0, 'repeat': 16, 'times': 3}})
+
+
+def test_execution_events_include_real_time_level_and_response_summary(monkeypatch):
+    from datetime import datetime
+    session, _ = session_for(monkeypatch)
+    session._run_case(runtime.CONFIG_CASES[1], 'mqtt')
+    events = session.payload()['events']
+    assert all(datetime.fromisoformat(event['time']) for event in events)
+    assert events[0]['kind'] == 'info'
+    assert any(event['kind'] == 'ok' and 'code=000000' in event['message'] for event in events)
+    assert any(event['kind'] == 'ok' and 'status=0x00' in event['message'] for event in events)
+    assert all('返回' in event['message'] and 'ms' in event['message'] for event in events if event['kind'] == 'ok')

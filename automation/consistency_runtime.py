@@ -3,6 +3,7 @@ from __future__ import annotations
 import threading
 import time
 import uuid
+from datetime import datetime
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -132,15 +133,17 @@ class ConsistencySession:
     error: str = ""
     records: list = field(default_factory=list)
     lines: list = field(default_factory=list)
+    events: list = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
     steps: list = field(default_factory=list)
 
     def start(self):
         threading.Thread(target=self._run, name=f"consistency-{self.session_id}", daemon=True).start()
 
-    def _line(self, message):
+    def _line(self, message, kind="info"):
         with self.lock:
             self.lines.append(message)
+            self.events.append({"time": datetime.now().isoformat(timespec="milliseconds"), "kind": kind, "message": message})
 
     def _run(self):
         session_id = ""
@@ -156,7 +159,7 @@ class ConsistencySession:
                 with self.lock:
                     self.records.append(record)
                 label = "通过" if record["passed"] else "已跳过" if record["resultCategory"] in {"skipped", "not-supported", "blocked"} else "失败"
-                self._line(f"{label}：{case.title} {record.get('error', '')}")
+                self._line(f"{label}：{case.title} {record.get('error', '')}", "ok" if record["passed"] else "bad" if label == "失败" else "warn")
             self.state = "completed"
         except Exception as exc:
             self.error, self.state = str(exc), "failed"
@@ -167,7 +170,7 @@ class ConsistencySession:
     def _step(self, name, transport, call, reader=None, expected=None, check=False, tolerance=0):
         step = {"name": name, "protocol": transport, "passed": False, "result": {}}
         self.steps.append(step)
-        self._line(f"步骤 {len(self.steps)}｜{name}")
+        self._line(f"开始：步骤 {len(self.steps)}｜{name}")
         try:
             result = call()
             step["result"] = result
@@ -185,9 +188,14 @@ class ConsistencySession:
                 require_success(result, transport)
                 actual = None
             step["passed"] = True
+            received = result.get("received") or []
+            payload = next((item.get("payload") for item in received if isinstance(item.get("payload"), dict)), {})
+            code = payload.get("status" if transport == "ble" else "code", "-")
+            self._line(f"{name}｜{'status' if transport == 'ble' else 'code'}={code}｜返回 {len(received)} 条｜{result.get('elapsedMs', 0)} ms", "ok")
             return actual
         except Exception as exc:
             step["error"] = str(exc)
+            self._line(f"{name}｜{exc}", "bad")
             raise
 
     def _run_case(self, case, mqtt_session_id):
@@ -232,7 +240,8 @@ class ConsistencySession:
         tolerance = 5 if case.mqtt_field == "sysTime" else 0
         def query(transport, expected=None, check=False):
             call = (lambda: self._run_ble(case.ble_query_case)) if transport == "ble" else (lambda: self._run_mqtt(session_id, "getConfig", case.mqtt_section, case.mqtt_case_id))
-            return self._step(transport.upper()+" 回查"+case.title, transport, call, lambda result: self._config_reader(case, transport, result), expected, check, tolerance)
+            label = "查询确认 "+case.mqtt_section+"."+case.mqtt_field if transport == "mqtt" else "查询设备"+{"sound": "声音", "unlock": "自动开锁", "lock": "自动落锁", "keyboard": "键盘", "sysTime": "时间", "openTimeout": "开门超时"}[case.mqtt_field]
+            return self._step(transport.upper()+" "+label, transport, call, lambda result: self._config_reader(case, transport, result), expected, check, tolerance)
         if case.kind == "query":
             expected = query("ble")
             query("mqtt", expected, True)
@@ -263,7 +272,7 @@ class ConsistencySession:
             elif value != case.expected:
                 case_id = case_id[:-3]+"On" if case_id.endswith("Off") else case_id[:-2]+"Off"
             call = lambda: self._run_ble(case_id, **options)
-        self._step(transport.upper()+" "+label, transport, call)
+        self._step(transport.upper()+" "+(case.title if label == "修改配置" else f"{label}（{case.mqtt_field}={value}）"), transport, call)
 
     def _permission_case(self, case, session_id, code):
         data = {**COMMAND_PRESETS[case.mqtt_write_case]["data"], "code": code}
@@ -311,7 +320,7 @@ class ConsistencySession:
 
     def payload(self):
         with self.lock:
-            return {"ok": True, "sessionId": self.session_id, "state": self.state, "error": self.error, "records": list(self.records), "lines": list(self.lines)}
+            return {"ok": True, "sessionId": self.session_id, "state": self.state, "error": self.error, "records": list(self.records), "lines": list(self.lines), "events": list(self.events)}
 
 
 def start_consistency_session(body: dict[str, Any]) -> dict[str, Any]:

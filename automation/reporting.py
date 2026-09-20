@@ -413,7 +413,7 @@ def render_mqtt_timeline_text(record: dict[str, Any]) -> str:
         kind = str(step.get("kind") or "result")
         lines = [f"步骤 {index}｜{label}"]
         for field, field_label in (("expected", "预期"), ("actual", "实际")):
-            if field in step:
+            if field in step and step.get("error"):
                 lines.append(f"{field_label}：{json.dumps(step[field], ensure_ascii=False)}")
         if kind == "mqtt":
             sent = step.get("sent") if isinstance(step.get("sent"), dict) else {}
@@ -431,6 +431,16 @@ def render_mqtt_timeline_text(record: dict[str, Any]) -> str:
             )
             if step.get("error"):
                 lines.append(f"错误：{step['error']}")
+        elif kind == "ble" and record.get("cmd") == "BLE/MQTT 一致性":
+            for exchange in ble_frame_exchanges({"name": label, "sent": step.get("sent") or {}, "received": step.get("received") or []}):
+                lines.extend([
+                    f"完整发送帧: {exchange.get('sent') or '无'}",
+                    f"解析：{exchange.get('sentMeaning') or '未发送指令'}", "",
+                    f"完整返回帧: {exchange.get('reply') or '无'}",
+                    f"解析：{exchange.get('replyMeaning') or '未收到回复'}",
+                ])
+            if step.get("error"):
+                lines.append(f"业务校验：{step['error']}")
         elif kind == "ble":
             sent = step.get("sent") if isinstance(step.get("sent"), dict) else {}
             sent_payload = sent.get("payload") if isinstance(sent.get("payload"), dict) else {}

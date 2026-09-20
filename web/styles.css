@@ -174,10 +174,7 @@ body {
 }
 
 .consistency-case-panel .case-list { max-height: calc(100vh - 330px); }
-.consistency-step { margin: 16px 0; }
-.consistency-log-entry { grid-template-columns: minmax(0, 1fr); }
-.consistency-step h3 { overflow-wrap: anywhere; font-size: 13px; }
-.consistency-step pre { max-height: 360px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.consistency-flow { max-height: 70vh; white-space: pre-wrap; overflow-wrap: anywhere; }
 .consistency-result-panel .result-layout { grid-template-columns: minmax(190px, 240px) minmax(0, 1fr); }
 .consistency-result-panel .performance-hint { padding: 10px; }
 .consistency-case-panel .case-row small { white-space: normal; }

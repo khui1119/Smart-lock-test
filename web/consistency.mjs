@@ -1,3 +1,4 @@
+import { renderProtocolLog } from "./protocol-flow-format.mjs";
 import { consistencyRecord, consistencySummary, renderConsistencyDetail, escapeHtml } from "./consistency-results.mjs";
 import { hydrateMqttConnectionDefaults, readMqttConnection } from "./shared-connection-parameters.mjs";
 import {
@@ -66,8 +67,7 @@ function renderCases() {
 }
 
 function renderLog(lines) {
-  byId("consistencyLog").innerHTML = lines.length ? lines.map((line) => `<div class="event-log-entry consistency-log-entry"><span>${escapeHtml(line)}</span></div>`).join("") : '<p class="event-log-empty">等待执行测试</p>';
-  byId("consistencyLog").scrollTop = byId("consistencyLog").scrollHeight;
+  renderProtocolLog(byId("consistencyLog"), lines.map(entry => typeof entry === "string" ? { message: entry, kind: "info" } : entry));
 }
 
 function showDetail(index) {
@@ -121,7 +121,7 @@ async function poll() {
     const result = await postJson("/api/consistency/poll", { sessionId });
     records = result.records || [];
     renderRecords();
-    logLines = result.lines || [];
+    logLines = result.events || result.lines || [];
     renderLog(logLines.slice(clearedLogCount));
     byId("consistencyState").textContent = result.state === "completed" ? "完成" : result.state === "failed" ? "失败" : "运行中";
     byId("consistencyMessage").textContent = result.error || result.lines?.at(-1) || "运行中";

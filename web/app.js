@@ -1,3 +1,4 @@
+import { formatMqttExchange, renderProtocolLog } from "./protocol-flow-format.mjs";
 import {
   accessResultMatchesRule,
   mqttUpgradeSkipResult,
@@ -4716,14 +4717,7 @@ function formatMqttTimeline(record) {
   return timeline.map((step, index) => {
     const lines = [`步骤 ${index + 1}｜${step.label || "未命名步骤"}`];
     if (step.kind === "mqtt") {
-      lines.push(`类型：MQTT 请求/回复`);
-      lines.push(`发送 Topic：${step.sent?.topic || "-"}`);
-      lines.push("发送数据：");
-      lines.push(JSON.stringify(step.sent?.payload || {}, null, 2));
-      lines.push(`接收 Topic：${step.replyTopic || "-"}`);
-      lines.push(`接收数据（${(step.received || []).length} 条，${Number(step.elapsedMs || 0)} ms）：`);
-      lines.push(JSON.stringify(step.received || [], null, 2));
-      if (step.error) lines.push(`错误：${step.error}`);
+      lines.push(formatMqttExchange(step));
     } else if (step.kind === "ble") {
       lines.push("类型：BLE 指令/回复");
       lines.push(`发送目标：${step.sent?.topic || "-"}`);
@@ -5843,29 +5837,7 @@ function appendExecutionLog(message, kind = "info") {
 }
 
 function renderExecutionLog() {
-  if (!fields.eventLog) return;
-  fields.eventLog.replaceChildren();
-  if (!state.executionLog.length) {
-    const empty = document.createElement("p");
-    empty.className = "event-log-empty";
-    empty.textContent = "等待执行测试";
-    fields.eventLog.appendChild(empty);
-    return;
-  }
-  const kindLabels = { ok: "完成", bad: "失败", warn: "进行中", info: "信息" };
-  state.executionLog.forEach((entry) => {
-    const row = document.createElement("div");
-    row.className = `event-log-entry ${entry.kind || "info"}`;
-    const time = document.createElement("time");
-    time.textContent = entry.time.toLocaleTimeString([], { hour12: false });
-    const level = document.createElement("strong");
-    level.textContent = kindLabels[entry.kind] || "信息";
-    const message = document.createElement("span");
-    message.textContent = entry.message;
-    row.append(time, level, message);
-    fields.eventLog.appendChild(row);
-  });
-  fields.eventLog.scrollTop = fields.eventLog.scrollHeight;
+  if (fields.eventLog) renderProtocolLog(fields.eventLog, state.executionLog);
 }
 
 function escapeHtml(value) {
