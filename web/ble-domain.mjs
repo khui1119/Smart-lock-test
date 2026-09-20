@@ -102,6 +102,12 @@ export function judgeBleVerificationPayloads(payloads = [], request = {}, kind =
   const command = request?.command ?? request?.cmd ?? "";
   const payload = selectBleReplyPayload(payloads, command, ["0x00", "0x13", "0x21"]);
   if (!payload) return { passed: false, message: "验证回复为空" };
+  if (kind === "bleTlvEquals" && normalizeHexText(expected.valueHex)) {
+    const actual = (payload.tlv || []).find((item) => normalizeBleCode(item.tag) === normalizeBleCode(expected.tag));
+    if (actual && !normalizeHexText(actual.valueHex)) {
+      return { passed: false, resultCategory: "malformed-reply", message: `设备返回成功状态，但 ${expected.tag} 未返回状态值，无法确认配置是否生效`, expected: expected.valueHex, actual: "(空)" };
+    }
+  }
   if (kind === "bleWifiListEmpty") {
     if (bleAbsenceStatusMeansMissing(payload)) return { passed: true };
     return Array.isArray(payload.wifiList) && payload.wifiList.length === 0

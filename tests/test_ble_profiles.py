@@ -36,7 +36,7 @@ def test_ble_firmware_targets_follow_connected_device_contract():
         "002": {
             0: ("前锁固件", "0200", "0x02", True),
             1: ("WiFi 固件", "0900", "0x09", False),
-            2: ("后锁固件", "0800", "0x08", False),
+            2: ("后锁固件", "0800", "0x08", True),
         },
         "004_FP": {
             0: ("蓝牙固件", "0200", "0x02", True),
@@ -60,7 +60,7 @@ def test_ble_firmware_targets_follow_connected_device_contract():
     assert ble_firmware_resource_supported(2, "002") is True
     assert ble_resource_requires_reconnect(0, "001") is True
     assert ble_resource_requires_reconnect(0, "004_FP") is True
-    assert ble_resource_requires_reconnect(2, "002") is False
+    assert ble_resource_requires_reconnect(2, "002") is True
 
 
 def test_ble_capabilities_follow_automatically_detected_device_type():

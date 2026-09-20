@@ -3496,13 +3496,14 @@ async function runVerificationRequestWithPolling(verification) {
   if (!mqttUpgradeCheck && Number(verification.timeoutMs || 0) <= 0) return result;
   const deadline = Date.now() + Number(verification.timeoutMs || 60000);
   while (!state.stopRequested && Date.now() < deadline) {
-    const dataVerdict = judgeVerificationData({ ...verification, result });
+    const dataVerdict = state.protocol === "ble" ? judgeBleVerificationData({ ...verification, result }) : judgeVerificationData({ ...verification, result });
     const replyVerdict = judgeResult(result, result.published?.payload, state.protocol === "ble" ? verification.expected?.code || "0x00" : "000000");
     if (replyVerdict.passed && dataVerdict.passed) return result;
     if (mqttUpgradeCheck) {
       setStatus("设备已上报重新连接，等待 getConfig 就绪并确认升级版本...", "warn");
     } else setStatus(`${verification.label}尚未满足，继续只读查询...`, "warn");
     await sleep(Number(verification.intervalMs || 3000));
+    if (state.stopRequested || Date.now() >= deadline) break;
     result = state.protocol === "mqtt"
       ? await runMqttReadOnlyStepWithRetry(verification.request, verification.label)
       : await postJson(runUrl, verification.request, { abortable: true });
@@ -5460,7 +5461,7 @@ function judgeBleCaseData(item, request, result) {
   if (!expectedTags.length) {
     return { passed: true, code: payload.status || "0x00", message: "status=0x00，业务回复已解析" };
   }
-  const actualTags = new Set((payload.tlv || []).map((entry) => normalizeBleTag(entry.tag)));
+  const actualTags = new Set((payload.tlv || []).filter((entry) => normalizeHexText(entry.valueHex)).map((entry) => normalizeBleTag(entry.tag)));
   const missing = expectedTags.filter((tag) => !actualTags.has(tag));
   if (missing.length) {
     return { passed: false, resultCategory: "malformed-reply", code: payload.status || "0x00", message: `status=0x00，但回复缺少 TLV ${missing.join("、")}` };

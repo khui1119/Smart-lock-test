@@ -10,7 +10,7 @@ import ble_protocol
 import mqtt_protocol as protocol
 from automation.connection_parameters import normalize_ble_connection
 from automation.cases import BLE_PRESETS, BLE_RESOURCE_FILE_TYPES, SUPPORTED_BLE_CASE_IDS, ble_case_ids_for_model
-from automation.ble_profiles import BLE_MANUFACTURER_MODELS, ble_firmware_target
+from automation.ble_profiles import BLE_MANUFACTURER_MODELS, ble_firmware_target, normalize_ble_device_id
 from automation.device_profiles import ProfileError, load_device_profile_catalog
 from automation.custom_case_catalog import load_custom_case_catalog
 
@@ -853,9 +853,10 @@ class BleConnectionSession:
         steps = []
         received = []
         first_published = None
+        recovery_failure = False
 
         def flow_result(ok: bool, error: str = "") -> dict[str, Any]:
-            return {
+            result = {
                 "ok": ok,
                 "error": error,
                 "elapsedMs": int((time.time() - started) * 1000),
@@ -866,6 +867,9 @@ class BleConnectionSession:
                 "steps": steps,
                 "resourceMetadata": resource_metadata,
             }
+            if not ok and recovery_failure:
+                result.update({"stopBatch": True, "errorCode": "FIRMWARE_REBOOT_NOT_RECOVERED"})
+            return result
 
         if file_type in {0, 2} and not ble_firmware_target(file_type, self.device_type):
             return flow_result(False, f"设备 {self.device_type or '未知'} 不支持 type={file_type} 固件升级")
@@ -963,10 +967,28 @@ class BleConnectionSession:
                         remaining_delay = push_interval_ms / 1000.0 - (step_result["elapsedMs"] / 1000.0)
                         if remaining_delay > 0:
                             time.sleep(remaining_delay)
+                if file_type == 2 and normalize_ble_device_id(self.device_type) == "002" and reconnect_required:
+                    try:
+                        restart_wait_started = time.time()
+                        self.wait_for_device_restart_disconnect(reconnect_timeout)
+                        steps.append({
+                            "label": "升级后等待后锁实际重启断开",
+                            "waitReply": True,
+                            "status": "ok",
+                            "elapsedMs": int((time.time() - restart_wait_started) * 1000),
+                        })
+                    except Exception:
+                        recovery_failure = True
+                        raise
 
             if version_preset and reconnect_required:
                 reconnect_started = time.time()
-                self.reconnect_after_device_restart(reconnect_timeout, "升级")
+                try:
+                    self.reconnect_after_device_restart(reconnect_timeout, "升级")
+                except Exception:
+                    if file_type == 2 and normalize_ble_device_id(self.device_type) == "002":
+                        recovery_failure = True
+                    raise
                 steps.append({
                     "label": "升级后重新扫描连接并认证",
                     "waitReply": True,
@@ -1028,6 +1050,25 @@ class BleConnectionSession:
 
     def reconnect_after_upgrade(self, timeout: float) -> None:
         self.reconnect_after_device_restart(timeout, "升级")
+
+    def wait_for_device_restart_disconnect(self, timeout: float) -> None:
+        """Wait for the rear lock's real reboot before starting reconnect."""
+        self._submit(self._wait_for_device_restart_disconnect(timeout), wait_timeout=max(timeout + 2, 5))
+
+    async def _wait_for_device_restart_disconnect(self, timeout: float) -> None:
+        import asyncio
+
+        if self.keepalive_task:
+            self.keepalive_task.cancel()
+            self.keepalive_task = None
+        deadline = time.monotonic() + max(float(timeout), self.timeout)
+        while time.monotonic() < deadline:
+            connected_attr = getattr(self.client, "is_connected", False) if self.client is not None else False
+            connected = connected_attr() if callable(connected_attr) else bool(connected_attr)
+            if not connected:
+                return
+            await asyncio.sleep(0.1)
+        raise ble_protocol.ProtocolError("升级后等待后锁设备重启断开超时")
 
     async def _write(self, frame: ble_protocol.BleFrame) -> None:
         await self._write_raw(ble_protocol.build_outer_transparent(frame.raw), response=self.write_with_response)
