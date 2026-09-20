@@ -99,6 +99,7 @@ for(const model of ['004_FP','002','004_FP']){
  assert.equal(shown.includes('whitelist.queryPassword'),model==='002');
  assert.equal(shown.includes('access.queryRecords'),model==='002');
  assert.equal(shown.includes('net.configWifiMqtt'),model==='002');
+ assert.equal(shown.includes('calibrate.autoLock'),model==='002');
  assert.equal(shown.includes('bind.bindApp'),model!=='002');
 }
 assert(counts['002']>counts['004_FP']+50);
@@ -109,3 +110,12 @@ console.log(JSON.stringify(counts));
         cwd=ROOT, capture_output=True, text=True, encoding='utf-8', check=True)
     counts = json.loads(result.stdout)
     assert counts['002'] > counts['004_FP']
+
+
+def test_firmware_types_share_upgrade_category_and_other_resources_stay_separate():
+    cases = {case['id']: case for case in list_ble_cases('002')}
+    for file_type in range(9):
+        case = cases[f'resource.type{file_type}.full']
+        assert case['category'] == ('固件升级' if file_type < 3 else '资源传输')
+        assert case['title'].startswith('升级' if file_type < 3 else '资源传输完整流程')
+    assert cases['calibrate.autoLock']['category'] == '设备校准'

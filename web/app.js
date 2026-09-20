@@ -1042,8 +1042,8 @@ function updateBleUpgradeUi() {
     "hidden", !type1Case || !deviceProfileManager.evaluateCase(type1Case).sendAllowed,
   );
   if (type0Case) type0Case.title = `升级${labels.type0}`;
-  if (type1Case) type1Case.title = `资源传输完整流程：0x01 ${labels.type1}`;
-  if (type2Case) type2Case.title = `资源传输完整流程：0x02 ${labels.type2}`;
+  if (type1Case) type1Case.title = `升级${labels.type1}`;
+  if (type2Case) type2Case.title = `升级${labels.type2}`;
   if (state.protocol === "ble") renderCases();
 }
 

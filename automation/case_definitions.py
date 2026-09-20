@@ -440,8 +440,8 @@ BLE_PRESETS.update({
 for _resource_type, _resource_label in BLE_RESOURCE_FILE_TYPES.items():
     BLE_PRESETS[f"resource.type{_resource_type}.full"] = {
         "command": 0xA4,
-        "category": "固件升级" if _resource_type == 0 else "资源传输",
-        "title": "升级蓝牙固件" if _resource_type == 0 else f"资源传输完整流程：{_resource_label}",
+        "category": "固件升级" if _resource_type in (0, 1, 2) else "资源传输",
+        "title": (f"升级{_resource_label.split(' ', 1)[-1]}" if _resource_type in (0, 1, 2) else f"资源传输完整流程：{_resource_label}"),
         "dangerous": True,
         "resourceFlow": True,
         "fileType": _resource_type,
