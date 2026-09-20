@@ -160,7 +160,8 @@ body {
 }
 
 @media (min-width: 1101px) {
-  .consistency-connection .ble-connection-fields {
+  .consistency-connection .ble-connection-fields,
+  .ble-config-body .ble-connection-fields {
     grid-template-columns: minmax(180px, 280px) minmax(150px, 220px) minmax(220px, 340px) 130px;
   }
 }
@@ -1711,13 +1712,18 @@ span {
 
 .ble-config-body {
   display: grid;
-  grid-template-columns: minmax(0, 0.9fr) minmax(460px, 1.35fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   align-items: start;
 }
 
 .mqtt-connection-card,
 .ble-connection-card,
+.ble-network-card > .ble-resource-summary {
+  padding: 0;
+  margin-bottom: 0;
+}
+
 .ble-network-card {
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -2030,7 +2036,8 @@ select:not([multiple]) {
 }
 
 .mqtt-upgrade-panel[open] .mqtt-upgrade-summary::after,
-.ble-resource-panel[open] .ble-resource-summary::after {
+.ble-resource-panel[open] .ble-resource-summary::after,
+.ble-network-card[open] > .ble-resource-summary::after {
   content: "收起";
 }
 

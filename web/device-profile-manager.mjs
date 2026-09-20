@@ -470,7 +470,6 @@ export function createDeviceProfileManager({
       batch.setAttribute("aria-label", `${group.label}整组设置`);
       batch.innerHTML = [
         '<option value="">选择操作</option>',
-        '<option value="inherit">跟随模板</option>',
         '<option value="supported">支持</option>',
         '<option value="unsupported">不支持</option>',
       ].join("");
@@ -500,11 +499,11 @@ export function createDeviceProfileManager({
         select.dataset.profileCapability = capability.id;
         select.setAttribute("aria-label", `${capability.label}功能支持状态`);
         select.innerHTML = [
-          `<option value="">跟随模板（${capabilityStatusLabel(capability.baselineStatus)}）</option>`,
           '<option value="supported">支持</option>',
-          '<option value="unsupported">不支持（不会发送）</option>',
+          '<option value="unsupported">不支持</option>',
         ].join("");
-        select.value = capability.overrideStatus;
+        select.value = capability.effectiveStatus;
+        if (capability.isPending) baselineText.textContent += " · 当前待确认，请选择支持或不支持";
         row.append(description, select);
         list.appendChild(row);
       });

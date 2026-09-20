@@ -341,14 +341,14 @@
           </div>
         </header>
         <div class="ble-config-body">
-          <div class="ble-network-card">
-            <div class="subsection-title">
+          <details class="ble-network-card" id="bleNetworkPanel">
+            <summary class="subsection-title ble-resource-summary">
               <div>
                 <h3>设备入网参数</h3>
                 <p>仅用于 BLE 配网指令，不参与 MQTT 测试连接。</p>
               </div>
               <span>按需填写</span>
-            </div>
+            </summary>
             <div class="ble-network-section">
               <h4>WiFi 配置</h4>
               <div class="ble-network-fields">
@@ -368,7 +368,7 @@
                 <label>TLS<select id="bleMqttTls"><option value="0">关闭</option><option value="1">开启</option></select></label>
               </div>
             </div>
-          </div>
+          </details>
           <div class="ble-connection-card shared-ble-connection ble-connection-card-primary" data-shared-ble-connection>
             <div class="subsection-title ble-connection-title">
               <div>
@@ -409,6 +409,7 @@
               <label>最大间隔（毫秒）<input id="bleAdvertiseMax" type="number" min="1" max="65535" step="1" value="2000" /></label>
           </div>
           </div>
+        </div>
         </div>
       </section>
       <details class="ble-resource-panel panel hidden" id="bleResourcePanel">
