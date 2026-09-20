@@ -438,6 +438,8 @@ BLE_PRESETS.update({
 })
 
 for _resource_type, _resource_label in BLE_RESOURCE_FILE_TYPES.items():
+    if _resource_type == 1:  # WiFi firmware is upgraded through MQTT only.
+        continue
     BLE_PRESETS[f"resource.type{_resource_type}.full"] = {
         "command": 0xA4,
         "category": "固件升级" if _resource_type in (0, 1, 2) else "资源传输",

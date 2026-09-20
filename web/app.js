@@ -1,5 +1,7 @@
 import {
   accessResultMatchesRule,
+  mqttUpgradeSkipResult,
+  upgradeSkippedVerdict,
   combinedCaseElapsedMs,
   configSectionData,
   extractConfigValue,
@@ -2158,6 +2160,12 @@ async function executeCaseWithClosure(caseId, item, context, sharedPhysicalBatch
     };
     context.result = result;
     return { request, built, result };
+  }
+  const skippedUpgrade = state.protocol === "mqtt" ? mqttUpgradeSkipResult(request, preparations) : null;
+  if (skippedUpgrade) {
+    context.result = skippedUpgrade;
+    appendExecutionLog(`设备当前已是目标版本 ${request.expectedUpgradeVersion}，跳过重复升级`, "warn");
+    return { request, built, result: skippedUpgrade };
   }
   if (expectedMqttEvents(request).length && (request.cmd === "upgradeFirmware" || (request.cmd === "control" && request.data?.command === 0))) {
     const actionName = request.cmd === "upgradeFirmware" ? "升级" : "重启";
@@ -5187,6 +5195,7 @@ function judgeResult(result, sentPayload, expectedCode = "000000") {
     }
     return { passed: false, resultCategory: "execution-error", code: "", message: result.error || "执行失败" };
   }
+  if (result?.upgradeSkipped) return upgradeSkippedVerdict(result);
   const received = result.received || [];
   if (String(expectedCode) === "NO_REPLY") {
     return received.length
@@ -5418,13 +5427,6 @@ function judgeCaseData(item, request, result) {
 
 function judgeBleCaseData(item, request, result) {
   if (request.allowInvalid) return { passed: true };
-  if (result?.upgradeSkipped) {
-    return {
-      passed: true,
-      code: "0x00",
-      message: `设备当前已是目标版本 ${result.currentVersion}，已跳过重复升级，未发送 A4`,
-    };
-  }
   const payload = firstBlePayload(result.received || [], request.cmd);
   if (!payload) return { passed: false, resultCategory: "malformed-reply", code: "", message: "BLE 成功回复缺少解析数据" };
   if (item?.id === "devInfo.queryBindStatus") {
@@ -5794,7 +5796,7 @@ function setBusy(busy) {
 
 function setStatus(text, kind, options = {}) {
   fields.status.textContent = text;
-  fields.status.className = `status ${kind || ""}`.trim();
+  fields.status.className = `status run-status ${kind || ""}`.trim();
   if (options.log) appendExecutionLog(text, kind || "info");
 }
 

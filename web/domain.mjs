@@ -599,3 +599,17 @@ export function mqttUpgradeFailureEvent(result, request) {
       && String(event?.data?.value) === "0";
   }) || null;
 }
+
+export function upgradeSkippedVerdict(result) {
+  return { passed: false, resultCategory: "skipped", code: "",
+    message: `设备当前已是目标版本 ${result.currentVersion}，已跳过重复升级，未发送升级指令` };
+}
+
+export function mqttUpgradeSkipResult(request, preparations = []) {
+  if (request.cmd !== "upgradeFirmware" || request.allowInvalid || !request.expectedUpgradeVersion || !request.upgradeVersionKey) return null;
+  const currentVersion = verificationConfigValue(request.configBeforeAction, request.upgradeVersionKey);
+  if (currentVersion == null || String(currentVersion).trim() !== String(request.expectedUpgradeVersion).trim()) return null;
+  return { ok: true, upgradeSkipped: true, currentVersion,
+    mainRequestExecuted: false, received: [], preparations,
+    verifications: [], restorations: [], elapsedMs: 0 };
+}

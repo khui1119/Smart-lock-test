@@ -134,7 +134,7 @@ def mqtt_firmware_targets_payload(device_type: str = "") -> dict[str, dict[str, 
 
 
 def ble_firmware_resource_supported(file_type: int, device_type: str) -> bool:
-    return ble_firmware_target(file_type, device_type) is not None
+    return int(file_type) != 1 and ble_firmware_target(file_type, device_type) is not None
 
 
 def ble_firmware_profiles_payload() -> dict[str, dict[str, Any]]:

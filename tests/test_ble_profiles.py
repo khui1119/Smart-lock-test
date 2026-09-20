@@ -56,7 +56,7 @@ def test_ble_firmware_targets_follow_connected_device_contract():
 
     assert ble_firmware_target(2, "004_FP") is None
     assert ble_firmware_resource_supported(2, "004_FP") is False
-    assert ble_firmware_resource_supported(1, "004_FP") is True
+    assert ble_firmware_resource_supported(1, "004_FP") is False
     assert ble_firmware_resource_supported(2, "002") is True
     assert ble_resource_requires_reconnect(0, "001") is True
     assert ble_resource_requires_reconnect(0, "004_FP") is True

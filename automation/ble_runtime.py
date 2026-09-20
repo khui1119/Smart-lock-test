@@ -183,6 +183,8 @@ def build_ble_resource_tlv(preset: dict[str, Any], resource: dict[str, Any]) -> 
     file_type = int(resource["fileType"]) if "fileType" in resource else 0
     if file_type not in BLE_RESOURCE_FILE_TYPES:
         raise ble_protocol.ProtocolError("资源文件类型必须是 0~8")
+    if file_type == 1:
+        raise ble_protocol.ProtocolError("BLE 不支持升级 WiFi 固件，请使用 MQTT 升级")
     wire_file_type = ble_resource_wire_file_type(file_type)
     size = max(0, int(resource.get("size") or 0))
     md5_hex = normalize_hex_string(str(resource.get("md5") or ""))
@@ -896,6 +898,7 @@ class BleConnectionSession:
                     result = flow_result(True)
                     result.update({
                         "upgradeSkipped": True,
+                        "mainRequestExecuted": False,
                         "currentVersion": before_result["version"],
                         "expectedVersion": expected_version,
                     })

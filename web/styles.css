@@ -2546,8 +2546,11 @@ button:disabled {
 }
 
 .run-status {
-  flex: 1 1 280px;
-  margin-left: auto;
+  flex: 0 0 100%;
+  max-width: none;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  margin-left: 0;
   text-align: left;
 }
 

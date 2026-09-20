@@ -138,7 +138,7 @@ _CAPABILITIES = (
         ("firmware.upgrade.command", "固件升级命令", "shared"),
         ("firmware.main.upgrade", "主设备固件升级", "shared"),
         ("firmware.subdevice1.upgrade", "子设备固件升级", "shared"),
-        ("firmware.wifi.upgrade", "WiFi 固件升级", "shared"),
+        ("firmware.wifi.upgrade", "WiFi 固件升级", "mqtt"),
         ("resource.type2", "BLE 第二子设备资源升级", "ble"),
         ("resource.audio.startup", "开机音频资源", "ble"),
         ("resource.audio.unlock", "开锁音频资源", "ble"),
@@ -525,7 +525,6 @@ def _ble_capabilities(case_id: str) -> list[str]:
 
     resource_capabilities = {
         "resource.type0.full": "firmware.main.upgrade",
-        "resource.type1.full": "firmware.wifi.upgrade",
         "resource.type2.full": "resource.type2",
         "resource.type3.full": "resource.audio.startup",
         "resource.type4.full": "resource.audio.unlock",

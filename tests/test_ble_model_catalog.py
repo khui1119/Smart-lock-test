@@ -11,7 +11,7 @@ from automation.device_profile_service import device_profile_catalog_payload
 from test_device_profile_domain import ROOT
 
 EXTRA_CASES = ['whitelist.addPassword', 'whitelist.queryPassword', 'access.queryRecords',
-               'net.configWifiMqtt', 'config.queryAutoLock', 'resource.type1.full', 'resource.type2.full']
+               'net.configWifiMqtt', 'config.queryAutoLock', 'resource.type2.full']
 
 
 def test_full_catalog_retains_compact_scope_metadata():
@@ -114,7 +114,8 @@ console.log(JSON.stringify(counts));
 
 def test_firmware_types_share_upgrade_category_and_other_resources_stay_separate():
     cases = {case['id']: case for case in list_ble_cases('002')}
-    for file_type in range(9):
+    assert "resource.type1.full" not in cases
+    for file_type in (0, 2, 3, 4, 5, 6, 7, 8):
         case = cases[f'resource.type{file_type}.full']
         assert case['category'] == ('固件升级' if file_type < 3 else '资源传输')
         assert case['title'].startswith('升级' if file_type < 3 else '资源传输完整流程')

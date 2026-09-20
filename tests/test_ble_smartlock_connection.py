@@ -771,20 +771,13 @@ def test_type_zero_firmware_slot_writes_protocol_type_one():
     }
 
 
-def test_wifi_firmware_slot_writes_protocol_type_zero():
-    resource = {
-        "fileType": 1,
-        "size": 1,
-        "md5": "00112233445566778899AABBCCDDEEFF",
-        "fileHex": "AA",
-    }
-    frames = ble_runtime.build_ble_resource_flow_frames(
-        BLE_PRESETS["resource.type1.full"],
-        resource,
-        {"headerMode": "none"},
-    )
-
-    assert ble_protocol.decode_tlv(frames[0][1].data)[0]["valueHex"] == "00"
+def test_wifi_firmware_slot_is_rejected_by_ble_before_transmission():
+    assert "resource.type1.full" not in BLE_PRESETS
+    resource = {"fileType": 1, "size": 1, "md5": "00112233445566778899AABBCCDDEEFF", "fileHex": "AA"}
+    with pytest.raises(ble_protocol.ProtocolError, match="BLE 不支持升级 WiFi 固件"):
+        ble_runtime.build_ble_resource_flow_frames({"fileType": 1}, resource, {"headerMode": "none"})
+    with pytest.raises(ble_protocol.ProtocolError, match="BLE 不支持升级 WiFi 固件"):
+        ble_runtime.build_ble_resource_tlv({}, resource)
 
 
 def test_front_lock_a4_frame_maps_ui_type_zero_to_wire_type_one():

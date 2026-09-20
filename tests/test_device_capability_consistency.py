@@ -93,3 +93,15 @@ for(const profile of profiles.filter(p=>['001','002'].includes(p.modelId)))
         input=json.dumps({'cases':list(affected.values()),'profiles':device_profile_catalog_payload()['profiles']}),
         cwd=Path(__file__).resolve().parents[1],capture_output=True,text=True,encoding='utf-8')
     assert result.returncode == 0,result.stderr
+
+def test_wifi_firmware_upgrade_is_mqtt_only_for_all_published_models():
+    from automation.ble_profiles import ble_firmware_resource_supported
+    from automation.case_definitions import BLE_PRESETS, COMMAND_PRESETS
+    catalog = load_device_profile_catalog(strict=True)
+    assert 'resource.type1.full' not in BLE_PRESETS
+    wifi = COMMAND_PRESETS['upgradeFirmware.wifi']
+    assert CAPABILITIES['firmware.wifi.upgrade'].scope == 'mqtt'
+    for model in ('001', 'L001', '002', 'L002', '004_FP', 'K004'):
+        assert not ble_firmware_resource_supported(1, model)
+        profile = catalog.resolve_model(model).profile
+        assert evaluate_required_capabilities(profile, wifi['requiredCapabilities']).allows_execution
