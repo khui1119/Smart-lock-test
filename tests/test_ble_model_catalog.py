@@ -78,7 +78,9 @@ def test_002_offline_preview_and_non_002_protection():
 def test_restored_verification_dependencies_exist_in_002_catalog():
     from test_ble_empty_query_results import run_judgement
     ids = [case['id'] for case in list_ble_cases('002')]
-    references = run_judgement(f'{json.dumps(ids)}.flatMap(id=>buildBleVerificationRequests({{id}},{{presets:{{}},buildRequest:caseId=>({{caseId}})}}).map(v=>v.request.caseId))')
+    from automation.ble_case_data import BLE_TEST_PASSWORD_TOKENS
+    passwords = {role: str(910000 + index) for index, role in enumerate(BLE_TEST_PASSWORD_TOKENS)}
+    references = run_judgement(f'{json.dumps(ids)}.flatMap(id=>buildBleVerificationRequests({{id}},{{testPasswords:{json.dumps(passwords)},presets:{{}},buildRequest:caseId=>({{caseId}})}}).map(v=>v.request.caseId))')
     assert set(references) <= set(BLE_PRESETS)
 
 

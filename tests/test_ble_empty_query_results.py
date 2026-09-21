@@ -81,7 +81,7 @@ def test_empty_reply_echo_is_not_evidence_that_credential_exists():
 
 def test_delete_query_closure_accepts_empty_fingerprint_and_whitelist_results():
     results = run_judgement("['whitelist.deleteFingerprint','whitelist.deleteAll'].map(id => {"
-        "const steps = buildBleVerificationRequests({id},{buildRequest:caseId=>({caseId,cmd:'0x13'})});"
+        "const steps = buildBleVerificationRequests({id},{testPasswords:{primary:'918273'},buildRequest:caseId=>({caseId,cmd:'0x13'})});"
         "steps[0].result = {ok:true,published:{payload:{command:'0x13'}},"
         "received:[{payload:{command:'0x13',status:'0x21',dataHex:'00 00 03 00'}}]};"
         "return judgeClosure(steps);})")

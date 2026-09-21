@@ -1,3 +1,5 @@
+import { createMqttTestPasswords, materializeMqttTestData } from "./mqtt-test-passwords.mjs";
+import { createBleTestPasswords } from "./test-passwords.mjs";
 import { formatMqttExchange, renderProtocolLog } from "./protocol-flow-format.mjs";
 import {
   accessResultMatchesRule,
@@ -1370,6 +1372,12 @@ async function runSelectedCases() {
     return;
   }
 
+  try {
+    state.testPasswords = state.protocol === "ble" ? createBleTestPasswords() : createMqttTestPasswords(state.presets);
+  } catch (error) {
+    setStatus(error.message || "无法生成本轮测试密码", "bad");
+    return;
+  }
   state.records = [];
   state.plannedTotal = 0;
   state.selectedRecordId = "";
@@ -1621,6 +1629,7 @@ function buildRequest(caseId) {
     return {
       caseId,
       direction: "ble",
+      testPasswords: state.testPasswords,
       modelId: device?.modelId || "",
       cmd: command < 0 ? "*" : `0x${command.toString(16).padStart(2, "0").toUpperCase()}`,
       uuid: String(device?.sn || fields.uuid.value || "").trim(),
@@ -1659,7 +1668,7 @@ function buildRequest(caseId) {
   if (!preset.expectedCode) {
     throw new Error(`测试用例 ${caseId} 未定义预期结果码`);
   }
-  const data = cloneWithUuid(preset.data);
+  const data = cloneWithUuid(materializeMqttTestData({ ...preset, cmd }, state.testPasswords).data);
   const firmware = cmd === "upgradeFirmware" && !preset.allowInvalid ? firmwareInputsForType(data?.type) : null;
   return {
     caseId,
@@ -1923,6 +1932,7 @@ async function executeCaseWithClosure(caseId, item, context) {
       const verificationRequests = state.protocol === "ble"
         ? buildBleVerificationRequests(item, {
           presets: state.presets,
+          testPasswords: request.testPasswords,
           buildRequest,
           bleAdvertiseMin: context.request?.bleAdvertiseMin,
           bleAdvertiseMax: context.request?.bleAdvertiseMax,
@@ -2156,7 +2166,7 @@ async function executeMqttPreparationStep(step, buildUrl, runUrl, preparations) 
 
 function buildPreparationRequests(item, request) {
   if (state.protocol === "ble") {
-    return buildBlePreparationRequests(item, { presets: state.presets, buildRequest });
+    return buildBlePreparationRequests(item, { presets: state.presets, testPasswords: request.testPasswords, buildRequest });
   }
   const actionName = request.cmd === "upgradeFirmware" ? "升级" : "";
   if (actionName && !request.allowInvalid) {
@@ -2172,16 +2182,16 @@ function buildPreparationRequests(item, request) {
   let permission = null;
 
   if (id === "insertPermission.password.duplicate") {
-    permission = cloneWithUuid(state.presets["insertPermission.password"]?.data);
+    permission = buildRequest("insertPermission.password").data;
   } else if (["getPermission.byType", "getPermission.byCode", "getPermission.codeAndType"].includes(id)) {
-    permission = cloneWithUuid(state.presets["insertPermission.password"]?.data);
+    permission = buildRequest("insertPermission.password").data;
   } else if (request.cmd === "delPermission" && !request.allowInvalid && id !== "delPermission.notFound") {
     if (id === "delPermission.byType" || id === "delPermission.missingCode") {
-      permission = { type: 0, code: id === "delPermission.missingCode" ? "755004" : "755001", repeat: 0 };
+      permission = { type: 0, code: state.testPasswords[id === "delPermission.missingCode" ? "prepare.missingCode" : "prepare.byType"], repeat: 0 };
     } else if (id === "delPermission.byCode") {
-      permission = { type: 0, code: "755002", repeat: 0 };
+      permission = { type: 0, code: request.data.code, repeat: 0 };
     } else if (id === "delPermission.clearAll") {
-      permission = { type: 0, code: "755003", repeat: 0 };
+      permission = { type: 0, code: state.testPasswords["prepare.clearAll"], repeat: 0 };
     } else if (request.data && typeof request.data === "object" && request.data.code) {
       permission = { type: Number(request.data.type ?? 0), code: String(request.data.code), repeat: 0 };
     }
@@ -2317,7 +2327,7 @@ function buildVerificationRequests(item, request) {
     return [{
       label: "查询确认权限已清空",
       kind: "permissionNotContains",
-      expected: { codes: ["133456", "654321", "654322", "654323", "654324", "654327", "654328", "654329"] },
+      expected: { codes: Object.values(state.testPasswords || {}) },
       request: buildAdHocRequest("getPermission", { page: 0, size: 5, type: 0 }, request),
     }];
   }

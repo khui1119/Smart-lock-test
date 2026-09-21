@@ -1,14 +1,3 @@
-const PRIMARY_PASSWORD_LABEL = "123456";
-const UPDATED_PASSWORD_LABEL = "Upd";
-const REPLACED_PASSWORD_LABEL = "135790";
-const PASSWORD_EFFECTIVE_TIME_LABEL = "246801";
-const PASSWORD_COUNT_LABEL = "246802";
-const PASSWORD_PERIOD_LABEL = "246803";
-const PASSWORD_PERIOD_2_LABEL = "246804";
-const PASSWORD_PERIOD_3_LABEL = "246805";
-const PASSWORD_WEEK_LABEL = "246806";
-const PASSWORD_COMBINED_LABEL = "246807";
-
 const EXPECTED_CODES_BY_CASE = Object.freeze({
   "restore.reboot": "0x00",
   "restore.factoryConfig": "0x00",
@@ -86,24 +75,24 @@ const VERIFICATION_SPECS = {
   "config.openTimeout15s": { id: "config.queryOpenTimeout", tag: "0x15", valueHex: "0F00", label: "查询确认开门超时" },
   "config.setTime": { id: "config.queryTime", kind: "bleTlvExists", tag: "0x06", label: "查询确认设备时间已返回" },
   "config.setTimezoneEast8": { id: "config.queryTimezone", tag: "0x07", valueHex: "08", label: "查询确认设备时区" },
-  "whitelist.addPassword": { id: "whitelist.queryPassword", kind: "bleContainsHex", valueText: PRIMARY_PASSWORD_LABEL, label: "查询确认密码白名单已新增" },
+  "whitelist.addPassword": { id: "whitelist.queryPassword", kind: "bleContainsHex", passwordRole: "primary", label: "查询确认密码白名单已新增" },
   "whitelist.addBluetooth": { id: "whitelist.queryBluetooth", kind: "bleContainsHex", valueText: "1234567890", label: "查询确认蓝牙白名单已新增" },
-  "whitelist.deletePassword": { id: "whitelist.queryPassword", kind: "bleNotContainsHex", code: "0x00|0x13|0x21", valueText: PRIMARY_PASSWORD_LABEL, label: "查询确认密码白名单已删除" },
+  "whitelist.deletePassword": { id: "whitelist.queryPassword", kind: "bleNotContainsHex", code: "0x00|0x13|0x21", passwordRole: "primary", label: "查询确认密码白名单已删除" },
   "whitelist.deleteFingerprint": { id: "whitelist.queryFingerprint", kind: "bleStatusOnly", code: "0x00|0x13|0x21", label: "查询确认指纹白名单删除后可正常查询" },
-  "whitelist.deleteAll": { id: "whitelist.queryAll", kind: "bleNotContainsHex", code: "0x00|0x13|0x21", valueText: "123456", label: "查询确认白名单已清空" },
-  "whitelist.updatePassword": { id: "whitelist.queryPassword", kind: "bleContainsHex", valueText: UPDATED_PASSWORD_LABEL, label: "查询确认密码白名单已更新" },
-  "whitelist.replacePassword": { id: "whitelist.queryReplacedPassword", kind: "bleContainsHex", valueText: REPLACED_PASSWORD_LABEL, label: "查询确认密码白名单已替换" },
+  "whitelist.deleteAll": { id: "whitelist.queryAll", kind: "bleNotContainsHex", code: "0x00|0x13|0x21", passwordRole: "primary", label: "查询确认白名单已清空" },
+  "whitelist.updatePassword": { id: "whitelist.queryPassword", kind: "bleContainsHex", valueText: "Upd", label: "查询确认密码白名单已更新" },
+  "whitelist.replacePassword": { id: "whitelist.queryReplacedPassword", kind: "bleContainsHex", passwordRole: "replaced", label: "查询确认密码白名单已替换" },
   "access.deleteRecords": { id: "access.queryRecords", kind: "bleStatusOnly", code: "0x00|0x13|0x26", label: "查询确认通行记录删除后可正常查询" },
   "net.configWifiMqtt": { id: "net.queryWifiMqtt", kind: "bleTlvContains", expectedTags: ["0x02", "0x05", "0x06"], label: "MQTT 连接成功后查询确认 WiFi/MQTT 配置" },
 };
 Object.assign(VERIFICATION_SPECS, {
-  "whitelist.addPassword.effectiveTime": { id: "whitelist.addPassword.effectiveTime.query", kind: "bleContainsHex", valueText: PASSWORD_EFFECTIVE_TIME_LABEL, label: "查询确认生效时间密码权限已新增" },
-  "whitelist.addPassword.count": { id: "whitelist.addPassword.count.query", kind: "bleContainsHex", valueText: PASSWORD_COUNT_LABEL, label: "查询确认次数生效密码权限已新增" },
-  "whitelist.addPassword.period": { id: "whitelist.addPassword.period.query", kind: "bleContainsHex", valueText: PASSWORD_PERIOD_LABEL, label: "查询确认时段1生效密码权限已新增" },
-  "whitelist.addPassword.period2": { id: "whitelist.addPassword.period2.query", kind: "bleContainsHex", valueText: PASSWORD_PERIOD_2_LABEL, label: "查询确认时段2生效密码权限已新增" },
-  "whitelist.addPassword.period3": { id: "whitelist.addPassword.period3.query", kind: "bleContainsHex", valueText: PASSWORD_PERIOD_3_LABEL, label: "查询确认时段3生效密码权限已新增" },
-  "whitelist.addPassword.week": { id: "whitelist.addPassword.week.query", kind: "bleContainsHex", valueText: PASSWORD_WEEK_LABEL, label: "查询确认周重复密码权限已新增" },
-  "whitelist.addPassword.combined": { id: "whitelist.addPassword.combined.query", kind: "bleContainsHex", valueText: PASSWORD_COMBINED_LABEL, label: "查询确认全部周期组合密码权限已新增" },
+  "whitelist.addPassword.effectiveTime": { id: "whitelist.addPassword.effectiveTime.query", kind: "bleContainsHex", passwordRole: "effectiveTime", label: "查询确认生效时间密码权限已新增" },
+  "whitelist.addPassword.count": { id: "whitelist.addPassword.count.query", kind: "bleContainsHex", passwordRole: "count", label: "查询确认次数生效密码权限已新增" },
+  "whitelist.addPassword.period": { id: "whitelist.addPassword.period.query", kind: "bleContainsHex", passwordRole: "period", label: "查询确认时段1生效密码权限已新增" },
+  "whitelist.addPassword.period2": { id: "whitelist.addPassword.period2.query", kind: "bleContainsHex", passwordRole: "period2", label: "查询确认时段2生效密码权限已新增" },
+  "whitelist.addPassword.period3": { id: "whitelist.addPassword.period3.query", kind: "bleContainsHex", passwordRole: "period3", label: "查询确认时段3生效密码权限已新增" },
+  "whitelist.addPassword.week": { id: "whitelist.addPassword.week.query", kind: "bleContainsHex", passwordRole: "week", label: "查询确认周重复密码权限已新增" },
+  "whitelist.addPassword.combined": { id: "whitelist.addPassword.combined.query", kind: "bleContainsHex", passwordRole: "combined", label: "查询确认全部周期组合密码权限已新增" },
 });
 Object.freeze(VERIFICATION_SPECS);
 
@@ -139,13 +128,13 @@ export function buildBlePreparationRequests(item, options = {}) {
   if (id === "whitelist.replacePassword") return [];
   if (!["whitelist.deletePassword", "whitelist.updatePassword"].includes(id)) return [];
   return [{
-    label: "确认旧密码白名单 123456 存在",
+    label: "确认本轮旧密码白名单存在",
     acceptableCodes: ["0x00", "0x1E", "0x1F"],
     request: buildRequest("whitelist.addPassword"),
     confirmation: {
       label: "查询确认准备密码白名单",
       kind: "bleContainsHex",
-      expected: { valueText: PRIMARY_PASSWORD_LABEL },
+      expected: { valueText: testPassword(options, "primary") },
       request: buildRequest("whitelist.queryPassword"),
     },
   }];
@@ -159,6 +148,10 @@ export function buildBleVerificationRequests(item, options = {}) {
   if (!rawSpec) return [];
   return (Array.isArray(rawSpec) ? rawSpec : [rawSpec]).map((value) => {
     const spec = cloneSpec(value);
+    if (spec.passwordRole) {
+      spec.valueText = testPassword(options, spec.passwordRole);
+      delete spec.passwordRole;
+    }
     if (item?.id === "config.setBleAdvertise") {
       const min = Number(options.bleAdvertiseMin || 1000);
       const max = Number(options.bleAdvertiseMax || 2000);
@@ -191,4 +184,12 @@ export function buildBleRestorationRequests(item, options = {}) {
     } : null,
     confirmationDelayMs: 600,
   }));
+}
+
+function testPassword(options, role) {
+  const value = options.testPasswords?.[role];
+  if (typeof value !== "string" || !/^[0-9]{6}$/.test(value)) {
+    throw new Error("本轮 BLE 测试密码未初始化，请重新开始测试");
+  }
+  return value;
 }

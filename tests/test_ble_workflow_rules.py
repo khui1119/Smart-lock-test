@@ -8,7 +8,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def run_ble_workflow(expression: str):
     module_uri = (ROOT / "web" / "ble-workflows.mjs").as_uri()
-    script = f'import * as workflow from {json.dumps(module_uri)}; console.log(JSON.stringify({expression}));'
+    passwords = {key: str(810001 + index) for index, key in enumerate([
+        "primary", "updated", "replaced", "effectiveTime", "count", "period", "period2", "period3", "week", "combined", "notFound",
+    ])}
+    script = f'import * as workflow from {json.dumps(module_uri)}; const passwords = {json.dumps(passwords)}; console.log(JSON.stringify({expression}));'
     result = subprocess.run(
         ["node", "--input-type=module", "--eval", script],
         cwd=ROOT,
@@ -51,19 +54,19 @@ def test_ble_expected_codes_are_centralized_by_case():
 def test_ble_password_preparation_uses_protocol_case_requests():
     preparation = run_ble_workflow(
         "workflow.buildBlePreparationRequests({id:'whitelist.updatePassword'},"
-        "{presets:{},buildRequest:(caseId)=>({caseId})})[0]"
+        "{testPasswords:passwords,presets:{},buildRequest:(caseId)=>({caseId})})[0]"
     )
 
     assert preparation["request"] == {"caseId": "whitelist.addPassword"}
     assert preparation["acceptableCodes"] == ["0x00", "0x1E", "0x1F"]
     assert preparation["confirmation"]["request"] == {"caseId": "whitelist.queryPassword"}
-    assert preparation["confirmation"]["expected"] == {"valueText": "123456"}
+    assert preparation["confirmation"]["expected"] == {"valueText": "810001"}
 
 
 def test_ble_password_replacement_does_not_repeat_old_password_addition():
     preparation = run_ble_workflow(
         "workflow.buildBlePreparationRequests({id:'whitelist.replacePassword'},"
-        "{presets:{},buildRequest:(caseId)=>({caseId})})"
+        "{testPasswords:passwords,presets:{},buildRequest:(caseId)=>({caseId})})"
     )
 
     assert preparation == []
@@ -74,11 +77,11 @@ def test_ble_password_replacement_does_not_repeat_old_password_addition():
 def test_ble_verification_supports_protocol_alias_and_multi_step_closure():
     values = run_ble_workflow(
         "({alias:workflow.buildBleVerificationRequests({id:'alias.unlock'},"
-        "{presets:{'alias.unlock':{protocolCaseId:'control.unlock'}},buildRequest:(caseId)=>({caseId})}),"
+        "{testPasswords:passwords,presets:{'alias.unlock':{protocolCaseId:'control.unlock'}},buildRequest:(caseId)=>({caseId})}),"
         "network:workflow.buildBleVerificationRequests({id:'net.configWifiMqtt'},"
-        "{presets:{},buildRequest:(caseId)=>({caseId})}),"
+        "{testPasswords:passwords,presets:{},buildRequest:(caseId)=>({caseId})}),"
         "replace:workflow.buildBleVerificationRequests({id:'whitelist.replacePassword'},"
-        "{presets:{},buildRequest:(caseId)=>({caseId})})})"
+        "{testPasswords:passwords,presets:{},buildRequest:(caseId)=>({caseId})})})"
     )
 
     assert [item["request"]["caseId"] for item in values["alias"]] == ["devInfo.queryLockStatus"]
@@ -87,13 +90,13 @@ def test_ble_verification_supports_protocol_alias_and_multi_step_closure():
     assert [item["kind"] for item in values["network"]] == ["bleTlvContains"]
     assert values["network"][0]["label"] == "MQTT 连接成功后查询确认 WiFi/MQTT 配置"
     assert values["replace"][0]["request"] == {"caseId": "whitelist.queryReplacedPassword"}
-    assert values["replace"][0]["expected"]["valueText"] == "135790"
+    assert values["replace"][0]["expected"]["valueText"] == "810003"
 
 
 def test_ble_advertise_verification_uses_requested_intervals():
     verification = run_ble_workflow(
         "workflow.buildBleVerificationRequests({id:'config.setBleAdvertise'},"
-        "{presets:{},buildRequest:(caseId)=>({caseId}),bleAdvertiseMin:1234,bleAdvertiseMax:5678})[0]"
+        "{testPasswords:passwords,presets:{},buildRequest:(caseId)=>({caseId}),bleAdvertiseMin:1234,bleAdvertiseMax:5678})[0]"
     )
 
     assert verification["request"] == {"caseId": "config.queryBleAdvertise"}
@@ -104,7 +107,7 @@ def test_ble_password_whitelist_limit_variants_have_query_closure():
     values = run_ble_workflow(
         "['effectiveTime','count','period','period2','period3','week','combined'].map((suffix)=>"
         "workflow.buildBleVerificationRequests({id:`whitelist.addPassword.${suffix}`},"
-        "{presets:{},buildRequest:(caseId)=>({caseId})})[0])"
+        "{testPasswords:passwords,presets:{},buildRequest:(caseId)=>({caseId})})[0])"
     )
 
     assert [item["request"]["caseId"] for item in values] == [
@@ -117,24 +120,24 @@ def test_ble_password_whitelist_limit_variants_have_query_closure():
         "whitelist.addPassword.combined.query",
     ]
     assert [item["expected"]["valueText"] for item in values] == [
-        "246801",
-        "246802",
-        "246803",
-        "246804",
-        "246805",
-        "246806",
-        "246807",
+        "810004",
+        "810005",
+        "810006",
+        "810007",
+        "810008",
+        "810009",
+        "810010",
     ]
 
 
 def test_ble_wifi_scan_cases_do_not_duplicate_list_queries_or_restore_scan():
     value = run_ble_workflow(
         "({on:workflow.buildBleVerificationRequests({id:'wifi.scanOn'},"
-        "{presets:{},buildRequest:(caseId)=>({caseId})}),"
+        "{testPasswords:passwords,presets:{},buildRequest:(caseId)=>({caseId})}),"
         "off:workflow.buildBleVerificationRequests({id:'wifi.scanOff'},"
-        "{presets:{},buildRequest:(caseId)=>({caseId})}),"
+        "{testPasswords:passwords,presets:{},buildRequest:(caseId)=>({caseId})}),"
         "restore:workflow.buildBleRestorationRequests({id:'wifi.scanOff'},"
-        "{presets:{},buildRequest:(caseId)=>({caseId})})})"
+        "{testPasswords:passwords,presets:{},buildRequest:(caseId)=>({caseId})})})"
     )
 
     assert value == {"on": [], "off": [], "restore": []}
@@ -145,7 +148,7 @@ def test_ble_switch_cases_do_not_restore_the_opposite_state():
         "['config.soundOff','config.autoUnlockOff','config.autoLockOff',"
         "'config.keyboardOff','config.alertsOff','wifi.scanOff'].map("
         "(id)=>workflow.buildBleRestorationRequests({id},"
-        "{presets:{},buildRequest:(caseId)=>({caseId})}))"
+        "{testPasswords:passwords,presets:{},buildRequest:(caseId)=>({caseId})}))"
     )
 
     assert restorations == [[], [], [], [], [], []]

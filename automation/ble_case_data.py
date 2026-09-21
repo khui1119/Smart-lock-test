@@ -1,17 +1,57 @@
 from __future__ import annotations
 
 
-BLE_PASSWORD_PRIMARY = "123456"
-BLE_PASSWORD_UPDATED = "654321"
-BLE_PASSWORD_REPLACED = "135790"
-BLE_PASSWORD_EFFECTIVE_TIME = "246801"
-BLE_PASSWORD_COUNT = "246802"
-BLE_PASSWORD_PERIOD = "246803"
-BLE_PASSWORD_PERIOD_2 = "246804"
-BLE_PASSWORD_PERIOD_3 = "246805"
-BLE_PASSWORD_WEEK = "246806"
-BLE_PASSWORD_COMBINED = "246807"
-BLE_PHYSICAL_PASSWORD = "123456"
+# Six-byte role placeholders, resolved before building a device request.
+BLE_PASSWORD_PRIMARY = "{main}"
+BLE_PASSWORD_UPDATED = "{edit}"
+BLE_PASSWORD_REPLACED = "{repl}"
+BLE_PASSWORD_EFFECTIVE_TIME = "{time}"
+BLE_PASSWORD_COUNT = "{cont}"
+BLE_PASSWORD_PERIOD = "{per1}"
+BLE_PASSWORD_PERIOD_2 = "{per2}"
+BLE_PASSWORD_PERIOD_3 = "{per3}"
+BLE_PASSWORD_WEEK = "{week}"
+BLE_PASSWORD_COMBINED = "{comb}"
+BLE_PASSWORD_NOT_FOUND = "{none}"
+
+BLE_TEST_PASSWORD_TOKENS = {
+    "primary": BLE_PASSWORD_PRIMARY,
+    "updated": BLE_PASSWORD_UPDATED,
+    "replaced": BLE_PASSWORD_REPLACED,
+    "effectiveTime": BLE_PASSWORD_EFFECTIVE_TIME,
+    "count": BLE_PASSWORD_COUNT,
+    "period": BLE_PASSWORD_PERIOD,
+    "period2": BLE_PASSWORD_PERIOD_2,
+    "period3": BLE_PASSWORD_PERIOD_3,
+    "week": BLE_PASSWORD_WEEK,
+    "combined": BLE_PASSWORD_COMBINED,
+    "notFound": BLE_PASSWORD_NOT_FOUND,
+}
+
+
+def materialize_ble_test_passwords(preset: dict, request: dict) -> dict:
+    """Resolve only built-in credential placeholders; never alter caller data."""
+    from random import SystemRandom
+    from ble_protocol import ProtocolError
+
+    data_hex = preset.get("dataHex", "")
+    roles = [role for role, token in BLE_TEST_PASSWORD_TOKENS.items() if hex_text(token) in data_hex]
+    if not roles:
+        return preset
+    if "testPasswords" not in request:
+        codes = SystemRandom().sample(range(100000, 1000000), len(BLE_TEST_PASSWORD_TOKENS))
+        request["testPasswords"] = dict(zip(BLE_TEST_PASSWORD_TOKENS, map(str, codes)))
+    passwords = request["testPasswords"]
+    if not isinstance(passwords, dict) or set(passwords) != set(BLE_TEST_PASSWORD_TOKENS):
+        raise ProtocolError("本轮 BLE 测试密码配置不完整，请重新开始测试")
+    values = list(passwords.values())
+    if any(not isinstance(value, str) or len(value) != 6 or not value.isascii() or not value.isdigit() for value in values):
+        raise ProtocolError("权限测试密码必须是 6 位数字")
+    if len(set(values)) != len(values):
+        raise ProtocolError("本轮不同用途的测试密码不能重复")
+    for role in roles:
+        data_hex = data_hex.replace(hex_text(BLE_TEST_PASSWORD_TOKENS[role]), hex_text(passwords[role]))
+    return {**preset, "dataHex": data_hex}
 
 
 def hex_text(value: str) -> str:

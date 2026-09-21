@@ -9,6 +9,7 @@ from typing import Any, Callable
 import ble_protocol
 import mqtt_protocol as protocol
 from automation.connection_parameters import normalize_ble_connection
+from automation.ble_case_data import materialize_ble_test_passwords
 from automation.cases import BLE_PRESETS, BLE_RESOURCE_FILE_TYPES, SUPPORTED_BLE_CASE_IDS, ble_case_ids_for_model
 from automation.ble_profiles import BLE_MANUFACTURER_MODELS, ble_firmware_target, normalize_ble_device_id
 from automation.device_profiles import ProfileError, load_device_profile_catalog
@@ -135,6 +136,7 @@ def ble_preset_for_request(case_id: str, request: dict[str, Any]) -> dict[str, A
             preset["dataHex"] = "0006" + code.encode("ascii").hex().upper()
         else:
             preset["dataHex"] = ble_query_credential(code, 0xFF if case_id == "whitelist.queryPrimaryAnyType" else 0)
+    preset = materialize_ble_test_passwords(preset, request)
     if case_id == "config.setBleAdvertise":
         minimum = request.get("bleAdvertiseMin", 1000)
         maximum = request.get("bleAdvertiseMax", 2000)
@@ -337,7 +339,10 @@ def build_ble_message(request: dict[str, Any]) -> dict[str, Any]:
             "json": first_frame.hex,
         }
     frame = ble_protocol.build_case_request(preset, request.get("ble") or {})
-    return {"ok": True, "topic": "BLE GATT Write", "payload": ble_protocol.frame_summary(frame), "json": frame.hex}
+    result = {"ok": True, "topic": "BLE GATT Write", "payload": ble_protocol.frame_summary(frame), "json": frame.hex}
+    if "testPasswords" in request:
+        result["testPasswords"] = request["testPasswords"]
+    return result
 
 
 def scan_ble_devices(request: dict[str, Any]) -> dict[str, Any]:
