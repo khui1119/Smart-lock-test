@@ -32,14 +32,6 @@
       "tls": 0
     }
   },
-  "robot": {
-    "baseUrl": "http://127.0.0.1:8877",
-    "openWorkflow": "开门轨迹",
-    "closeWorkflow": "关门轨迹",
-    "eventTimeout": 30,
-    "stepTimeout": 45,
-    "workflowTimeout": 180
-  },
   "firmware": {
     "reconnectTimeout": 300,
     "type0": {

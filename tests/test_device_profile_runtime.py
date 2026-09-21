@@ -92,7 +92,6 @@ def test_mqtt_gate_attaches_backend_profile_evidence_on_allowed_case(monkeypatch
 def test_mqtt_follow_up_requests_keep_originating_case_id():
     app_js = ROOT.joinpath("web", "app.js").read_text(encoding="utf-8")
     for function_name in (
-        "function buildPhysicalMqttRequest",
         "function buildAdHocRequest",
     ):
         start = app_js.index(function_name)
@@ -255,161 +254,16 @@ def test_report_profile_evidence_text_is_traceable():
     assert "not-supported + blocked" in text
 
 
-def test_mqtt_physical_start_is_blocked_before_runtime(monkeypatch):
-    started = False
-
-    def start_runtime(_request):
-        nonlocal started
-        started = True
-        return {"ok": True}
-
-    result = device_profile_service.start_physical_case_with_profile(
-        {"caseId": "control.reboot", "eventTransport": "mqtt"},
-        start_runtime,
-    )
-
-    assert result["status"] == "blocked"
-    assert result["sent"] is False
-    assert started is False
 
 
-def test_ble_physical_start_uses_session_manufacturer_gate(monkeypatch):
-    started = False
-    session = SimpleNamespace(manufacturer_id=0x7777)
-    with ble_runtime.BLE_SESSIONS_LOCK:
-        ble_runtime.BLE_SESSIONS["physical-profile-gate"] = session
-
-    def start_runtime(_request):
-        nonlocal started
-        started = True
-        return {"ok": True}
-
-    try:
-        result = device_profile_service.start_physical_case_with_profile(
-            {
-                "caseId": "control.door.physical",
-                "sessionId": "physical-profile-gate",
-                "scenario": "bleRemoteDoor",
-                "eventTransport": "ble",
-                "modelId": "001",
-            },
-            start_runtime,
-        )
-    finally:
-        with ble_runtime.BLE_SESSIONS_LOCK:
-            ble_runtime.BLE_SESSIONS.pop("physical-profile-gate", None)
-
-    assert result["status"] == "blocked"
-    assert result["sent"] is False
-    assert started is False
 
 
-def test_ble_physical_start_rejects_forged_mqtt_transport(monkeypatch):
-    started = False
-    session = SimpleNamespace(manufacturer_id=0x7777)
-    with ble_runtime.BLE_SESSIONS_LOCK:
-        ble_runtime.BLE_SESSIONS["forged-physical-profile"] = session
-
-    def start_runtime(_request):
-        nonlocal started
-        started = True
-        return {"ok": True}
-
-    try:
-        result = device_profile_service.start_physical_case_with_profile(
-            {
-                "caseId": "control.door.physical",
-                "sessionId": "forged-physical-profile",
-                "scenario": "bleRemoteDoor",
-                "eventTransport": "mqtt",
-                "modelId": "001",
-            },
-            start_runtime,
-        )
-    finally:
-        with ble_runtime.BLE_SESSIONS_LOCK:
-            ble_runtime.BLE_SESSIONS.pop(
-                "forged-physical-profile",
-                None,
-            )
-
-    assert result["status"] == "blocked"
-    assert result["sent"] is False
-    assert "eventTransport" in result["error"]
-    assert started is False
 
 
-def test_ble_physical_start_rejects_mismatched_nested_session():
-    started = False
-
-    def start_runtime(_request):
-        nonlocal started
-        started = True
-        return {"ok": True}
-
-    result = device_profile_service.start_physical_case_with_profile(
-        {
-            "caseId": "control.door.physical",
-            "sessionId": "known-profile-session",
-            "ble": {"sessionId": "unknown-profile-session"},
-            "scenario": "bleRemoteDoor",
-            "eventTransport": "ble",
-        },
-        start_runtime,
-    )
-
-    assert result["status"] == "blocked"
-    assert result["sent"] is False
-    assert "会话 ID 不一致" in result["error"]
-    assert started is False
 
 
-def test_ble_physical_start_requires_top_level_session():
-    started = False
-
-    def start_runtime(_request):
-        nonlocal started
-        started = True
-        return {"ok": True}
-
-    result = device_profile_service.start_physical_case_with_profile(
-        {
-            "caseId": "control.door.physical",
-            "ble": {"sessionId": "nested-only"},
-            "scenario": "bleRemoteDoor",
-            "eventTransport": "ble",
-        },
-        start_runtime,
-    )
-
-    assert result["status"] == "blocked"
-    assert result["sent"] is False
-    assert "缺少服务端会话 ID" in result["error"]
-    assert started is False
 
 
-def test_physical_start_rejects_scenario_not_registered_for_case():
-    started = False
-
-    def start_runtime(_request):
-        nonlocal started
-        started = True
-        return {"ok": True}
-
-    result = device_profile_service.start_physical_case_with_profile(
-        {
-            "caseId": "control.door.physical",
-            "sessionId": "missing",
-            "scenario": "mqttBleOneKeyUnlock",
-            "eventTransport": "ble",
-        },
-        start_runtime,
-    )
-
-    assert result["status"] == "blocked"
-    assert result["sent"] is False
-    assert "scenario" in result["error"]
-    assert started is False
 
 
 def test_profile_service_rejects_client_template_snapshot():

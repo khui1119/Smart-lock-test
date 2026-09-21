@@ -107,7 +107,7 @@ assert.ok(appendBoundedText('', ['x'.repeat(1000)]).length < 700);
 
 def test_ble_page_persists_parallel_sessions_for_refresh_recovery():
     source = (ROOT / "web/performance.mjs").read_text(encoding="utf-8")
-    assert 'sessionStorage.setItem("mqtt-protocol-automation.ble-tasks.v1"' in source
+    assert 'sessionStorage.setItem(scopedStorageKey("mqtt-protocol-automation.ble-tasks.v1")' in source
     assert "restoreBleTasks();" in source
     assert "projectBleTask" in source
     assert "pollBleTask(item.key);" in source

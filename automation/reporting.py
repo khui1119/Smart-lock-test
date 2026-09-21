@@ -461,8 +461,6 @@ def render_mqtt_timeline_text(record: dict[str, Any]) -> str:
             lines.append(f"类型：BLE 连接（{step.get('status') or '-'}）")
             detail = step.get("detail") or {}
             lines.append(detail if isinstance(detail, str) else json.dumps(detail, ensure_ascii=False, indent=2))
-        elif kind == "robot":
-            lines.append("类型：机械臂动作")
         elif kind == "event":
             lines.append("类型：MQTT 通行上报/监听事件")
             received = step.get("received") if isinstance(step.get("received"), list) else []
@@ -866,24 +864,6 @@ def ble_frame_exchanges(record: dict[str, Any]) -> list[dict[str, str]]:
             }
         )
 
-    physical_actions: list[dict[str, Any]] = []
-
-    def collect_actions(item: Any) -> None:
-        if not isinstance(item, dict):
-            return
-        for action in item.get("actions") or []:
-            if not isinstance(action, dict):
-                continue
-            if action.get("kind") == "ble":
-                physical_actions.append(action)
-            for message in action.get("messages") or []:
-                collect_actions(message)
-        for message in item.get("messages") or []:
-            collect_actions(message)
-
-    for item in record.get("received") or []:
-        collect_actions(item)
-
     case_retry = payload.get("caseRetry")
     if isinstance(case_retry, dict) and case_retry.get("attempted"):
         attempts = case_retry.get("attempts") or []
@@ -901,19 +881,6 @@ def ble_frame_exchanges(record: dict[str, Any]) -> list[dict[str, str]]:
             allow_empty=True,
             error=str(case_retry.get("reason") or first_result.get("error") or ""),
         )
-        for recovery in case_retry.get("recoveries") or []:
-            if not isinstance(recovery, dict):
-                continue
-            add(
-                "自动恢复机械臂状态",
-                "",
-                "",
-                allow_empty=True,
-                sent_meaning_override="工具执行关门轨迹并点击锁定键",
-                reply_meaning_override=str(recovery.get("message") or "机械臂状态恢复完成"),
-                error="" if recovery.get("status") == "passed" else "未完整确认关门和关锁",
-            )
-
     for item in payload.get("preparations") or []:
         add(item.get("label") or "准备请求", item.get("sentFrame"), item.get("receivedFrame"))
 
@@ -983,13 +950,8 @@ def ble_frame_exchanges(record: dict[str, Any]) -> list[dict[str, str]]:
             allow_empty=True,
         )
 
-    physical_sent_frames = {
-        str(action.get("payload", {}).get("rawHex") or "")
-        for action in physical_actions
-        if isinstance(action.get("payload"), dict)
-    }
     main_sent = str(payload.get("rawHex") or "")
-    if not resource_steps and main_sent and main_sent not in physical_sent_frames:
+    if not resource_steps and main_sent:
         add(
             record.get("name") or "主请求",
             main_sent,
@@ -1011,15 +973,6 @@ def ble_frame_exchanges(record: dict[str, Any]) -> list[dict[str, str]]:
                 if item.get("status") == "ok"
                 else "BLE 后续流程未完成"
             ),
-        )
-
-    for action in physical_actions:
-        raw_action_payload = action.get("payload")
-        action_payload: dict[str, Any] = raw_action_payload if isinstance(raw_action_payload, dict) else {}
-        add(
-            action.get("name") or "BLE 请求",
-            action_payload.get("rawHex"),
-            ble_reply_frames(action.get("received") or []),
         )
 
     for item in payload.get("verifications") or []:

@@ -195,15 +195,12 @@ def test_switch_configuration_cases_run_off_before_on_and_finish_enabled():
         ("setConfig.unlockOff", "setConfig.unlock"),
         ("setConfig.lockOff", "setConfig.lock"),
         ("setConfig.keyboardOff", "setConfig.keyboard"),
-        ("setConfig.keyboardOff.physical", "setConfig.keyboard.physical"),
         ("setConfig.multiSwitchOff", "setConfig.multiSwitch"),
     ]
 
     for off_case, on_case in pairs:
         assert listed[off_case]["runOrder"] < listed[on_case]["runOrder"]
 
-    assert listed["setConfig.autoLockOn.physical"]["runOrder"] < listed["setConfig.autoLockOff.physical"]["runOrder"]
-    assert listed["setConfig.autoLockOff.physical"]["runOrder"] < listed["setConfig.openTimeout.physical"]["runOrder"]
 
 
 def test_mqtt_alarm_presets_cover_lock_open_and_lock_closed_reports():
@@ -577,7 +574,6 @@ def test_every_mqtt_command_case_defines_an_exact_expected_code():
     assert "lock" not in COMMAND_PRESETS["setConfig.multiSwitch"]["data"]["doorInfo"]
     assert "lock" not in COMMAND_PRESETS["setConfig.multiSwitchOff"]["data"]["doorInfo"]
     assert CASE_DEPENDENCIES["setConfig.sound"] == ["setConfig.soundOff"]
-    assert CASE_DEPENDENCIES["setConfig.keyboard.physical"] == ["setConfig.keyboardOff.physical"]
     assert CASE_DEPENDENCIES["control.close"] == ["control.open"]
     assert CASE_RUN_ORDER["insertPermission.password"] < CASE_RUN_ORDER["insertPermission.password.duplicate"]
 
@@ -951,11 +947,6 @@ def test_mqtt_report_renders_send_and_receive_as_one_ordered_timeline():
                     "elapsedMs": 9,
                 },
                 {
-                    "kind": "robot",
-                    "label": "密码 123456：动态密码输入",
-                    "detail": {"status": "passed", "peakLoad": 2.1},
-                },
-                {
                     "kind": "event",
                     "label": "密码 123456：MQTT 密码通行上报",
                     "received": [{"topic": "access_device/v1/event", "payload": {"cmd": "access"}}],
@@ -970,9 +961,8 @@ def test_mqtt_report_renders_send_and_receive_as_one_ordered_timeline():
     assert "完整执行流程（按实际顺序）" in markdown
     assert "完整执行流程（按实际顺序）" in rendered
     assert markdown.index("步骤 1｜新增密码 123456") < markdown.index("步骤 2｜查询确认密码 123456")
-    assert markdown.index("步骤 2｜查询确认密码 123456") < markdown.index("步骤 3｜密码 123456：动态密码输入")
-    assert markdown.index("步骤 3｜密码 123456：动态密码输入") < markdown.index("步骤 4｜密码 123456：MQTT 密码通行上报")
-    assert "类型：机械臂动作" in markdown
+    assert markdown.index("步骤 2｜查询确认密码 123456") < markdown.index("步骤 3｜密码 123456：MQTT 密码通行上报")
+    assert "类型：机械臂动作" not in markdown
     assert '"peakLoad": 2.1' not in markdown
     assert '"peakLoad": 2.1' not in rendered
     assert "发送数据（1 条" not in markdown
@@ -980,48 +970,8 @@ def test_mqtt_report_renders_send_and_receive_as_one_ordered_timeline():
     assert "<h3>接收数据</h3>" not in rendered
 
 
-def test_mqtt_page_hides_robot_action_detail_json():
-    app_js = (Path(__file__).resolve().parents[1] / "web" / "app.js").read_text(encoding="utf-8")
-
-    robot_branch = app_js.split('} else if (step.kind === "robot") {', 1)[1].split(
-        '} else if (step.kind === "event") {', 1
-    )[0]
-    assert 'lines.push("类型：机械臂动作")' in robot_branch
-    assert "JSON.stringify(step.detail" not in robot_branch
 
 
-def test_robot_preflight_failure_is_visible_in_exported_reports():
-    report = {
-        "generatedAt": "2026-07-22 15:00:00",
-        "protocol": "mqtt",
-        "suite": "MQTT 全流程自动化",
-        "summary": {"total": 1, "passed": 0, "failed": 1, "noReply": 0},
-        "records": [{
-            "category": "权限",
-            "name": "新增密码 123456",
-            "cmd": "insertPermission",
-            "uuid": "114C27",
-            "status": "失败",
-            "message": "机械臂未动作：机械臂尚未读取并同步坐标",
-            "sent": {},
-            "received": [],
-            "timeline": [{
-                "kind": "result",
-                "label": "机械臂未动作",
-                "status": "failed",
-                "detail": "机械臂未动作：机械臂尚未读取并同步坐标",
-                "errorCode": "ROBOT_NOT_SYNCED",
-            }],
-        }],
-    }
-
-    markdown = render_markdown_report(report)
-    rendered = render_html_report(report)
-
-    for output in (markdown, rendered):
-        assert "机械臂未动作" in output
-        assert "机械臂尚未读取并同步坐标" in output
-        assert "ROBOT_NOT_SYNCED" in output
 
 
 def test_wifi_credentials_are_in_ble_config_not_mqtt_config():
@@ -1051,7 +1001,7 @@ def test_wifi_credentials_are_in_ble_config_not_mqtt_config():
     assert "mqttUsername: fields.bleMqttUsername.value.trim()" in app_js
 
 
-def test_ble_page_uses_grouped_connection_collapsible_resources_and_shared_robot_panel():
+def test_ble_page_keeps_connection_resources_without_robot_panel():
     root = Path(__file__).resolve().parents[1]
     index_html = (root / "web" / "index.html").read_text(encoding="utf-8")
     styles = (root / "web" / "styles.css").read_text(encoding="utf-8")
@@ -1071,7 +1021,7 @@ def test_ble_page_uses_grouped_connection_collapsible_resources_and_shared_robot
     assert ".ble-connection-title .ble-actions" in styles
     assert '<details class="ble-resource-panel panel hidden" id="bleResourcePanel">' in index_html
     assert 'class="ble-resource-grid"' in index_html
-    assert '<section class="panel physical-group hidden" id="robotConfigGroup">' in index_html
+    assert 'id="robotConfigGroup"' not in index_html
     assert 'id="robotConfigGroup"' not in mqtt_config
     assert ".ble-config-body" in styles
     assert ".ble-resource-panel[open]" in styles
@@ -1104,10 +1054,10 @@ def test_frontend_has_realtime_log_and_ordered_mqtt_timeline():
     assert "function buildMqttTimeline(" in app_js
     assert "function formatMqttTimeline(" in app_js
     assert "logProtocolStepResult(step.label, result)" in app_js
-    assert "机械臂闭环：${current.message" in app_js
-    assert "primaryReplyOwnedByPhysical: true" in app_js
+    assert "/api/physical/" not in app_js
+    assert "primaryReplyOwnedByPhysical" not in app_js
     assert "selectCaseBaseVerdict(" in app_js
-    assert "result.mainRequestExecuted !== false && !physicalOwnsPrimary" in app_js
+    assert "result.mainRequestExecuted !== false" in app_js
 
 
 def test_result_detail_omits_redundant_first_frames_and_topic_summary_cards():
@@ -1351,9 +1301,9 @@ def test_ble_case_manager_supports_single_workflow_and_platform_storage():
         "bleRestoreCaseSelect",
     }:
         assert f'id="{field_id}"' in index
-    assert 'id="mqttCustomFullSuite" type="checkbox" />' in index
+    assert 'id="mqttCustomFullSuite"' not in index
     assert 'id="mqttCustomDangerous" type="checkbox" />' in index
-    assert 'id="bleCustomFullSuite" type="checkbox" />' in index
+    assert 'id="bleCustomFullSuite"' not in index
     assert 'id="bleCustomDangerous" type="checkbox" />' in index
     assert 'requestCatalog("/api/custom-cases/save"' in catalog
     assert "BLE 逻辑闭环至少需要两个主流程步骤" in manager

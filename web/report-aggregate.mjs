@@ -23,7 +23,7 @@ function reportLink(label, path, view = false, downloadName = "") {
   if (!path) return null;
   const name = String(path).split(/[\\/]/).pop();
   const link = document.createElement("a");
-  link.href = view ? path : `/reports/${encodeURIComponent(name)}`;
+  link.href = view || path.startsWith("/reports/") ? path : `/reports/${encodeURIComponent(name)}`;
   link.textContent = label;
   if (view) { link.target = "_blank"; link.rel = "noopener"; }
   else link.download = downloadName || name;

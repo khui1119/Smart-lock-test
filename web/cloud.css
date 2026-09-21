@@ -1,0 +1,28 @@
+:root { color-scheme: light; font-family: "Segoe UI", "Microsoft YaHei", sans-serif; color: #172b4d; background: #f3f6fa; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; font-size: 16px; line-height: 1.6; }
+.cloud-shell { max-width: 980px; margin: 40px auto; padding: 0 24px; }
+header { margin-bottom: 24px; }
+h1 { font-size: 30px; margin: 8px 0; } h2 { font-size: 20px; margin: 0 0 16px; }
+.eyebrow { color: #315c92; font-size: 12px; font-weight: 700; letter-spacing: .12em; }
+.card { background: white; border: 1px solid #dbe3ef; border-radius: 12px; padding: 24px; margin: 20px 0; }
+.muted, dt { color: #50627b; }
+form { display: grid; gap: 10px; max-width: 440px; }
+input { padding: 10px 12px; min-height: 44px; border: 1px solid #91a4be; border-radius: 6px; font: inherit; }
+button, .button { display: inline-block; min-height: 44px; padding: 10px 16px; border: 1px solid #91a4be; border-radius: 6px; background: white; color: #172b4d; font: inherit; cursor: pointer; text-decoration: none; }
+button:hover, .button:hover { background: #edf3fc; }
+.primary { background: #1557b0; color: white; border-color: #1557b0; }
+.primary:hover { background: #104587; }
+:focus-visible { outline: 3px solid #237ad7; outline-offset: 3px; }
+button:disabled { opacity: .6; cursor: wait; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.row h2 { margin: 0; }
+dl { display: grid; grid-template-columns: 100px 1fr; gap: 8px; } dd { margin: 0; overflow-wrap: anywhere; }
+#message:not(:empty) { padding: 12px 16px; background: #fff4db; border-left: 4px solid #986000; color: #654100; }
+#pairBox { background: #f0f5fc; padding: 12px 16px; margin-top: 16px; border-radius: 6px; }
+#pairCode { display: block; font: 700 26px monospace; letter-spacing: .15em; overflow-wrap: anywhere; }
+details { margin-top: 20px; } summary { cursor: pointer; min-height: 44px; }
+.files { padding-left: 20px; } .files a { color: #1557b0; overflow-wrap: anywhere; }
+.table-wrap { overflow-x: auto; } table { border-collapse: collapse; width: 100%; font-size: 14px; } th, td { padding: 10px; border-bottom: 1px solid #dbe3ef; text-align: left; } td:nth-child(2) { overflow-wrap: anywhere; }
+@media (max-width: 600px) { .cloud-shell { margin-top: 24px; padding: 0 14px; } .card { padding: 18px; } h1 { font-size: 25px; } }

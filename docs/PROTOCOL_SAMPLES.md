@@ -1,5 +1,7 @@
 # 脱敏协议样本与离线回归
 
+2026-09-21：已删除机械臂及全流程自动化，保留纯协议测试；新增多人云端＋Windows 执行端模式，见 [部署与使用说明](CLOUD_DEPLOYMENT.md)。下文历史记录涉及的机械臂功能不再可用。
+
 样本位于 `tests/fixtures/ble_protocol_samples.json`，回归入口为 `tests/test_ble_protocol_samples.py`。测试不会连接门锁、BLE、MQTT 或机械臂。
 
 ```powershell

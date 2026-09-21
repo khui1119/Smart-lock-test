@@ -46,11 +46,8 @@ def test_frontend_loads_pure_rule_modules():
 
 def test_large_runtime_files_keep_extracted_boundaries():
     app = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
-    physical_runtime = (ROOT / "automation" / "physical_runtime.py").read_text(encoding="utf-8")
-
     assert len(app.splitlines()) < 5875
-    assert len(physical_runtime.splitlines()) < 2300
-    assert "class RobotHttpClient" not in physical_runtime
+    assert not (ROOT / "automation" / "physical_runtime.py").exists()
 
 
 def test_advanced_automation_uses_existing_protocol_pages():
@@ -116,7 +113,7 @@ def test_device_profile_is_the_only_runtime_capability_source():
     assert "caseId: baseRequest.caseId" in app
     assert "modelId: baseRequest.modelId" in app
     assert "profileEvidence: result.profileEvidence" in app
-    assert (ROOT / "automation" / "robot_client.py").is_file()
+    assert not (ROOT / "automation" / "robot_client.py").exists()
     assert (ROOT / "automation" / "case_templates.py").is_file()
     assert len((ROOT / "automation" / "cases.py").read_text(encoding="utf-8").splitlines()) < 100
     assert (ROOT / "automation" / "case_definitions.py").is_file()

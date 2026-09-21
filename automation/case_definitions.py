@@ -18,7 +18,7 @@ from automation.ble_case_data import (
     ble_whitelist_record,
     hex_text,
 )
-from automation.ble_physical_cases import build_ble_physical_presets
+
 from automation.ble_profiles import (
     BLE_CAPABILITY_RESOURCE_TYPE2,
     ble_firmware_resource_label,
@@ -29,18 +29,6 @@ from automation.case_templates import build_ble_switch_cases, build_mqtt_alarm_c
 from automation.capability_catalog import required_capabilities_for_case
 
 BLE_SUITE_PROTOCOL = "protocol"
-BLE_SUITE_FULL = "full"
-BLE_FULL_FLOW_REPLACEMENTS = {
-    "control.unlock": "control.door.physical",
-    "control.lock": "control.door.physical",
-    "whitelist.addPassword": "whitelist.addPassword.physical",
-    "whitelist.deletePassword": "whitelist.deletePassword.physical",
-    "config.autoLockOn": "config.autoLockOn.physical",
-    "config.autoLockOff": "config.autoLockOff.physical",
-    "config.keyboardOn": "config.keyboardOn.physical",
-    "config.keyboardOff": "config.keyboardOff.physical",
-    "config.openTimeout15s": "config.openTimeout15s.physical",
-}
 
 BLE_RESOURCE_FILE_TYPES: dict[int, str] = {
     0: "0x00 主设备固件",
@@ -53,7 +41,6 @@ BLE_RESOURCE_FILE_TYPES: dict[int, str] = {
     7: "0x07 MQTT Client Cert",
     8: "0x08 MQTT Private Key",
 }
-
 
 BLE_PRESETS: dict[str, dict[str, Any]] = {
     "devInfo.queryStatus": {"command": 0x01, "dataHex": "0100", "category": "设备信息", "title": "查询设备状态"},
@@ -408,8 +395,6 @@ BLE_PRESETS["whitelist.replacePassword"].update(
     }
 )
 
-BLE_PRESETS.update(build_ble_physical_presets(BLE_PRESETS))
-
 # NFC protocol command/TLV has not been supplied.  Keep this visible in the
 # capability catalog without constructing or sending an invented device frame.
 BLE_PRESETS["nfc.protocol.reserved"] = {
@@ -535,13 +520,11 @@ for _timing_case, _timing in BLE_CASE_TIMING.items():
     if _timing_case in BLE_PRESETS:
         BLE_PRESETS[_timing_case].update(_timing)
 
-
 BLE_EVENT_PRESETS: dict[str, dict[str, Any]] = {
     "event.any": {"command": -1, "category": "设备主动上报", "title": "任意 BLE Notify 上报", "direction": "event"},
     "event.access": {"command": 0x16, "category": "设备主动上报", "title": "通行记录上报", "direction": "event"},
     "event.alarm": {"command": 0x70, "category": "设备主动上报", "title": "事件/告警上报", "direction": "event"},
 }
-
 
 def permission_data(code: str, repeat: int = 0, **extra: Any) -> dict[str, Any]:
     data = {
@@ -551,7 +534,6 @@ def permission_data(code: str, repeat: int = 0, **extra: Any) -> dict[str, Any]:
     }
     data.update(extra)
     return data
-
 
 PERMISSION_CODES = {
     "password": "133456",
@@ -624,27 +606,8 @@ PERMISSION_COMBINED = permission_data(
     times=3,
 )
 
-
 def cfg(section: str, key: str, value: Any) -> dict[str, Any]:
     return {section: {key: value}}
-
-
-def physical_permission_preset(
-    data: dict[str, Any],
-    kind: str,
-    boundary: str = "all",
-) -> dict[str, Any]:
-    """Create a full-flow password case for one rule boundary or a compound sequence."""
-    return {
-        "direction": "command",
-        "cmd": "insertPermission",
-        "data": dict(data),
-        "physicalScenario": "mqttPasswordDoor",
-        "physicalPasswords": [str(data["code"])],
-        "physicalPermissionKind": kind,
-        "physicalPermissionBoundary": boundary,
-    }
-
 
 COMMAND_PRESETS: dict[str, dict[str, Any]] = {
     "getConfig": {"direction": "command", "data": None},
@@ -662,63 +625,18 @@ COMMAND_PRESETS: dict[str, dict[str, Any]] = {
         "cmd": "setConfig",
         "data": cfg("doorInfo", "openTimeout", 5),
     },
-    "setConfig.openTimeout.physical": {
-        "direction": "command",
-        "cmd": "setConfig",
-        "data": cfg("doorInfo", "openTimeout", 5),
-        "physicalScenario": "mqttOpenTimeout",
-        "physicalPasswords": ["123456"],
-        "physicalConfigKeys": ["doorInfo.openTimeout"],
-    },
-    "setConfig.openTimeout15.physical": {
-        "direction": "command",
-        "cmd": "setConfig",
-        "data": cfg("doorInfo", "openTimeout", 15),
-        "physicalScenario": "mqttOpenTimeout",
-        "physicalPasswords": ["123456"],
-        "physicalConfigKeys": ["doorInfo.openTimeout"],
-    },
-    "setConfig.autoLockOn.physical": {
-        "direction": "command",
-        "cmd": "setConfig",
-        "data": {"doorInfo": {"lock": 1, "openTimeout": 10}},
-        "physicalScenario": "mqttAutoLock",
-        "physicalPasswords": ["123456"],
-    },
-    "setConfig.autoLockOff.physical": {
-        "direction": "command",
-        "cmd": "setConfig",
-        "data": {"doorInfo": {"lock": 0, "openTimeout": 10}},
-        "physicalScenario": "mqttAutoLock",
-        "physicalPasswords": ["123456"],
-    },
+
     "setConfig.sysTime": {"direction": "command", "cmd": "setConfig", "data": cfg("sysInfo", "sysTime", "__NOW__")},
     "setConfig.sound": {"direction": "command", "cmd": "setConfig", "data": cfg("doorInfo", "sound", 1)},
     "setConfig.unlock": {"direction": "command", "cmd": "setConfig", "data": cfg("doorInfo", "unlock", 1)},
     "setConfig.lock": {"direction": "command", "cmd": "setConfig", "data": cfg("doorInfo", "lock", 1)},
     "setConfig.keyboard": {"direction": "command", "cmd": "setConfig", "data": cfg("doorInfo", "keyboard", 1)},
-    "setConfig.keyboard.physical": {
-        "direction": "command",
-        "cmd": "setConfig",
-        "data": cfg("doorInfo", "keyboard", 1),
-        "physicalScenario": "mqttPasswordDoor",
-        "physicalPasswords": ["123456"],
-        "physicalConfigKeys": ["doorInfo.keyboard"],
-    },
+
     "setConfig.soundOff": {"direction": "command", "cmd": "setConfig", "data": cfg("doorInfo", "sound", 0)},
     "setConfig.unlockOff": {"direction": "command", "cmd": "setConfig", "data": cfg("doorInfo", "unlock", 0)},
     "setConfig.lockOff": {"direction": "command", "cmd": "setConfig", "data": cfg("doorInfo", "lock", 0)},
     "setConfig.keyboardOff": {"direction": "command", "cmd": "setConfig", "data": cfg("doorInfo", "keyboard", 0)},
-    "setConfig.keyboardOff.physical": {
-        "direction": "command",
-        "cmd": "setConfig",
-        "data": cfg("doorInfo", "keyboard", 0),
-        "physicalScenario": "mqttPasswordSilent",
-        "physicalPasswords": ["123456"],
-        "physicalConfigKeys": ["doorInfo.keyboard"],
-        "silencePolicy": "all",
-        "silenceTimeout": 5,
-    },
+
     "setConfig.multiSwitch": {
         "direction": "command",
         "cmd": "setConfig",
@@ -771,67 +689,49 @@ COMMAND_PRESETS: dict[str, dict[str, Any]] = {
         "allowInvalid": True,
         "expectedCode": "300007",
     },
-    "insertPermission.password.physical": {
-        "direction": "command",
-        "cmd": "insertPermission",
-        "data": permission_data("123456", 0),
-        "physicalScenario": "mqttPasswordDoor",
-        "physicalPasswords": ["123456"],
-    },
-    "insertPermission.password.physical.789000": {
-        "direction": "command",
-        "cmd": "insertPermission",
-        "data": permission_data("789000", 0),
-        "physicalScenario": "mqttPasswordDoor",
-        "physicalPasswords": ["789000"],
-    },
+
     "insertPermission.password.effectiveTime": {
         "direction": "command",
         "cmd": "insertPermission",
         "data": PERMISSION_EFFECTIVE_TIME,
     },
-    "insertPermission.password.effectiveTime.physical": physical_permission_preset(PERMISSION_EFFECTIVE_TIME, "effectiveTime", "valid"),
-    "insertPermission.password.effectiveTime.outside.physical": physical_permission_preset(PERMISSION_EFFECTIVE_TIME, "effectiveTime", "invalid"),
+
     "insertPermission.password.count": {
         "direction": "command",
         "cmd": "insertPermission",
         "data": PERMISSION_COUNT,
     },
-    "insertPermission.password.count.physical": physical_permission_preset(PERMISSION_COUNT, "count"),
+
     "insertPermission.password.period": {
         "direction": "command",
         "cmd": "insertPermission",
         "data": PERMISSION_PERIOD,
     },
-    "insertPermission.password.period.physical": physical_permission_preset(PERMISSION_PERIOD, "period1", "valid"),
-    "insertPermission.password.period.outside.physical": physical_permission_preset(PERMISSION_PERIOD, "period1", "invalid"),
+
     "insertPermission.password.period2": {
         "direction": "command",
         "cmd": "insertPermission",
         "data": PERMISSION_PERIOD_2,
     },
-    "insertPermission.password.period2.physical": physical_permission_preset(PERMISSION_PERIOD_2, "period2", "valid"),
-    "insertPermission.password.period2.outside.physical": physical_permission_preset(PERMISSION_PERIOD_2, "period2", "invalid"),
+
     "insertPermission.password.period3": {
         "direction": "command",
         "cmd": "insertPermission",
         "data": PERMISSION_PERIOD_3,
     },
-    "insertPermission.password.period3.physical": physical_permission_preset(PERMISSION_PERIOD_3, "period3", "valid"),
-    "insertPermission.password.period3.outside.physical": physical_permission_preset(PERMISSION_PERIOD_3, "period3", "invalid"),
+
     "insertPermission.password.week": {
         "direction": "command",
         "cmd": "insertPermission",
         "data": PERMISSION_WEEK,
     },
-    "insertPermission.password.week.physical": physical_permission_preset(PERMISSION_WEEK, "week", "valid"),
-    "insertPermission.password.week.outside.physical": physical_permission_preset(PERMISSION_WEEK, "week", "invalid"),
+
     "insertPermission.password.combined": {
         "direction": "command",
         "cmd": "insertPermission",
         "data": PERMISSION_COMBINED,
     },
-    "insertPermission.password.combined.physical": physical_permission_preset(PERMISSION_COMBINED, "combined"),
+
     "insertPermission.codeEmpty": {"direction": "command", "cmd": "insertPermission", "data": {"type": 0, "code": "", "repeat": 0}, "allowInvalid": True},
     "insertPermission.typeInvalid": {"direction": "command", "cmd": "insertPermission", "data": {"type": 99, "code": "777004", "repeat": 0}, "allowInvalid": True, "expectedCode": "300009"},
     "insertPermission.typeString": {"direction": "command", "cmd": "insertPermission", "data": {"type": "0", "code": "777005", "repeat": 0}, "allowInvalid": True},
@@ -844,13 +744,7 @@ COMMAND_PRESETS: dict[str, dict[str, Any]] = {
     "insertPermission.period3InvalidType": {"direction": "command", "cmd": "insertPermission", "data": {"type": 0, "code": "777107", "repeat": 8, "timePeriodBegin3": "64800", "timePeriodEnd3": 72000}, "allowInvalid": True},
     "insertPermission.countZero": {"direction": "command", "cmd": "insertPermission", "data": {"type": 0, "code": "777109", "repeat": 16, "times": 0}},
     "delPermission": {"direction": "command", "data": {"type": 0, "code": PERMISSION_CODES["password"]}},
-    "delPermission.password.physical": {
-        "direction": "command",
-        "cmd": "delPermission",
-        "data": {"type": 0, "code": "123456"},
-        "physicalScenario": "mqttPasswordRejected",
-        "physicalPasswords": ["123456"],
-    },
+
     "delPermission.notFound": {"direction": "command", "cmd": "delPermission", "data": {"type": 0, "code": "NO_SUCH_PERMISSION"}},
     "delPermission.byType": {"direction": "command", "cmd": "delPermission", "data": {"type": 0, "code": ""}},
     "delPermission.byCode": {"direction": "command", "cmd": "delPermission", "data": {"code": "755002"}},
@@ -873,12 +767,7 @@ COMMAND_PRESETS: dict[str, dict[str, Any]] = {
         "eventTimeout": 30,
     },
     "control.open": {"direction": "command", "cmd": "control", "data": {"command": 1}},
-    "control.open.physical": {
-        "direction": "command",
-        "cmd": "control",
-        "data": {"command": 1},
-        "physicalScenario": "mqttRemoteDoor",
-    },
+
     "control.close": {"direction": "command", "cmd": "control", "data": {"command": 2}},
     "control.reset": {"direction": "command", "cmd": "control", "data": {"command": 4}},
     "control.invalidCommand": {
@@ -1064,7 +953,6 @@ for _preset in COMMAND_PRESETS.values():
     if _preset.get("direction", "command") == "command":
         _preset.setdefault("expectedCode", "200000" if _preset.get("allowInvalid") else "000000")
 
-
 SAFE_BATCH_PRESETS = [
     "getConfig",
     "getConfig.sysInfo",
@@ -1112,46 +1000,16 @@ DANGEROUS_PRESETS.update(
 )
 
 MQTT_SUITE_PROTOCOL = "protocol"
-MQTT_SUITE_FULL = "full"
-MQTT_FULL_FLOW_REPLACEMENTS: dict[str, set[str]] = {
-    "setConfig.autoLockOn.physical": {"setConfig.lock"},
-    "setConfig.autoLockOff.physical": {"setConfig.lockOff"},
-    "setConfig.openTimeout.physical": {"setConfig.openTimeout"},
-    "setConfig.openTimeout15.physical": {"setConfig.openTimeout"},
-    "setConfig.keyboard.physical": {"setConfig.keyboard"},
-    "setConfig.keyboardOff.physical": {"setConfig.keyboardOff"},
-    "insertPermission.password.physical": {"insertPermission.password"},
-    "insertPermission.password.physical.789000": {"insertPermission.password"},
-    "insertPermission.password.effectiveTime.physical": {"insertPermission.password.effectiveTime"},
-    "insertPermission.password.count.physical": {"insertPermission.password.count"},
-    "insertPermission.password.period.physical": {"insertPermission.password.period"},
-    "insertPermission.password.period2.physical": {"insertPermission.password.period2"},
-    "insertPermission.password.period3.physical": {"insertPermission.password.period3"},
-    "insertPermission.password.week.physical": {"insertPermission.password.week"},
-    "insertPermission.password.combined.physical": {"insertPermission.password.combined"},
-    "delPermission.password.physical": {"delPermission"},
-    "control.open.physical": {"control.open", "control.close"},
-}
-MQTT_FULL_FLOW_SUPERSEDED_PRESETS = frozenset(
-    case_id
-    for replaced_ids in MQTT_FULL_FLOW_REPLACEMENTS.values()
-    for case_id in replaced_ids
-)
-
 
 def mqtt_case_suites(key: str, preset: dict[str, Any]) -> list[str]:
-    if preset.get("physicalScenario"):
-        return [MQTT_SUITE_FULL]
-    if key in MQTT_FULL_FLOW_SUPERSEDED_PRESETS:
-        return [MQTT_SUITE_PROTOCOL]
-    return [MQTT_SUITE_PROTOCOL, MQTT_SUITE_FULL]
+    return [MQTT_SUITE_PROTOCOL]
 
 CASE_DEPENDENCIES = {
     "setConfig.sound": ["setConfig.soundOff"],
     "setConfig.unlock": ["setConfig.unlockOff"],
     "setConfig.lock": ["setConfig.lockOff"],
     "setConfig.keyboard": ["setConfig.keyboardOff"],
-    "setConfig.keyboard.physical": ["setConfig.keyboardOff.physical"],
+
     "setConfig.multiSwitch": ["setConfig.multiSwitchOff"],
     "control.close": ["control.open"],
 }
@@ -1161,16 +1019,13 @@ BLE_CASE_DEPENDENCIES = {
     "wifi.list": ["wifi.scanOn"],
     "wifi.scanOff": ["wifi.list"],
     "net.configWifiMqtt": ["wifi.scanOff"],
-    "config.autoLockOn.physical": ["config.autoLockOff.physical"],
-    "config.keyboardOn.physical": ["config.keyboardOff.physical"],
+
 }
 
 CASE_RUN_ORDER = {
-    "setConfig.autoLockOn.physical": 100,
-    "setConfig.autoLockOff.physical": 101,
+
     "setConfig.openTimeout": 110,
-    "setConfig.openTimeout.physical": 115,
-    "setConfig.openTimeout15.physical": 116,
+
     "setConfig.soundOff": 130,
     "setConfig.sound": 131,
     "setConfig.unlockOff": 140,
@@ -1179,33 +1034,26 @@ CASE_RUN_ORDER = {
     "setConfig.lock": 152,
     "setConfig.keyboardOff": 160,
     "setConfig.keyboard": 161,
-    "setConfig.keyboardOff.physical": 165,
-    "setConfig.keyboard.physical": 166,
+
     "setConfig.multiSwitchOff": 170,
     "setConfig.multiSwitch": 171,
     "insertPermission.password": 300,
     "insertPermission.password.duplicate": 305,
-    "insertPermission.password.physical": 307,
-    "insertPermission.password.physical.789000": 308,
+
     "insertPermission.password.effectiveTime": 310,
-    "insertPermission.password.effectiveTime.physical": 317,
-    "insertPermission.password.effectiveTime.outside.physical": 318,
+
     "insertPermission.password.count": 320,
-    "insertPermission.password.count.physical": 327,
+
     "insertPermission.password.period": 330,
-    "insertPermission.password.period.physical": 337,
-    "insertPermission.password.period.outside.physical": 338,
+
     "insertPermission.password.period2": 340,
-    "insertPermission.password.period2.physical": 347,
-    "insertPermission.password.period2.outside.physical": 348,
+
     "insertPermission.password.period3": 350,
-    "insertPermission.password.period3.physical": 357,
-    "insertPermission.password.period3.outside.physical": 358,
+
     "insertPermission.password.week": 360,
-    "insertPermission.password.week.physical": 367,
-    "insertPermission.password.week.outside.physical": 368,
+
     "insertPermission.password.combined": 370,
-    "insertPermission.password.combined.physical": 377,
+
     "insertPermission.codeEmpty": 430,
     "insertPermission.typeInvalid": 440,
     "insertPermission.typeString": 450,
@@ -1234,7 +1082,7 @@ CASE_RUN_ORDER = {
     "getPermission.sizeLarge": 730,
     "getPermission.typeInvalid": 740,
     "delPermission": 760,
-    "delPermission.password.physical": 765,
+
     "delPermission.byType": 840,
     "delPermission.byCode": 860,
     "delPermission.clearAll": 880,
@@ -1244,7 +1092,7 @@ CASE_RUN_ORDER = {
     "delPermission.missingCode": 920,
     "delPermission.typeInvalid": 930,
     "control.commandNegative": 1010,
-    "control.open.physical": 965,
+
     "control.dataNull": 1020,
     "control.dataArray": 1030,
     "control.reboot": 999980,
@@ -1277,9 +1125,6 @@ SUPPORTED_BLE_CASE_IDS = frozenset({
     "appBinding.bind",
     "appBinding.unbind",
 })
-
-BLE_FULL_FLOW_REPLACEMENTS.clear()
-
 
 def ble_case_ids_for_model(model_id: str = "") -> frozenset[str]:
     model = normalize_ble_device_id(model_id)
@@ -1315,21 +1160,18 @@ CASE_META = {
     "getConfig.invalidNumber": ("配置查询", "配置项数字类型异常"),
     "getConfig.invalidBool": ("配置查询", "配置项布尔类型异常"),
     "setConfig.openTimeout": ("配置设置", "设置开门超时"),
-    "setConfig.openTimeout.physical": ("配置设置", "设置 5 秒开门超时"),
-    "setConfig.openTimeout15.physical": ("配置设置", "设置 15 秒开门超时"),
-    "setConfig.autoLockOn.physical": ("配置设置", "开启自动关锁，关门后 1 秒内关锁"),
-    "setConfig.autoLockOff.physical": ("配置设置", "关闭自动关锁，超时期间不关锁"),
+
     "setConfig.sysTime": ("配置设置", "设置系统时间"),
     "setConfig.sound": ("配置设置", "开启锁声音"),
     "setConfig.unlock": ("配置设置", "开启开锁开关"),
     "setConfig.lock": ("配置设置", "开启关锁开关"),
     "setConfig.keyboard": ("配置设置", "开启键盘开关"),
-    "setConfig.keyboard.physical": ("配置设置", "开启键盘开关门"),
+
     "setConfig.soundOff": ("配置设置", "关闭锁声音"),
     "setConfig.unlockOff": ("配置设置", "关闭开锁开关"),
     "setConfig.lockOff": ("配置设置", "关闭关锁开关"),
     "setConfig.keyboardOff": ("配置设置", "关闭键盘开关"),
-    "setConfig.keyboardOff.physical": ("配置设置", "关闭键盘后完全无上报"),
+
     "setConfig.multiSwitch": ("配置设置", "批量开启开关"),
     "setConfig.multiSwitchOff": ("配置设置", "批量关闭开关"),
     "setConfig.invalidType": ("配置设置", "配置设置 data 类型异常"),
@@ -1357,27 +1199,21 @@ CASE_META = {
     "getPermission.typeInvalid": ("权限", "type 异常查询权限"),
     "insertPermission.password": ("权限", "新增密码权限"),
     "insertPermission.password.duplicate": ("权限", "重复新增密码权限"),
-    "insertPermission.password.physical": ("权限", "新增密码 123456"),
-    "insertPermission.password.physical.789000": ("权限", "新增密码 789000"),
+
     "insertPermission.password.effectiveTime": ("权限", "新增生效时间密码权限"),
-    "insertPermission.password.effectiveTime.physical": ("权限", "生效时间内密码"),
-    "insertPermission.password.effectiveTime.outside.physical": ("权限", "生效时间外密码"),
+
     "insertPermission.password.count": ("权限", "新增次数生效密码权限"),
-    "insertPermission.password.count.physical": ("权限", "次数密码前三次成功第四次失败"),
+
     "insertPermission.password.period": ("权限", "新增时段1生效密码权限"),
-    "insertPermission.password.period.physical": ("权限", "时段1内密码"),
-    "insertPermission.password.period.outside.physical": ("权限", "时段1外密码"),
+
     "insertPermission.password.period2": ("权限", "新增时段2生效密码权限"),
-    "insertPermission.password.period2.physical": ("权限", "时段2内密码"),
-    "insertPermission.password.period2.outside.physical": ("权限", "时段2外密码"),
+
     "insertPermission.password.period3": ("权限", "新增时段3生效密码权限"),
-    "insertPermission.password.period3.physical": ("权限", "时段3内密码"),
-    "insertPermission.password.period3.outside.physical": ("权限", "时段3外密码"),
+
     "insertPermission.password.week": ("权限", "新增周重复密码权限"),
-    "insertPermission.password.week.physical": ("权限", "周重复包含当天密码"),
-    "insertPermission.password.week.outside.physical": ("权限", "周重复排除当天密码"),
+
     "insertPermission.password.combined": ("权限", "新增全部周期组合密码权限"),
-    "insertPermission.password.combined.physical": ("权限", "组合权限全部条件与失效边界"),
+
     "insertPermission.codeEmpty": ("权限", "新增权限 code 为空"),
     "insertPermission.typeInvalid": ("权限", "新增权限 type 越界"),
     "insertPermission.typeString": ("权限", "新增权限 type 类型异常"),
@@ -1390,7 +1226,7 @@ CASE_META = {
     "insertPermission.period3InvalidType": ("权限", "新增时段3开始时间类型异常"),
     "insertPermission.countZero": ("权限", "新增次数权限 times=0"),
     "delPermission": ("权限", "删除密码权限"),
-    "delPermission.password.physical": ("权限", "删除密码后验证失效"),
+
     "delPermission.batch": ("权限", "删除权限数组类型异常"),
     "delPermission.notFound": ("权限", "删除不存在权限"),
     "delPermission.byType": ("权限", "code 为空按 type 删除全部"),
@@ -1401,7 +1237,7 @@ CASE_META = {
     "delPermission.typeInvalid": ("权限", "删除权限 type 越界"),
     "control.reboot": ("远程控制", "重启设备"),
     "control.open": ("远程控制", "远程开门"),
-    "control.open.physical": ("远程控制", "远程开关门"),
+
     "control.close": ("远程控制", "远程关门"),
     "control.reset": ("远程控制", "设备重置"),
     "control.invalidCommand": ("远程控制", "远程控制命令异常"),
@@ -1454,33 +1290,28 @@ for _suffix, _description in UPGRADE_ABNORMAL_TYPE_VARIANTS.items():
             f"{UPGRADE_TYPE_NAMES[_upgrade_type]}升级{_description}",
         )
 
-
 def list_cases() -> list[dict[str, Any]]:
     cases = []
     for key, preset in COMMAND_PRESETS.items():
         category, title = CASE_META.get(key, ("其他", key))
         dangerous = key in DANGEROUS_PRESETS
-        physical = bool(preset.get("physicalScenario"))
+
         cases.append(
             {
                 "id": key,
                 "title": title,
                 "category": category,
                 "dangerous": dangerous,
-                "defaultSelected": bool(preset.get("defaultSelected", not dangerous and not physical)),
+                "defaultSelected": bool(preset.get("defaultSelected", not dangerous)),
                 "dependencies": CASE_DEPENDENCIES.get(key, []),
                 "runOrder": CASE_RUN_ORDER.get(key, len(cases) * 10),
                 "direction": preset.get("direction", "command"),
                 "cmd": preset.get("cmd", key),
                 "matchData": preset.get("data"),
                 "resultRule": preset.get("resultRule"),
-                "physicalScenario": preset.get("physicalScenario"),
-                "physicalDigit": preset.get("physicalDigit"),
-                "physicalPasswords": preset.get("physicalPasswords"),
-                "physicalPermissionKind": preset.get("physicalPermissionKind"),
-                "physicalPermissionBoundary": preset.get("physicalPermissionBoundary"),
+
                 "suites": mqtt_case_suites(key, preset),
-                "replaces": sorted(MQTT_FULL_FLOW_REPLACEMENTS.get(key, set())),
+
                 "requiredCapabilities": list(preset.get("requiredCapabilities") or []),
                 "allowInvalid": bool(preset.get("allowInvalid") or preset.get("caseVariant") == "abnormal"),
                 "advancedGroup": preset.get("advancedGroup"),
@@ -1488,14 +1319,8 @@ def list_cases() -> list[dict[str, Any]]:
         )
     return cases
 
-
 def ble_case_suites(key: str, preset: dict[str, Any]) -> list[str]:
-    if preset.get("physicalScenario"):
-        return [BLE_SUITE_FULL]
-    if key in BLE_FULL_FLOW_REPLACEMENTS:
-        return [BLE_SUITE_PROTOCOL]
-    return [BLE_SUITE_PROTOCOL, BLE_SUITE_FULL]
-
+    return [BLE_SUITE_PROTOCOL]
 
 def list_ble_cases(model_id: str = "") -> list[dict[str, Any]]:
     visible_presets = [
@@ -1514,13 +1339,13 @@ def list_ble_cases(model_id: str = "") -> list[dict[str, Any]]:
         visited = chain or set()
         if not source or source not in visible_by_key or source in visited:
             return default_run_orders[case_id]
-        offset = int(preset.get("orderOffset") or (1 if preset.get("physicalScenario") else 0))
+        offset = int(preset.get("orderOffset") or 0)
         return relative_run_order(source, {*visited, case_id}) + offset
 
     cases = []
     for key, preset in visible_presets:
         dangerous = is_dangerous_ble_preset(key, preset)
-        physical = bool(preset.get("physicalScenario"))
+
         command = int(preset["command"])
         allow_invalid = bool(preset.get("allowInvalid"))
         if key == "restore.reboot":
@@ -1528,7 +1353,7 @@ def list_ble_cases(model_id: str = "") -> list[dict[str, Any]]:
         elif key == "restore.factoryConfig":
             run_order = 999990
         elif preset.get("orderBeforeCaseId"):
-            run_order = relative_run_order(str(preset["orderBeforeCaseId"])) - 2 + (1 if physical else 0)
+            run_order = relative_run_order(str(preset["orderBeforeCaseId"])) - 2
         else:
             run_order = relative_run_order(key)
         suites = ble_case_suites(key, preset)
@@ -1545,7 +1370,7 @@ def list_ble_cases(model_id: str = "") -> list[dict[str, Any]]:
                 "title": preset.get("title", key),
                 "category": preset.get("category", "BLE"),
                 "dangerous": dangerous,
-                "defaultSelected": not dangerous and not allow_invalid and not physical,
+                "defaultSelected": not dangerous and not allow_invalid,
                 "suites": suites,
                 "dependencies": list(dict.fromkeys(dependencies)),
                 "runOrder": run_order,
@@ -1555,9 +1380,7 @@ def list_ble_cases(model_id: str = "") -> list[dict[str, Any]]:
                 "requiredCapabilities": list(preset.get("requiredCapabilities") or []),
                 "supportedModels": list(preset.get("supportedModels") or []),
                 "allowInvalid": allow_invalid,
-                "physicalScenario": preset.get("physicalScenario"),
-                "physicalDigit": preset.get("physicalDigit"),
-                "physicalPasswords": preset.get("physicalPasswords"),
+
                 "verificationDelayMs": int(preset.get("verificationDelayMs") or 0),
                 "postDelayMs": int(preset.get("postDelayMs") or 0),
                 "advancedGroup": preset.get("advancedGroup"),
@@ -1565,9 +1388,8 @@ def list_ble_cases(model_id: str = "") -> list[dict[str, Any]]:
         )
     return cases
 
-
 def is_dangerous_ble_preset(key: str, preset: dict[str, Any]) -> bool:
     if key.startswith("resource."):
         return True
     title = str(preset.get("title") or "")
-    return "重启" in title or "重置" in title or "恢复出厂" in title
+    return bool(preset.get("dangerous")) or "重启" in title or "重置" in title or "恢复出厂" in title

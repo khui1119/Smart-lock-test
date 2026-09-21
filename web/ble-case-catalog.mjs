@@ -50,7 +50,7 @@ export function normalizeBleCase(record) {
     caseType: record.caseType === "workflow" ? "workflow" : "single",
     dangerous: Boolean(record.dangerous),
     allowInvalid: Boolean(record.allowInvalid),
-    suites: [...new Set((record.suites || []).filter((value) => ["protocol", "full"].includes(value)))],
+    suites: ["protocol"],
     requiredCapabilities: [...new Set((record.requiredCapabilities || []).map((value) => String(value || "").trim()).filter(Boolean))],
     runOrder: Number(record.runOrder || 90000),
   };
@@ -120,8 +120,7 @@ export function customBleCaseMetadata(record) {
     direction: "command",
     cmd: workflow ? `闭环 ${record.workflowSteps.length} 步` : `0x${record.command.toString(16).padStart(2, "0").toUpperCase()}`,
     allowInvalid: Boolean(record.allowInvalid),
-    physicalScenario: "",
-    suites: record.suites,
+    suites: ["protocol"],
     replaces: [],
     requiredCapabilities: record.requiredCapabilities,
     custom: true,

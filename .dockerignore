@@ -1,0 +1,10 @@
+**
+!cloud_server.py
+!automation/
+!automation/__init__.py
+!automation/cloud_hub.py
+!automation/cloud_protocol.py
+!web/
+!web/**
+!deploy/
+!deploy/Dockerfile

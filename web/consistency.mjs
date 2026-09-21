@@ -124,7 +124,7 @@ async function exportReport() {
     byId("consistencyMessage").textContent = "报告已导出（HTML / Markdown / JSON）";
     byId("consistencyReportLinks").innerHTML = [["HTML", result.html], ["Markdown", result.markdown], ["JSON", result.json]].map(([label,path]) => {
       const name = String(path || "").split(/[\\/]/).at(-1);
-      return `<a href="/reports/${encodeURIComponent(name)}" target="_blank" rel="noopener" ${label === "HTML" ? "" : "download"}>${label} 报告</a>`;
+      return `<a href="${String(path).startsWith("/reports/") ? path : `/reports/${encodeURIComponent(name)}`}" target="_blank" rel="noopener" ${label === "HTML" ? "" : "download"}>${label} 报告</a>`;
     }).join(" · ");
   } catch (error) { if (preview) preview.close(); byId("consistencyMessage").textContent = `导出失败：${error.message}`; }
   finally { byId("consistencyExport").disabled = !records.length; }

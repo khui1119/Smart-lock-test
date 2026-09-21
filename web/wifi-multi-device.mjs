@@ -1,5 +1,6 @@
+import { scopedStorageKey } from "./storage-scope.mjs";
 const MAX_DEVICES = 50;
-const STORAGE_KEY = "mqtt-protocol-automation.wifi-multi-devices.v1";
+const STORAGE_KEY = scopedStorageKey("mqtt-protocol-automation.wifi-multi-devices.v1");
 const ENABLED_STORAGE_KEY = `${STORAGE_KEY}.enabled`;
 const TERMINAL = new Set(["completed", "failed", "stopped"]);
 const TEST_LABELS = {

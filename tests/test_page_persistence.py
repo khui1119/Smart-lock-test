@@ -8,7 +8,7 @@ PERSISTENCE_JS = (WEB_ROOT / "persistence.mjs").read_text(encoding="utf-8")
 
 def test_page_configuration_survives_refresh():
     assert (
-        'const PAGE_CONFIG_STORAGE_KEY = "protocolAutomationPageConfigV1"'
+        'const PAGE_CONFIG_STORAGE_KEY = scopedStorageKey("protocolAutomationPageConfigV1")'
         in PERSISTENCE_JS
     )
     for field in {

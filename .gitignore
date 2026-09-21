@@ -17,6 +17,7 @@ firmware/**/sdkconfig.old
 build/
 dist/
 runtime_data/
+.venv-executor/
 *.spec
 /tmp/
 ~$*

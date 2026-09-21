@@ -6,7 +6,7 @@ Push-Location $qualityRepoRoot
 try {
     New-Item -ItemType Directory -Path $qualityTestResults -Force | Out-Null
 
-    python -m compileall -q automation mqtt_protocol.py ble_protocol.py mqtt_visual_runner.py
+    python -m compileall -q automation mqtt_protocol.py ble_protocol.py mqtt_visual_runner.py cloud_server.py windows_executor.py
     if ($LASTEXITCODE -ne 0) {
         throw "Python syntax check failed"
     }

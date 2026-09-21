@@ -1,0 +1,192 @@
+"""Outbound-only Windows executor. Run one instance beside each user's devices."""
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import socket
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from automation.cloud_protocol import MAX_BODY, REPORT_ROUTES, VERSION, allowed_request, collect_report_files, json_bytes
+
+
+def request_json(url: str, body: dict | None = None, token: str = "", executor_token: str = "", timeout: float = 40) -> tuple[int, dict]:
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    if executor_token:
+        headers["X-Smartlock-Executor"] = executor_token
+    request = urllib.request.Request(url, json_bytes(body) if body is not None else None, headers)
+    # Neither corporate proxies nor HTTP redirects may receive agent credentials/local API calls.
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    try:
+        response = opener.open(request, timeout=timeout)
+    except urllib.error.HTTPError as exc:
+        response = exc
+    with response:
+        data = response.read(MAX_BODY + 1)
+        if len(data) > MAX_BODY:
+            raise ValueError("响应超过大小限制")
+        result = json.loads(data)
+        if not isinstance(result, dict):
+            raise ValueError("响应不是 JSON 对象")
+        return response.status, result
+
+
+def execute_job(job: dict, local_url: str, local_token: str, report_root: Path) -> dict:
+    """One local dispatch only. Transport failure never replays a device operation."""
+    if not isinstance(job.get("id"), str) or not re.fullmatch(r"[a-f0-9]{32}", job["id"]):
+        raise ValueError("无效请求标识")
+    if not allowed_request(job.get("method"), job.get("path")) or not isinstance(job.get("body"), dict):
+        raise ValueError("不允许的执行请求")
+    try:
+        status, body = request_json(local_url + job["path"], job["body"] if job["method"] == "POST" else None,
+                                    executor_token=local_token, timeout=3600)
+        files = []
+        if job["path"] in REPORT_ROUTES and status < 400 and body.get("ok", True):
+            body, files = collect_report_files(body, report_root, job["id"])
+        return {"result": {"status": status, "body": body}, "files": files}
+    except Exception:
+        return {"result": {"status": 502, "body": {"ok": False, "error": "本地请求失败，结果未知；不会自动重发。报告如已生成仍保留在本机。"}}, "files": []}
+
+
+def prepare_data(root: Path):
+    source = Path(__file__).resolve().parent
+    for relative in ("config/default.json", "profiles/device_profiles.json"):
+        target = root / relative
+        if not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source / relative, target)
+
+
+def run_executor(cloud: str, token: str, data_dir: Path):
+    os.environ["SMARTLOCK_AUTOMATION_DATA_DIR"] = str(data_dir.resolve())
+    prepare_data(data_dir)
+    # Import after choosing this executor's private data directory.
+    import mqtt_visual_runner as runner
+    local_token = secrets.token_urlsafe(32)
+    local_server = runner.ServiceHttpServer(("127.0.0.1", 0), runner.Handler)
+    local_server.executor_token = local_token
+    threading.Thread(target=local_server.serve_forever, daemon=True).start()
+    local_url = f"http://127.0.0.1:{local_server.server_port}"
+    boot = secrets.token_hex(16)
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=8)
+    active: set[concurrent.futures.Future] = set()
+    stop = threading.Event()
+
+    def work(job):
+        result = execute_job(job, local_url, local_token, runner.REPORT_ROOT)
+        envelope = {"version": VERSION, "boot": boot, "id": job["id"], **result}
+        # Retrying a result upload is safe; execute_job is deliberately outside this loop.
+        for _ in range(12):
+            if stop.is_set():
+                return
+            try:
+                status, _ = request_json(cloud + "/bridge/result", envelope, token, timeout=120)
+                if status < 500:
+                    return
+            except (OSError, ValueError):
+                pass
+            stop.wait(5)
+        print("结果上传未完成；不会重发设备请求，生成的报告仍保留在本机。", flush=True)
+
+    print("执行端已启动；请在网页确认电脑在线。关闭程序即停止接收云端任务。", flush=True)
+    disconnected = False
+    try:
+        while not stop.is_set():
+            active = {future for future in active if not future.done()}
+            try:
+                status, value = request_json(cloud + "/bridge/poll", {
+                    "version": VERSION, "boot": boot, "capacity": 8 - len(active),
+                }, token)
+                if status in (401, 403, 409):
+                    print("执行端认证或版本失效，请重新配对或更新程序。", flush=True)
+                    break
+                if status != 200:
+                    raise ValueError("云端不可用")
+                if disconnected:
+                    print("云端连接已恢复；未重发任何设备请求。", flush=True)
+                    disconnected = False
+                if value.get("job"):
+                    active.add(pool.submit(work, value["job"]))
+            except (OSError, ValueError):
+                if not disconnected:
+                    print("云端暂时离线，正在重连。已领取的设备请求不会再次执行。", flush=True)
+                    disconnected = True
+                stop.wait(5)
+    except KeyboardInterrupt:
+        print("正在停止执行端。", flush=True)
+    finally:
+        stop.set()
+        runner.EMBEDDED_BROKER.stop()
+        local_server.shutdown()
+        local_server.server_close()
+        pool.shutdown(wait=True, cancel_futures=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="智能锁 Windows 本地执行端")
+    parser.add_argument("--cloud", help="云端地址，例如 http://服务器IP:8080")
+    parser.add_argument("--pair", action="store_true", help="重新输入配对码")
+    parser.add_argument("--name", default=socket.gethostname())
+    parser.add_argument("--data-dir", type=Path, default=Path(__file__).parent / "runtime_data" / "executor")
+    args = parser.parse_args()
+    args.data_dir = args.data_dir.resolve()
+    args.data_dir.mkdir(parents=True, exist_ok=True)
+    # An OS lock is released automatically after a crash; two instances cannot share credentials/data.
+    lock_file = (args.data_dir / "executor.lock").open("a+b")
+    lock_file.seek(0)
+    if os.name == "nt":
+        import msvcrt
+        if not (args.data_dir / "executor.lock").stat().st_size:
+            lock_file.write(b"0")
+            lock_file.flush()
+        lock_file.seek(0)
+        try:
+            msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            parser.error("此目录的执行端已运行，请关闭旧进程")
+    else:
+        import fcntl
+        try:
+            fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            parser.error("此目录的执行端已运行")
+    credentials = args.data_dir / "cloud-agent.json"
+    saved = json.loads(credentials.read_text(encoding="utf-8")) if credentials.is_file() else {}
+    cloud = (args.cloud or saved.get("cloud") or input("云端地址: ").strip()).rstrip("/")
+    parsed = urlsplit(cloud)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.path or parsed.query or parsed.fragment or parsed.username:
+        parser.error("请输入 http(s)://服务器IP:端口，不含路径或账号")
+    token = saved.get("token") if saved.get("cloud") == cloud and not args.pair else None
+    if not token:
+        import getpass
+        code = getpass.getpass("网页中的一次性配对码: ").strip()
+        status, value = request_json(cloud + "/bridge/enroll", {"code": code, "name": args.name, "version": VERSION})
+        if status != 200:
+            parser.error(value.get("error", "配对失败"))
+        token = value["token"]
+        credentials.write_text(json.dumps({"cloud": cloud, "token": token}, indent=2), encoding="utf-8")
+        credentials.chmod(0o600)
+    try:
+        identity = hashlib.sha256((cloud + token).encode()).hexdigest()[:24]
+        run_executor(cloud, token, args.data_dir / "bindings" / identity)
+    finally:
+        lock_file.close()
+
+
+if __name__ == "__main__":
+    main()

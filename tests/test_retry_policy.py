@@ -26,59 +26,8 @@ def classify(payload: dict):
     return run_policy(f"policy.classifyCaseRetry({json.dumps(payload, ensure_ascii=False)})")
 
 
-def test_physical_event_timeout_retries_only_after_confirmed_recovery():
-    retryable = classify({
-        "protocol": "mqtt",
-        "caseId": "config.keyboardOn.physical",
-        "request": {"cmd": "setConfig"},
-        "result": {"physical": {
-            "errorCode": "DOOR_OPEN_REPORT_TIMEOUT",
-            "message": "未收到开门上报",
-            "safetyRecovery": {"attempted": True, "status": "passed", "message": "已确认关门和关锁"},
-        }},
-    })
-    blocked = classify({
-        "protocol": "mqtt",
-        "caseId": "config.keyboardOn.physical",
-        "request": {"cmd": "setConfig"},
-        "result": {"physical": {
-            "errorCode": "DOOR_OPEN_REPORT_TIMEOUT",
-            "safetyRecovery": {"attempted": True, "status": "failed"},
-        }},
-    })
-
-    assert retryable["retry"] is True
-    assert retryable["requiresPhysicalRecovery"] is True
-    assert blocked["retry"] is False
-    assert blocked["category"] == "physical_recovery_incomplete"
-
-    action_transport_blocked = classify({
-        "protocol": "mqtt",
-        "caseId": "config.keyboardOn.physical",
-        "request": {"cmd": "setConfig"},
-        "result": {"physical": {
-            "errorCode": "ROBOT_HTTP_ERROR",
-            "safetyRecovery": {"attempted": True, "status": "action_completed"},
-        }},
-    })
-    assert action_transport_blocked["retry"] is False
 
 
-def test_setup_load_and_business_failures_never_retry():
-    for code in [
-        "ROBOT_NOT_SYNCED",
-        "DOOR_OPEN_LOAD_EXCEEDED",
-        "PASSWORD_ACCESS_REJECTED",
-        "PERMISSION_RESTRICTION_BYPASSED",
-        "BLE_LOCK_STATUS_MISMATCH",
-    ]:
-        verdict = classify({
-            "protocol": "ble",
-            "caseId": "whitelist.addPassword.physical",
-            "request": {"caseId": "whitelist.addPassword.physical"},
-            "result": {"physical": {"errorCode": code}},
-        })
-        assert verdict["retry"] is False
 
 
 def test_only_read_only_queries_retry_when_no_reply():
@@ -162,21 +111,9 @@ def test_failed_fetch_retries_only_for_read_only_query():
     assert write["retry"] is False
 
 
-def test_frontend_uses_single_case_level_retry_wrapper_and_keeps_retry_in_report():
-    app = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
-
-    assert "runCaseWithRecoveryRetry(id, item, sharedPhysicalBatch)" in app
-    assert "maxRetries: 1" in app
-    assert "自动恢复机械臂状态" in app
-    assert "自动重试最终结果" in app
-    assert "result.caseRetry" in app
-    assert "runMqttReadOnlyStepWithRetry" in app
-    assert "不重发写指令" in app
-
-
-def test_ble_report_shows_first_attempt_recovery_and_final_result():
+def test_ble_report_shows_first_query_attempt_and_final_result():
     record = {
-        "name": "数字 0 一键开锁",
+        "name": "查询设备版本",
         "status": "成功",
         "message": "第二次执行通过",
         "sent": {
@@ -184,15 +121,11 @@ def test_ble_report_shows_first_attempt_recovery_and_final_result():
                 "rawHex": "55 AA 0F 00 0B 00 00 00 30 06 00 03 00 01 01 02 07 CB",
                 "caseRetry": {
                     "attempted": True,
-                    "reason": "未收到开锁上报",
+                    "reason": "只读查询未收到回复",
                     "attempts": [{
                         "number": 1,
                         "built": {"payload": {"rawHex": "55 AA 0F 0A 00 00 00 30 06 03 00 01 01 02 07 CA"}},
                         "result": {"received": []},
-                    }],
-                    "recoveries": [{
-                        "status": "passed",
-                        "message": "已确认关门和关锁",
                     }],
                     "finalAttempt": 2,
                 },
@@ -206,6 +139,6 @@ def test_ble_report_shows_first_attempt_recovery_and_final_result():
     meanings = [item["replyMeaning"] for item in exchanges]
 
     assert any("首次执行" in label for label in labels)
-    assert any("自动恢复机械臂状态" in label for label in labels)
+    assert not any("机械臂" in label for label in labels)
     assert any("自动重试最终结果" in label for label in labels)
     assert any("第 2 次执行成功" in meaning for meaning in meanings)

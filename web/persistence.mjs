@@ -1,8 +1,9 @@
-const PAGE_CONFIG_STORAGE_KEY = "protocolAutomationPageConfigV1";
-const BLE_AUTH_KEY_HISTORY_STORAGE_KEY = "protocolAutomationBleAuthKeyHistoryV1";
-const SHARED_BLE_CONNECTION_STORAGE_KEY = "protocolAutomationSharedBleConnectionV1";
+import { scopedStorageKey } from "./storage-scope.mjs";
+const PAGE_CONFIG_STORAGE_KEY = scopedStorageKey("protocolAutomationPageConfigV1");
+const BLE_AUTH_KEY_HISTORY_STORAGE_KEY = scopedStorageKey("protocolAutomationBleAuthKeyHistoryV1");
+const SHARED_BLE_CONNECTION_STORAGE_KEY = scopedStorageKey("protocolAutomationSharedBleConnectionV1");
 const BLE_AUTH_KEY_HISTORY_LIMIT = 12;
-const BLE_RESOURCE_DB_NAME = "protocolAutomationBleResources";
+const BLE_RESOURCE_DB_NAME = scopedStorageKey("protocolAutomationBleResources");
 const BLE_RESOURCE_STORE_NAME = "resources";
 const BLE_RESOURCE_DB_VERSION = 1;
 let pageConfigScope = "default";

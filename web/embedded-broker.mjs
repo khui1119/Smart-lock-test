@@ -1,3 +1,4 @@
+import { scopedStorageKey } from "./storage-scope.mjs";
 import { applyMqttBrokerConnection } from "./shared-connection-parameters.mjs";
 
 const byId = (id) => document.getElementById(id);
@@ -11,7 +12,7 @@ const state = {
   polling: false,
   lastStatusAt: 0,
 };
-const APPLIED_BROKER_STORAGE_KEY = "smartLockTestPlatform.appliedEmbeddedBroker.v1";
+const APPLIED_BROKER_STORAGE_KEY = scopedStorageKey("smartLockTestPlatform.appliedEmbeddedBroker.v1");
 async function postJson(path, body = {}) {
   const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const payload = await response.json();

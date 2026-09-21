@@ -1,3 +1,4 @@
+import { scopedStorageKey } from "./storage-scope.mjs";
 import { wifiResultSummary } from "./performance-summary.mjs";
 import { initBleMultiDevice } from "./ble-multi-device.mjs";
 import { initWifiMultiDevice } from "./wifi-multi-device.mjs";
@@ -28,7 +29,7 @@ const bleSession = { id: "", cursor: 0, transmittedCursor: 0, record: null, pane
 let bleMultiController = null;
 const bleConcurrencySession = { key: "", id: "", cursor: 0, record: null };
 let bleConnected = false;
-const BLE_CLIENT_STORAGE_KEY = "mqtt-protocol-automation.ble-client-id.v1";
+const BLE_CLIENT_STORAGE_KEY = scopedStorageKey("mqtt-protocol-automation.ble-client-id.v1");
 const bleClientId = (() => {
   try {
     const existing = sessionStorage.getItem(BLE_CLIENT_STORAGE_KEY);
@@ -39,8 +40,8 @@ const bleClientId = (() => {
   } catch (_) { return `ble-client-${Date.now()}`; }
 })();
 const bleTasks = new Map();
-const PERFORMANCE_FORM_STORAGE_KEY = "mqtt-protocol-automation.performance-form.v1";
-const BLE_SESSION_STORAGE_KEY = "mqtt-protocol-automation.ble-session.v1";
+const PERFORMANCE_FORM_STORAGE_KEY = scopedStorageKey("mqtt-protocol-automation.performance-form.v1");
+const BLE_SESSION_STORAGE_KEY = scopedStorageKey("mqtt-protocol-automation.ble-session.v1");
 const PERFORMANCE_FORM_SENSITIVE_IDS = new Set(["blePerformanceAuthKey", "wifiMqttPassword", "wifiBlockingPassword", "wifiStabilityPassword"]);
 
 function restorePerformanceForm() {
@@ -239,8 +240,8 @@ async function pollBleTask(key) {
   if (task.mode === "concurrency") return pollBleConcurrency(key);
   try { const payload = await postJson("/api/performance/ble/poll", { sessionId: task.id, cursor: task.cursor, transmittedCursor: task.transmittedCursor }); if (bleTasks.get(key) !== task) return; task.cursor = payload.cursor; task.transmittedCursor = payload.transmittedCursor; saveBleTasks(); const lines = [...(payload.transmitted || []).map((item) => formatBleLine("→ 发送 ESP32", item)), ...(payload.events || []).flatMap((event) => bleEventLines(event))]; if (lines.length) task.log = appendBoundedText(task.log, lines); task.state = payload.state; if (payload.record) task.record = payload.record; if (task.panel) { bleControls(task.panel).state.textContent = stateLabel(task.state); setBleRunning(task.panel, !["completed", "failed", "stopped"].includes(task.state)); } if (task.active) updateOutput(bleOutput, task.log); renderBleTasks(); saveBleTasks(); if (!["completed", "failed", "stopped"].includes(payload.state)) setTimeout(() => pollBleTask(key), 300); } catch (error) { if (bleTasks.get(key) !== task) return; task.state = "failed"; task.log = appendBoundedText(task.log, [`错误：${error.message}`]); bleControls(task.panel).state.textContent = error.message; setBleRunning(task.panel, false); saveBleTasks(); renderBleTasks(); }
 }
-function saveBleTasks() { try { sessionStorage.setItem("mqtt-protocol-automation.ble-tasks.v1", JSON.stringify([...bleTasks.values()].map(projectBleTask))); } catch (_) {} }
-function restoreBleTasks() { try { const saved = JSON.parse(sessionStorage.getItem("mqtt-protocol-automation.ble-tasks.v1") || "[]"); saved.forEach((item) => { if (!item.key || (!item.id && !isBleTerminal(item.state))) return; const panel = byId(item.panel); if (!panel) return; const task = restoreBleTask(item, panel); bleTasks.set(item.key, task); if (task.mode === "concurrency") Object.assign(bleConcurrencySession, { key: task.key, id: task.id, cursor: task.cursor, record: null }); if (item.id) pollBleTask(item.key); }); const latest = [...bleTasks.values()].at(-1); if (latest) { latest.active = true; updateOutput(bleOutput, latest.log || "正在恢复测试会话…"); } renderBleTasks(); } catch (_) {} }
+function saveBleTasks() { try { sessionStorage.setItem(scopedStorageKey("mqtt-protocol-automation.ble-tasks.v1"), JSON.stringify([...bleTasks.values()].map(projectBleTask))); } catch (_) {} }
+function restoreBleTasks() { try { const saved = JSON.parse(sessionStorage.getItem(scopedStorageKey("mqtt-protocol-automation.ble-tasks.v1")) || "[]"); saved.forEach((item) => { if (!item.key || (!item.id && !isBleTerminal(item.state))) return; const panel = byId(item.panel); if (!panel) return; const task = restoreBleTask(item, panel); bleTasks.set(item.key, task); if (task.mode === "concurrency") Object.assign(bleConcurrencySession, { key: task.key, id: task.id, cursor: task.cursor, record: null }); if (item.id) pollBleTask(item.key); }); const latest = [...bleTasks.values()].at(-1); if (latest) { latest.active = true; updateOutput(bleOutput, latest.log || "正在恢复测试会话…"); } renderBleTasks(); } catch (_) {} }
 async function stopBleTask(task) { if (!task?.id || isBleTerminal(task.state) || task.state === "stopping") return; task.state = "stopping"; saveBleTasks(); renderBleTasks(); try { await postJson(task.mode === "concurrency" ? "/api/performance/ble-concurrency/stop" : "/api/performance/ble/stop", { sessionId: task.id }); } catch (error) { task.state = "running"; task.log = appendBoundedText(task.log, [`停止失败：${error.message}`]); saveBleTasks(); renderBleTasks(); } }
 async function stopBleTaskForPanel(panel) { const task = selectBleTask(bleTasks.values(), panel, (item) => !isBleTerminal(item.state)); if (task) return stopBleTask(task); if (bleSession.mode === "multi" && bleSession.panel === panel) await bleMultiController.stop(); }
 function exportBleTaskForPanel(panel) { const task = selectBleTask(bleTasks.values(), panel, (item) => item.record); const record = task?.record || (bleSession.panel === panel ? bleSession.record : null); if (record) exportRecord(record, bleControls(panel).message); }

@@ -49,29 +49,15 @@ def test_every_current_mqtt_and_ble_case_has_valid_capability_bindings():
             assert required, case_id
             assert set(required) <= set(CAPABILITIES), case_id
 
-    assert len(COMMAND_PRESETS) == 150
+    assert len(COMMAND_PRESETS) == 128
     assert len(BLE_PRESETS) >= 21
     assert len(BLE_EVENT_PRESETS) == 3
 
 
-def test_normal_abnormal_and_physical_variants_reuse_product_capabilities():
-    create_capability = ["credential.password.create"]
-    assert (
-        COMMAND_PRESETS["insertPermission.password"]["requiredCapabilities"]
-        == create_capability
-    )
-    assert (
-        COMMAND_PRESETS["insertPermission.password.duplicate"][
-            "requiredCapabilities"
-        ]
-        == create_capability
-    )
-    assert (
-        COMMAND_PRESETS["insertPermission.password.physical"][
-            "requiredCapabilities"
-        ]
-        == create_capability
-    )
+def test_normal_and_abnormal_variants_reuse_product_capabilities():
+    expected = ["credential.password.create"]
+    assert COMMAND_PRESETS["insertPermission.password"]["requiredCapabilities"] == expected
+    assert COMMAND_PRESETS["insertPermission.password.duplicate"]["requiredCapabilities"] == expected
 
 
 def test_multifunction_cases_declare_every_dependency():

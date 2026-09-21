@@ -69,19 +69,6 @@ def test_ble_password_replacement_does_not_repeat_old_password_addition():
     assert preparation == []
 
 
-def test_ble_physical_preparation_and_cleanup_share_same_password_case():
-    value = run_ble_workflow(
-        "({prepare:workflow.buildBlePreparationRequests("
-        "{id:'config.keyboardOn.physical',physicalScenario:'mqttPasswordDoor'},"
-        "{presets:{'config.keyboardOn.physical':{physicalPasswords:['123456']}},buildRequest:(caseId)=>({caseId})}),"
-        "restore:workflow.buildBleRestorationRequests("
-        "{id:'config.keyboardOn.physical',physicalScenario:'mqttPasswordDoor'},"
-        "{presets:{'config.keyboardOn.physical':{physicalPasswords:['123456']}},buildRequest:(caseId)=>({caseId})})})"
-    )
-
-    assert value["prepare"][0]["request"] == {"caseId": "whitelist.addPassword.physical"}
-    assert value["restore"][0]["request"] == {"caseId": "whitelist.deletePassword.physical"}
-    assert value["restore"][0]["acceptableCodes"] == ["0x00", "0x13", "0x21"]
 
 
 def test_ble_verification_supports_protocol_alias_and_multi_step_closure():

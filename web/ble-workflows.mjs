@@ -27,7 +27,6 @@ const EXPECTED_CODES_BY_CASE = Object.freeze({
   "whitelist.queryAll": "0x00|0x13|0x21",
   "whitelist.queryBluetooth": "0x00|0x13|0x21",
   "whitelist.queryFingerprint": "0x00|0x13|0x21",
-  "whitelist.queryPhysicalPassword": "0x00|0x13|0x21",
   "whitelist.queryAllPasswords": "0x00|0x13|0x21",
   "whitelist.queryPrimaryAnyType": "0x00|0x13|0x21",
   "whitelist.queryPasswordNotFound": "0x00|0x13|0x21",
@@ -96,8 +95,6 @@ const VERIFICATION_SPECS = {
   "whitelist.replacePassword": { id: "whitelist.queryReplacedPassword", kind: "bleContainsHex", valueText: REPLACED_PASSWORD_LABEL, label: "查询确认密码白名单已替换" },
   "access.deleteRecords": { id: "access.queryRecords", kind: "bleStatusOnly", code: "0x00|0x13|0x26", label: "查询确认通行记录删除后可正常查询" },
   "net.configWifiMqtt": { id: "net.queryWifiMqtt", kind: "bleTlvContains", expectedTags: ["0x02", "0x05", "0x06"], label: "MQTT 连接成功后查询确认 WiFi/MQTT 配置" },
-  "whitelist.addPassword.physical": { id: "whitelist.queryPhysicalPassword", kind: "bleContainsHex", valueText: "123456", label: "查询确认机械臂测试密码已新增" },
-  "whitelist.deletePassword.physical": { id: "whitelist.queryPhysicalPassword", kind: "bleNotContainsHex", code: "0x00|0x13|0x21", valueText: "123456", label: "查询确认机械臂测试密码已删除" },
 };
 Object.assign(VERIFICATION_SPECS, {
   "whitelist.addPassword.effectiveTime": { id: "whitelist.addPassword.effectiveTime.query", kind: "bleContainsHex", valueText: PASSWORD_EFFECTIVE_TIME_LABEL, label: "查询确认生效时间密码权限已新增" },
@@ -136,22 +133,6 @@ export function buildBlePreparationRequests(item, options = {}) {
   const { presets, buildRequest: rawBuildRequest } = workflowContext(options);
   const buildRequest = requireRequestBuilder(rawBuildRequest);
   const id = item?.id || "";
-  const physicalPasswords = Array.isArray(presets[id]?.physicalPasswords)
-    ? presets[id].physicalPasswords
-    : [];
-  if (item?.physicalScenario && physicalPasswords.length && id !== "whitelist.addPassword.physical") {
-    return [{
-      label: "准备机械臂测试密码 123456",
-      acceptableCodes: ["0x00", "0x1E", "0x1F"],
-      request: buildRequest("whitelist.addPassword.physical"),
-      confirmation: {
-        label: "查询确认机械臂测试密码",
-        kind: "bleContainsHex",
-        expected: { valueText: "123456" },
-        request: buildRequest("whitelist.queryPhysicalPassword"),
-      },
-    }];
-  }
   // Replace already carries the old credential in its request.  Do not send a
   // second add command here: some locks reject that legacy add frame with
   // status=0x11 even when the subsequent 0x18 replacement succeeds.
@@ -198,22 +179,9 @@ export function buildBleRestorationRequests(item, options = {}) {
   const { presets, buildRequest: rawBuildRequest } = workflowContext(options);
   const buildRequest = requireRequestBuilder(rawBuildRequest);
   const specs = [];
-  const needsPhysicalPasswordCleanup = item?.physicalScenario
-    && Array.isArray(presets[item.id]?.physicalPasswords)
-    && item.id !== "whitelist.deletePassword.physical";
-  if (needsPhysicalPasswordCleanup) {
-    specs.push({
-      restoreId: "whitelist.deletePassword.physical",
-      queryId: "whitelist.queryPhysicalPassword",
-      kind: "bleNotContainsHex",
-      code: "0x00|0x13|0x21",
-      valueText: "123456",
-      label: "清理机械臂测试密码 123456",
-    });
-  }
   return specs.map((spec) => ({
     label: spec.label,
-    acceptableCodes: ["0x00", ...(spec.restoreId === "whitelist.deletePassword.physical" ? ["0x13", "0x21"] : [])],
+    acceptableCodes: ["0x00"],
     request: buildRequest(spec.restoreId),
     confirmation: spec.queryId ? {
       label: `${spec.label}后回查确认`,

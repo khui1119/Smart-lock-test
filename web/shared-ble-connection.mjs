@@ -1,8 +1,9 @@
+import { scopedStorageKey } from "./storage-scope.mjs";
 import { bindBleAuthKeyHistory } from "./ble-auth-key-history.mjs";
 import { readSharedBleConnection, writeSharedBleConnection } from "./persistence.mjs";
 
 const cards = [...document.querySelectorAll("[data-shared-ble-connection]")];
-const SHARED_BLE_SESSION_STORAGE_KEY = "protocolAutomationSharedBleSessionV1";
+const SHARED_BLE_SESSION_STORAGE_KEY = scopedStorageKey("protocolAutomationSharedBleSessionV1");
 let devices = [];
 window.sharedBleSessionId = window.sharedBleSessionId || "";
 

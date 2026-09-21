@@ -53,7 +53,7 @@ const listeners=new Map(),events=[];
 const context=vm.createContext({document:{querySelectorAll:()=>[]},sessionStorage:{getItem:()=>null},
  window:{addEventListener:(name,fn)=>listeners.set(name,fn),dispatchEvent:event=>events.push(event)},
  CustomEvent:class {constructor(type,options){this.type=type;this.detail=options.detail;}},
- readSharedBleConnection:()=>({}),writeSharedBleConnection:()=>{},
+ readSharedBleConnection:()=>({}),writeSharedBleConnection:()=>{},scopedStorageKey:key=>key,
 });
 const source=fs.readFileSync('web/shared-ble-connection.mjs','utf8').replace(/^import .*;\r?\n/gm,'');
 vm.runInContext(source,context);

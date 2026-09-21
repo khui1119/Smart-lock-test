@@ -1,0 +1,150 @@
+"""Exercise HTTP boundaries and the real loopback executor without device I/O."""
+import base64
+import concurrent.futures
+import http.cookiejar
+import json
+import threading
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+import windows_executor as executor
+from automation.cloud_hub import Hub, HubServer
+from automation.cloud_protocol import VERSION, allowed_request, collect_report_files, json_bytes
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture
+def cloud(tmp_path):
+    hub = Hub(tmp_path, request_timeout=2)
+    hub.add_user("alice", "synthetic-test-password")
+    hub.add_user("bob", "synthetic-other-password")
+    server = HubServer(("127.0.0.1", 0), hub, ROOT / "web")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield hub, f"http://127.0.0.1:{server.server_port}"
+    server.shutdown()
+    server.server_close()
+    thread.join()
+    hub.db.close()
+
+
+def browser():
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+
+
+def call(client, url, body=None, headers=None):
+    headers = {"Content-Type": "application/json", "X-Smartlock-Request": "1", **(headers or {})}
+    request = urllib.request.Request(url, None if body is None else json_bytes(body), headers)
+    try:
+        response = client.open(request, timeout=4)
+    except urllib.error.HTTPError as exc:
+        response = exc
+    with response:
+        return response.status, response.read(), response.headers
+
+
+def login(client, url, name="alice"):
+    password = "synthetic-test-password" if name == "alice" else "synthetic-other-password"
+    return call(client, url + "/cloud/login", {"username": name, "password": password})
+
+
+def test_http_auth_csrf_and_cookie_flags(cloud):
+    hub, url = cloud
+    client = browser()
+    assert call(client, url + "/api/config")[0] == 401
+    assert call(client, url + "/cloud/login", {}, {"X-Smartlock-Request": ""})[0] == 403
+    assert call(client, url + "/cloud/login", {}, {"Origin": "http://another.example"})[0] == 403
+    status, _, headers = login(client, url)
+    assert status == 200
+    assert "HttpOnly" in headers["Set-Cookie"] and "SameSite=Strict" in headers["Set-Cookie"]
+    assert call(client, url + "/cloud/status")[0] == 200
+    assert call(client, url + "/cloud/logout", {})[0] == 200
+    assert call(client, url + "/cloud/status")[0] == 401
+
+
+def test_http_dispatch_and_reports_are_bound_to_account(cloud):
+    hub, url = cloud
+    alice, bob = browser(), browser()
+    login(alice, url)
+    login(bob, url, "bob")
+    pair = json.loads(call(alice, url + "/cloud/pair", {})[1])["code"]
+    _, enrolled = executor.request_json(url + "/bridge/enroll", {"code": pair, "name": "lab-pc", "version": VERSION})
+    token, boot = enrolled["token"], "a" * 32
+    hub.poll(token, boot, wait=0)
+    state = json.loads(call(alice, url + "/cloud/status")[1])
+    assert b"SMARTLOCK_STORAGE_SCOPE" in call(alice, url + "/platform")[1]
+    assert call(alice, url + "/api/config")[0] == 409
+    assert call(bob, url + "/api/config", headers={"X-Smartlock-Binding": state["binding"]})[0] == 503
+    with concurrent.futures.ThreadPoolExecutor() as pool:
+        pending = pool.submit(call, alice, url + "/api/report", {}, {"X-Smartlock-Binding": state["binding"]})
+        job = hub.poll(token, boot, wait=1)["job"]
+        relative = job["id"] + "/synthetic.html"
+        result = {"status": 200, "body": {"ok": True, "viewUrl": "/reports/" + relative}}
+        assert executor.request_json(url + "/bridge/result", {
+            "version": VERSION, "boot": boot, "id": job["id"], "result": result,
+            "files": [{"name": relative, "data": base64.b64encode(b"<h1>synthetic</h1>").decode()}],
+        }, token)[0] == 200
+        assert pending.result()[0] == 200
+    status, data, headers = call(alice, url + "/reports/" + relative)
+    assert status == 200 and data == b"<h1>synthetic</h1>"
+    assert "sandbox" in headers["Content-Security-Policy"]
+    assert call(bob, url + "/reports/" + relative)[0] == 404
+    assert call(alice, url + "/reports/%2e%2e/hub.sqlite3")[0] == 400
+    assert call(alice, url + "/api/physical/mqtt/start", {}, {"X-Smartlock-Binding": state["binding"]})[0] == 404
+
+
+def test_executor_does_not_repeat_device_request_after_transport_failure(monkeypatch, tmp_path):
+    attempts = []
+    def fail(*args, **kwargs):
+        attempts.append(args)
+        raise OSError("synthetic local disconnect")
+    monkeypatch.setattr(executor, "request_json", fail)
+    result = executor.execute_job({"id": "1" * 32, "method": "POST", "path": "/api/run", "body": {}}, "http://127.0.0.1:1", "test", tmp_path)
+    assert len(attempts) == 1 and result["result"]["status"] == 502
+    with pytest.raises(ValueError):
+        executor.execute_job({"id": "1" * 32, "method": "POST", "path": "http://other/api/run", "body": {}}, "http://127.0.0.1:1", "test", tmp_path)
+    assert len(attempts) == 1
+
+
+def test_report_upload_preserves_same_names_in_different_directories(tmp_path):
+    for folder, text in (("a", "first"), ("b", "second")):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "report.html").write_text(text)
+    value, files = collect_report_files({"html": str(tmp_path / "a/report.html"), "other": str(tmp_path / "b/report.html")}, tmp_path, "1" * 32)
+    assert value["html"] != value["other"] and len(files) == 2
+    assert {base64.b64decode(item["data"]) for item in files} == {b"first", b"second"}
+
+
+def test_runner_local_api_requires_executor_token():
+    import mqtt_visual_runner as runner
+    server = runner.ServiceHttpServer(("127.0.0.1", 0), runner.Handler)
+    server.executor_token = "synthetic-loopback-token"
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}"
+    try:
+        assert executor.request_json(url + "/api/presets")[0] == 403
+        status, result = executor.request_json(url + "/api/presets", executor_token=server.executor_token)
+        assert status == 200 and result["cases"]
+        assert all(not item.get("physicalScenario") and item["suites"] == ["protocol"] for item in result["cases"])
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def test_relay_allowlist_matches_existing_protocol_routes():
+    import ast
+    tree = ast.parse((ROOT / "mqtt_visual_runner.py").read_text(encoding="utf-8"))
+    handler = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Handler")
+    for method in handler.body:
+        if isinstance(method, ast.FunctionDef) and method.name in {"do_GET", "do_POST"}:
+            for node in ast.walk(method):
+                if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.startswith("/api/"):
+                    assert allowed_request(method.name[3:], node.value), node.value
+    assert allowed_request("POST", "/api/device-profiles/001/publish")
+    assert not allowed_request("POST", "/api/physical/mqtt/start")

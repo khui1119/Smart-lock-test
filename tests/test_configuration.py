@@ -27,7 +27,7 @@ def test_default_configuration_is_valid_and_maps_to_page_fields():
     assert loaded["environment"] == "default"
     assert browser["fields"]["host"] == "127.0.0.1"
     assert browser["fields"]["port"] == 1883
-    assert browser["fields"]["robotBaseUrl"] == "http://127.0.0.1:8877"
+    assert "robotBaseUrl" not in browser["fields"]
     assert browser["runtime"] == {
         "mqttKeepalive": 30,
         "mqttSessionReadyTimeout": 10,

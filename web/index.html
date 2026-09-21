@@ -36,9 +36,8 @@
       <section class="automation-suite-switch panel" id="automationSuiteSwitch" aria-label="自动化测试方案">
         <div class="automation-suite-buttons">
           <button type="button" id="protocolSuite" class="active">MQTT 纯协议自动化</button>
-          <button type="button" id="fullSuite">MQTT 全流程自动化</button>
         </div>
-        <p id="suiteDescription">执行 MQTT 纯协议测试，不调用机械臂。</p>
+        <p id="suiteDescription">执行 MQTT 协议测试，校验指令回复与业务数据。</p>
         <div class="automation-suite-actions" aria-label="用例与型号管理">
           <button type="button" id="mqttOpenCustomCaseDialog" class="primary mqtt-case-entry">新增/管理 MQTT 用例</button>
           <button type="button" id="bleOpenCustomCaseDialog" class="primary mqtt-case-entry hidden">新增/管理 BLE 用例</button>
@@ -103,7 +102,6 @@
           <footer class="mqtt-case-dialog-foot">
             <div class="mqtt-case-options">
               <label class="checkline compact"><input id="mqttCustomProtocolSuite" type="checkbox" checked />加入纯协议自动化</label>
-              <label class="checkline compact"><input id="mqttCustomFullSuite" type="checkbox" />加入全流程自动化</label>
               <label class="checkline compact"><input id="mqttCustomAllowInvalid" type="checkbox" />归入异常测试</label>
               <label class="checkline compact"><input id="mqttCustomDangerous" type="checkbox" />标记为危险</label>
             </div>
@@ -156,7 +154,6 @@
           <footer class="mqtt-case-dialog-foot">
             <div class="mqtt-case-options">
               <label class="checkline compact"><input id="bleCustomProtocolSuite" type="checkbox" checked />加入纯协议自动化</label>
-              <label class="checkline compact"><input id="bleCustomFullSuite" type="checkbox" />加入全流程自动化</label>
               <label class="checkline compact"><input id="bleCustomAllowInvalid" type="checkbox" />归入异常测试</label>
               <label class="checkline compact"><input id="bleCustomDangerous" type="checkbox" />标记为危险</label>
             </div>
@@ -500,32 +497,13 @@
         </div>
       </details>
 
-      <section class="panel physical-group hidden" id="robotConfigGroup">
-        <div class="physical-heading">
-          <div>
-            <span class="section-kicker">ROBOT ARM</span>
-            <h2>机械臂物理闭环</h2>
-          </div>
-          <p>密码按用例数据动态输入；负载阈值使用机械臂服务当前安全配置。</p>
-        </div>
-        <div id="robotPreflightAlert" class="robot-preflight-alert hidden" role="alert" aria-live="assertive"></div>
-        <div class="connection-fields physical-fields">
-          <label>机械臂服务地址<input id="robotBaseUrl" value="http://127.0.0.1:8877" autocomplete="off" /></label>
-          <label>开门流程<input id="robotOpenWorkflow" value="开门轨迹" autocomplete="off" /></label>
-          <label>关门流程<input id="robotCloseWorkflow" value="关门轨迹" autocomplete="off" /></label>
-          <label>通行上报超时秒数<input id="robotEventTimeout" type="number" min="1" max="180" value="30" /></label>
-          <label>单键动作超时秒数<input id="robotStepTimeout" type="number" min="5" max="180" value="45" /></label>
-          <label>开关门动作超时秒数<input id="robotWorkflowTimeout" type="number" min="10" max="600" value="180" /></label>
-        </div>
-      </section>
-
       <section class="layout">
         <aside class="sidebar split-sidebar">
           <section class="panel case-panel" id="commandPanel">
             <div class="side-head">
               <div>
                 <h2 id="commandPanelTitle">MQTT 纯协议自动化</h2>
-                <p id="commandPanelDescription">原有 MQTT 协议测试，不调用机械臂。</p>
+                <p id="commandPanelDescription">执行 MQTT 协议测试，校验指令回复与业务数据。</p>
               </div>
               <div class="side-actions">
                 <button type="button" id="selectAll">全选</button>

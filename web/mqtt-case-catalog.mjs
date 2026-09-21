@@ -1,4 +1,5 @@
-export const MQTT_CASE_CATALOG_STORAGE_KEY = "mqttAutomationCustomCaseCatalogV1";
+import { scopedStorageKey } from "./storage-scope.mjs";
+export const MQTT_CASE_CATALOG_STORAGE_KEY = scopedStorageKey("mqttAutomationCustomCaseCatalogV1");
 let activeCatalog = null;
 
 function normalizedCatalog(value) {
@@ -81,8 +82,7 @@ export function customMqttCaseMetadata(record) {
     direction: "command",
     cmd: workflow ? `闭环 ${record.workflowSteps.length} 步` : String(record.cmd),
     allowInvalid: Boolean(record.allowInvalid),
-    physicalScenario: "",
-    suites: Array.isArray(record.suites) ? record.suites : ["protocol", "full"],
+    suites: ["protocol"],
     replaces: [],
     custom: true,
     caseType: workflow ? "workflow" : "single",

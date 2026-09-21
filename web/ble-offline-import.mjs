@@ -29,7 +29,7 @@ function renderLinks(result) {
     if (!value) continue;
     const name = String(value).split(/[\\/]/).pop();
     const link = document.createElement("a");
-    link.href = download ? `/reports/${encodeURIComponent(name)}` : value;
+    link.href = download && !value.startsWith("/reports/") ? `/reports/${encodeURIComponent(name)}` : value;
     link.textContent = label;
     if (download) link.download = name;
     else { link.target = "_blank"; link.rel = "noopener"; }

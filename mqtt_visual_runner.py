@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import secrets
 import mimetypes
 import queue
 import threading
@@ -36,7 +37,6 @@ from automation.device_profile_service import (
     publish_device_profile as service_publish_device_profile,
     run_mqtt_case_with_profile as execute_mqtt_case_with_profile,
     save_device_profile_draft as service_save_device_profile_draft,
-    start_physical_case_with_profile,
 )
 from automation.mqtt_runtime import (
     command_reply_succeeded,
@@ -51,13 +51,7 @@ from automation.mqtt_runtime import (
 )
 from automation.ble_profiles import ble_firmware_profiles_payload
 from automation.configuration import browser_configuration, load_configuration
-from automation.physical_runtime import (
-    physical_session_status,
-    start_shared_physical_mqtt_listener,
-    start_mqtt_physical_session,
-    start_mqtt_password_door_session,
-    stop_physical_session,
-)
+
 from automation.device_profile_service import mqtt_case_eligibility
 from automation.performance_reporting import save_performance_report
 from automation.performance_aggregate_report import generate_performance_aggregate_report
@@ -354,7 +348,16 @@ def import_paho():
 class Handler(BaseHTTPRequestHandler):
     server_version = "MqttVisualRunner/1.0"
 
+    def authorized_executor(self) -> bool:
+        token = getattr(getattr(self, "server", None), "executor_token", None)
+        if token and not secrets.compare_digest(self.headers.get("X-Smartlock-Executor", ""), token):
+            self.write_json({"ok": False, "error": "执行端接口需要认证"}, status=403)
+            return False
+        return True
+
     def do_GET(self) -> None:
+        if not Handler.authorized_executor(self):
+            return
         parsed = urlparse(self.path)
         if parsed.path == "/api/config":
             self.write_json(browser_configuration(APP_CONFIGURATION))
@@ -388,6 +391,8 @@ class Handler(BaseHTTPRequestHandler):
         self.serve_static(path)
 
     def do_POST(self) -> None:
+        if not Handler.authorized_executor(self):
+            return
         try:
             body = self.read_json()
             if self.path == "/api/build":
@@ -473,31 +478,6 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.path == "/api/listen/stop":
                 self.write_json(stop_listen_session(body))
-                return
-            if self.path == "/api/physical/mqtt/password-door/start":
-                self.write_json(
-                    start_physical_case_with_profile(
-                        body,
-                        start_mqtt_password_door_session,
-                    )
-                )
-                return
-            if self.path == "/api/physical/mqtt/start":
-                self.write_json(
-                    start_physical_case_with_profile(
-                        body,
-                        start_mqtt_physical_session,
-                    )
-                )
-                return
-            if self.path == "/api/physical/mqtt/listener/start":
-                self.write_json(start_shared_physical_mqtt_listener(body))
-                return
-            if self.path == "/api/physical/status":
-                self.write_json(physical_session_status(body))
-                return
-            if self.path == "/api/physical/stop":
-                self.write_json(stop_physical_session(body))
                 return
             if self.path == "/api/performance/wifi/start":
                 self.write_json(start_wifi_performance(body))

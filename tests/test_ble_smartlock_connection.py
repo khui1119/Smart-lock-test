@@ -1654,39 +1654,6 @@ def test_ble_report_marks_command_supported_when_business_success_follows_generi
     assert "通用状态" not in rendered
 
 
-def test_ble_report_includes_physical_action_frames_and_deduplicates_main_request():
-    unlock_tx = "55 AA 0F 0A 00 00 00 30 06 03 00 01 01 01 04 CA"
-    unlock_rx = "55 AA 0F 00 0B 00 00 00 30 06 00 03 00 01 01 01 04 CB"
-    lock_tx = "55 AA 0F 0A 00 00 00 30 06 03 00 01 01 02 07 CA"
-    lock_rx = "55 AA 0F 00 0B 00 00 00 30 06 00 03 00 01 01 02 07 CB"
-    record = {
-        "name": "远程开关门",
-        "sent": {"payload": {"rawHex": unlock_tx}},
-        "received": [{
-            "actions": [
-                {
-                    "kind": "ble",
-                    "name": "BLE 远程开锁",
-                    "payload": {"rawHex": unlock_tx},
-                    "received": [{"payload": {"outerRawHex": unlock_rx}}],
-                },
-                {
-                    "kind": "ble",
-                    "name": "BLE 远程关锁",
-                    "payload": {"rawHex": lock_tx},
-                    "received": [{"payload": {"outerRawHex": lock_rx}}],
-                },
-            ]
-        }],
-    }
-
-    exchanges = reporting.ble_frame_exchanges(record)
-    assert [item["sent"] for item in exchanges] == [unlock_tx, lock_tx]
-    rendered = reporting.render_ble_frame_exchange_text(record)
-    assert "发送远程开锁" in rendered
-    assert "设备返回远程开锁成功（status=0x00）" in rendered
-    assert "发送远程关锁" in rendered
-    assert f"完整返回帧: {lock_rx}" in rendered
 
 
 def test_ble_report_renders_every_resource_step_without_duplicate_main_frame():
