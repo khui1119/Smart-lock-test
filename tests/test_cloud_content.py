@@ -69,6 +69,21 @@ def test_public_and_personal_catalogs_and_role_boundaries(content_cloud):
     assert call(clients["admin"], url + "/cloud/users", {"name": "new", "password": "synthetic-long-pass"})[0] == 200
 
 
+def test_admin_can_manage_roles_and_reset_passwords_without_removing_last_admin(content_cloud):
+    _, url, clients = content_cloud
+    admin, alice = clients["admin"], clients["alice"]
+    status, payload, _ = call(admin, url + "/cloud/users", {
+        "action": "update", "id": 2, "role": "admin", "password": "new-password"
+    })
+    assert status == 200
+    assert next(item for item in json.loads(payload)["users"] if item["id"] == 2)["role"] == "admin"
+    assert call(alice, url + "/cloud/status")[0] == 401
+    replacement = browser()
+    assert call(replacement, url + "/cloud/login", {"username": "alice", "password": "new-password"})[0] == 200
+    assert call(admin, url + "/cloud/users", {"action": "update", "id": 1, "role": "user"})[0] == 409
+    assert call(admin, url + "/cloud/users", {"action": "update", "id": 3, "password": ""})[0] == 400
+
+
 def test_cloud_resources_and_large_documents_are_encrypted_and_persistent(content_cloud):
     hub, url, clients = content_cloud
     raw = b"synthetic-firmware-content"

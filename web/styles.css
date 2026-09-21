@@ -2689,6 +2689,36 @@ button:disabled {
   #consistencySummary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
+/* Cloud account controls are injected only when the page is served by DeviceTest Cloud. */
+.cloud-account-button { display: inline-flex; align-items: center; gap: 9px; min-height: 42px; max-width: 260px; padding: 8px 13px; border-color: var(--line); background: var(--surface); color: var(--text); }
+.cloud-account-button:hover { border-color: var(--accent); }
+.cloud-online-dot { width: 9px; height: 9px; flex: none; border-radius: 50%; background: #b45a4b; box-shadow: 0 0 0 3px color-mix(in srgb, #b45a4b 14%, transparent); }
+.cloud-online-dot.online { background: #16966d; box-shadow: 0 0 0 3px color-mix(in srgb, #16966d 14%, transparent); }
+.cloud-account-dialog { width: min(520px, calc(100% - 28px)); padding: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--text); box-shadow: 0 24px 70px rgb(15 23 42 / .28); }
+.cloud-account-dialog::backdrop { background: rgb(15 23 42 / .55); }
+.cloud-account-card { display: grid; gap: 20px; padding: 24px; }
+.cloud-section-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.cloud-section-head h2 { margin: 0; }.cloud-section-head p { margin: 4px 0 0; color: var(--muted); }
+.cloud-account-details { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 10px 14px; margin: 0; }
+.cloud-account-details dt { color: var(--muted); }.cloud-account-details dd { margin: 0; overflow-wrap: anywhere; }
+.cloud-pair-box { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-subtle, #f6f8fb); }
+.cloud-pair-box p { margin: 0; color: var(--muted); }
+#cloudPairCode { padding: 10px 12px; border-radius: 8px; background: var(--surface); font: 700 24px/1.3 ui-monospace, "Cascadia Code", monospace; letter-spacing: .12em; text-align: center; overflow-wrap: anywhere; }
+.cloud-account-actions { display: flex; justify-content: space-between; gap: 12px; }
+.cloud-admin-workspace { display: grid; gap: 16px; }.cloud-user-panel, .cloud-public-cases { display: grid; gap: 18px; }
+.table-wrap { width: 100%; overflow-x: auto; }
+.cloud-user-table { width: 100%; min-width: 680px; border-collapse: collapse; }
+.cloud-user-table th, .cloud-user-table td { padding: 10px 12px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
+.cloud-user-table th { color: var(--muted); font-size: 13px; font-weight: 600; }
+.cloud-user-table input { min-width: 180px; }
+.cloud-create-user-form { display: grid; grid-template-columns: 1fr 1fr 180px auto; gap: 12px; align-items: end; padding-top: 4px; }
+.cloud-create-user-form h3 { grid-column: 1 / -1; margin: 0; }
+.cloud-create-user-form label, .cloud-public-cases > label { display: grid; gap: 6px; }
+.cloud-public-case-actions { display: flex; align-items: end; gap: 12px; }.cloud-public-case-actions label { display: grid; gap: 6px; min-width: 160px; }
+.cloud-reports-panel { margin-bottom: 16px; }.cloud-report-list { display: grid; gap: 8px; margin: 0; padding-left: 20px; }.cloud-report-list a { color: var(--accent); overflow-wrap: anywhere; }
+@media (max-width: 900px) { .cloud-create-user-form { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 600px) { .cloud-create-user-form { grid-template-columns: 1fr; }.cloud-section-head { flex-wrap: wrap; }.cloud-account-card { padding: 20px; }.cloud-account-details { grid-template-columns: 1fr; gap: 3px; }.cloud-account-details dd { margin-bottom: 8px; } }
+
 .result-row {
   display: grid;
   width: 100%;

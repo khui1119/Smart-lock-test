@@ -67,3 +67,18 @@ for (const protocol of ["mqtt","ble"]) {
  assert.equal(posted.version,3);assert.equal(posted.catalog.cases.length,1);assert.equal(posted.catalog.cases[0].id,privateCase.id);
 }
 ''')
+
+
+def test_login_redirects_into_platform_and_cloud_controls_live_in_main_ui():
+    login = (ROOT / "web/cloud-ui.mjs").read_text(encoding="utf-8")
+    html = (ROOT / "web/index.html").read_text(encoding="utf-8")
+    platform = (ROOT / "web/platform-cloud.mjs").read_text(encoding="utf-8")
+    session = (ROOT / "web/cloud-session.js").read_text(encoding="utf-8")
+    assert 'location.replace("/platform")' in login
+    assert "setInterval" not in login
+    assert 'id="userManagementTab" class="hidden"' in html
+    assert 'id="cloudAccountDialog"' in html
+    assert 'cloud.role === "admin"' in platform
+    assert 'action: "update"' in platform
+    assert "执行端管理与云端报告" not in session
+    assert "document.body.prepend" not in session

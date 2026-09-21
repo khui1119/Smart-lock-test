@@ -23,6 +23,9 @@ def test_report_aggregate_is_a_left_navigation_workspace():
     assert 'id="reportAggregateSelected"' in html
     assert 'id="reportAggregateClear"' in html
     assert 'reportAggregateWorkspace.classList.toggle("hidden", workspace !== "report-aggregate")' in source
+    report_module = (ROOT / "web/report-aggregate.mjs").read_text(encoding="utf-8")
+    assert 'fetch("/cloud/reports")' in report_module
+    assert 'workspace === "report-aggregate" && !cloudReportsLoaded' in report_module
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is required")

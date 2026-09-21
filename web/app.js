@@ -249,19 +249,18 @@ async function init() {
   await loadServerConfiguration();
   restorePersistentFields(persistentPageFields());
   window.dispatchEvent(new CustomEvent("shared-ble-connection-sync-request"));
-  const restoredResourceCount = await restoreBleResources();
-  await deviceProfileManager.load();
+  const resourceRestore = restoreBleResources().then((count) => {
+    if (count > 0) setStatus(`已恢复页面配置和 ${count} 个 BLE 资源文件`, "ok");
+  }).catch(() => setStatus("BLE 资源恢复失败，需要时请重新选择文件", "warn"));
+  await Promise.all([deviceProfileManager.load(), loadCases()]);
   updateMqttUpgradeUi();
-  await loadCases();
   updateAutomationModeUi();
   renderCases();
   renderSummary();
   renderDetail(null);
   renderExecutionLog();
   updateBleConnectionUi();
-  if (restoredResourceCount > 0) {
-    setStatus(`已恢复页面配置和 ${restoredResourceCount} 个 BLE 资源文件`, "ok");
-  }
+  void resourceRestore;
 }
 
 function bindActions() {

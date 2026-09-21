@@ -2,6 +2,35 @@ const MAX_FILES = 50;
 const MAX_BYTES = 100 * 1024 * 1024;
 const MAX_BINARY_TOTAL_BYTES = 70 * 1024 * 1024;
 const byId = (id) => document.getElementById(id);
+let cloudReportsLoaded = false;
+
+async function loadCloudReports() {
+  const panel = byId("cloudReportsPanel");
+  if (!panel || !globalThis.SMARTLOCK_CLOUD) return;
+  const status = byId("cloudReportsStatus");
+  const list = byId("cloudReportsList");
+  panel.hidden = false;
+  status.textContent = "正在加载云端报告…";
+  try {
+    const response = await fetch("/cloud/reports");
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || "云端报告加载失败");
+    list.replaceChildren();
+    for (const file of result.files || []) {
+      const item = document.createElement("li");
+      const link = document.createElement("a");
+      link.href = file.url;
+      link.textContent = file.name;
+      link.target = "_blank";
+      link.rel = "noopener";
+      if (!file.name.toLowerCase().endsWith(".html")) link.download = file.name;
+      item.append(link);
+      list.append(item);
+    }
+    status.textContent = list.children.length ? `共 ${list.children.length} 个报告` : "当前账号暂无云端报告";
+    cloudReportsLoaded = true;
+  } catch (error) { status.textContent = error.message || "云端报告加载失败，请重试"; }
+}
 
 function bytesToBase64(buffer) {
   const bytes = new Uint8Array(buffer);
@@ -195,6 +224,18 @@ function init() {
     }
   });
   renderSelected();
+  const refresh = byId("refreshCloudReports");
+  if (globalThis.SMARTLOCK_CLOUD && refresh) {
+    byId("cloudReportsPanel").hidden = false;
+    refresh.addEventListener("click", async () => {
+      refresh.disabled = true;
+      await loadCloudReports();
+      refresh.disabled = false;
+    });
+    globalThis.addEventListener("platform-workspace-change", (event) => {
+      if (event.detail?.workspace === "report-aggregate" && !cloudReportsLoaded) loadCloudReports();
+    });
+  }
 }
 
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);

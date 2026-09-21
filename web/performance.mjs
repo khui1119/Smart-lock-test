@@ -18,6 +18,7 @@ const wifiWorkspace = byId("wifiPerformanceWorkspace");
 const bleWorkspace = byId("blePerformanceWorkspace");
 const reportAggregateWorkspace = byId("reportAggregateWorkspace");
 const embeddedBrokerWorkspace = byId("embeddedBrokerWorkspace");
+const userManagementWorkspace = byId("userManagementWorkspace");
 const pageTitle = byId("pageTitle");
 const subtitle = byId("subtitle");
 const wifiOutput = byId("wifiPerformanceOutput");
@@ -131,6 +132,7 @@ function setWorkspace(workspace) {
   bleWorkspace.classList.toggle("hidden", workspace !== "ble-performance");
   reportAggregateWorkspace.classList.toggle("hidden", workspace !== "report-aggregate");
   embeddedBrokerWorkspace.classList.toggle("hidden", workspace !== "embedded-broker");
+  userManagementWorkspace.classList.toggle("hidden", workspace !== "user-management");
   navButtons.forEach((button) => button.classList.toggle("active", button.dataset.workspace === workspace));
   if (workspace === "wifi-performance") {
     ["mqtt-blocking", "mqtt-concurrency", "wifi-stability"].forEach((group) => hydrateMqttConnectionDefaults(group));
@@ -141,6 +143,7 @@ function setWorkspace(workspace) {
   if (workspace === "report-aggregate") { pageTitle.textContent = "报告汇总"; subtitle.textContent = "汇总 BLE 与 WiFi 性能报告"; }
   if (workspace === "consistency") { pageTitle.textContent = "BLE/MQTT 一致性验证"; subtitle.textContent = "配置与权限跨协议验证，逐步查看发送、回复和校验结果"; }
   if (workspace === "embedded-broker") { pageTitle.textContent = "MQTT Broker"; subtitle.textContent = "Mosquitto 运行管理、客户端状态与原生链路耗时追踪"; }
+  if (workspace === "user-management") { pageTitle.textContent = "用户管理"; subtitle.textContent = "创建账号、调整角色和重置密码"; }
   window.dispatchEvent(new CustomEvent("platform-workspace-change", { detail: { workspace } }));
 }
 navButtons.forEach((button) => button.addEventListener("click", (event) => {

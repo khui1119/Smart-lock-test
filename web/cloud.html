@@ -1,58 +1,44 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>智能锁测试平台 · 执行端管理</title>
-  <link rel="stylesheet" href="/cloud.css">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>登录 · DeviceTest</title>
+  <link rel="stylesheet" href="/cloud.css" />
 </head>
 <body>
-  <main class="cloud-shell">
-    <header><p class="eyebrow">SMART LOCK TEST PLATFORM</p><h1>智能锁测试平台</h1><p>登录后连接自己的 Windows 电脑，在网页中运行 MQTT 与 BLE 测试。</p></header>
-    <p id="message" role="status" aria-live="polite"></p>
-    <section id="loginPanel" class="card" hidden>
-      <h2>登录账号</h2>
-      <form id="loginForm">
-        <label for="username">用户名</label><input id="username" name="username" autocomplete="username" required maxlength="40">
-        <label for="password">密码</label><input id="password" name="password" type="password" autocomplete="current-password" required>
-        <button class="primary" type="submit">登录</button>
-      </form><p class="muted">账号由管理员分配，每个账号绑定自己的执行电脑。</p>
+  <main class="login-shell">
+    <section class="login-intro" aria-labelledby="productName">
+      <div class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></div>
+      <p class="eyebrow">DEVICE TEST AUTOMATION</p>
+      <h1 id="productName">DeviceTest</h1>
+      <p class="intro-copy">设备协议与性能测试平台</p>
+      <ul class="capability-list" aria-label="平台能力">
+        <li><span aria-hidden="true"></span>MQTT 与 BLE 协议自动化</li>
+        <li><span aria-hidden="true"></span>WiFi 与蓝牙性能测试</li>
+        <li><span aria-hidden="true"></span>测试报告集中保存</li>
+      </ul>
     </section>
-    <section id="workspace" hidden>
-      <section id="adminPanel" class="card" hidden>
-        <div class="row"><h2>管理员控制台</h2><button id="refreshUsers" type="button">刷新账号</button></div>
-        <div class="table-wrap"><table><thead><tr><th>编号</th><th>账号</th><th>角色</th><th>操作</th></tr></thead><tbody id="users"></tbody></table></div>
-        <section id="userInspector" hidden>
-          <h3 id="inspectedUser">账号详情</h3><p class="muted">个人配置仅显示名称与版本，密钥不在此展开。</p>
-          <div class="table-wrap"><table><thead><tr><th>配置项</th><th>值</th><th>版本</th></tr></thead><tbody id="userPreferences"></tbody></table></div>
-          <div id="userHistory"></div><ul id="userReports" class="files"></ul>
-        </section>
-        <details><summary>创建平台账号</summary>
-          <form id="createUserForm">
-            <label for="newUserName">账号名称</label><input id="newUserName" autocomplete="off" maxlength="40" required>
-            <label for="newUserPassword">初始密码</label><input id="newUserPassword" type="password" autocomplete="new-password" required>
-            <label for="newUserRole">角色</label><select id="newUserRole"><option value="user">测试人员</option><option value="admin">管理员</option></select>
-            <button type="submit">创建账号</button>
-          </form>
-        </details>
-        <details><summary>维护公共自定义用例</summary>
-          <p class="muted">先加载当前版本，再编辑或导入 JSON。发布后所有用户可见；个人用例仍由本人维护。</p>
-          <label for="publicProtocol">协议</label><select id="publicProtocol"><option value="mqtt">MQTT</option><option value="ble">BLE</option></select>
-          <button id="loadPublicCases" type="button">加载公共用例</button>
-          <label for="publicCases">公共用例 JSON</label><textarea id="publicCases" rows="10" spellcheck="false"></textarea>
-          <button id="publishCases" type="button" disabled>保存并发布</button>
-        </details>
-      </section>
-      <section class="card">
-        <div class="row"><h2>我的执行电脑</h2><button id="logout" type="button">退出登录</button></div>
-        <dl><dt>当前账号</dt><dd id="account">—</dd><dt>绑定电脑</dt><dd id="computer">尚未配对</dd><dt>连接状态</dt><dd id="connection">检查中</dd></dl>
-        <a id="openPlatform" class="button primary" href="/platform" hidden>进入测试平台</a>
-        <p id="offlineHint" class="muted">当前可维护云端用例和配置；运行设备测试前，请在自己的 Windows 电脑上启动执行端。</p>
-        <button id="pair" type="button">生成配对码</button>
-        <div id="pairBox" hidden><p>在 Windows 执行端中输入下方配对码，5 分钟内有效，仅可使用一次。</p><output id="pairCode"></output></div>
-        <details><summary>首次连接的步骤</summary><ol><li>向管理员获取 Windows 执行端包，解压到自己的电脑。</li><li>双击“启动云端执行器.cmd”，首次填写本网页地址。</li><li>点击“生成配对码”，把配对码输入执行端。</li><li>保持执行端运行，确认上方电脑名称后进入测试。</li></ol><p>更换电脑前，请先关闭旧电脑的执行端，等待约 45 秒显示离线。执行端离线时不会自动把任务转给其他电脑。</p></details>
-      </section>
-      <section class="card"><div class="row"><h2>云端报告</h2><button id="refreshReports" type="button">刷新</button></div><p class="muted">在测试页面导出后自动保存到云端；执行电脑离线后仍可下载。</p><ul id="reports" class="files"><li>暂无报告</li></ul></section>
-      <section class="card"><div class="row"><h2>最近请求</h2><button id="refreshHistory" type="button">刷新</button></div><p class="muted">“结果未知”表示请求可能已执行，请核对设备状态。平台不会自动重发。</p><div class="table-wrap"><table><thead><tr><th>时间</th><th>请求</th><th>状态</th></tr></thead><tbody id="history"></tbody></table></div></section>
+    <section class="login-card" aria-labelledby="loginTitle">
+      <div class="login-card-head">
+        <p class="mobile-brand">DeviceTest</p>
+        <h2 id="loginTitle">登录测试平台</h2>
+        <p>使用管理员分配的平台账号</p>
+      </div>
+      <form id="loginForm" novalidate>
+        <label for="username">用户名</label>
+        <input id="username" name="username" autocomplete="username" required maxlength="40" autofocus />
+        <label for="password">密码</label>
+        <div class="password-field">
+          <input id="password" name="password" type="password" autocomplete="current-password" required />
+          <button id="togglePassword" type="button" aria-label="显示密码" aria-pressed="false">显示</button>
+        </div>
+        <p id="message" class="form-message" role="alert" aria-live="polite"></p>
+        <button id="loginButton" class="primary" type="submit">登录</button>
+      </form>
+      <p class="login-help">登录后将直接进入测试平台。设备测试时，请保持本机 Windows 执行端运行。</p>
     </section>
-  </main><script type="module" src="/cloud-ui.mjs"></script>
-</body></html>
+  </main>
+  <script type="module" src="/cloud-ui.mjs"></script>
+</body>
+</html>

@@ -36,7 +36,7 @@ def test_page_configuration_survives_refresh():
     assert "(window.SMARTLOCK_STORAGE || window.localStorage).getItem(pageConfigStorageKey())" in PERSISTENCE_JS
     assert "setPageConfigScope" in PERSISTENCE_JS
     assert APP_JS.index("restorePersistentFields(persistentPageFields());") < APP_JS.index(
-        "await loadCases();"
+        "await Promise.all([deviceProfileManager.load(), loadCases()]);"
     )
 
 
@@ -53,6 +53,7 @@ def test_ble_resource_file_content_survives_refresh():
     assert "expectedVersion: resource.expectedVersion" in PERSISTENCE_JS
     assert "await saveBleResourceRecord(state.bleResources[fileType])" in APP_JS
     assert "if (!file) return;" in APP_JS
-    assert APP_JS.index("await restoreBleResources();") < APP_JS.index(
-        "await loadCases();"
+    assert "const resourceRestore = restoreBleResources().then" in APP_JS
+    assert APP_JS.index("const resourceRestore = restoreBleResources().then") < APP_JS.index(
+        "await Promise.all([deviceProfileManager.load(), loadCases()]);"
     )

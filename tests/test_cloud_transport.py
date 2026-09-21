@@ -62,8 +62,11 @@ def test_http_auth_csrf_and_cookie_flags(cloud):
     assert status == 200
     assert "HttpOnly" in headers["Set-Cookie"] and "SameSite=Strict" in headers["Set-Cookie"]
     assert call(client, url + "/cloud/status")[0] == 200
+    with client.open(url + "/", timeout=4) as response:
+        assert response.geturl() == url + "/platform"
     assert call(client, url + "/cloud/logout", {})[0] == 200
     assert call(client, url + "/cloud/status")[0] == 401
+    assert call(client, url + "/platform")[0] == 401
 
 
 def test_http_dispatch_and_reports_are_bound_to_account(cloud):

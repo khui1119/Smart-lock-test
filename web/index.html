@@ -3,15 +3,15 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>协议自动化测试面板</title>
+    <title>DeviceTest 设备测试平台</title>
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
     <div class="application-frame">
       <aside class="application-sidebar" aria-label="测试类型导航">
         <div class="application-brand">
-          <strong>智能锁测试</strong>
-          <span>协议与性能自动化</span>
+          <strong>DeviceTest</strong>
+          <span>设备测试自动化</span>
         </div>
         <nav class="application-nav">
           <button type="button" id="mqttTab" class="active" data-workspace="mqtt">MQTT 协议自动化</button>
@@ -21,6 +21,7 @@
           <button type="button" id="blePerformanceTab" data-workspace="ble-performance">蓝牙性能</button>
           <button type="button" id="reportAggregateTab" data-workspace="report-aggregate">报告汇总</button>
           <button type="button" id="embeddedBrokerTab" data-workspace="embedded-broker">MQTT Broker</button>
+          <button type="button" id="userManagementTab" class="hidden" data-workspace="user-management">用户管理</button>
         </nav>
       </aside>
       <main class="shell">
@@ -29,6 +30,10 @@
           <h1 id="pageTitle">MQTT 协议测试面板</h1>
           <p id="subtitle">选择测试项，一次执行，简洁看结果</p>
         </div>
+        <button type="button" id="cloudAccountButton" class="cloud-account-button hidden" aria-haspopup="dialog" aria-controls="cloudAccountDialog">
+          <span id="cloudOnlineDot" class="cloud-online-dot" aria-hidden="true"></span>
+          <span id="cloudAccountName">平台账号</span>
+        </button>
       </header>
 
       <div id="protocolWorkspace">
@@ -1030,6 +1035,11 @@
       </section>
 
       <section id="reportAggregateWorkspace" class="report-aggregate-workspace hidden" aria-labelledby="pageTitle">
+        <article id="cloudReportsPanel" class="panel cloud-reports-panel" hidden>
+          <header class="cloud-section-head"><div><h2>云端报告</h2><p>当前账号已保存的测试报告</p></div><button id="refreshCloudReports" type="button">刷新</button></header>
+          <p id="cloudReportsStatus" class="performance-hint" role="status" aria-live="polite">打开报告汇总后加载</p>
+          <ul id="cloudReportsList" class="cloud-report-list"></ul>
+        </article>
         <article class="panel report-aggregate-panel">
           <form id="reportAggregateForm" class="report-aggregate-form">
             <fieldset class="report-aggregate-group">
@@ -1060,6 +1070,27 @@
             <nav id="reportAggregateLinks" class="report-aggregate-links" aria-label="生成的汇总报告" hidden></nav>
             <div class="report-aggregate-actions"><button id="reportAggregateGenerate" type="submit" class="primary">生成汇总报告</button></div>
           </form>
+        </article>
+      </section>
+
+      <section id="userManagementWorkspace" class="cloud-admin-workspace hidden" aria-labelledby="pageTitle">
+        <article class="panel cloud-user-panel">
+          <header class="cloud-section-head"><div><h2>平台账号</h2><p>创建账号、调整角色或重置密码</p></div><button id="refreshCloudUsers" type="button">刷新</button></header>
+          <div class="table-wrap"><table class="cloud-user-table"><thead><tr><th>账号</th><th>角色</th><th>重置密码</th><th>操作</th></tr></thead><tbody id="cloudUsers"></tbody></table></div>
+          <form id="createCloudUserForm" class="cloud-create-user-form">
+            <h3>创建账号</h3>
+            <label>用户名<input id="newCloudUserName" maxlength="40" autocomplete="off" required /></label>
+            <label>初始密码<input id="newCloudUserPassword" type="password" autocomplete="new-password" required /></label>
+            <label>角色<select id="newCloudUserRole"><option value="user">测试人员</option><option value="admin">管理员</option></select></label>
+            <button type="submit" class="primary">创建账号</button>
+          </form>
+          <p id="cloudUsersMessage" class="status" role="status" aria-live="polite"></p>
+        </article>
+        <article class="panel cloud-public-cases">
+          <header class="cloud-section-head"><div><h2>公共自定义用例</h2><p>发布后所有平台账号可见</p></div></header>
+          <div class="cloud-public-case-actions"><label>协议<select id="cloudPublicProtocol"><option value="mqtt">MQTT</option><option value="ble">BLE</option></select></label><button id="loadCloudPublicCases" type="button">加载当前版本</button></div>
+          <label>用例 JSON<textarea id="cloudPublicCases" rows="12" spellcheck="false"></textarea></label>
+          <button id="publishCloudPublicCases" type="button" class="primary" disabled>保存并发布</button>
         </article>
       </section>
 
@@ -1103,6 +1134,15 @@
           </footer>
         </form>
       </dialog>
+      <dialog id="cloudAccountDialog" class="cloud-account-dialog" aria-labelledby="cloudAccountTitle">
+        <form method="dialog" class="cloud-account-card">
+          <header class="cloud-section-head"><div><h2 id="cloudAccountTitle">账号与设备连接</h2><p id="cloudSaveStatus">配置已保存到云端</p></div><button type="submit" class="dialog-close" aria-label="关闭账号与设备连接">×</button></header>
+          <dl class="cloud-account-details"><dt>当前账号</dt><dd id="cloudAccountValue">—</dd><dt>执行电脑</dt><dd id="cloudAgentValue">尚未配对</dd><dt>连接状态</dt><dd id="cloudConnectionValue">检查中</dd></dl>
+          <div class="cloud-pair-box"><button id="cloudPairButton" type="button">生成配对码</button><output id="cloudPairCode" hidden></output><p id="cloudPairHint">运行设备测试前，请在自己的 Windows 电脑上启动执行端。</p></div>
+          <p id="cloudAccountMessage" class="status" role="status" aria-live="polite"></p>
+          <footer class="cloud-account-actions"><button id="cloudLogoutButton" type="button">退出登录</button><button type="submit" class="primary">关闭</button></footer>
+        </form>
+      </dialog>
       </main>
     </div>
     <script type="module" src="/app.js"></script>
@@ -1112,5 +1152,6 @@
     <script type="module" src="/ble-offline-import.mjs"></script>
     <script type="module" src="/report-aggregate.mjs"></script>
     <script type="module" src="/embedded-broker.mjs"></script>
+    <script type="module" src="/platform-cloud.mjs"></script>
   </body>
 </html>

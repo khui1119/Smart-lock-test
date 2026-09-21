@@ -87,6 +87,34 @@ class Hub:
                 self.db.rollback()
                 raise HubError("用户名已存在") from exc
 
+    def update_user(self, actor: int, target: int, role: str | None = None, password: str | None = None) -> None:
+        """Update an account without exposing password material or weakening the last admin."""
+        if not isinstance(target, int):
+            raise HubError("账号编号无效")
+        if role is not None and role not in {"admin", "user"}:
+            raise HubError("账号角色无效")
+        if password is not None and not password:
+            raise HubError("密码不能为空")
+        if role is None and password is None:
+            raise HubError("没有需要保存的修改")
+        with self.cv:
+            account = self.db.execute("SELECT id,name,role FROM users WHERE id=?", (target,)).fetchone()
+            if not account:
+                raise HubError("账号不存在", 404)
+            if role is not None and target == actor and role != account["role"]:
+                raise HubError("不能修改自己的管理员角色", 409)
+            if role == "user" and account["role"] == "admin":
+                admins = self.db.execute("SELECT COUNT(*) AS total FROM users WHERE role='admin'").fetchone()["total"]
+                if admins <= 1:
+                    raise HubError("必须至少保留一个管理员", 409)
+            if role is not None:
+                self.db.execute("UPDATE users SET role=? WHERE id=?", (role, target))
+            if password is not None:
+                salt = secrets.token_hex(16)
+                self.db.execute("UPDATE users SET salt=?,password=? WHERE id=?", (salt, password_hash(password, salt), target))
+                self.sessions = {key: value for key, value in self.sessions.items() if value[0] != target}
+            self.db.commit()
+
     def rate_limit(self, key: str, limit: int = 15) -> None:
         now = time.time()
         with self.cv:
@@ -184,7 +212,7 @@ class Hub:
             if not status["online"]:
                 raise HubError("执行电脑离线，未发送设备请求", 503)
             if not hmac.compare_digest(binding, status["binding"]):
-                raise HubError("账号或执行端已变更，请返回执行端管理页重新进入", 409)
+                raise HubError("账号或执行端已变更，请在右上角账号菜单确认连接状态后重试", 409)
             self.jobs = {k: v for k, v in self.jobs.items() if v.created > time.time() - 86400}
             if sum(j.user == user for j in self.jobs.values()) >= 64 or len(self.jobs) >= 512:
                 raise HubError("等待中的请求过多，请稍后再试", 429)
@@ -385,6 +413,16 @@ class HubHandler(BaseHTTPRequestHandler):
             raise HubError("接口不存在", 404)
         public = {"/", "/cloud.html", "/cloud-ui.mjs", "/cloud.css"}
         if path in public and method == "GET":
+            if path == "/" and self.token():
+                try:
+                    self.hub.user_for_session(self.token())
+                    self.send_response(302)
+                    self.send_header("Location", "/platform")
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    return
+                except HubError:
+                    pass
             return self.serve_static("cloud.html" if path == "/" else path[1:])
         user = self.hub.user_for_session(self.token())
         account_header = self.headers.get("X-Smartlock-Account")
@@ -458,7 +496,18 @@ class HubHandler(BaseHTTPRequestHandler):
             if path == "/cloud/users":
                 self.hub.require_admin(user)
                 if method == "POST":
-                    self.hub.add_user(body.get("name", ""), body.get("password", ""), body.get("role", "user"))
+                    action = body.get("action", "create")
+                    if action == "update":
+                        self.hub.update_user(
+                            user,
+                            body.get("id"),
+                            body["role"] if "role" in body else None,
+                            body["password"] if "password" in body else None,
+                        )
+                    elif action == "create":
+                        self.hub.add_user(body.get("name", ""), body.get("password", ""), body.get("role", "user"))
+                    else:
+                        raise HubError("账号操作无效")
                 return self.json({"ok": True, "users": [dict(row) for row in self.hub.db.execute("SELECT id,name,role FROM users ORDER BY id")]})
             if path == "/cloud/public-cases":
                 self.hub.require_admin(user)
