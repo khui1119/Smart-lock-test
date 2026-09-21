@@ -77,8 +77,8 @@ def test_http_dispatch_and_reports_are_bound_to_account(cloud):
     hub.poll(token, boot, wait=0)
     state = json.loads(call(alice, url + "/cloud/status")[1])
     assert b"SMARTLOCK_STORAGE_SCOPE" in call(alice, url + "/platform")[1]
-    assert call(alice, url + "/api/config")[0] == 409
-    assert call(bob, url + "/api/config", headers={"X-Smartlock-Binding": state["binding"]})[0] == 503
+    assert call(alice, url + "/api/config")[0] == 200
+    assert call(bob, url + "/api/report", {}, headers={"X-Smartlock-Binding": state["binding"]})[0] == 503
     with concurrent.futures.ThreadPoolExecutor() as pool:
         pending = pool.submit(call, alice, url + "/api/report", {}, {"X-Smartlock-Binding": state["binding"]})
         job = hub.poll(token, boot, wait=1)["job"]

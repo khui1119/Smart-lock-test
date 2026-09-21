@@ -1,3 +1,5 @@
+let personalVersion = 0;
+let publicCaseIds = new Set();
 let activeCatalog = { cases: [], hiddenCaseIds: [] };
 
 function normalizeHex(value, label, { allowEmpty = true } = {}) {
@@ -96,13 +98,17 @@ export function readBleCaseCatalog() {
 
 export async function loadBleCaseCatalog() {
   const payload = await requestCatalog("/api/custom-cases/load", { protocol: "ble" });
+  personalVersion = payload.personalVersion || 0;
+  publicCaseIds = new Set((payload.publicCatalog?.cases || []).map((item) => item.id));
   activeCatalog = normalizedCatalog(payload.catalog);
   return readBleCaseCatalog();
 }
 
 export async function saveBleCaseCatalog(catalog) {
   const normalized = normalizedCatalog(catalog);
-  const payload = await requestCatalog("/api/custom-cases/save", { protocol: "ble", catalog: normalized });
+  const payload = await requestCatalog("/api/custom-cases/save", { protocol: "ble", version: personalVersion, catalog: { ...normalized, cases: normalized.cases.filter((item) => !publicCaseIds.has(item.id)) } });
+  personalVersion = payload.personalVersion || 0;
+  publicCaseIds = new Set((payload.publicCatalog?.cases || []).map((item) => item.id));
   activeCatalog = normalizedCatalog(payload.catalog);
   return readBleCaseCatalog();
 }

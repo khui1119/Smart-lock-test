@@ -10,6 +10,7 @@ h1 { font-size: 30px; margin: 8px 0; } h2 { font-size: 20px; margin: 0 0 16px; }
 .muted, dt { color: #50627b; }
 form { display: grid; gap: 10px; max-width: 440px; }
 input { padding: 10px 12px; min-height: 44px; border: 1px solid #91a4be; border-radius: 6px; font: inherit; }
+select, textarea { padding: 10px 12px; border: 1px solid #91a4be; border-radius: 6px; font: inherit; margin-top: 10px; width: 100%; }
 button, .button { display: inline-block; min-height: 44px; padding: 10px 16px; border: 1px solid #91a4be; border-radius: 6px; background: white; color: #172b4d; font: inherit; cursor: pointer; text-decoration: none; }
 button:hover, .button:hover { background: #edf3fc; }
 .primary { background: #1557b0; color: white; border-color: #1557b0; }

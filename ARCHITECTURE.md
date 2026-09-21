@@ -1,3 +1,5 @@
+> 当前云端存储：`cloud_settings.py` 读取 TOML，`cloud_database.py` 提供 MySQL 5.7 兼容适配与离线 SQLite 后端，`cloud_content.py` 管理加密配置、公共/个人用例、公共型号、资源和结果。`start_server.sh` 直接启动 Python 服务。Windows 为执行与临时缓存节点，配置正式来源为云端；整批网页编排尚未迁出浏览器。详见 `docs/CLOUD_DEPLOYMENT.md`。
+
 # 项目结构
 
 - `logs/service/`：面板服务统一运行日志目录；当前日志为 `service.log`，按 10 MB 自动轮转并保留 5 份，旧版散落日志归档到 `logs/service/legacy/`。
@@ -5,9 +7,9 @@
 
 ## 后端
 
-- `cloud_server.py` / `automation/cloud_hub.py`：仅依赖标准库的云端登录、配对、请求分发、状态和报告存储；不加载设备模块。
+- `cloud_server.py` / `automation/cloud_hub.py`：云端登录、配对、请求分发、状态和报告存储；MySQL 使用 PyMySQL，加密使用 PyCryptodome，不启动设备运行模块。
 - `windows_executor.py` / `automation/cloud_protocol.py`：Windows 主动轮询执行端，共用 API 白名单与报告传输边界。执行端启动独立的回环 HTTP 服务，复用原有运行时；每个绑定使用独立数据目录。
-- 请求队列暂存内存且只领取一次，SQLite 保存账号、绑定和最近请求元数据。已领取请求断线后状态未知，不自动重发。协议批次仍由网页编排，需要保持页面运行。
+- 请求队列暂存内存且只领取一次；MySQL 保存账号、绑定、最近请求元数据与加密业务文档，SQLite 仅供显式离线模式与旧库迁移。已领取请求断线后状态未知，不自动重发。协议批次仍由网页编排，需要保持页面运行。
 
 - `mqtt_visual_runner.py`：HTTP 路由、MQTT 执行和 MQTT 监听会话，只负责服务入口与模块组装。
 - `automation/ble_case_data.py`：BLE 白名单、查询和通行记录用例的数据编码，只生成协议数据，不负责执行。

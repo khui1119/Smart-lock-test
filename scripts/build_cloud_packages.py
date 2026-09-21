@@ -11,7 +11,14 @@ def build():
     output.mkdir(parents=True, exist_ok=True)
     common = [p for p in (ROOT / "web").iterdir() if p.is_file()]
     cloud = [ROOT / name for name in (
-        "cloud_server.py", "automation/__init__.py", "automation/cloud_hub.py", "automation/cloud_protocol.py",
+        "cloud_server.py", "start_server.sh", "requirements-cloud.txt", "mqtt_protocol.py",
+        "config/server.example.toml", "config/default.json", "profiles/device_profiles.json",
+        "automation/__init__.py", "automation/cloud_hub.py", "automation/cloud_protocol.py",
+        "automation/cloud_content.py", "automation/cloud_database.py", "automation/cloud_settings.py",
+        "automation/configuration.py", "automation/connection_parameters.py", "automation/runtime_paths.py",
+        "automation/custom_case_catalog.py", "automation/device_profile_service.py", "automation/device_profiles.py",
+        "automation/capability_catalog.py", "automation/ble_profiles.py", "automation/cases.py",
+        "automation/case_definitions.py", "automation/ble_case_data.py", "automation/case_templates.py",
         "deploy/Dockerfile", "deploy/nginx.conf", ".dockerignore", "docs/CLOUD_DEPLOYMENT.md",
     )] + common
     worker = [ROOT / name for name in (

@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
 
-VERSION = 1
+VERSION = 2
 MAX_BODY = 150 * 1024 * 1024
 MAX_REPORT_BYTES = 100 * 1024 * 1024
 REPORT_ROUTES = frozenset({

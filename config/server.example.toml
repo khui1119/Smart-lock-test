@@ -1,0 +1,17 @@
+# Copy to server.toml and fill in the database account. Never commit server.toml.
+[server]
+host = "0.0.0.0"
+port = 8080
+secure_cookies = false
+
+[database]
+engine = "mysql"
+host = "127.0.0.1"
+port = 3306
+name = "smartlock_test"
+user = "smartlock_app"
+password = "CHANGE_ME"
+
+[storage]
+# Relative to this configuration file, not the terminal working directory.
+data_dir = "../data"

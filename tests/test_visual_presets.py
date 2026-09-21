@@ -1463,7 +1463,7 @@ def test_ble_multi_device_ui_uses_compact_dialog_and_five_device_limit():
     assert '"/api/performance/ble-multi/poll"' in multi
     assert '"/api/performance/ble-multi/stop"' in multi
     assert "authKey:" in multi
-    assert "localStorage.setItem(STORAGE_KEY, JSON.stringify(savedDevices))" in multi
+    assert "(window.SMARTLOCK_STORAGE || window.localStorage).setItem(STORAGE_KEY, JSON.stringify(savedDevices))" in multi
     assert '"设备名称"' not in multi
     assert '["设备 SN", "target", "input"]' in multi
     assert 'remove.setAttribute("aria-label", `删除第 ${index} 台设备`)' in multi

@@ -1001,6 +1001,7 @@ async function loadBleResourceFile(input) {
   const bytes = new Uint8Array(buffer);
   const firmwareFile = [0, 1, 2].includes(Number(fileType));
   const expectedVersion = firmwareFile ? firmwareVersionFromFilename(file.name) : "";
+  const previousResource = state.bleResources[fileType];
   state.bleResources[fileType] = {
     name: file.name,
     fileType: Number(fileType),
@@ -1012,6 +1013,13 @@ async function loadBleResourceFile(input) {
   try {
     await saveBleResourceRecord(state.bleResources[fileType]);
   } catch (error) {
+    if (window.SMARTLOCK_CLOUD) {
+      if (previousResource) state.bleResources[fileType] = previousResource;
+      else delete state.bleResources[fileType];
+      input.value = "";
+      setStatus(`云端资源保存失败：${error?.message || error}`, "bad");
+      return;
+    }
     setStatus(`资源已载入，但刷新持久化失败：${error?.message || error}`, "warn");
   }
   updateBleResourceFileName(fileType, file.name);

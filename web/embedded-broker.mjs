@@ -152,7 +152,7 @@ function applyBrokerFields(config, { announce = true, persist = true } = {}) {
   const applied = applyMqttBrokerConnection(config, { persistPassword: config.password !== undefined });
   if (persist) {
     try {
-      localStorage.setItem(APPLIED_BROKER_STORAGE_KEY, JSON.stringify({ host: config.host, port: config.port, username: config.username }));
+      (window.SMARTLOCK_STORAGE || window.localStorage).setItem(APPLIED_BROKER_STORAGE_KEY, JSON.stringify({ host: config.host, port: config.port, username: config.username }));
     } catch (_) { /* Ignore unavailable browser storage. */ }
   }
   setText("embeddedBrokerLocalAddress", `${config.host}:${config.port}`);
@@ -161,7 +161,7 @@ function applyBrokerFields(config, { announce = true, persist = true } = {}) {
 
 function restoreAppliedBrokerFields(payload) {
   try {
-    const saved = JSON.parse(localStorage.getItem(APPLIED_BROKER_STORAGE_KEY) || "null");
+    const saved = JSON.parse((window.SMARTLOCK_STORAGE || window.localStorage).getItem(APPLIED_BROKER_STORAGE_KEY) || "null");
     if (!saved?.host) return;
     const addresses = payload.lanAddresses || [];
     const currentHost = addresses.includes(saved.host) ? saved.host : (byId("embeddedBrokerLanAddress").value || saved.host);

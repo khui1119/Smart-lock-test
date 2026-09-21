@@ -1,0 +1,69 @@
+"""Exercise cloud storage races and public/private catalog semantics with Node."""
+import subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def run_node(script):
+    result = subprocess.run(["node", "--input-type=module"], input=script, text=True, cwd=ROOT, capture_output=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_cloud_preference_save_serializes_and_preserves_failed_edits():
+    run_node(r'''
+import vm from "node:vm";
+import fs from "node:fs";
+import assert from "node:assert/strict";
+const timers = new Map(), sent = [], events = {};
+let next = 0;
+const context = {URL, Request, Headers, Map, console,
+  location: {href:"http://localhost/platform",origin:"http://localhost"},
+  setTimeout(fn) { timers.set(++next, fn); return next; },
+  clearTimeout(id) { timers.delete(id); }, setInterval() {},
+  document: {addEventListener() {}},
+  SMARTLOCK_CLOUD: {userId:2,scope:"cloud-2",preferences:{"cloud-2:a":"old"},preferenceVersions:{"cloud-2:a":3}},
+  addEventListener(name, fn) { events[name]=fn; },
+  fetch(url, options) { return new Promise(resolve => sent.push({url,options,resolve})); },
+};
+context.window=context;
+vm.createContext(context);
+vm.runInContext(fs.readFileSync("web/cloud-session.js","utf8"),context);
+const storage=context.SMARTLOCK_STORAGE;
+const tick=()=>new Promise(setImmediate);
+const flush=async()=>{ const current=[...timers.values()];timers.clear();current.forEach(fn=>fn());await tick(); };
+assert.equal(storage.getItem("cloud-2:a"),"old");
+storage.setItem("cloud-2:a","first");await flush();
+assert.equal(sent.length,1);
+assert.equal(sent[0].options.headers["X-Smartlock-Request"],"1");
+assert.equal(sent[0].options.headers["X-Smartlock-Account"],"2");
+assert.equal(JSON.parse(sent[0].options.body).version,3);
+storage.setItem("cloud-2:a","newer");await flush();assert.equal(sent.length,1);
+sent[0].resolve({ok:true,json:async()=>({ok:true,version:4})});await tick();await flush();
+assert.equal(sent.length,2);
+assert.equal(JSON.parse(sent[1].options.body).version,4);
+assert.equal(JSON.parse(sent[1].options.body).value,"newer");
+sent[1].resolve({ok:false,status:409,json:async()=>({error:"conflict"})});await tick();
+let warned=false;events.beforeunload({preventDefault(){warned=true;}});assert.ok(warned);
+assert.equal(storage.getItem("cloud-2:a"),"newer");
+storage.setItem("cloud-2:a","unsaved");await flush();assert.equal(sent.length,2);
+''')
+
+
+def test_shared_cases_are_not_duplicated_or_saved_as_personal():
+    run_node(r'''
+import assert from "node:assert/strict";
+globalThis.window={localStorage:{getItem(){return null},removeItem(){}}};
+for (const protocol of ["mqtt","ble"]) {
+ const shared={id:`custom.${protocol}.shared`,title:"shared",cmd:"getConfig",expectedCode:"000000",command:1,expectedStatus:"0x00",dataHex:""};
+ const privateCase={...shared,id:`custom.${protocol}.mine`,title:"mine"};
+ let posted;
+ const payload={ok:true,catalog:{cases:[shared,privateCase],hiddenCaseIds:[]},publicCatalog:{cases:[shared],hiddenCaseIds:[]},personalCatalog:{cases:[privateCase],hiddenCaseIds:[]},personalVersion:3};
+ globalThis.fetch=async(path,init)=>{if(path.endsWith("/save")) posted=JSON.parse(init.body); return {ok:true,json:async()=>payload};};
+ const mod=await import(`./web/${protocol}-case-catalog.mjs`);
+ const title=protocol==="mqtt"?"Mqtt":"Ble";
+ const loaded=await mod[`load${title}CaseCatalog`]();assert.equal(loaded.cases.length,2);
+ await mod[`save${title}CaseCatalog`](loaded);
+ assert.equal(posted.version,3);assert.equal(posted.catalog.cases.length,1);assert.equal(posted.catalog.cases[0].id,privateCase.id);
+}
+''')

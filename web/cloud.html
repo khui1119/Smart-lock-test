@@ -18,11 +18,35 @@
       </form><p class="muted">账号由管理员分配，每个账号绑定自己的执行电脑。</p>
     </section>
     <section id="workspace" hidden>
+      <section id="adminPanel" class="card" hidden>
+        <div class="row"><h2>管理员控制台</h2><button id="refreshUsers" type="button">刷新账号</button></div>
+        <div class="table-wrap"><table><thead><tr><th>编号</th><th>账号</th><th>角色</th><th>操作</th></tr></thead><tbody id="users"></tbody></table></div>
+        <section id="userInspector" hidden>
+          <h3 id="inspectedUser">账号详情</h3><p class="muted">个人配置仅显示名称与版本，密钥不在此展开。</p>
+          <div class="table-wrap"><table><thead><tr><th>配置项</th><th>值</th><th>版本</th></tr></thead><tbody id="userPreferences"></tbody></table></div>
+          <div id="userHistory"></div><ul id="userReports" class="files"></ul>
+        </section>
+        <details><summary>创建平台账号</summary>
+          <form id="createUserForm">
+            <label for="newUserName">账号名称</label><input id="newUserName" autocomplete="off" maxlength="40" required>
+            <label for="newUserPassword">初始密码（至少 10 位）</label><input id="newUserPassword" type="password" autocomplete="new-password" minlength="10" required>
+            <label for="newUserRole">角色</label><select id="newUserRole"><option value="user">测试人员</option><option value="admin">管理员</option></select>
+            <button type="submit">创建账号</button>
+          </form>
+        </details>
+        <details><summary>维护公共自定义用例</summary>
+          <p class="muted">先加载当前版本，再编辑或导入 JSON。发布后所有用户可见；个人用例仍由本人维护。</p>
+          <label for="publicProtocol">协议</label><select id="publicProtocol"><option value="mqtt">MQTT</option><option value="ble">BLE</option></select>
+          <button id="loadPublicCases" type="button">加载公共用例</button>
+          <label for="publicCases">公共用例 JSON</label><textarea id="publicCases" rows="10" spellcheck="false"></textarea>
+          <button id="publishCases" type="button" disabled>保存并发布</button>
+        </details>
+      </section>
       <section class="card">
         <div class="row"><h2>我的执行电脑</h2><button id="logout" type="button">退出登录</button></div>
         <dl><dt>当前账号</dt><dd id="account">—</dd><dt>绑定电脑</dt><dd id="computer">尚未配对</dd><dt>连接状态</dt><dd id="connection">检查中</dd></dl>
         <a id="openPlatform" class="button primary" href="/platform" hidden>进入测试平台</a>
-        <p id="offlineHint" class="muted">请在连接设备的 Windows 电脑上启动执行端，电脑在线后即可进入测试。</p>
+        <p id="offlineHint" class="muted">当前可维护云端用例和配置；运行设备测试前，请在自己的 Windows 电脑上启动执行端。</p>
         <button id="pair" type="button">生成配对码</button>
         <div id="pairBox" hidden><p>在 Windows 执行端中输入下方配对码，5 分钟内有效，仅可使用一次。</p><output id="pairCode"></output></div>
         <details><summary>首次连接的步骤</summary><ol><li>向管理员获取 Windows 执行端包，解压到自己的电脑。</li><li>双击“启动云端执行器.cmd”，首次填写本网页地址。</li><li>点击“生成配对码”，把配对码输入执行端。</li><li>保持执行端运行，确认上方电脑名称后进入测试。</li></ol><p>更换电脑前，请先关闭旧电脑的执行端，等待约 45 秒显示离线。执行端离线时不会自动把任务转给其他电脑。</p></details>

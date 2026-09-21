@@ -138,6 +138,10 @@ export function createDeviceProfileManager({
       capabilityFilter = "all";
       renderCapabilityEditor();
     });
+    if (globalThis.SMARTLOCK_CLOUD?.role === "user") {
+      fields.saveDraft.hidden = true;
+      fields.publish.hidden = true;
+    }
     fields.form.addEventListener("input", invalidatePublishReview);
     fields.saveDraft.addEventListener("click", saveDraft);
     fields.publish.addEventListener("click", publishDraft);

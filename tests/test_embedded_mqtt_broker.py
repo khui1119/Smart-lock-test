@@ -212,7 +212,7 @@ def test_broker_api_routes_ui_module_and_portable_build_are_wired():
     assert "MQTT_CONNECTION_GROUPS" in shared_parameters
     assert "APPLIED_BROKER_STORAGE_KEY" in module
     assert "restoreAppliedBrokerFields(payload)" in module
-    assert "localStorage.setItem(APPLIED_BROKER_STORAGE_KEY" in module
+    assert "(window.SMARTLOCK_STORAGE || window.localStorage).setItem(APPLIED_BROKER_STORAGE_KEY" in module
     assert "loopbackConflict" in module
     assert 'payload.running ? "Broker 已启动" : "Broker 已停止"' in module
     assert 'id="wifiBlockingPingCount"' in index and 'value="60" readonly' in index

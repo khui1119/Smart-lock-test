@@ -190,8 +190,8 @@ def normalize_device_profile_draft(
     return model_id, definition, actor
 
 
-def preview_device_profile(body: dict[str, Any]) -> dict[str, Any]:
-    catalog = load_device_profile_catalog()
+def preview_device_profile(body: dict[str, Any], *, catalog: DeviceProfileCatalog | None = None) -> dict[str, Any]:
+    catalog = catalog or load_device_profile_catalog()
     model_id, definition, actor = normalize_device_profile_draft(catalog, body)
     profile = catalog.preview_draft(model_id, definition, actor=actor)
     payload = device_profile_payload(profile)
@@ -230,9 +230,9 @@ def preview_device_profile(body: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def save_device_profile_draft(body: dict[str, Any]) -> dict[str, Any]:
+def save_device_profile_draft(body: dict[str, Any], *, catalog: DeviceProfileCatalog | None = None) -> dict[str, Any]:
     with _PROFILE_WRITE_LOCK:
-        catalog = load_device_profile_catalog()
+        catalog = catalog or load_device_profile_catalog()
         model_id, definition, actor = normalize_device_profile_draft(
             catalog,
             body,
@@ -248,9 +248,10 @@ def save_device_profile_draft(body: dict[str, Any]) -> dict[str, Any]:
 def publish_device_profile(
     model_id: str,
     body: dict[str, Any],
+    *, catalog: DeviceProfileCatalog | None = None,
 ) -> dict[str, Any]:
     with _PROFILE_WRITE_LOCK:
-        catalog = load_device_profile_catalog()
+        catalog = catalog or load_device_profile_catalog()
         actor = str(body.get("actor") or "local-page").strip()
         if isinstance(body.get("draft"), dict):
             _, definition, actor = normalize_device_profile_draft(

@@ -1,3 +1,5 @@
+let personalVersion = 0;
+let publicCaseIds = new Set();
 import { scopedStorageKey } from "./storage-scope.mjs";
 export const MQTT_CASE_CATALOG_STORAGE_KEY = scopedStorageKey("mqttAutomationCustomCaseCatalogV1");
 let activeCatalog = null;
@@ -24,7 +26,7 @@ export function validStoredCustomMqttCase(item) {
   return Boolean(String(item.cmd || "").trim() && /^\d{6}$/.test(String(item.expectedCode || "")));
 }
 
-export function readMqttCaseCatalog(storage = window.localStorage) {
+export function readMqttCaseCatalog(storage = window.SMARTLOCK_STORAGE || window.localStorage) {
   if (activeCatalog) return structuredClone(activeCatalog);
   try {
     return normalizedCatalog(JSON.parse(storage.getItem(MQTT_CASE_CATALOG_STORAGE_KEY) || "{}"));
@@ -49,10 +51,12 @@ async function requestCatalog(path, body) {
   return payload;
 }
 
-export async function loadMqttCaseCatalog(storage = window.localStorage) {
+export async function loadMqttCaseCatalog(storage = window.SMARTLOCK_STORAGE || window.localStorage) {
   activeCatalog = null;
   const legacy = readMqttCaseCatalog(storage);
   const payload = await requestCatalog("/api/custom-cases/load", { protocol: "mqtt" });
+  personalVersion = payload.personalVersion || 0;
+  publicCaseIds = new Set((payload.publicCatalog?.cases || []).map((item) => item.id));
   const platform = normalizedCatalog(payload.catalog);
   const migrateLegacy = !platform.cases.length && !platform.hiddenCaseIds.length
     && (legacy.cases.length || legacy.hiddenCaseIds.length);
@@ -64,7 +68,9 @@ export async function loadMqttCaseCatalog(storage = window.localStorage) {
 
 export async function saveMqttCaseCatalog(catalog) {
   const normalized = normalizedCatalog(catalog);
-  const payload = await requestCatalog("/api/custom-cases/save", { protocol: "mqtt", catalog: normalized });
+  const payload = await requestCatalog("/api/custom-cases/save", { protocol: "mqtt", version: personalVersion, catalog: { ...normalized, cases: normalized.cases.filter((item) => !publicCaseIds.has(item.id)) } });
+  personalVersion = payload.personalVersion || 0;
+  publicCaseIds = new Set((payload.publicCatalog?.cases || []).map((item) => item.id));
   activeCatalog = normalizedCatalog(payload.catalog);
   return structuredClone(activeCatalog);
 }

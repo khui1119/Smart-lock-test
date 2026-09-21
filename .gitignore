@@ -21,3 +21,8 @@ runtime_data/
 *.spec
 /tmp/
 ~$*
+
+# Cloud deployment secrets and persistent files
+config/server.toml
+data/
+.venv-cloud/

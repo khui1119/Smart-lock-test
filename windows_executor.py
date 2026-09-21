@@ -46,13 +46,22 @@ def request_json(url: str, body: dict | None = None, token: str = "", executor_t
         return response.status, result
 
 
-def execute_job(job: dict, local_url: str, local_token: str, report_root: Path) -> dict:
+def execute_job(job: dict, local_url: str, local_token: str, report_root: Path, profile_path: Path | None = None) -> dict:
     """One local dispatch only. Transport failure never replays a device operation."""
     if not isinstance(job.get("id"), str) or not re.fullmatch(r"[a-f0-9]{32}", job["id"]):
         raise ValueError("无效请求标识")
     if not allowed_request(job.get("method"), job.get("path")) or not isinstance(job.get("body"), dict):
         raise ValueError("不允许的执行请求")
     try:
+        context = job.get("cloudContext")
+        if context is not None:
+            if profile_path is None or not isinstance(context, dict):
+                raise ValueError("缺少云端型号缓存目录")
+            from automation.device_profiles import DeviceProfileCatalog
+            snapshot = DeviceProfileCatalog.from_document(context.get("profiles"), strict=True)
+            # This is an execution cache, refreshed from the cloud snapshot, never uploaded as authority.
+            with _PROFILE_CACHE_LOCK:
+                snapshot.save(profile_path)
         status, body = request_json(local_url + job["path"], job["body"] if job["method"] == "POST" else None,
                                     executor_token=local_token, timeout=3600)
         files = []
@@ -72,6 +81,9 @@ def prepare_data(root: Path):
             shutil.copy2(source / relative, target)
 
 
+_PROFILE_CACHE_LOCK = threading.Lock()
+
+
 def run_executor(cloud: str, token: str, data_dir: Path):
     os.environ["SMARTLOCK_AUTOMATION_DATA_DIR"] = str(data_dir.resolve())
     prepare_data(data_dir)
@@ -88,7 +100,7 @@ def run_executor(cloud: str, token: str, data_dir: Path):
     stop = threading.Event()
 
     def work(job):
-        result = execute_job(job, local_url, local_token, runner.REPORT_ROOT)
+        result = execute_job(job, local_url, local_token, runner.REPORT_ROOT, data_dir / "profiles" / "device_profiles.json")
         envelope = {"version": VERSION, "boot": boot, "id": job["id"], **result}
         # Retrying a result upload is safe; execute_job is deliberately outside this loop.
         for _ in range(12):

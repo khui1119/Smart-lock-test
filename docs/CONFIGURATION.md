@@ -115,4 +115,4 @@ python mqtt_visual_runner.py
 
 ## 云端执行模式
 
-账号和云地址配置见 [云端部署说明](CLOUD_DEPLOYMENT.md)。云端账号数据库和报告保存在指定数据目录；协议参数、型号和自定义用例保存在各 Windows 执行端的绑定目录中，旧 `robot` 本机字段不再使用。浏览器字段按账号及执行端进一步隔离。
+云端服务使用 `config/server.toml` 配置 MySQL、HTTP 端口和数据目录，运行 `bash start_server.sh` 启动。具体步骤见 [云端部署说明](CLOUD_DEPLOYMENT.md)。账号、协议连接配置、公共型号和公共/个人自定义用例以云端为准；Windows 执行端仅保留身份凭据、运行缓存和本机报告副本。浏览器配置按账号隔离，重新配对电脑不改变云端配置归属。以上本机 JSON 配置说明仅适用于独立本地模式。

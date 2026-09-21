@@ -1,6 +1,6 @@
 # 协议自动化测试
 
-云端部署：支持通过 HTTP `IP:端口` 访问平台，每人登录独立账号，并在自己的 Windows 电脑启动执行端连接 MQTT/BLE 设备。部署、配对和打包步骤见 [云端部署说明](docs/CLOUD_DEPLOYMENT.md)。当前批量测试期间需保持网页与执行端运行。
+云端部署：支持 Python 3.11＋MySQL、可编辑的 `config/server.toml` 和 `bash start_server.sh` 启动文件，无需 Docker。账号、公共/个人用例、连接配置及请求结果集中保存云端，每人配对自己的 Windows 执行端。详细步骤见 [云端部署说明](docs/CLOUD_DEPLOYMENT.md)。当前完整协议批次仍需保持网页与执行端运行。
 
 ESP32 脱机 BLE：手机配置与下载原始记录，电脑导入生成 HTML/MD/JSON，多选记录可生成总 XLSX；使用流程、安全限制与合成样本见 [脱机测试说明](docs/BLE_OFFLINE.md)。
 

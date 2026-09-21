@@ -15,7 +15,7 @@ const TEST_LABELS = {
 
 function storedDevices() {
   try {
-    const value = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+    const value = JSON.parse((window.SMARTLOCK_STORAGE || window.localStorage).getItem(STORAGE_KEY) || "[]");
     if (!Array.isArray(value)) return [];
     return value.slice(0, MAX_DEVICES).map((item) => ({
       sn: String(item?.sn || item?.uuid || ""), host: String(item?.host || ""),
@@ -25,7 +25,7 @@ function storedDevices() {
 
 function storedEnabled(hasDevices) {
   try {
-    const value = localStorage.getItem(ENABLED_STORAGE_KEY);
+    const value = (window.SMARTLOCK_STORAGE || window.localStorage).getItem(ENABLED_STORAGE_KEY);
     return value === null ? hasDevices : value === "true";
   } catch (_) { return hasDevices; }
 }
@@ -57,13 +57,13 @@ export function initWifiMultiDevice({ postJson, appendOutput, onStateChange, onC
   function saveRows() {
     savedDevices = configuredDevices();
     enabled = savedDevices.length > 0 && (enabled || enableAfterSave);
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(savedDevices)); }
+    try { (window.SMARTLOCK_STORAGE || window.localStorage).setItem(STORAGE_KEY, JSON.stringify(savedDevices)); }
     catch (_) { /* Browser storage is optional. */ }
     storeEnabled();
   }
 
   function storeEnabled() {
-    try { localStorage.setItem(ENABLED_STORAGE_KEY, String(enabled)); }
+    try { (window.SMARTLOCK_STORAGE || window.localStorage).setItem(ENABLED_STORAGE_KEY, String(enabled)); }
     catch (_) { /* Browser storage is optional. */ }
   }
 

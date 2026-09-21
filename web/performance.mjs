@@ -46,7 +46,7 @@ const PERFORMANCE_FORM_SENSITIVE_IDS = new Set(["blePerformanceAuthKey", "wifiMq
 
 function restorePerformanceForm() {
   try {
-    const saved = JSON.parse(localStorage.getItem(PERFORMANCE_FORM_STORAGE_KEY) || "{}");
+    const saved = JSON.parse((window.SMARTLOCK_STORAGE || window.localStorage).getItem(PERFORMANCE_FORM_STORAGE_KEY) || "{}");
     Object.entries(saved).forEach(([id, value]) => {
       if (PERFORMANCE_FORM_SENSITIVE_IDS.has(id)) return;
       const field = byId(id);
@@ -56,7 +56,7 @@ function restorePerformanceForm() {
 }
 
 function savedPerformanceForm() {
-  try { return JSON.parse(localStorage.getItem(PERFORMANCE_FORM_STORAGE_KEY) || "{}"); }
+  try { return JSON.parse((window.SMARTLOCK_STORAGE || window.localStorage).getItem(PERFORMANCE_FORM_STORAGE_KEY) || "{}"); }
   catch (_) { return {}; }
 }
 
@@ -66,7 +66,7 @@ function savePerformanceForm() {
     document.querySelectorAll("#wifiPerformanceWorkspace input, #wifiPerformanceWorkspace textarea, #wifiPerformanceWorkspace select, #blePerformanceWorkspace input, #blePerformanceWorkspace textarea, #blePerformanceWorkspace select").forEach((field) => {
       if (field.id && !PERFORMANCE_FORM_SENSITIVE_IDS.has(field.id)) values[field.id] = field.value;
     });
-    localStorage.setItem(PERFORMANCE_FORM_STORAGE_KEY, JSON.stringify(values));
+    (window.SMARTLOCK_STORAGE || window.localStorage).setItem(PERFORMANCE_FORM_STORAGE_KEY, JSON.stringify(values));
   } catch (_) { /* Ignore unavailable browser storage. */ }
 }
 

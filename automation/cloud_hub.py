@@ -8,14 +8,16 @@ import json
 import mimetypes
 import re
 import secrets
-import sqlite3
 import threading
 import time
 from dataclasses import dataclass, field
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
+
+from automation.cloud_database import connect_database
+from automation.cloud_content import CloudContent
 
 from automation.cloud_protocol import MAX_BODY, MAX_REPORT_BYTES, VERSION, allowed_request, json_bytes, safe_report_path
 
@@ -50,11 +52,10 @@ class Job:
 
 class Hub:
     """One user owns one executor; bindings never come from a device request body."""
-    def __init__(self, root: Path, request_timeout: float = 3600, offline_after: float = 45, recover: bool = True):
+    def __init__(self, root: Path, request_timeout: float = 3600, offline_after: float = 45, recover: bool = True, settings=None):
         self.root = root.resolve()
         self.root.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(self.root / "hub.sqlite3", check_same_thread=False)
-        self.db.row_factory = sqlite3.Row
+        self.db = connect_database(self.root, {"engine": settings.database, "mysql": settings.mysql} if settings else None)
         self.cv = threading.Condition(threading.RLock())
         self.request_timeout = request_timeout
         self.offline_after = offline_after
@@ -63,30 +64,27 @@ class Hub:
         self.online: dict[str, tuple[str, float]] = {}
         self.jobs: dict[str, Job] = {}
         self.attempts: dict[str, list[float]] = {}
-        self.db.executescript("""
-            PRAGMA journal_mode=WAL;
-            CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL,
-                salt TEXT NOT NULL, password TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS agents(id TEXT PRIMARY KEY, user INTEGER UNIQUE NOT NULL,
-                token TEXT UNIQUE NOT NULL, name TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS history(id TEXT PRIMARY KEY, user INTEGER NOT NULL,
-                path TEXT NOT NULL, created REAL NOT NULL, state TEXT NOT NULL);
-        """)
-        if recover:
-            self.db.execute("UPDATE history SET state='unknown' WHERE state='delivered'")
-            self.db.execute("UPDATE history SET state='not-sent' WHERE state='queued'")
-        self.db.commit()
+        self.db.initialize(recover=recover)
+        try:
+            self.content = CloudContent(self)
+        except Exception:
+            self.db.close()
+            raise
 
-    def add_user(self, name: str, password: str) -> None:
+
+    def add_user(self, name: str, password: str, role: str = "user") -> None:
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", name) or len(password) < 10:
             raise HubError("用户名须为 1–40 位字母、数字、点、横线；密码至少 10 位")
+        if role not in {"admin", "user"}:
+            raise HubError("账号角色无效")
         salt = secrets.token_hex(16)
         hashed = password_hash(password, salt)
         with self.cv:
             try:
-                self.db.execute("INSERT INTO users(name,salt,password) VALUES(?,?,?)", (name, salt, hashed))
+                self.db.execute("INSERT INTO users(name,salt,password,role) VALUES(?,?,?,?)", (name, salt, hashed, role))
                 self.db.commit()
-            except sqlite3.IntegrityError as exc:
+            except self.db.integrity_errors as exc:
+                self.db.rollback()
                 raise HubError("用户名已存在") from exc
 
     def rate_limit(self, key: str, limit: int = 15) -> None:
@@ -117,7 +115,7 @@ class Hub:
                 raise HubError("请先登录", 401)
             return entry[0]
 
-    def agent_for_token(self, token: str) -> sqlite3.Row:
+    def agent_for_token(self, token: str):
         with self.cv:
             row = self.db.execute("SELECT * FROM agents WHERE token=?", (digest(token),)).fetchone()
             if not row:
@@ -126,13 +124,13 @@ class Hub:
 
     def status(self, user: int) -> dict:
         with self.cv:
-            account = self.db.execute("SELECT name FROM users WHERE id=?", (user,)).fetchone()
+            account = self.db.execute("SELECT id,name,role FROM users WHERE id=?", (user,)).fetchone()
             agent = self.db.execute("SELECT * FROM agents WHERE user=?", (user,)).fetchone()
             live = self.online.get(agent["id"]) if agent else None
             online = bool(live and time.time() - live[1] < self.offline_after)
-            return {"ok": True, "user": account["name"], "agent": agent["name"] if agent else None,
+            return {"ok": True, "user": account["name"], "userId": user, "role": account["role"], "agent": agent["name"] if agent else None,
                     "online": online, "binding": f"{user}:{agent['id']}:{live[0]}" if online else "",
-                    "scope": f"cloud-{user}-{agent['id']}" if agent else f"cloud-{user}"}
+                    "scope": f"cloud-{user}"}
 
     def pairing(self, user: int) -> str:
         with self.cv:
@@ -165,11 +163,18 @@ class Hub:
             return {"ok": True, "token": token, "agentId": agent, "version": VERSION}
 
     def _history(self, job: Job) -> None:
-        # Persist metadata only: protocol payloads and device credentials stay in memory.
-        self.db.execute("INSERT OR REPLACE INTO history VALUES(?,?,?,?,?)",
-                        (job.id, job.user, job.path, job.created, job.state))
-        self.db.execute("DELETE FROM history WHERE user=? AND id NOT IN (SELECT id FROM history WHERE user=? ORDER BY created DESC LIMIT 500)", (job.user, job.user))
-        self.db.commit()
+        self.db.record_history(job)
+
+    def account(self, user: int):
+        row = self.db.execute("SELECT id,name,role FROM users WHERE id=?", (user,)).fetchone()
+        if not row:
+            raise HubError("账号不存在", 404)
+        return dict(row)
+
+    def require_admin(self, user: int):
+        if self.account(user)["role"] != "admin":
+            raise HubError("仅管理员可执行此操作", 403)
+
 
     def dispatch(self, user: int, binding: str, method: str, path: str, body: dict) -> dict:
         if not allowed_request(method, path):
@@ -185,8 +190,9 @@ class Hub:
                 raise HubError("等待中的请求过多，请稍后再试", 429)
             _, agent, boot = binding.split(":")
             job = Job(user, agent, boot, method, path, body)
-            self.jobs[job.id] = job
+            self.content.put(user, "request-" + job.id, {"id": job.id, "path": path, "created": job.created, "request": body, "profiles": self.content.profiles()})
             self._history(job)
+            self.jobs[job.id] = job
             self.cv.notify_all()
             deadline = time.monotonic() + self.request_timeout
             while job.result is None:
@@ -220,7 +226,8 @@ class Hub:
                     if capacity and job.agent == agent["id"] and job.boot == boot and job.state == "queued":
                         job.state = "delivered"
                         self._history(job)
-                        result = {"id": job.id, "method": job.method, "path": job.path, "body": job.body}
+                        result = {"id": job.id, "method": job.method, "path": job.path, "body": job.body,
+                                  "cloudContext": {"profiles": self.content.get(job.user, "request-" + job.id, {}).get("profiles", self.content.profiles())}}
                         job.body = {}
                         return {"ok": True, "job": result}
                 if time.monotonic() >= deadline:
@@ -258,6 +265,7 @@ class Hub:
                 temporary = path.with_name(path.name + ".partial")
                 temporary.write_bytes(data)
                 temporary.replace(path)
+            self.content.put(job.user, "result-" + job.id, {"id": job.id, "path": job.path, "result": result, "completed": time.time()})
             job.result = result
             was_unknown = job.state == "unknown"
             job.state = "completed" if result["status"] < 400 and result["body"].get("ok", True) else "failed"
@@ -379,6 +387,9 @@ class HubHandler(BaseHTTPRequestHandler):
         if path in public and method == "GET":
             return self.serve_static("cloud.html" if path == "/" else path[1:])
         user = self.hub.user_for_session(self.token())
+        account_header = self.headers.get("X-Smartlock-Account")
+        if account_header and account_header != str(user):
+            raise HubError("登录账号已切换，请刷新页面", 409)
         if path == "/cloud/status" and method == "GET":
             return self.json(self.hub.status(user))
         if path == "/cloud/logout" and method == "POST":
@@ -388,26 +399,102 @@ class HubHandler(BaseHTTPRequestHandler):
         if path == "/cloud/pair" and method == "POST":
             return self.json({"ok": True, "code": self.hub.pairing(user), "expiresIn": 300})
         if path == "/cloud/history" and method == "GET":
-            return self.json({"ok": True, "jobs": self.hub.history(user)})
+            return self.json({"ok": True, "jobs": self.hub.history(self.target_user(user))})
         if path == "/cloud/reports" and method == "GET":
-            root = self.hub.root / "reports" / str(user)
+            owner = self.target_user(user)
+            root = self.hub.root / "reports" / str(owner)
             from urllib.parse import quote
             files = sorted((p for p in root.rglob("*") if p.is_file()), key=lambda p: p.stat().st_mtime, reverse=True)[:150]
-            return self.json({"ok": True, "files": [{"name": p.name, "url": "/reports/" + quote(p.relative_to(root).as_posix())} for p in files if p.is_file() and p.suffix != ".partial"]})
+            return self.json({"ok": True, "files": [{"name": p.name, "url": "/reports/" + quote(p.relative_to(root).as_posix()) + (f"?user={owner}" if owner != user else "")} for p in files if p.is_file() and p.suffix != ".partial"]})
         if path.startswith("/reports/") and method == "GET":
-            root = self.hub.root / "reports" / str(user)
+            root = self.hub.root / "reports" / str(self.target_user(user))
             target = safe_report_path(root, unquote(path[len("/reports/"):]))
             if not target.is_file() or target.suffix == ".partial":
                 raise HubError("报告不存在", 404)
             return self.reply(target.read_bytes(), content_type=self.mime(target), headers={
                 "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
             })
+        if path.startswith("/cloud/"):
+            return self.cloud_api(user, path, method, body)
         if path.startswith("/api/"):
+            managed = self.managed_api(user, path, method, body)
+            if managed is not None:
+                return self.json(managed)
             result = self.hub.dispatch(user, self.headers.get("X-Smartlock-Binding", ""), method, self.path, body)
             return self.json(result["body"], result["status"])
         if method == "GET":
             return self.serve_static("index.html" if path == "/platform" else path.lstrip("/"), user)
         raise HubError("接口不存在", 404)
+
+    def target_user(self, current):
+        query = parse_qs(urlsplit(self.path).query)
+        target = int(query.get("user", [current])[0])
+        with self.hub.cv:
+            if target != current:
+                self.hub.require_admin(current)
+            self.hub.account(target)
+        return target
+
+    def cloud_api(self, user, path, method, body):
+        with self.hub.cv:
+            content = self.hub.content
+            if path == "/cloud/preferences":
+                if method == "GET":
+                    return self.json({"ok": True, **content.preferences(self.target_user(user))})
+                return self.json(content.save_preference(user, body))
+            if path == "/cloud/resources" and method == "GET":
+                return self.json(content.resources(self.target_user(user)))
+            if path in {"/cloud/resources", "/cloud/resources/delete"} and method == "POST":
+                return self.json(content.save_resource(user, body, delete=path.endswith("/delete")))
+            if path == "/cloud/result" and method == "GET":
+                owner = self.target_user(user)
+                job_id = parse_qs(urlsplit(self.path).query).get("id", [""])[0]
+                if not re.fullmatch(r"[a-f0-9]{32}", job_id):
+                    raise HubError("无效请求标识")
+                result = content.get(owner, "result-" + job_id)
+                if result is None:
+                    raise HubError("结果尚未上传或不存在", 404)
+                return self.json({"ok": True, **result})
+            if path == "/cloud/users":
+                self.hub.require_admin(user)
+                if method == "POST":
+                    self.hub.add_user(body.get("name", ""), body.get("password", ""), body.get("role", "user"))
+                return self.json({"ok": True, "users": [dict(row) for row in self.hub.db.execute("SELECT id,name,role FROM users ORDER BY id")]})
+            if path == "/cloud/public-cases":
+                self.hub.require_admin(user)
+                if method == "POST":
+                    return self.json(content.save_catalog(user, body, public=True))
+                protocol = parse_qs(urlsplit(self.path).query).get("protocol", ["mqtt"])[0]
+                return self.json(content.catalog(user, protocol))
+        raise HubError("接口不存在", 404)
+
+    def managed_api(self, user, path, method, body):
+        """Cloud-owned data never falls back to the connected computer's files."""
+        with self.hub.cv:
+            content = self.hub.content
+            if path == "/api/custom-cases/load" and method == "POST":
+                return content.catalog(user, body.get("protocol"))
+            if path == "/api/custom-cases/save" and method == "POST":
+                return content.save_catalog(user, body)
+            if path == "/api/device-profiles" and method == "GET":
+                return content.profile_api(path, body, self.hub.account(user)["name"])
+            if path.startswith("/api/device-profiles/") and method == "POST" and allowed_request(method, path):
+                self.hub.require_admin(user)
+                return content.profile_api(path, body, self.hub.account(user)["name"])
+            if path == "/api/config" and method == "GET":
+                from automation.configuration import browser_configuration
+                source = Path(__file__).resolve().parents[1] / "config" / "default.json"
+                return browser_configuration({"values": json.loads(source.read_text(encoding="utf-8")), "environment": "cloud"})
+            if method == "GET" and path in {"/api/presets", "/api/ble/presets"}:
+                from automation.cases import COMMAND_PRESETS, BLE_PRESETS, list_cases, list_ble_cases
+                if path == "/api/presets":
+                    cases = list_cases()
+                    return {"presets": COMMAND_PRESETS, "safeBatch": [case["id"] for case in cases if case["defaultSelected"]], "cases": cases}
+                from automation.ble_profiles import ble_firmware_profiles_payload
+                cases = list_ble_cases("002")
+                return {"presets": BLE_PRESETS, "safeBatch": [case["id"] for case in cases if case["defaultSelected"] and case["direction"] != "event"],
+                        "cases": cases, "firmwareProfiles": ble_firmware_profiles_payload()}
+        return None
 
     @staticmethod
     def mime(path: Path) -> str:
@@ -423,9 +510,9 @@ class HubHandler(BaseHTTPRequestHandler):
         data = path.read_bytes()
         if path.name == "index.html":
             status = self.hub.status(user)
-            if not status["online"]:
-                return self.reply(b"", 302, headers={"Location": "/"})
             # Read before any application module, and fence every API request to this binding.
+            with self.hub.cv:
+                status.update(self.hub.content.preferences(user))
             config = json.dumps(status, ensure_ascii=True).replace("<", "\\u003c")
             injected = f'<script>window.SMARTLOCK_CLOUD={config};window.SMARTLOCK_STORAGE_SCOPE=window.SMARTLOCK_CLOUD.scope;</script><script src="/cloud-session.js"></script>'
             data = data.replace(b"</head>", injected.encode() + b"</head>", 1)
