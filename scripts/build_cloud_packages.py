@@ -1,7 +1,7 @@
 """Create clean source deployment zips; never package credentials, reports or logs."""
 from datetime import datetime
 from pathlib import Path
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -32,7 +32,15 @@ def build():
     for name, files in (("smartlock-cloud.zip", cloud), ("smartlock-windows-executor.zip", worker)):
         with ZipFile(output / name, "w", ZIP_DEFLATED) as archive:
             for path in sorted(set(files)):
-                archive.write(path, path.relative_to(ROOT).as_posix())
+                relative = path.relative_to(ROOT).as_posix()
+                if path.suffix == ".sh":
+                    info = ZipInfo(relative)
+                    info.create_system = 3
+                    info.external_attr = 0o100755 << 16
+                    info.compress_type = ZIP_DEFLATED
+                    archive.writestr(info, path.read_bytes().replace(b"\r\n", b"\n"))
+                else:
+                    archive.write(path, relative)
         print(output / name)
 
 
