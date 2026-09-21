@@ -1,4 +1,4 @@
-"""002 must receive its catalog, not the compact 004-family catalog."""
+"""001 and 002 must receive their catalogs, not the compact 004-family catalog."""
 import json
 import subprocess
 from types import SimpleNamespace
@@ -21,7 +21,7 @@ def test_full_catalog_retains_compact_scope_metadata():
     assert len(full) > 100
     assert set(EXTRA_CASES) <= full.keys()
     for case_id, case in full.items():
-        assert case['supportedModels'] == ([] if case_id in compact else ['002'])
+        assert case['supportedModels'] == ([] if case_id in compact else ['002'] if case_id == 'calibrate.autoLock' else ['001', '002'])
     assert {c['id'] for c in list_ble_cases('004_FP')} == compact
     assert 'config.openTimeout20s' not in full  # internal readback request
 
@@ -42,22 +42,26 @@ console.log(JSON.stringify(Object.fromEntries(profiles.map(profile=>[profile.mod
     result = json.loads(completed.stdout)
     assert set(EXTRA_CASES) <= set(result['002'])
     assert 'bind.bindApp' not in result['002']
-    for model in ('001', '004_FP', 'K004'):
+    assert set(EXTRA_CASES) <= set(result['001'])
+    assert 'calibrate.autoLock' not in result['001']
+    assert 'bind.bindApp' in result['001']
+    for model in ('004_FP', 'K004'):
         assert set(result[model]) <= SUPPORTED_BLE_CASE_IDS
         assert not (set(EXTRA_CASES) & set(result[model]))
     assert 'config.setBleAdvertise' in result['002']
     assert 'config.setBleAdvertise' not in result['004_FP']
 
 
+@pytest.mark.parametrize('model,manufacturer', [('001', 2), ('002', 4)])
 @pytest.mark.parametrize('case_id', ['whitelist.queryPassword', 'access.queryRecords', 'config.queryAutoLock', 'config.openTimeout20s'])
-def test_002_build_and_execute_gate_use_actual_session(case_id, monkeypatch):
-    monkeypatch.setitem(ble_runtime.BLE_SESSIONS, '002-session', SimpleNamespace(manufacturer_id=4))
+def test_extended_build_and_execute_gate_use_actual_session(case_id, model, manufacturer, monkeypatch):
+    monkeypatch.setitem(ble_runtime.BLE_SESSIONS, '002-session', SimpleNamespace(manufacturer_id=manufacturer))
     request = {'caseId':case_id,'sessionId':'002-session','modelId':'004_FP','ble':{'headerMode':'none'}}
     assert ble_runtime.ble_case_eligibility(request)['sendAllowed'] is True
     assert ble_runtime.build_ble_message(request)['ok'] is True
     monkeypatch.setattr(ble_runtime, 'run_ble_visual_case', lambda _: {'ok':True,'received':[]})
     result = ble_runtime.run_ble_visual_case_with_profile(request)
-    assert result['ok'] and result['eligibility']['modelId'] == '002'
+    assert result['ok'] and result['eligibility']['modelId'] == model
     monkeypatch.setitem(ble_runtime.BLE_SESSIONS, '004-session', SimpleNamespace(manufacturer_id=21))
     request.update(sessionId='004-session',modelId='002')
     assert ble_runtime.ble_case_eligibility(request)['sendAllowed'] is False
@@ -94,11 +98,11 @@ for(const name of ['renderCases','caseSupportsActiveSuite','isMonitorCase']){
  const start=source.indexOf(`function ${name}(`),end=source.indexOf('\nfunction ',start+1);vm.runInContext(source.slice(start,end),context);
 }
 const counts={};
-for(const model of ['004_FP','002','004_FP']){
+for(const model of ['004_FP','001','002','001','004_FP']){
  profile=profiles.find(p=>p.modelId===model);vm.runInContext('renderCases()',context);counts[model]=shown.length;
- assert.equal(shown.includes('whitelist.queryPassword'),model==='002');
- assert.equal(shown.includes('access.queryRecords'),model==='002');
- assert.equal(shown.includes('net.configWifiMqtt'),model==='002');
+ assert.equal(shown.includes('whitelist.queryPassword'),['001','002'].includes(model));
+ assert.equal(shown.includes('access.queryRecords'),['001','002'].includes(model));
+ assert.equal(shown.includes('net.configWifiMqtt'),['001','002'].includes(model));
  assert.equal(shown.includes('calibrate.autoLock'),model==='002');
  assert.equal(shown.includes('bind.bindApp'),model!=='002');
 }
@@ -120,3 +124,11 @@ def test_firmware_types_share_upgrade_category_and_other_resources_stay_separate
         assert case['category'] == ('固件升级' if file_type < 3 else '资源传输')
         assert case['title'].startswith('升级' if file_type < 3 else '资源传输完整流程')
     assert cases['calibrate.autoLock']['category'] == '设备校准'
+
+
+@pytest.mark.parametrize('alias', ['001', 'L001', 'l001'])
+def test_001_alias_catalog_and_preview(alias):
+    ids = {case['id'] for case in list_ble_cases(alias)}
+    assert set(EXTRA_CASES) <= ids
+    assert 'calibrate.autoLock' not in ids
+    assert ble_runtime.build_ble_message({'caseId': 'whitelist.queryPassword', 'modelId': alias})['ok']

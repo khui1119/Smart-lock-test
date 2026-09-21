@@ -98,7 +98,7 @@ def test_all_consistency_cases_use_executable_presets_and_verify_actual_values(m
 
 def test_unsupported_model_and_missing_password_send_nothing(monkeypatch):
     case = runtime.PERMISSION_CASES[0]
-    for body in ({'modelId': 'L001'}, {'permissionCode': 'bad'}):
+    for body in ({'modelId': '004_FP'}, {'permissionCode': 'bad'}):
         session,device = session_for(monkeypatch, **body)
         result = session._run_case(case, 'mqtt')
         assert result['resultCategory'] in {'not-supported', 'skipped'}
@@ -176,8 +176,8 @@ def test_catalog_matches_actual_model_presets():
     assert len([case for case in catalog if case['category'] == '密码权限']) == 8
     assert all(case['supportedModels'] for case in catalog)
     assert next(case for case in catalog if case['id'] == 'query.sound')['supportedModels'] == ['001', '002']
-    assert next(case for case in catalog if case['id'] == 'permission.passwordLifecycle')['supportedModels'] == ['002']
-    assert ble_preset_for_request('config.openTimeout20s', {'modelId': '001'}) is None
+    assert next(case for case in catalog if case['id'] == 'permission.passwordLifecycle')['supportedModels'] == ['001', '002']
+    assert ble_preset_for_request('config.openTimeout20s', {'modelId': '001'}) is not None
 
 
 def test_auto_lock_compound_value_uses_switch_without_delay():

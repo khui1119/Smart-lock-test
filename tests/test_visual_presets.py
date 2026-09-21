@@ -61,7 +61,7 @@ def test_ble_presets_endpoint_returns_model_scoped_complete_catalog():
     assert "config.openTimeout20s" in payload["presets"]
     assert "config.openTimeout20s" not in {item["id"] for item in payload["cases"]}
     for item in payload["cases"]:
-        assert item["supportedModels"] == ([] if item["id"] in SUPPORTED_BLE_CASE_IDS else ["002"])
+        assert item["supportedModels"] == ([] if item["id"] in SUPPORTED_BLE_CASE_IDS else ["002"] if item["id"] == "calibrate.autoLock" else ["001", "002"])
 
 
 def test_advanced_mqtt_request_does_not_reuse_robot_event_timeout():

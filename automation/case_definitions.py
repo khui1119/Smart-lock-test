@@ -1251,7 +1251,7 @@ CASE_RUN_ORDER = {
     "control.reset": 999990,
 }
 
-# Compact catalog retained for models other than 002.
+# Compact catalog retained for the 004 family and unidentified models.
 SUPPORTED_BLE_CASE_IDS = frozenset({
     "devInfo.queryStatus",
     "devInfo.queryBindStatus",
@@ -1282,8 +1282,10 @@ BLE_FULL_FLOW_REPLACEMENTS.clear()
 
 
 def ble_case_ids_for_model(model_id: str = "") -> frozenset[str]:
-    if normalize_ble_device_id(model_id) == "002":
-        return frozenset({**BLE_PRESETS, **BLE_EVENT_PRESETS})
+    model = normalize_ble_device_id(model_id)
+    if model in {"001", "002"}:
+        return frozenset(case_id for case_id in {**BLE_PRESETS, **BLE_EVENT_PRESETS}
+                         if model == "002" or case_id != "calibrate.autoLock")
     return SUPPORTED_BLE_CASE_IDS
 
 for _case_id, _preset in COMMAND_PRESETS.items():
@@ -1293,7 +1295,9 @@ for _case_id, _preset in COMMAND_PRESETS.items():
     )
 
 for _case_id, _preset in {**BLE_PRESETS, **BLE_EVENT_PRESETS}.items():
-    _preset["supportedModels"] = [] if _case_id in SUPPORTED_BLE_CASE_IDS else ["002"]
+    _preset["supportedModels"] = ([] if _case_id in SUPPORTED_BLE_CASE_IDS
+                                  else ["002"] if _case_id == "calibrate.autoLock"
+                                  else ["001", "002"])
     _preset["requiredCapabilities"] = required_capabilities_for_case(
         "ble",
         _case_id,
@@ -1549,7 +1553,7 @@ def list_ble_cases(model_id: str = "") -> list[dict[str, Any]]:
                 "cmd": "*" if command < 0 else f"0x{command:02X}",
                 "matchData": preset.get("dataHex") or preset.get("tlv") or [],
                 "requiredCapabilities": list(preset.get("requiredCapabilities") or []),
-                "supportedModels": [] if key in SUPPORTED_BLE_CASE_IDS else ["002"],
+                "supportedModels": list(preset.get("supportedModels") or []),
                 "allowInvalid": allow_invalid,
                 "physicalScenario": preset.get("physicalScenario"),
                 "physicalDigit": preset.get("physicalDigit"),
