@@ -55,7 +55,7 @@ function renderCases() {
   const groups = new Map();
   const model = String(window.sharedBleConnectionState?.profile?.modelId || "").replace(/^L(?=00[12]$)/, "");
   const profile = profiles.find(item => item.modelId === model);
-  if (!window.sharedBleConnectionState?.connected || !profile || !["001", "002"].includes(model)) {
+  if (window.sharedBleConnectionState?.connected && (!profile || !["001", "002"].includes(model))) {
     container.innerHTML = '<p class="performance-hint">请连接支持 MQTT 的 BLE 设备后选择测试项。</p>';
     renderRecords();
     return;
