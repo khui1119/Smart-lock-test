@@ -73,8 +73,8 @@ class Hub:
 
 
     def add_user(self, name: str, password: str, role: str = "user") -> None:
-        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", name) or len(password) < 10:
-            raise HubError("用户名须为 1–40 位字母、数字、点、横线；密码至少 10 位")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", name) or not password:
+            raise HubError("用户名须为 1–40 位字母、数字、点、横线；密码不能为空")
         if role not in {"admin", "user"}:
             raise HubError("账号角色无效")
         salt = secrets.token_hex(16)

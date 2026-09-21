@@ -96,7 +96,7 @@ bash start_server.sh --check-db
 bash start_server.sh --create-user admin --role admin
 ```
 
-按提示输入至少 10 位的平台登录密码，与 MySQL 密码分开。后续可以在管理网页创建测试人员账号，也可以执行：
+按提示输入非空的平台登录密码，长度不受限制，与 MySQL 密码分开。后续可以在管理网页创建测试人员账号，也可以执行：
 
 ```bash
 bash start_server.sh --create-user alice --role user

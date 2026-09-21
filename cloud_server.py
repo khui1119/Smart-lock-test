@@ -59,7 +59,7 @@ def main():
         # Bind before startup recovery, so a duplicate launch cannot invalidate active jobs.
         hub = Hub(args.data_dir, recover=False, settings=settings)
         if args.create_user:
-            password = getpass.getpass("登录密码（至少 10 位）: ")
+            password = getpass.getpass("登录密码: ")
             if password != getpass.getpass("再次输入: "):
                 parser.error("两次密码不一致")
             hub.add_user(args.create_user, password, role=args.role)

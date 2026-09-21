@@ -18,6 +18,14 @@ def enrolled(tmp_path, name):
     return hub, session, agent
 
 
+def test_account_password_has_no_minimum_length_but_cannot_be_empty(tmp_path):
+    hub = Hub(tmp_path)
+    hub.add_user("short", "1")
+    assert hub.user_for_session(hub.login("short", "1")) == 1
+    with pytest.raises(HubError, match="密码不能为空"):
+        hub.add_user("empty", "")
+
+
 def test_two_users_have_separate_agents_and_bindings(tmp_path):
     hub = Hub(tmp_path)
     hub.add_user("alice", "password-123")
