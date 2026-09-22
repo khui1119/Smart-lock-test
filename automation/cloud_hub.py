@@ -568,7 +568,7 @@ class HubHandler(BaseHTTPRequestHandler):
             if parse_qs(urlsplit(self.path).query).get("download") == ["1"]:
                 return self.serve_download(target, target.name)
             return self.serve_file(target, self.mime(target), {
-                "Content-Disposition": f'inline; filename="{target.name.replace(chr(34), "")}"',
+                "Content-Disposition": "inline",
                 "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
             })
         if path == "/downloads/DeviceTestBridge.exe" and method == "GET":
@@ -735,6 +735,10 @@ class HubHandler(BaseHTTPRequestHandler):
     def mime(path: Path) -> str:
         if path.suffix in {".js", ".mjs"}:
             return "text/javascript; charset=utf-8"
+        if path.suffix.lower() == ".md":
+            return "text/markdown; charset=utf-8"
+        if path.suffix.lower() == ".log":
+            return "text/plain; charset=utf-8"
         result = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
         return result + "; charset=utf-8" if result.startswith("text/") else result
 
