@@ -31,4 +31,9 @@ def test_web_archive_contains_public_entrypoints(tmp_path, monkeypatch):
     builder.build()
     release = next(tmp_path.iterdir())
     with ZipFile(release / "devicetest-web.zip") as archive:
-        assert {"index.html", "cloud.html", "app.js", "cloud-session.js"} <= set(archive.namelist())
+        assert {
+            "index.html", "cloud.html", "app.js", "cloud-session.js",
+            "markdown-editor.html", "markdown-editor.mjs",
+            "vendor/marked.esm.js", "vendor/purify.es.mjs",
+            "vendor/marked.LICENSE.md", "vendor/dompurify.LICENSE",
+        } <= set(archive.namelist())

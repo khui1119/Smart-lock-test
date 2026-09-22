@@ -24,6 +24,7 @@ def cloud(tmp_path):
     hub = Hub(tmp_path, request_timeout=2)
     hub.add_user("alice", "synthetic-test-password")
     hub.add_user("bob", "synthetic-other-password")
+    hub.add_user("admin", "synthetic-admin-password", role="admin")
     server = HubServer(("127.0.0.1", 0), hub, ROOT / "web")
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -57,7 +58,7 @@ def call(client, url, body=None, headers=None):
 
 
 def login(client, url, name="alice"):
-    password = "synthetic-test-password" if name == "alice" else "synthetic-other-password"
+    password = {"alice": "synthetic-test-password", "bob": "synthetic-other-password", "admin": "synthetic-admin-password"}[name]
     return call(client, url + "/cloud/login", {"username": name, "password": password})
 
 
@@ -166,6 +167,21 @@ def test_http_dispatch_and_reports_are_bound_to_account(cloud):
     assert status == 200 and (target.parent / "preview.md").read_text(encoding="utf-8") == updated
     status, _, _ = call(alice, url + "/cloud/reports/markdown", {"path": markdown_path, "content": "stale", "revision": document["revision"]})
     assert status == 409
+    bob_markdown = hub.root / "reports" / "2" / "admin-edit.md"
+    bob_markdown.parent.mkdir(parents=True, exist_ok=True)
+    bob_markdown.write_text("# Bob", encoding="utf-8")
+    assert call(alice, url + "/cloud/reports/markdown?path=admin-edit.md&user=2")[0] == 403
+    admin = browser()
+    login(admin, url, "admin")
+    status, body, _ = call(admin, url + "/cloud/reports/markdown?path=admin-edit.md&user=2")
+    admin_document = json.loads(body)
+    assert status == 200 and admin_document["content"] == "# Bob"
+    status, _, _ = call(admin, url + "/cloud/reports/markdown", {
+        "path": "admin-edit.md", "user": 2, "content": "# 管理员已编辑", "revision": admin_document["revision"],
+    })
+    assert status == 200 and bob_markdown.read_text(encoding="utf-8") == "# 管理员已编辑"
+    assert call(alice, url + "/cloud/reports/markdown?path=../admin-edit.md")[0] == 400
+    assert call(alice, url + "/cloud/reports/markdown?path=synthetic/preview.txt")[0] == 400
     assert "sandbox" in headers["Content-Security-Policy"]
     status, data, headers = call(alice, url + "/reports/synthetic/preview.log")
     assert status == 200 and data == b"preview"

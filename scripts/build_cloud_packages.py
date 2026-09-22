@@ -8,8 +8,9 @@ DIST = ROOT / "dist"
 
 def zip_web(target: Path) -> None:
     with ZipFile(target, "w", ZIP_DEFLATED) as z:
-        for path in sorted((ROOT / "web").iterdir()):
-            if path.is_file(): z.write(path, path.name)
+        for path in sorted((ROOT / "web").rglob("*")):
+            if path.is_file():
+                z.write(path, path.relative_to(ROOT / "web").as_posix())
 
 def zip_server(target: Path) -> None:
     with ZipFile(target, "w", ZIP_DEFLATED) as z:
