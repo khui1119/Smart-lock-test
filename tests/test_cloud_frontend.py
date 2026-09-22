@@ -78,7 +78,12 @@ def test_login_redirects_into_platform_and_cloud_controls_live_in_main_ui():
     assert "setInterval" not in login
     assert 'id="userManagementTab" class="hidden"' in html
     assert 'id="cloudAccountDialog"' in html
+    assert 'id="createCloudUserDialog"' in html
+    assert 'id="editCloudUserDialog"' in html
+    assert 'id="resetCloudPasswordDialog"' in html
+    assert "公共自定义用例" not in html
     assert 'cloud.role === "admin"' in platform
     assert 'action: "update"' in platform
+    assert 'loadUsers().catch(() => {})' in platform
     assert "执行端管理与云端报告" not in session
     assert "document.body.prepend" not in session

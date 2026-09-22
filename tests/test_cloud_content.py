@@ -77,9 +77,12 @@ def test_admin_can_manage_roles_and_reset_passwords_without_removing_last_admin(
     })
     assert status == 200
     assert next(item for item in json.loads(payload)["users"] if item["id"] == 2)["role"] == "admin"
+    status, payload, _ = call(admin, url + "/cloud/users", {"action": "update", "id": 2, "name": "alice-renamed"})
+    assert status == 200
+    assert next(item for item in json.loads(payload)["users"] if item["id"] == 2)["name"] == "alice-renamed"
     assert call(alice, url + "/cloud/status")[0] == 401
     replacement = browser()
-    assert call(replacement, url + "/cloud/login", {"username": "alice", "password": "new-password"})[0] == 200
+    assert call(replacement, url + "/cloud/login", {"username": "alice-renamed", "password": "new-password"})[0] == 200
     assert call(admin, url + "/cloud/users", {"action": "update", "id": 1, "role": "user"})[0] == 409
     assert call(admin, url + "/cloud/users", {"action": "update", "id": 3, "password": ""})[0] == 400
 

@@ -1314,7 +1314,7 @@ def test_ble_case_manager_supports_single_workflow_and_platform_storage():
 def test_embedded_broker_polls_only_while_broker_workspace_is_visible():
     root = Path(__file__).resolve().parents[1]
     broker = (root / "web" / "embedded-broker.mjs").read_text(encoding="utf-8")
-    performance = (root / "web" / "performance.mjs").read_text(encoding="utf-8")
+    performance = (root / "web" / "workspace-shell.js").read_text(encoding="utf-8")
 
     assert 'new CustomEvent("platform-workspace-change"' in performance
     assert 'event.detail?.workspace === "embedded-broker"' in broker

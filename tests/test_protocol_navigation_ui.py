@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_protocol_navigation_and_out_of_order_catalogs():
     script = r'''
 const fs=require('fs'),vm=require('vm'),assert=require('node:assert/strict');
-const app=fs.readFileSync('web/app.js','utf8'),performance=fs.readFileSync('web/performance.mjs','utf8');
+const app=fs.readFileSync('web/app.js','utf8'),shell=fs.readFileSync('web/workspace-shell.js','utf8');
 const state={protocol:'ble',bleSessionId:'connected',running:false,liveListenSessionId:'',protocolResults:{},records:[],executionLog:[]};
 const noop=()=>{};
 const fields=new Proxy({}, {get:(o,k)=>o[k] ||= {classList:{toggle:noop}}});
@@ -35,22 +35,27 @@ vm.runInContext(app.slice(app.indexOf('async function switchProtocol'),app.index
  assert.equal(state.protocol,'ble');assert.deepEqual(state.records,[{id:'ble-result'}]);
  await vm.runInContext("switchProtocol('mqtt')",context);assert.equal(state.protocol,'ble');
  state.running=false;state.liveListenSessionId='ble-listen';
- // Run both production click registrations in capture/bubble order.
- const listeners=[];const mqttButton={dataset:{workspace:'mqtt'},addEventListener:(_,fn,options)=>listeners.push({fn,capture:!!options?.capture})};
- const bleButton={dataset:{workspace:'ble'},addEventListener:(_,fn,options)=>listeners.push({fn,capture:!!options?.capture})};
- context.fields={mqttTab:mqttButton,bleTab:bleButton};context.navButtons=[mqttButton,bleButton];
- let workspace='ble';context.setWorkspace=value=>workspace=value;
- vm.runInContext(app.slice(app.indexOf('  [fields.mqttTab, fields.bleTab]'),app.indexOf('  fields.protocolSuite.addEventListener')),context);
- vm.runInContext(app.slice(app.indexOf('  window.addEventListener("platform-workspace-change"'),app.indexOf('  [fields.mqttTab, fields.bleTab]')),context);
- vm.runInContext(performance.slice(performance.indexOf('navButtons.forEach((button) => button.addEventListener'),performance.indexOf('function bindPerformanceTabs')),context);
- const opposite={defaultPrevented:false,preventDefault(){this.defaultPrevented=true}};
- [listeners[0],listeners[2]].sort((a,b)=>Number(b.capture)-Number(a.capture)).forEach(({fn})=>fn(opposite));
- assert.equal(workspace,'ble');assert.equal(opposite.defaultPrevented,true);
- const same={defaultPrevented:false,preventDefault(){this.defaultPrevented=true}};
- [listeners[1],listeners[3]].sort((a,b)=>Number(b.capture)-Number(a.capture)).forEach(({fn})=>fn(same));
- assert.equal(workspace,'ble');assert.equal(same.defaultPrevented,false);
- workspaceChange({detail:{workspace:'ble'}});
- assert.equal(fields.pageTitle.textContent,'BLE 纯协议自动化');
+ // Run the protocol guard and the early shell navigation in capture/bubble order.
+ const button=(workspace)=>({dataset:{workspace},listeners:[],classList:{toggle:noop},addEventListener(_,fn,options){this.listeners.push({fn,capture:!!options?.capture})}});
+ const mqttButton=button('mqtt'),bleButton=button('ble');
+ context.fields={mqttTab:mqttButton,bleTab:bleButton};
+  vm.runInContext(app.slice(app.indexOf('  [fields.mqttTab, fields.bleTab]'),app.indexOf('  fields.protocolSuite.addEventListener')),context);
+  vm.runInContext(app.slice(app.indexOf('  window.addEventListener("platform-workspace-change"'),app.indexOf('  [fields.mqttTab, fields.bleTab]')),context);
+ const elements=new Map();
+ for(const id of ['protocolWorkspace','consistencyWorkspace','wifiPerformanceWorkspace','blePerformanceWorkspace','reportAggregateWorkspace','embeddedBrokerWorkspace','userManagementWorkspace','pageTitle','subtitle']) elements.set(id,{classList:{toggle:noop},textContent:''});
+ context.document={querySelectorAll:()=>[mqttButton,bleButton],getElementById:id=>elements.get(id)};
+ context.CustomEvent=class{constructor(type,init){this.type=type;this.detail=init.detail}};
+ context.window.dispatchEvent=event=>{if(event.type==='platform-workspace-change')workspaceChange(event)};
+ vm.runInContext(shell,context);
+  context.window.DEVICE_TEST_SET_WORKSPACE('ble',false);
+  const opposite={defaultPrevented:false,preventDefault(){this.defaultPrevented=true}};
+  mqttButton.listeners.sort((a,b)=>Number(b.capture)-Number(a.capture)).forEach(({fn})=>fn(opposite));
+ assert.equal(elements.get('pageTitle').textContent,'BLE 协议测试面板');assert.equal(opposite.defaultPrevented,true);
+  const same={defaultPrevented:false,preventDefault(){this.defaultPrevented=true}};
+ bleButton.listeners.sort((a,b)=>Number(b.capture)-Number(a.capture)).forEach(({fn})=>fn(same));
+ assert.equal(same.defaultPrevented,false);assert.equal(elements.get('pageTitle').textContent,'BLE 协议测试面板');
+  workspaceChange({detail:{workspace:'ble'}});
+  assert.equal(fields.pageTitle.textContent,'BLE 纯协议自动化');
 })().catch(error=>{console.error(error);process.exitCode=1});
 '''
     result = subprocess.run(['node', '-e', script], cwd=ROOT, capture_output=True, text=True, encoding='utf-8')

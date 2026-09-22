@@ -58,8 +58,9 @@ def test_http_auth_csrf_and_cookie_flags(cloud):
     assert call(client, url + "/api/config")[0] == 401
     assert call(client, url + "/cloud/login", {}, {"X-Smartlock-Request": ""})[0] == 403
     assert call(client, url + "/cloud/login", {}, {"Origin": "http://another.example"})[0] == 403
-    status, _, headers = login(client, url)
+    status, payload, headers = login(client, url)
     assert status == 200
+    assert json.loads(payload)["role"] == "user"
     assert "HttpOnly" in headers["Set-Cookie"] and "SameSite=Strict" in headers["Set-Cookie"]
     assert call(client, url + "/cloud/status")[0] == 200
     with client.open(url + "/", timeout=4) as response:

@@ -11,7 +11,7 @@ ROOT = Path(__file__).parents[1]
 
 def test_report_aggregate_is_a_left_navigation_workspace():
     html = (ROOT / "web/index.html").read_text(encoding="utf-8")
-    source = (ROOT / "web/performance.mjs").read_text(encoding="utf-8")
+    source = (ROOT / "web/workspace-shell.js").read_text(encoding="utf-8")
     assert 'data-workspace="report-aggregate"' in html
     assert 'id="reportAggregateWorkspace"' in html
     assert 'value="xlsx" data-report-format checked' in html
@@ -22,7 +22,7 @@ def test_report_aggregate_is_a_left_navigation_workspace():
     assert "第一行至少包含" not in html
     assert 'id="reportAggregateSelected"' in html
     assert 'id="reportAggregateClear"' in html
-    assert 'reportAggregateWorkspace.classList.toggle("hidden", workspace !== "report-aggregate")' in source
+    assert '"report-aggregate": "reportAggregateWorkspace"' in source
     report_module = (ROOT / "web/report-aggregate.mjs").read_text(encoding="utf-8")
     assert 'fetch("/cloud/reports")' in report_module
     assert 'workspace === "report-aggregate" && !cloudReportsLoaded' in report_module

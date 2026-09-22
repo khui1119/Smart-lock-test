@@ -1075,24 +1075,43 @@
 
       <section id="userManagementWorkspace" class="cloud-admin-workspace hidden" aria-labelledby="pageTitle">
         <article class="panel cloud-user-panel">
-          <header class="cloud-section-head"><div><h2>平台账号</h2><p>创建账号、调整角色或重置密码</p></div><button id="refreshCloudUsers" type="button">刷新</button></header>
-          <div class="table-wrap"><table class="cloud-user-table"><thead><tr><th>账号</th><th>角色</th><th>重置密码</th><th>操作</th></tr></thead><tbody id="cloudUsers"></tbody></table></div>
-          <form id="createCloudUserForm" class="cloud-create-user-form">
-            <h3>创建账号</h3>
-            <label>用户名<input id="newCloudUserName" maxlength="40" autocomplete="off" required /></label>
-            <label>初始密码<input id="newCloudUserPassword" type="password" autocomplete="new-password" required /></label>
-            <label>角色<select id="newCloudUserRole"><option value="user">测试人员</option><option value="admin">管理员</option></select></label>
-            <button type="submit" class="primary">创建账号</button>
-          </form>
+          <header class="cloud-section-head"><div><h2>用户列表</h2><p>管理平台登录账号与角色</p></div><div class="cloud-user-toolbar"><button id="refreshCloudUsers" type="button">刷新</button><button id="openCreateCloudUser" type="button" class="primary">新增用户</button></div></header>
+          <div class="table-wrap"><table class="cloud-user-table"><thead><tr><th>用户名</th><th>角色</th><th>操作</th></tr></thead><tbody id="cloudUsers"></tbody></table></div>
           <p id="cloudUsersMessage" class="status" role="status" aria-live="polite"></p>
         </article>
-        <article class="panel cloud-public-cases">
-          <header class="cloud-section-head"><div><h2>公共自定义用例</h2><p>发布后所有平台账号可见</p></div></header>
-          <div class="cloud-public-case-actions"><label>协议<select id="cloudPublicProtocol"><option value="mqtt">MQTT</option><option value="ble">BLE</option></select></label><button id="loadCloudPublicCases" type="button">加载当前版本</button></div>
-          <label>用例 JSON<textarea id="cloudPublicCases" rows="12" spellcheck="false"></textarea></label>
-          <button id="publishCloudPublicCases" type="button" class="primary" disabled>保存并发布</button>
-        </article>
       </section>
+
+      <dialog id="createCloudUserDialog" class="cloud-management-dialog" aria-labelledby="createCloudUserTitle">
+        <form id="createCloudUserForm" class="cloud-dialog-form">
+          <header><h2 id="createCloudUserTitle">新增用户</h2><button type="button" class="dialog-close" data-close-cloud-dialog aria-label="关闭新增用户弹窗">×</button></header>
+          <label>用户名<input id="newCloudUserName" maxlength="40" autocomplete="off" required /></label>
+          <label>密码<input id="newCloudUserPassword" type="password" autocomplete="new-password" required /></label>
+          <label>角色<select id="newCloudUserRole"><option value="user">测试人员</option><option value="admin">管理员</option></select></label>
+          <p id="createCloudUserMessage" class="cloud-inline-message" role="status" aria-live="polite"></p>
+          <footer><button type="button" data-close-cloud-dialog>取消</button><button type="submit" class="primary">创建账号</button></footer>
+        </form>
+      </dialog>
+
+      <dialog id="editCloudUserDialog" class="cloud-management-dialog" aria-labelledby="editCloudUserTitle">
+        <form id="editCloudUserForm" class="cloud-dialog-form">
+          <header><h2 id="editCloudUserTitle">编辑用户</h2><button type="button" class="dialog-close" data-close-cloud-dialog aria-label="关闭编辑用户弹窗">×</button></header>
+          <input id="editCloudUserId" type="hidden" />
+          <label>用户名<input id="editCloudUserName" maxlength="40" autocomplete="off" required /></label>
+          <label>角色<select id="editCloudUserRole"><option value="user">测试人员</option><option value="admin">管理员</option></select></label>
+          <p id="editCloudUserMessage" class="cloud-inline-message" role="status" aria-live="polite"></p>
+          <footer><button type="button" data-close-cloud-dialog>取消</button><button type="submit" class="primary">保存修改</button></footer>
+        </form>
+      </dialog>
+
+      <dialog id="resetCloudPasswordDialog" class="cloud-management-dialog" aria-labelledby="resetCloudPasswordTitle">
+        <form id="resetCloudPasswordForm" class="cloud-dialog-form">
+          <header><div><h2 id="resetCloudPasswordTitle">重置密码</h2><p id="resetCloudPasswordAccount"></p></div><button type="button" class="dialog-close" data-close-cloud-dialog aria-label="关闭重置密码弹窗">×</button></header>
+          <input id="resetCloudPasswordUserId" type="hidden" />
+          <label>新密码<input id="resetCloudPasswordValue" type="password" autocomplete="new-password" required /></label>
+          <p id="resetCloudPasswordMessage" class="cloud-inline-message" role="status" aria-live="polite"></p>
+          <footer><button type="button" data-close-cloud-dialog>取消</button><button type="submit" class="primary">确认重置</button></footer>
+        </form>
+      </dialog>
 
       <dialog id="bleOfflineReportDialog" class="mqtt-case-dialog performance-dialog ble-offline-dialog" aria-labelledby="bleOfflineReportTitle" aria-describedby="bleOfflineReportHelp">
         <form id="bleOfflineReportForm" class="performance-dialog-form">
@@ -1135,16 +1154,18 @@
         </form>
       </dialog>
       <dialog id="cloudAccountDialog" class="cloud-account-dialog" aria-labelledby="cloudAccountTitle">
-        <form method="dialog" class="cloud-account-card">
-          <header class="cloud-section-head"><div><h2 id="cloudAccountTitle">账号与设备连接</h2><p id="cloudSaveStatus">配置已保存到云端</p></div><button type="submit" class="dialog-close" aria-label="关闭账号与设备连接">×</button></header>
+        <div class="cloud-account-card">
+          <header class="cloud-section-head"><h2 id="cloudAccountTitle">账号与设备连接</h2><button id="closeCloudAccountDialog" type="button" class="dialog-close" aria-label="关闭账号与设备连接">×</button></header>
           <dl class="cloud-account-details"><dt>当前账号</dt><dd id="cloudAccountValue">—</dd><dt>执行电脑</dt><dd id="cloudAgentValue">尚未配对</dd><dt>连接状态</dt><dd id="cloudConnectionValue">检查中</dd></dl>
-          <div class="cloud-pair-box"><button id="cloudPairButton" type="button">生成配对码</button><output id="cloudPairCode" hidden></output><p id="cloudPairHint">运行设备测试前，请在自己的 Windows 电脑上启动执行端。</p></div>
-          <p id="cloudAccountMessage" class="status" role="status" aria-live="polite"></p>
-          <footer class="cloud-account-actions"><button id="cloudLogoutButton" type="button">退出登录</button><button type="submit" class="primary">关闭</button></footer>
-        </form>
+          <div class="cloud-pair-box"><div><strong>Windows 执行端</strong><p id="cloudPairHint">使用一次性配对码，将当前电脑的执行端连接到此账号。</p></div><button id="cloudPairButton" type="button">生成配对码</button><output id="cloudPairCode" hidden></output></div>
+          <p id="cloudAccountMessage" class="cloud-inline-message" role="status" aria-live="polite"></p>
+          <footer class="cloud-account-actions"><button id="cloudLogoutButton" type="button">退出登录</button></footer>
+        </div>
       </dialog>
       </main>
     </div>
+    <script src="/workspace-shell.js"></script>
+    <script type="module" src="/platform-cloud.mjs"></script>
     <script type="module" src="/app.js"></script>
     <script type="module" src="/shared-ble-connection.mjs"></script>
     <script type="module" src="/consistency.mjs"></script>
@@ -1152,6 +1173,5 @@
     <script type="module" src="/ble-offline-import.mjs"></script>
     <script type="module" src="/report-aggregate.mjs"></script>
     <script type="module" src="/embedded-broker.mjs"></script>
-    <script type="module" src="/platform-cloud.mjs"></script>
   </body>
 </html>

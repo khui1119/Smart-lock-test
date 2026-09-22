@@ -35,7 +35,8 @@
 ## 前端
 
 - `web/cloud.html` / `cloud-ui.mjs`：独立登录入口，已有会话或登录成功后直接进入测试平台。
-- `web/platform-cloud.mjs`：测试平台内的账号、执行端配对、管理员用户维护与公共用例入口；云端报告按需加载到报告汇总页。
+- `web/workspace-shell.js`：首屏即绑定左侧工作区导航，避免等待测试模块初始化后才能切换菜单。
+- `web/platform-cloud.mjs`：测试平台内的账号、执行端配对和管理员用户维护；云端报告按需加载到报告汇总页。
 - `web/cloud-session.js`：测试页面请求绑定与云端配置保存；`storage-scope.mjs` 隔离不同账号和执行端的浏览器数据。
 
 - `web/app.js`：页面状态、DOM 渲染和测试流程编排。

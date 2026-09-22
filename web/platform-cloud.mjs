@@ -2,10 +2,9 @@ const cloud = window.SMARTLOCK_CLOUD;
 const byId = (id) => document.getElementById(id);
 
 if (cloud) {
-  const accountButton = byId("cloudAccountButton");
   const accountDialog = byId("cloudAccountDialog");
   const adminTab = byId("userManagementTab");
-  let publicCasesVersion = null;
+  let usersLoaded = false;
 
   async function api(path, body) {
     const response = await fetch(path, body === undefined ? {} : {
@@ -27,15 +26,22 @@ if (cloud) {
     target.dataset.state = error ? "error" : "info";
   }
 
+  function openDialog(dialog, focusTarget) {
+    if (!dialog.open) dialog.showModal();
+    requestAnimationFrame(() => focusTarget?.focus());
+  }
+
   function renderStatus(status) {
     Object.assign(cloud, status);
     byId("cloudAccountName").textContent = status.user;
     byId("cloudAccountValue").textContent = `${status.user}（${status.role === "admin" ? "管理员" : "测试人员"}）`;
     byId("cloudAgentValue").textContent = status.agent || "尚未配对";
-    byId("cloudConnectionValue").textContent = status.online ? "在线，可以运行设备测试" : "离线，仅可查看和编辑云端数据";
+    byId("cloudConnectionValue").textContent = status.online ? "在线，可以运行设备测试" : "离线";
     byId("cloudOnlineDot").classList.toggle("online", status.online);
     byId("cloudPairButton").disabled = status.online;
-    byId("cloudPairHint").textContent = status.online ? "执行端已连接。更换电脑前先关闭当前执行端并等待约 45 秒。" : "运行设备测试前，请在自己的 Windows 电脑上启动执行端。";
+    byId("cloudPairHint").textContent = status.online
+      ? "当前执行端已连接。更换电脑前请先关闭旧执行端。"
+      : "使用一次性配对码，将当前电脑的执行端连接到此账号。";
   }
 
   async function refreshStatus(showFailure = false) {
@@ -43,61 +49,71 @@ if (cloud) {
     catch (error) { if (showFailure) setMessage(byId("cloudAccountMessage"), error.message, true); }
   }
 
+  function openEditDialog(user) {
+    byId("editCloudUserId").value = String(user.id);
+    byId("editCloudUserName").value = user.name;
+    byId("editCloudUserRole").value = user.role;
+    byId("editCloudUserRole").disabled = user.id === cloud.userId;
+    setMessage(byId("editCloudUserMessage"));
+    openDialog(byId("editCloudUserDialog"), byId("editCloudUserName"));
+  }
+
+  function openResetDialog(user) {
+    byId("resetCloudPasswordUserId").value = String(user.id);
+    byId("resetCloudPasswordAccount").textContent = `账号：${user.name}`;
+    byId("resetCloudPasswordValue").value = "";
+    setMessage(byId("resetCloudPasswordMessage"));
+    openDialog(byId("resetCloudPasswordDialog"), byId("resetCloudPasswordValue"));
+  }
+
   function userRow(user) {
     const row = document.createElement("tr");
     const nameCell = document.createElement("td");
     const roleCell = document.createElement("td");
-    const passwordCell = document.createElement("td");
     const actionCell = document.createElement("td");
     const name = document.createElement("strong");
-    const role = document.createElement("select");
-    const password = document.createElement("input");
-    const save = document.createElement("button");
+    const role = document.createElement("span");
+    const actions = document.createElement("div");
+    const edit = document.createElement("button");
+    const reset = document.createElement("button");
     name.textContent = user.name;
+    role.className = `cloud-role-badge ${user.role}`;
+    role.textContent = user.role === "admin" ? "admin" : "测试人员";
+    actions.className = "cloud-user-actions";
+    edit.type = reset.type = "button";
+    edit.textContent = "编辑";
+    reset.textContent = "重置密码";
+    edit.addEventListener("click", () => openEditDialog(user));
+    reset.addEventListener("click", () => openResetDialog(user));
     nameCell.append(name);
-    role.setAttribute("aria-label", `${user.name} 的角色`);
-    role.append(new Option("测试人员", "user"), new Option("管理员", "admin"));
-    role.value = user.role;
-    role.disabled = user.id === cloud.userId;
     roleCell.append(role);
-    password.type = "password";
-    password.autocomplete = "new-password";
-    password.placeholder = "留空则不修改";
-    password.setAttribute("aria-label", `重置 ${user.name} 的密码`);
-    passwordCell.append(password);
-    save.type = "button";
-    save.textContent = "保存";
-    save.addEventListener("click", async () => {
-      const payload = { action: "update", id: user.id };
-      if (role.value !== user.role) payload.role = role.value;
-      if (password.value) payload.password = password.value;
-      save.disabled = true;
-      setMessage(byId("cloudUsersMessage"));
-      try {
-        if (!("role" in payload) && !("password" in payload)) throw new Error("没有需要保存的修改");
-        await api("/cloud/users", payload);
-        if (user.id === cloud.userId && payload.password) {
-          location.replace("/");
-          return;
-        }
-        setMessage(byId("cloudUsersMessage"), `已更新账号 ${user.name}`);
-        await loadUsers();
-      } catch (error) { setMessage(byId("cloudUsersMessage"), error.message, true); }
-      finally { save.disabled = false; }
-    });
-    actionCell.append(save);
-    row.append(nameCell, roleCell, passwordCell, actionCell);
+    actions.append(edit, reset);
+    actionCell.append(actions);
+    row.append(nameCell, roleCell, actionCell);
     return row;
   }
 
   async function loadUsers() {
-    const result = await api("/cloud/users");
-    byId("cloudUsers").replaceChildren(...result.users.map(userRow));
+    setMessage(byId("cloudUsersMessage"), "正在加载用户…");
+    try {
+      const result = await api("/cloud/users");
+      byId("cloudUsers").replaceChildren(...result.users.map(userRow));
+      usersLoaded = true;
+      setMessage(byId("cloudUsersMessage"));
+    } catch (error) {
+      setMessage(byId("cloudUsersMessage"), error.message, true);
+      throw error;
+    }
   }
 
-  accountButton.classList.remove("hidden");
+  byId("cloudAccountButton").classList.remove("hidden");
   renderStatus(cloud);
-  accountButton.addEventListener("click", () => { accountDialog.showModal(); refreshStatus(true); });
+  byId("cloudAccountButton").addEventListener("click", () => {
+    setMessage(byId("cloudAccountMessage"));
+    openDialog(accountDialog);
+    refreshStatus(true);
+  });
+  byId("closeCloudAccountDialog").addEventListener("click", () => accountDialog.close());
   byId("cloudPairButton").addEventListener("click", async (event) => {
     event.currentTarget.disabled = true;
     setMessage(byId("cloudAccountMessage"));
@@ -106,7 +122,7 @@ if (cloud) {
       const output = byId("cloudPairCode");
       output.textContent = result.code;
       output.hidden = false;
-      byId("cloudPairHint").textContent = "请在 Windows 执行端输入此配对码，5 分钟内有效且仅可使用一次。";
+      byId("cloudPairHint").textContent = "请在 Windows 执行端输入此配对码，5 分钟内有效且只能使用一次。";
     } catch (error) { setMessage(byId("cloudAccountMessage"), error.message, true); }
     finally { event.currentTarget.disabled = Boolean(cloud.online); }
   });
@@ -116,51 +132,66 @@ if (cloud) {
     catch (error) { setMessage(byId("cloudAccountMessage"), error.message, true); event.currentTarget.disabled = false; }
   });
 
+  document.querySelectorAll("[data-close-cloud-dialog]").forEach((button) => {
+    button.addEventListener("click", () => button.closest("dialog")?.close());
+  });
+
   if (cloud.role === "admin") {
     adminTab.classList.remove("hidden");
-    adminTab.addEventListener("click", () => loadUsers().catch(error => setMessage(byId("cloudUsersMessage"), error.message, true)));
-    byId("refreshCloudUsers").addEventListener("click", (event) => {
+    adminTab.addEventListener("click", () => { if (!usersLoaded) loadUsers().catch(() => {}); });
+    byId("refreshCloudUsers").addEventListener("click", async (event) => {
       event.currentTarget.disabled = true;
-      loadUsers().catch(error => setMessage(byId("cloudUsersMessage"), error.message, true)).finally(() => { event.currentTarget.disabled = false; });
+      try { await loadUsers(); } finally { event.currentTarget.disabled = false; }
+    });
+    byId("openCreateCloudUser").addEventListener("click", () => {
+      byId("createCloudUserForm").reset();
+      setMessage(byId("createCloudUserMessage"));
+      openDialog(byId("createCloudUserDialog"), byId("newCloudUserName"));
     });
     byId("createCloudUserForm").addEventListener("submit", async (event) => {
       event.preventDefault();
       const submit = event.submitter;
       submit.disabled = true;
-      setMessage(byId("cloudUsersMessage"));
+      setMessage(byId("createCloudUserMessage"));
       try {
         await api("/cloud/users", { name: byId("newCloudUserName").value.trim(), password: byId("newCloudUserPassword").value, role: byId("newCloudUserRole").value });
-        event.currentTarget.reset();
-        setMessage(byId("cloudUsersMessage"), "账号已创建");
+        byId("createCloudUserDialog").close();
         await loadUsers();
-      } catch (error) { setMessage(byId("cloudUsersMessage"), error.message, true); }
+        setMessage(byId("cloudUsersMessage"), "账号已创建");
+      } catch (error) { setMessage(byId("createCloudUserMessage"), error.message, true); }
       finally { submit.disabled = false; }
     });
-    byId("cloudPublicProtocol").addEventListener("change", () => {
-      publicCasesVersion = null;
-      byId("cloudPublicCases").value = "";
-      byId("publishCloudPublicCases").disabled = true;
-    });
-    byId("loadCloudPublicCases").addEventListener("click", async (event) => {
-      event.currentTarget.disabled = true;
+    byId("editCloudUserForm").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const submit = event.submitter;
+      const id = Number(byId("editCloudUserId").value);
+      submit.disabled = true;
+      setMessage(byId("editCloudUserMessage"));
       try {
-        const result = await api(`/cloud/public-cases?protocol=${byId("cloudPublicProtocol").value}`);
-        publicCasesVersion = result.publicVersion;
-        byId("cloudPublicCases").value = JSON.stringify(result.publicCatalog, null, 2);
-        byId("publishCloudPublicCases").disabled = false;
-      } catch (error) { setMessage(byId("cloudUsersMessage"), error.message, true); }
-      finally { event.currentTarget.disabled = false; }
+        const payload = { action: "update", id, name: byId("editCloudUserName").value.trim() };
+        if (id !== cloud.userId) payload.role = byId("editCloudUserRole").value;
+        await api("/cloud/users", payload);
+        byId("editCloudUserDialog").close();
+        await Promise.all([loadUsers(), refreshStatus(false)]);
+        setMessage(byId("cloudUsersMessage"), "用户信息已保存");
+      } catch (error) { setMessage(byId("editCloudUserMessage"), error.message, true); }
+      finally { submit.disabled = false; }
     });
-    byId("publishCloudPublicCases").addEventListener("click", async (event) => {
-      event.currentTarget.disabled = true;
+    byId("resetCloudPasswordForm").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const submit = event.submitter;
+      const id = Number(byId("resetCloudPasswordUserId").value);
+      submit.disabled = true;
+      setMessage(byId("resetCloudPasswordMessage"));
       try {
-        if (publicCasesVersion === null) throw new Error("请先加载当前版本");
-        const result = await api("/cloud/public-cases", { protocol: byId("cloudPublicProtocol").value, version: publicCasesVersion, catalog: JSON.parse(byId("cloudPublicCases").value) });
-        publicCasesVersion = result.publicVersion;
-        setMessage(byId("cloudUsersMessage"), "公共用例已发布");
-      } catch (error) { setMessage(byId("cloudUsersMessage"), error.message, true); }
-      finally { event.currentTarget.disabled = false; }
+        await api("/cloud/users", { action: "update", id, password: byId("resetCloudPasswordValue").value });
+        if (id === cloud.userId) { location.replace("/"); return; }
+        byId("resetCloudPasswordDialog").close();
+        setMessage(byId("cloudUsersMessage"), "密码已重置");
+      } catch (error) { setMessage(byId("resetCloudPasswordMessage"), error.message, true); }
+      finally { submit.disabled = false; }
     });
+    loadUsers().catch(() => {});
   }
 
   setInterval(() => refreshStatus(false), 15000);

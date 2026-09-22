@@ -87,15 +87,17 @@ class Hub:
                 self.db.rollback()
                 raise HubError("用户名已存在") from exc
 
-    def update_user(self, actor: int, target: int, role: str | None = None, password: str | None = None) -> None:
+    def update_user(self, actor: int, target: int, name: str | None = None, role: str | None = None, password: str | None = None) -> None:
         """Update an account without exposing password material or weakening the last admin."""
         if not isinstance(target, int):
             raise HubError("账号编号无效")
         if role is not None and role not in {"admin", "user"}:
             raise HubError("账号角色无效")
+        if name is not None and not re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", name):
+            raise HubError("用户名须为 1–40 位字母、数字、点、横线")
         if password is not None and not password:
             raise HubError("密码不能为空")
-        if role is None and password is None:
+        if name is None and role is None and password is None:
             raise HubError("没有需要保存的修改")
         with self.cv:
             account = self.db.execute("SELECT id,name,role FROM users WHERE id=?", (target,)).fetchone()
@@ -107,13 +109,20 @@ class Hub:
                 admins = self.db.execute("SELECT COUNT(*) AS total FROM users WHERE role='admin'").fetchone()["total"]
                 if admins <= 1:
                     raise HubError("必须至少保留一个管理员", 409)
-            if role is not None:
-                self.db.execute("UPDATE users SET role=? WHERE id=?", (role, target))
+            try:
+                if name is not None:
+                    self.db.execute("UPDATE users SET name=? WHERE id=?", (name, target))
+                if role is not None:
+                    self.db.execute("UPDATE users SET role=? WHERE id=?", (role, target))
+                if password is not None:
+                    salt = secrets.token_hex(16)
+                    self.db.execute("UPDATE users SET salt=?,password=? WHERE id=?", (salt, password_hash(password, salt), target))
+                self.db.commit()
+            except self.db.integrity_errors as exc:
+                self.db.rollback()
+                raise HubError("用户名已存在") from exc
             if password is not None:
-                salt = secrets.token_hex(16)
-                self.db.execute("UPDATE users SET salt=?,password=? WHERE id=?", (salt, password_hash(password, salt), target))
                 self.sessions = {key: value for key, value in self.sessions.items() if value[0] != target}
-            self.db.commit()
 
     def rate_limit(self, key: str, limit: int = 15) -> None:
         now = time.time()
@@ -393,10 +402,11 @@ class HubHandler(BaseHTTPRequestHandler):
         if path == "/cloud/login" and method == "POST":
             self.hub.rate_limit("login:" + self.client_address[0])
             token = self.hub.login(str(body.get("username", "")), str(body.get("password", "")))
+            account = self.hub.account(self.hub.user_for_session(token))
             cookie = f"smartlock_session={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200"
             if self.server.secure_cookies:
                 cookie += "; Secure"
-            return self.json({"ok": True}, headers={"Set-Cookie": cookie})
+            return self.json({"ok": True, "user": account["name"], "role": account["role"]}, headers={"Set-Cookie": cookie})
         if path == "/bridge/enroll" and method == "POST":
             self.hub.rate_limit("enroll:" + self.client_address[0])
             return self.json(self.hub.enroll(body.get("code", ""), body.get("name", ""), body.get("version")))
@@ -501,6 +511,7 @@ class HubHandler(BaseHTTPRequestHandler):
                         self.hub.update_user(
                             user,
                             body.get("id"),
+                            body["name"] if "name" in body else None,
                             body["role"] if "role" in body else None,
                             body["password"] if "password" in body else None,
                         )
@@ -563,6 +574,6 @@ class HubHandler(BaseHTTPRequestHandler):
             with self.hub.cv:
                 status.update(self.hub.content.preferences(user))
             config = json.dumps(status, ensure_ascii=True).replace("<", "\\u003c")
-            injected = f'<script>window.SMARTLOCK_CLOUD={config};window.SMARTLOCK_STORAGE_SCOPE=window.SMARTLOCK_CLOUD.scope;</script><script src="/cloud-session.js"></script>'
+            injected = f'<script>window.SMARTLOCK_CLOUD={config};window.SMARTLOCK_STORAGE_SCOPE=window.SMARTLOCK_CLOUD.scope;document.documentElement.classList.add("cloud-mode");document.documentElement.dataset.cloudRole=window.SMARTLOCK_CLOUD.role;</script><script src="/cloud-session.js"></script>'
             data = data.replace(b"</head>", injected.encode() + b"</head>", 1)
         return self.reply(data, content_type=self.mime(path))

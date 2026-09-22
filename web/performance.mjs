@@ -11,16 +11,8 @@ import {
 } from "./shared-connection-parameters.mjs";
 
 const byId = (id) => document.getElementById(id);
-const navButtons = [...document.querySelectorAll("[data-workspace]")];
-const protocolWorkspace = byId("protocolWorkspace");
-const consistencyWorkspace = byId("consistencyWorkspace");
 const wifiWorkspace = byId("wifiPerformanceWorkspace");
 const bleWorkspace = byId("blePerformanceWorkspace");
-const reportAggregateWorkspace = byId("reportAggregateWorkspace");
-const embeddedBrokerWorkspace = byId("embeddedBrokerWorkspace");
-const userManagementWorkspace = byId("userManagementWorkspace");
-const pageTitle = byId("pageTitle");
-const subtitle = byId("subtitle");
 const wifiOutput = byId("wifiPerformanceOutput");
 const bleOutput = byId("blePerformanceOutput");
 const wifiSession = { id: "", cursor: 0, record: null, panel: null, stopped: false };
@@ -125,30 +117,11 @@ async function postJson(path, body = {}) {
   if (!response.ok || payload.ok === false) throw new Error(payload.error || `请求失败：HTTP ${response.status}`);
   return payload;
 }
-function setWorkspace(workspace) {
-  protocolWorkspace.classList.toggle("hidden", !["mqtt", "ble"].includes(workspace));
-  consistencyWorkspace.classList.toggle("hidden", workspace !== "consistency");
-  wifiWorkspace.classList.toggle("hidden", workspace !== "wifi-performance");
-  bleWorkspace.classList.toggle("hidden", workspace !== "ble-performance");
-  reportAggregateWorkspace.classList.toggle("hidden", workspace !== "report-aggregate");
-  embeddedBrokerWorkspace.classList.toggle("hidden", workspace !== "embedded-broker");
-  userManagementWorkspace.classList.toggle("hidden", workspace !== "user-management");
-  navButtons.forEach((button) => button.classList.toggle("active", button.dataset.workspace === workspace));
-  if (workspace === "wifi-performance") {
+window.addEventListener("platform-workspace-change", (event) => {
+  if (event.detail?.workspace === "wifi-performance") {
     ["mqtt-blocking", "mqtt-concurrency", "wifi-stability"].forEach((group) => hydrateMqttConnectionDefaults(group));
-    pageTitle.textContent = "WiFi 性能测试";
-    subtitle.textContent = "Ping、iperf2 TCP/UDP、WiFi压测、MQTT消息堵塞和业务并发";
   }
-  if (workspace === "ble-performance") { pageTitle.textContent = "蓝牙性能测试"; subtitle.textContent = "ESP32执行连接计时、稳定性、循环连接和压测"; }
-  if (workspace === "report-aggregate") { pageTitle.textContent = "报告汇总"; subtitle.textContent = "汇总 BLE 与 WiFi 性能报告"; }
-  if (workspace === "consistency") { pageTitle.textContent = "BLE/MQTT 一致性验证"; subtitle.textContent = "配置与权限跨协议验证，逐步查看发送、回复和校验结果"; }
-  if (workspace === "embedded-broker") { pageTitle.textContent = "MQTT Broker"; subtitle.textContent = "Mosquitto 运行管理、客户端状态与原生链路耗时追踪"; }
-  if (workspace === "user-management") { pageTitle.textContent = "用户管理"; subtitle.textContent = "创建账号、调整角色和重置密码"; }
-  window.dispatchEvent(new CustomEvent("platform-workspace-change", { detail: { workspace } }));
-}
-navButtons.forEach((button) => button.addEventListener("click", (event) => {
-  if (!event.defaultPrevented) setWorkspace(button.dataset.workspace);
-}));
+});
 function bindPerformanceTabs(workspace) {
   const buttons = [...workspace.querySelectorAll("[data-performance-panel]")];
   const pages = [...workspace.querySelectorAll("[data-performance-page]")];
@@ -433,5 +406,5 @@ function markSingleBleSerialReleased() { bleConnected = false; byId("blePerforma
 byId("bleConcurrencyPanel").querySelector("[data-ble-concurrency-run]").addEventListener("click", startBleConcurrency);
 byId("bleConcurrencyPanel").querySelector("[data-ble-concurrency-stop]").addEventListener("click", stopBleConcurrency);
 byId("bleConcurrencyPanel").querySelector("[data-ble-concurrency-export]").addEventListener("click", () => exportRecord(bleConcurrencySession.record, byId("bleConcurrencyPanel").querySelector("[data-performance-message]")));
-bindOutputAutoScroll(wifiOutput); bindOutputAutoScroll(bleOutput); ensureWifiLockRssiControl(); ensureBleTxPowerControl(); restorePerformanceForm(); ["mqtt-blocking", "mqtt-concurrency", "wifi-stability"].forEach((group) => hydrateMqttConnectionDefaults(group)); movePerformanceOutputToTop(wifiWorkspace); movePerformanceOutputToTop(bleWorkspace); ensureActionMessages(); bindPerformanceTabs(wifiWorkspace); bindPerformanceTabs(bleWorkspace); moveActionsToHeaders(); moveStatesToActions(); initBleMultiDevicePlacement(); bindActions(); initWifiPerformanceDialogs({ workspace: wifiWorkspace, saveForm: savePerformanceForm }); wifiMultiController = initWifiMultiDevice({ postJson, appendOutput: (line) => appendLines(wifiOutput, [line]), onStateChange: updateWifiMultiState, onComplete: completeWifiMulti }); bleMultiController = initBleMultiDevice({ postJson, onPowerEvent: showBleTxPower, appendOutput: (line) => appendLines(bleOutput, [line]), getDefaultAuthKey: () => byId("blePerformanceAuthKey").value, onSerialReleased: markSingleBleSerialReleased, onStateChange: updateBleMultiState, onComplete: completeBleMulti }); window.addEventListener("beforeunload", () => { savePerformanceForm(); saveBleSessionState(); }); setWorkspace("mqtt"); refreshPorts().then(syncBleConnectionStatus, syncBleConnectionStatus); restoreBleTasks();
+bindOutputAutoScroll(wifiOutput); bindOutputAutoScroll(bleOutput); ensureWifiLockRssiControl(); ensureBleTxPowerControl(); restorePerformanceForm(); ["mqtt-blocking", "mqtt-concurrency", "wifi-stability"].forEach((group) => hydrateMqttConnectionDefaults(group)); movePerformanceOutputToTop(wifiWorkspace); movePerformanceOutputToTop(bleWorkspace); ensureActionMessages(); bindPerformanceTabs(wifiWorkspace); bindPerformanceTabs(bleWorkspace); moveActionsToHeaders(); moveStatesToActions(); initBleMultiDevicePlacement(); bindActions(); initWifiPerformanceDialogs({ workspace: wifiWorkspace, saveForm: savePerformanceForm }); wifiMultiController = initWifiMultiDevice({ postJson, appendOutput: (line) => appendLines(wifiOutput, [line]), onStateChange: updateWifiMultiState, onComplete: completeWifiMulti }); bleMultiController = initBleMultiDevice({ postJson, onPowerEvent: showBleTxPower, appendOutput: (line) => appendLines(bleOutput, [line]), getDefaultAuthKey: () => byId("blePerformanceAuthKey").value, onSerialReleased: markSingleBleSerialReleased, onStateChange: updateBleMultiState, onComplete: completeBleMulti }); window.addEventListener("beforeunload", () => { savePerformanceForm(); saveBleSessionState(); }); refreshPorts().then(syncBleConnectionStatus, syncBleConnectionStatus); restoreBleTasks();
 renderBleTasks();
