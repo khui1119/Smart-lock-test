@@ -125,12 +125,16 @@ def test_http_dispatch_and_reports_are_bound_to_account(cloud):
     target = hub.root / "reports" / "1" / relative
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(b"<h1>synthetic</h1>")
+    for extension in ("htm", "md", "txt", "json", "csv", "log", "png", "jpg", "jpeg", "gif", "svg", "pdf"):
+        (target.parent / f"preview.{extension}").write_bytes(b"preview")
     reports = json.loads(call(alice, url + "/cloud/reports")[1])["files"]
     listed = next(item for item in reports if item["path"] == relative)
     assert listed["previewable"] is True and listed["size"] == len(b"<h1>synthetic</h1>")
+    assert all(item["previewable"] for item in reports if item["name"].startswith("preview."))
     assert listed["downloadUrl"].endswith("?download=1")
     status, data, headers = call(alice, url + "/reports/" + relative)
     assert status == 200 and data == b"<h1>synthetic</h1>"
+    assert headers["Content-Disposition"].startswith("inline;")
     assert "sandbox" in headers["Content-Security-Policy"]
     status, data, headers = call(alice, url + "/reports/" + relative + "?download=1")
     assert status == 200 and data == b"<h1>synthetic</h1>" and headers["Content-Disposition"].startswith("attachment;")

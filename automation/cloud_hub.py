@@ -568,6 +568,7 @@ class HubHandler(BaseHTTPRequestHandler):
             if parse_qs(urlsplit(self.path).query).get("download") == ["1"]:
                 return self.serve_download(target, target.name)
             return self.serve_file(target, self.mime(target), {
+                "Content-Disposition": f'inline; filename="{target.name.replace(chr(34), "")}"',
                 "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
             })
         if path == "/downloads/DeviceTestBridge.exe" and method == "GET":
