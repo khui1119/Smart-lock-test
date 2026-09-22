@@ -5,6 +5,7 @@ import pytest
 
 from automation import configuration
 from automation.connection_parameters import (
+    DEFAULT_BLE_AUTH_KEY,
     normalize_ble_connection,
     normalize_mqtt_connection,
 )
@@ -33,7 +34,7 @@ def test_default_configuration_is_valid_and_maps_to_page_fields():
         "mqttSessionReadyTimeout": 10,
         "bleScanTimeout": 8,
     }
-    assert browser["fields"]["bleAuthKey"] == ""
+    assert browser["fields"]["bleAuthKey"] == DEFAULT_BLE_AUTH_KEY
     assert [item["key"] for item in browser["parameterSchema"]["mqtt"]] == [
         "host", "port", "username", "password", "uuid", "modelId", "timeout",
     ]
@@ -51,6 +52,7 @@ def test_connection_parameter_normalizers_share_defaults_and_validation():
     assert mqtt["uuid"] == "lock-1"
     assert mqtt["password"] == " pass word "
     assert ble["scanSn"] == "LOCK001"
+    assert ble["authKey"] == "secret"
     assert ble["timeout"] == 8
     assert ble["scanTimeout"] == 8
 
@@ -60,6 +62,7 @@ def test_connection_parameter_normalizers_share_defaults_and_validation():
         normalize_mqtt_connection({"port": []})
     with pytest.raises(mqtt_protocol.ProtocolError, match="设备 SN/名称"):
         normalize_ble_connection({})
+    assert normalize_ble_connection({"snSearch": "LOCK001", "authKey": ""})["authKey"] == DEFAULT_BLE_AUTH_KEY
 
 
 def test_environment_and_local_configuration_merge_in_priority_order(tmp_path, monkeypatch):

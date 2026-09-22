@@ -365,7 +365,7 @@
               <label>扫描到的设备<select id="bleDeviceSelect" data-shared-ble-device><option value="">未扫描</option></select></label>
               <label class="ble-auth-key-field">认证秘钥
                 <div class="ble-auth-key-control">
-                  <input id="bleAuthKey" data-shared-ble-auth value="" placeholder="16字节 HEX 或 16 位文本" autocomplete="off" />
+                  <input id="bleAuthKey" data-shared-ble-auth value="01234567890123456789012345678901" placeholder="16字节 HEX 或 16 位文本" autocomplete="off" />
                   <button id="bleAuthKeyHistoryToggle" data-shared-ble-auth-history-toggle class="ble-auth-key-history-toggle" type="button" aria-label="展开曾用认证秘钥" aria-expanded="false" aria-controls="bleAuthKeyHistory">⌄</button>
                   <div id="bleAuthKeyHistory" data-shared-ble-auth-history class="ble-auth-key-history hidden" aria-label="曾用认证秘钥"></div>
                 </div>
@@ -640,7 +640,7 @@
           </div>
           <div class="shared-ble-connection" data-shared-ble-connection>
             <div class="subsection-title ble-connection-title"><div><h3>BLE 门锁连接 <span class="ble-connection-status" data-shared-ble-status>未连接</span></h3><p>输入设备 SN/名称可直接连接；也可先扫描，再从列表选择设备。</p></div><div class="ble-actions"><button type="button" data-shared-ble-scan>扫描设备</button><button type="button" class="primary" data-shared-ble-connect>连接设备</button><button type="button" class="danger" data-shared-ble-disconnect disabled>断开连接</button></div></div>
-            <div class="ble-connection-fields"><label>设备 SN/名称<input data-shared-ble-keyword placeholder="输入后可直接连接" autocomplete="off" /></label><label>扫描到的设备<select data-shared-ble-device><option value="">未扫描</option></select></label><label class="ble-auth-key-field">认证秘钥<div class="ble-auth-key-control"><input data-shared-ble-auth type="text" placeholder="16字节 HEX 或 16 位文本" autocomplete="off" /><button data-shared-ble-auth-history-toggle class="ble-auth-key-history-toggle" type="button" aria-label="展开曾用认证秘钥" aria-expanded="false">⌄</button><div data-shared-ble-auth-history class="ble-auth-key-history hidden" aria-label="曾用认证秘钥"></div></div></label><label>等待回复秒数<input data-shared-ble-timeout type="number" min="1" max="60" value="8" /></label></div>
+            <div class="ble-connection-fields"><label>设备 SN/名称<input data-shared-ble-keyword placeholder="输入后可直接连接" autocomplete="off" /></label><label>扫描到的设备<select data-shared-ble-device><option value="">未扫描</option></select></label><label class="ble-auth-key-field">认证秘钥<div class="ble-auth-key-control"><input data-shared-ble-auth type="text" value="01234567890123456789012345678901" placeholder="16字节 HEX 或 16 位文本" autocomplete="off" /><button data-shared-ble-auth-history-toggle class="ble-auth-key-history-toggle" type="button" aria-label="展开曾用认证秘钥" aria-expanded="false">⌄</button><div data-shared-ble-auth-history class="ble-auth-key-history hidden" aria-label="曾用认证秘钥"></div></div></label><label>等待回复秒数<input data-shared-ble-timeout type="number" min="1" max="60" value="8" /></label></div>
           </div>
         </section>
         <section class="consistency-layout">
@@ -903,7 +903,7 @@
             <div class="performance-dialog-scroll">
               <div class="shared-ble-connection" data-shared-ble-connection>
                 <div class="subsection-title ble-connection-title"><div><h3>连接状态 <span class="ble-connection-status" data-shared-ble-status>未连接</span></h3><p>输入设备 SN/名称可直接连接；也可先扫描，再从列表选择设备。</p></div><div class="ble-actions"><button type="button" data-shared-ble-scan>扫描设备</button><button type="button" class="primary" data-shared-ble-connect>连接设备</button><button type="button" class="danger" data-shared-ble-disconnect disabled>断开连接</button></div></div>
-                <div class="ble-connection-fields"><label>设备 SN/名称<input data-shared-ble-keyword placeholder="输入后可直接连接" autocomplete="off" /></label><label>扫描到的设备<select data-shared-ble-device><option value="">未扫描</option></select></label><label class="ble-auth-key-field">认证秘钥<div class="ble-auth-key-control"><input data-shared-ble-auth type="text" placeholder="16字节 HEX 或 16 位文本" autocomplete="off" /><button data-shared-ble-auth-history-toggle class="ble-auth-key-history-toggle" type="button" aria-label="展开曾用认证秘钥" aria-expanded="false">⌄</button><div data-shared-ble-auth-history class="ble-auth-key-history hidden" aria-label="曾用认证秘钥"></div></div></label><label>等待回复秒数<input data-shared-ble-timeout type="number" min="1" max="60" value="8" /></label></div>
+                <div class="ble-connection-fields"><label>设备 SN/名称<input data-shared-ble-keyword placeholder="输入后可直接连接" autocomplete="off" /></label><label>扫描到的设备<select data-shared-ble-device><option value="">未扫描</option></select></label><label class="ble-auth-key-field">认证秘钥<div class="ble-auth-key-control"><input data-shared-ble-auth type="text" value="01234567890123456789012345678901" placeholder="16字节 HEX 或 16 位文本" autocomplete="off" /><button data-shared-ble-auth-history-toggle class="ble-auth-key-history-toggle" type="button" aria-label="展开曾用认证秘钥" aria-expanded="false">⌄</button><div data-shared-ble-auth-history class="ble-auth-key-history hidden" aria-label="曾用认证秘钥"></div></div></label><label>等待回复秒数<input data-shared-ble-timeout type="number" min="1" max="60" value="8" /></label></div>
               </div>
             </div>
             <footer class="mqtt-case-dialog-foot"><span>认证密钥不会写入日志或报告。</span><button type="submit">完成</button></footer>
@@ -1041,7 +1041,7 @@
 
       <section id="reportAggregateWorkspace" class="report-aggregate-workspace hidden" aria-labelledby="pageTitle">
         <article id="cloudReportsPanel" class="panel cloud-reports-panel" hidden>
-          <header class="cloud-section-head"><div><h2>云端报告</h2><p>当前账号已保存的测试报告</p></div><button id="refreshCloudReports" type="button">刷新</button></header>
+          <header class="cloud-section-head cloud-reports-head"><div><h2>云端报告</h2><p>预览、下载或管理当前账号保存的测试报告</p></div><button id="refreshCloudReports" type="button">刷新列表</button></header>
           <p id="cloudReportsStatus" class="performance-hint" role="status" aria-live="polite">打开报告汇总后加载</p>
           <ul id="cloudReportsList" class="cloud-report-list"></ul>
         </article>

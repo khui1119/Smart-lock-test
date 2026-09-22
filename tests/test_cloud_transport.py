@@ -125,11 +125,21 @@ def test_http_dispatch_and_reports_are_bound_to_account(cloud):
     target = hub.root / "reports" / "1" / relative
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(b"<h1>synthetic</h1>")
+    reports = json.loads(call(alice, url + "/cloud/reports")[1])["files"]
+    listed = next(item for item in reports if item["path"] == relative)
+    assert listed["previewable"] is True and listed["size"] == len(b"<h1>synthetic</h1>")
+    assert listed["downloadUrl"].endswith("?download=1")
     status, data, headers = call(alice, url + "/reports/" + relative)
     assert status == 200 and data == b"<h1>synthetic</h1>"
     assert "sandbox" in headers["Content-Security-Policy"]
+    status, data, headers = call(alice, url + "/reports/" + relative + "?download=1")
+    assert status == 200 and data == b"<h1>synthetic</h1>" and headers["Content-Disposition"].startswith("attachment;")
     assert call(bob, url + "/reports/" + relative)[0] == 404
+    assert call(bob, url + "/cloud/reports/delete", {"path": relative})[0] == 404
     assert call(alice, url + "/reports/%2e%2e/hub.sqlite3")[0] == 400
+    assert call(alice, url + "/cloud/reports/delete", {"path": "../hub.sqlite3"})[0] == 400
+    assert call(alice, url + "/cloud/reports/delete", {"path": relative})[0] == 200
+    assert call(alice, url + "/reports/" + relative)[0] == 404
     assert call(alice, url + "/api/physical/mqtt/start", {}, {"X-Smartlock-Binding": state["binding"]})[0] == 404
 
 

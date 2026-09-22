@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from automation.connection_parameters import connection_parameter_schema
+from automation.connection_parameters import DEFAULT_BLE_AUTH_KEY, connection_parameter_schema
 from automation.runtime_paths import data_path, resource_path, seed_data_file
 
 
@@ -144,7 +144,7 @@ def browser_configuration(loaded: dict[str, Any]) -> dict[str, Any]:
         "bleMqttKeepAlive": ble_mqtt.get("keepAlive", 60),
         "bleMqttTls": ble_mqtt.get("tls", 0),
         "bleSearchSn": ble.get("searchSn", ""),
-        "bleAuthKey": ble.get("authKey", ""),
+        "bleAuthKey": ble.get("authKey") or DEFAULT_BLE_AUTH_KEY,
         "bleTimeout": ble.get("timeout", 5),
     }
     return {

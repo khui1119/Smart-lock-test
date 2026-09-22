@@ -97,3 +97,22 @@ def test_login_redirects_into_platform_and_cloud_controls_live_in_main_ui():
     assert 'loadUsers().catch(() => {})' in platform
     assert "执行端管理与云端报告" not in session
     assert "document.body.prepend" not in session
+    reports = (ROOT / "web/report-aggregate.mjs").read_text(encoding="utf-8")
+    styles = (ROOT / "web/styles.css").read_text(encoding="utf-8")
+    assert 'fetch("/cloud/reports/delete"' in reports
+    assert 'preview.textContent = "在线预览"' in reports
+    assert 'download.textContent = "下载"' in reports
+    assert 'remove.textContent = "删除"' in reports
+    assert ".cloud-report-row" in styles and ".cloud-report-actions" in styles
+
+
+def test_empty_ble_auth_preferences_migrate_to_the_default_key():
+    run_node(r'''
+globalThis.window={SMARTLOCK_CLOUD:null,localStorage:{getItem(){return null},setItem(){}}};
+const {DEFAULT_BLE_AUTH_KEY,readSharedBleConnection,writeSharedBleConnection}=await import("./web/persistence.mjs");
+const empty={getItem(){return JSON.stringify({authKey:"",keyword:"LOCK001"})},setItem(){}};
+if(readSharedBleConnection(empty).authKey!==DEFAULT_BLE_AUTH_KEY) throw new Error("empty saved key did not migrate");
+const writes=[];const storage={getItem(){return null},setItem(key,value){writes.push(JSON.parse(value))}};
+if(writeSharedBleConnection({authKey:""},storage).authKey!==DEFAULT_BLE_AUTH_KEY) throw new Error("empty new key did not default");
+if(writes[0].authKey!==DEFAULT_BLE_AUTH_KEY) throw new Error("default key was not persisted");
+''')

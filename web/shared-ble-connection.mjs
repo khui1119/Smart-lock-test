@@ -1,6 +1,6 @@
 import { scopedStorageKey } from "./storage-scope.mjs";
 import { bindBleAuthKeyHistory } from "./ble-auth-key-history.mjs";
-import { readSharedBleConnection, writeSharedBleConnection } from "./persistence.mjs";
+import { DEFAULT_BLE_AUTH_KEY, readSharedBleConnection, writeSharedBleConnection } from "./persistence.mjs";
 
 const cards = [...document.querySelectorAll("[data-shared-ble-connection]")];
 const SHARED_BLE_SESSION_STORAGE_KEY = scopedStorageKey("protocolAutomationSharedBleSessionV1");
@@ -118,11 +118,12 @@ window.addEventListener("shared-ble-connection-sync-request", () => {
   }
 });
 const restored = readSharedBleConnection();
+writeSharedBleConnection(restored);
 if (restored.address) devices = [{ address: restored.address, name: "上次选择的设备" }];
 renderDevices(restored.address || "");
 cards.forEach((card) => {
   field(card, "keyword").value = restored.keyword || "";
-  field(card, "auth").value = restored.authKey || "";
+  field(card, "auth").value = restored.authKey || DEFAULT_BLE_AUTH_KEY;
   field(card, "timeout").value = restored.timeout || 8;
   field(card, "device").value = restored.address || "";
 });

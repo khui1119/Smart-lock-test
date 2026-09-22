@@ -15,7 +15,7 @@
   },
   "ble": {
     "searchSn": "",
-    "authKey": "",
+    "authKey": "01234567890123456789012345678901",
     "timeout": 5,
     "scanTimeout": 8,
     "network": {

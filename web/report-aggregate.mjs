@@ -4,6 +4,64 @@ const MAX_BINARY_TOTAL_BYTES = 70 * 1024 * 1024;
 const byId = (id) => document.getElementById(id);
 let cloudReportsLoaded = false;
 
+const formatFileSize = (bytes) => bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+const formatReportTime = (seconds) => new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" }).format(new Date(seconds * 1000));
+
+async function deleteCloudReport(file, button) {
+  if (!globalThis.confirm(`确定删除“${file.name}”吗？删除后无法恢复。`)) return;
+  button.disabled = true;
+  try {
+    const response = await fetch("/cloud/reports/delete", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path: file.path }),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || result.ok === false) throw new Error(result.error || "报告删除失败");
+    await loadCloudReports();
+  } catch (error) {
+    byId("cloudReportsStatus").textContent = error.message || "报告删除失败，请重试";
+    button.disabled = false;
+  }
+}
+
+function renderCloudReport(file) {
+  const item = document.createElement("li");
+  const badge = document.createElement("span");
+  const info = document.createElement("div");
+  const name = document.createElement("strong");
+  const detail = document.createElement("small");
+  const actions = document.createElement("div");
+  const download = document.createElement("a");
+  const remove = document.createElement("button");
+  const extension = file.name.includes(".") ? file.name.split(".").pop().toUpperCase() : "FILE";
+  item.className = "cloud-report-row";
+  badge.className = "cloud-report-type";
+  badge.textContent = extension.slice(0, 5);
+  info.className = "cloud-report-info";
+  name.textContent = file.name;
+  name.title = file.name;
+  detail.textContent = `${file.path !== file.name ? `${file.path} · ` : ""}${formatReportTime(file.modified)} · ${formatFileSize(file.size)}`;
+  info.append(name, detail);
+  actions.className = "cloud-report-actions";
+  if (file.previewable) {
+    const preview = document.createElement("a");
+    preview.href = file.url;
+    preview.textContent = "在线预览";
+    preview.target = "_blank";
+    preview.rel = "noopener";
+    actions.append(preview);
+  }
+  download.href = file.downloadUrl;
+  download.textContent = "下载";
+  download.download = file.name;
+  remove.type = "button";
+  remove.className = "cloud-report-delete";
+  remove.textContent = "删除";
+  remove.addEventListener("click", () => deleteCloudReport(file, remove));
+  actions.append(download, remove);
+  item.append(badge, info, actions);
+  return item;
+}
+
 async function loadCloudReports() {
   const panel = byId("cloudReportsPanel");
   if (!panel || !globalThis.SMARTLOCK_CLOUD) return;
@@ -16,18 +74,14 @@ async function loadCloudReports() {
     const result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(result.error || "云端报告加载失败");
     list.replaceChildren();
-    for (const file of result.files || []) {
-      const item = document.createElement("li");
-      const link = document.createElement("a");
-      link.href = file.url;
-      link.textContent = file.name;
-      link.target = "_blank";
-      link.rel = "noopener";
-      if (!file.name.toLowerCase().endsWith(".html")) link.download = file.name;
-      item.append(link);
-      list.append(item);
+    for (const file of result.files || []) list.append(renderCloudReport(file));
+    if (!list.children.length) {
+      const empty = document.createElement("li");
+      empty.className = "cloud-report-empty";
+      empty.textContent = "暂无报告。完成测试并生成报告后，会显示在这里。";
+      list.append(empty);
     }
-    status.textContent = list.children.length ? `共 ${list.children.length} 个报告` : "当前账号暂无云端报告";
+    status.textContent = result.files?.length ? `共 ${result.files.length} 个报告，按生成时间倒序排列` : "当前账号暂无云端报告";
     cloudReportsLoaded = true;
   } catch (error) { status.textContent = error.message || "云端报告加载失败，请重试"; }
 }

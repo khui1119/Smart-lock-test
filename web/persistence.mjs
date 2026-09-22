@@ -6,6 +6,7 @@ const BLE_AUTH_KEY_HISTORY_LIMIT = 12;
 const BLE_RESOURCE_DB_NAME = scopedStorageKey("protocolAutomationBleResources");
 const BLE_RESOURCE_STORE_NAME = "resources";
 const BLE_RESOURCE_DB_VERSION = 1;
+export const DEFAULT_BLE_AUTH_KEY = "01234567890123456789012345678901";
 let pageConfigScope = "default";
 const cloudMode = () => Boolean(window.SMARTLOCK_CLOUD);
 const bytesToBase64 = (bytes) => { let out = ""; const chunk = 0x8000; for (let i = 0; i < bytes.length; i += chunk) out += String.fromCharCode(...bytes.subarray(i, i + chunk)); return btoa(out); };
@@ -50,7 +51,8 @@ export function restorePersistentFields(fields) {
     if (!values || typeof values !== "object" || Array.isArray(values)) return;
     fields.forEach((field) => {
       if (Object.prototype.hasOwnProperty.call(values, field.id)) {
-        field.value = String(values[field.id] ?? "");
+        const value = String(values[field.id] ?? "");
+        field.value = ["bleAuthKey", "blePerformanceAuthKey"].includes(field.id) && !value.trim() ? DEFAULT_BLE_AUTH_KEY : value;
       }
     });
   } catch (error) {
@@ -91,7 +93,7 @@ export function readSharedBleConnection(storage = window.SMARTLOCK_STORAGE || wi
     return {
       keyword: String(value.keyword || ""),
       address: String(value.address || ""),
-      authKey: String(value.authKey || ""),
+      authKey: String(value.authKey || DEFAULT_BLE_AUTH_KEY),
       timeout: Number(value.timeout) || 8,
     };
   } catch (error) {
@@ -105,7 +107,7 @@ export function writeSharedBleConnection(value, storage = window.SMARTLOCK_STORA
   const normalized = {
     keyword: String(value?.keyword || "").trim(),
     address: String(value?.address || ""),
-    authKey: String(value?.authKey || "").trim(),
+    authKey: String(value?.authKey || DEFAULT_BLE_AUTH_KEY).trim(),
     timeout: Number(value?.timeout) || 8,
   };
   try {

@@ -416,14 +416,22 @@ class HubHandler(BaseHTTPRequestHandler):
         self.reply(b"", status=302, content_type="text/plain; charset=utf-8", headers={"Location": location})
 
     def serve_download(self, path: Path, filename: str):
+        from urllib.parse import quote
+        fallback = "report" + path.suffix.lower()
+        ascii_name = filename if re.fullmatch(r"[A-Za-z0-9._ -]{1,150}", filename) else fallback
+        disposition = f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(filename, safe='')}"
+        return self.serve_file(path, "application/octet-stream", {"Content-Disposition": disposition}, "private, no-cache")
+
+    def serve_file(self, path: Path, content_type: str, headers: dict | None = None, cache_control: str = "no-store"):
         self.send_response(200)
-        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(path.stat().st_size))
-        self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
-        self.send_header("Cache-Control", "private, no-cache")
+        self.send_header("Cache-Control", cache_control)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Frame-Options", "DENY")
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
         self.end_headers()
         with path.open("rb") as source:
             while chunk := source.read(1024 * 1024):
@@ -527,14 +535,36 @@ class HubHandler(BaseHTTPRequestHandler):
             owner = self.target_user(user)
             root = self.hub.root / "reports" / str(owner)
             from urllib.parse import quote
-            files = sorted((p for p in root.rglob("*") if p.is_file()), key=lambda p: p.stat().st_mtime, reverse=True)[:150]
-            return self.json({"ok": True, "files": [{"name": p.name, "url": "/reports/" + quote(p.relative_to(root).as_posix()) + (f"?user={owner}" if owner != user else "")} for p in files if p.is_file() and p.suffix != ".partial"]})
+            files = sorted((p for p in root.rglob("*") if p.is_file() and p.suffix != ".partial"), key=lambda p: p.stat().st_mtime, reverse=True)[:150]
+            values = []
+            previewable = {".html", ".htm", ".md", ".txt", ".json", ".csv", ".log", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".pdf"}
+            for report in files:
+                relative = report.relative_to(root).as_posix()
+                query = f"user={owner}" if owner != user else ""
+                url = "/reports/" + quote(relative)
+                values.append({"name": report.name, "path": relative, "url": url + ("?" + query if query else ""),
+                               "downloadUrl": url + "?" + (query + "&" if query else "") + "download=1",
+                               "previewable": report.suffix.lower() in previewable, "size": report.stat().st_size,
+                               "modified": int(report.stat().st_mtime)})
+            return self.json({"ok": True, "files": values})
+        if path == "/cloud/reports/delete" and method == "POST":
+            relative = body.get("path")
+            if not isinstance(relative, str) or not relative or len(relative) > 500:
+                raise HubError("报告路径无效")
+            root = self.hub.root / "reports" / str(user)
+            target = safe_report_path(root, relative)
+            if not target.is_file() or target.suffix == ".partial":
+                raise HubError("报告不存在", 404)
+            target.unlink()
+            return self.json({"ok": True})
         if path.startswith("/reports/") and method == "GET":
             root = self.hub.root / "reports" / str(self.target_user(user))
             target = safe_report_path(root, unquote(path[len("/reports/"):]))
             if not target.is_file() or target.suffix == ".partial":
                 raise HubError("报告不存在", 404)
-            return self.reply(target.read_bytes(), content_type=self.mime(target), headers={
+            if parse_qs(urlsplit(self.path).query).get("download") == ["1"]:
+                return self.serve_download(target, target.name)
+            return self.serve_file(target, self.mime(target), {
                 "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
             })
         if path == "/downloads/DeviceTestBridge.exe" and method == "GET":

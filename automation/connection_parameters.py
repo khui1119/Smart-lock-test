@@ -5,6 +5,8 @@ from typing import Any
 import mqtt_protocol as protocol
 
 
+DEFAULT_BLE_AUTH_KEY = "01234567890123456789012345678901"
+
 MQTT_CONNECTION_PARAMETER_SCHEMA: tuple[dict[str, Any], ...] = (
     {"key": "host", "label": "MQTT 地址", "required": True},
     {"key": "port", "label": "MQTT 端口", "required": True, "default": 1883},
@@ -18,7 +20,7 @@ MQTT_CONNECTION_PARAMETER_SCHEMA: tuple[dict[str, Any], ...] = (
 BLE_CONNECTION_PARAMETER_SCHEMA: tuple[dict[str, Any], ...] = (
     {"key": "keyword", "label": "设备 SN/名称", "required": False},
     {"key": "address", "label": "扫描到的设备", "required": False},
-    {"key": "authKey", "label": "认证秘钥", "required": True, "sensitive": True},
+    {"key": "authKey", "label": "认证秘钥", "required": True, "sensitive": True, "default": DEFAULT_BLE_AUTH_KEY},
     {"key": "timeout", "label": "等待回复秒数", "required": True, "default": 8},
 )
 
@@ -85,7 +87,7 @@ def normalize_ble_connection(value: Any) -> dict[str, Any]:
         {
             "address": str(value.get("address") or "").strip(),
             "scanSn": str(value.get("scanSn") or value.get("snSearch") or "").strip(),
-            "authKey": str(value.get("authKey") or "").strip(),
+            "authKey": str(value.get("authKey") or DEFAULT_BLE_AUTH_KEY).strip(),
             "timeout": _integer(value.get("timeout"), name="BLE 等待回复秒数", default=8, minimum=1, maximum=60),
             "scanTimeout": _integer(value.get("scanTimeout"), name="BLE 扫描超时秒数", default=8, minimum=1, maximum=60),
         }
