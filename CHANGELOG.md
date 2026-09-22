@@ -1263,6 +1263,7 @@
 
 - 云端后端发布为 `devicetest-server.pyz`，前端发布为 `devicetest-web.zip`，服务端直接读取 ZIP 静态资源。
 - 新增首次部署包、日常更新包和独立设备桥更新包；日常更新不包含 `server.toml`、`data`、`master.key`、数据库或 `DeviceTestBridge.exe`。
+- 启动脚本的配置检查、数据库检查和服务启动均优先使用 pyz；部署手册补全设备桥更新、重启和程序回滚命令。
 - 启动脚本继续支持 `start`、`stop`、`restart`、`status` 和前台启动，部署文档补充更新、设备桥升级和回滚流程。
 
 # 2026-09-22

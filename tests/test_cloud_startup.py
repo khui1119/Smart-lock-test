@@ -30,3 +30,4 @@ def test_start_file_manages_pid_log_and_service_lifecycle():
     assert 'restart) stop_service; start_service' in script
     assert 'status)' in script
     assert 'nohup "$SMARTLOCK_PYTHON"' in script
+    assert 'exec "$SMARTLOCK_PYTHON" "$SMARTLOCK_SERVER" --config "$SMARTLOCK_CONFIG"' in script

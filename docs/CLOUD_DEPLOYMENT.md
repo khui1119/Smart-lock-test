@@ -105,13 +105,7 @@ bash start_server.sh stop
 tail -n 100 data/cloud.log
 ```
 
-## 日常更新、设备桥更新与回滚
-
-日常更新只上传并解压 `devicetest-daily-update.zip`，然后执行 `bash start_server.sh restart`。更新包不包含 `config/server.toml`、`data/`、MySQL 数据库或设备桥，服务器上的持久数据不会被覆盖或删除。设备桥更新单独上传 `devicetest-device-bridge-update.zip`，替换 `downloads/DeviceTestBridge.exe` 后用户重新下载；前后端日常更新无需重复上传设备桥。
-
-更新前按下方命令备份配置、数据和数据库；回滚时停止服务，恢复对应版本的 `devicetest-server.pyz`、`devicetest-web.zip`、`start_server.sh`，再恢复 `config/server.toml`、`data/` 和 MySQL 备份，最后执行 `bash start_server.sh start` 并检查 `/health`。
-
-## 更新平台
+## 日常更新
 
 先上传新版 `devicetest-daily-update.zip`。服务器上执行：
 
@@ -119,6 +113,7 @@ tail -n 100 data/cloud.log
 cd /www/websites/DeviceTest
 backup_dir="$HOME/DeviceTest-backup-$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$backup_dir"
+cp devicetest-server.pyz devicetest-web.zip start_server.sh requirements-cloud.txt "$backup_dir/"
 cp config/server.toml "$backup_dir/server.toml"
 tar -czf "$backup_dir/data.tgz" data
 mysqldump --single-transaction --skip-lock-tables --protocol=TCP -h 127.0.0.1 -P 3306 -u device_test_app -p device_test > "$backup_dir/device_test.sql"
@@ -135,4 +130,51 @@ bash start_server.sh restart
 curl --fail http://127.0.0.1:8766/health
 ```
 
-覆盖更新不会删除现有 `config/server.toml`、MySQL 数据和 `data`。本次新增云端 MQTT 依赖 `paho-mqtt`，因此更新时不能省略依赖安装。更新后浏览器按 `Ctrl+F5`；新版设备桥已包含在平台下载入口中，用户重新下载安装即可升级。
+日常更新包只含后端 pyz、前端 ZIP、启动脚本和依赖清单，不含 `config/server.toml`、`data/`、`master.key`、MySQL 数据或 `DeviceTestBridge.exe`。覆盖解压不会删除这些持久内容。更新后浏览器按 `Ctrl+F5`。
+
+## 设备桥更新
+
+上传 `devicetest-device-bridge-update.zip` 后执行：
+
+```bash
+cd /www/websites/DeviceTest
+bridge_backup="$HOME/DeviceTestBridge-$(date +%Y%m%d-%H%M%S).exe"
+cp downloads/DeviceTestBridge.exe "$bridge_backup"
+bridge_update_dir="$(mktemp -d)"
+python3 -m zipfile -e ~/devicetest-device-bridge-update.zip "$bridge_update_dir"
+install -m 0644 "$bridge_update_dir/downloads/DeviceTestBridge.exe" downloads/DeviceTestBridge.exe
+rm -rf "$bridge_update_dir"
+```
+
+服务按请求读取独立设备桥文件，无需重启。用户重新从 `/downloads/DeviceTestBridge.exe` 下载即可升级。前后端日常更新无需重复上传设备桥。
+
+## 重启
+
+```bash
+cd /www/websites/DeviceTest
+bash start_server.sh restart
+bash start_server.sh status
+curl --fail http://127.0.0.1:8766/health
+```
+
+## 回滚
+
+日常更新失败时，用更新前输出的 `backup_dir` 恢复程序文件。正常程序回滚不恢复 `config/server.toml`、`data/` 或 MySQL：
+
+```bash
+cd /www/websites/DeviceTest
+bash start_server.sh stop
+cp "$backup_dir"/devicetest-server.pyz "$backup_dir"/devicetest-web.zip .
+cp "$backup_dir"/start_server.sh "$backup_dir"/requirements-cloud.txt .
+.venv-cloud/bin/python -m pip install -r requirements-cloud.txt
+bash start_server.sh start
+curl --fail http://127.0.0.1:8766/health
+```
+
+设备桥回滚无需重启服务：
+
+```bash
+install -m 0644 "$bridge_backup" /www/websites/DeviceTest/downloads/DeviceTestBridge.exe
+```
+
+只有数据库或持久数据确实发生不兼容变更时，才停止服务并成套恢复 `server.toml`、`data.tgz` 和 `device_test.sql`；恢复前先保留故障现场副本，避免覆盖较新的业务数据。

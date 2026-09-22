@@ -116,5 +116,9 @@ case "$command" in
         fi;;
     *)
         check_runtime; umask 077
-        exec "$SMARTLOCK_PYTHON" -u "$SMARTLOCK_ROOT/cloud_server.py" --config "$SMARTLOCK_CONFIG" "$@";;
+        if [ -f "$SMARTLOCK_SERVER" ]; then
+            exec "$SMARTLOCK_PYTHON" "$SMARTLOCK_SERVER" --config "$SMARTLOCK_CONFIG" --web-zip "$SMARTLOCK_WEB" --bridge-path "$SMARTLOCK_BRIDGE" "$@"
+        else
+            exec "$SMARTLOCK_PYTHON" -u "$SMARTLOCK_ROOT/cloud_server.py" --config "$SMARTLOCK_CONFIG" --bridge-path "$SMARTLOCK_BRIDGE" "$@"
+        fi;;
 esac
