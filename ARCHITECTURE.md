@@ -1,4 +1,4 @@
-> 当前云端存储：`cloud_settings.py` 读取 TOML，`cloud_database.py` 提供 MySQL 5.7 兼容适配与离线 SQLite 后端，`cloud_content.py` 管理加密配置、公共/个人用例、公共型号、资源和结果。`start_server.sh` 直接启动 Python 服务。Windows 为执行与临时缓存节点，配置正式来源为云端；整批网页编排尚未迁出浏览器。详见 `docs/CLOUD_DEPLOYMENT.md`。
+> 当前云端存储：`cloud_settings.py` 读取 TOML，`cloud_database.py` 提供 MySQL 5.7 兼容适配与离线 SQLite 后端，`cloud_content.py` 管理加密配置、公共/个人用例、公共型号、资源和结果。`start_server.sh` 直接启动 Python 服务。MQTT 在云服务器执行；Windows 设备桥只承接 BLE、串口和其他本机硬件请求。详见 `docs/CLOUD_DEPLOYMENT.md`。
 
 # 项目结构
 
@@ -8,7 +8,7 @@
 ## 后端
 
 - `cloud_server.py` / `automation/cloud_hub.py`：云端登录、配对、请求分发、状态和报告存储；MySQL 使用 PyMySQL，加密使用 PyCryptodome，不启动设备运行模块。
-- `windows_executor.py` / `automation/cloud_protocol.py`：Windows 主动轮询执行端，共用 API 白名单与报告传输边界。执行端启动独立的回环 HTTP 服务，复用原有运行时；每个绑定使用独立数据目录。
+- `windows_executor.py` / `automation/cloud_protocol.py`：单文件 Windows 设备桥，通过 `devicetest://` 接收网页的一次性授权并主动轮询云端；启动独立回环服务执行 BLE、串口等本机硬件 API。
 - 请求队列暂存内存且只领取一次；MySQL 保存账号、绑定、最近请求元数据与加密业务文档，SQLite 仅供显式离线模式与旧库迁移。已领取请求断线后状态未知，不自动重发。协议批次仍由网页编排，需要保持页面运行。
 
 - `mqtt_visual_runner.py`：HTTP 路由、MQTT 执行和 MQTT 监听会话，只负责服务入口与模块组装。
@@ -36,7 +36,7 @@
 
 - `web/cloud.html` / `cloud-ui.mjs`：独立登录入口，已有会话或登录成功后直接进入测试平台。
 - `web/workspace-shell.js`：首屏即绑定左侧工作区导航，避免等待测试模块初始化后才能切换菜单。
-- `web/platform-cloud.mjs`：测试平台内的账号、执行端配对和管理员用户维护；云端报告按需加载到报告汇总页。
+- `web/platform-cloud.mjs`：测试平台内的账号、设备桥下载/一键连接和管理员用户维护；云端报告按需加载到报告汇总页。
 - `web/cloud-session.js`：测试页面请求绑定与云端配置保存；`storage-scope.mjs` 隔离不同账号和执行端的浏览器数据。
 
 - `web/app.js`：页面状态、DOM 渲染和测试流程编排。

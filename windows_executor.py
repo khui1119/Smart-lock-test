@@ -10,12 +10,13 @@ import re
 import secrets
 import shutil
 import socket
+import sys
 import threading
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from automation.cloud_protocol import MAX_BODY, REPORT_ROUTES, VERSION, allowed_request, collect_report_files, json_bytes
 
@@ -82,6 +83,50 @@ def prepare_data(root: Path):
 
 
 _PROFILE_CACHE_LOCK = threading.Lock()
+
+
+def message_box(message: str, title: str = "DeviceTest 设备桥", error: bool = False) -> None:
+    if os.name == "nt":
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, message, title, 0x10 if error else 0x40)
+    else:
+        print(message, file=sys.stderr if error else sys.stdout)
+
+
+def install_bridge() -> Path:
+    """Install for the current Windows user and register the devicetest URI scheme."""
+    if os.name != "nt" or not getattr(sys, "frozen", False):
+        raise RuntimeError("设备桥安装仅支持打包后的 Windows EXE")
+    import winreg
+    install_dir = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "DeviceTest"
+    target = install_dir / "DeviceTestBridge.exe"
+    install_dir.mkdir(parents=True, exist_ok=True)
+    source = Path(sys.executable).resolve()
+    if source != target.resolve():
+        shutil.copy2(source, target)
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\devicetest") as key:
+        winreg.SetValueEx(key, "", 0, winreg.REG_SZ, "URL:DeviceTest Protocol")
+        winreg.SetValueEx(key, "URL Protocol", 0, winreg.REG_SZ, "")
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\devicetest\shell\open\command") as key:
+        winreg.SetValueEx(key, "", 0, winreg.REG_SZ, f'"{target}" "%1"')
+    return target
+
+
+def parse_connect_uri(uri: str) -> tuple[str, str]:
+    parsed = urlsplit(uri)
+    if parsed.scheme.lower() != "devicetest" or parsed.netloc.lower() != "connect" or parsed.path not in {"", "/"}:
+        raise ValueError("无效的设备桥启动链接")
+    values = parse_qs(parsed.query, strict_parsing=True)
+    if set(values) != {"server", "code"} or len(values["server"]) != 1 or len(values["code"]) != 1:
+        raise ValueError("设备桥启动链接缺少连接信息")
+    cloud = values["server"][0].rstrip("/")
+    code = values["code"][0].strip()
+    endpoint = urlsplit(cloud)
+    if endpoint.scheme not in {"http", "https"} or not endpoint.hostname or endpoint.path or endpoint.query or endpoint.fragment or endpoint.username or endpoint.password:
+        raise ValueError("云端地址无效")
+    if not re.fullmatch(r"[A-Fa-f0-9]{12}", code):
+        raise ValueError("一次性授权已损坏，请返回网页重新连接")
+    return cloud, code.upper()
 
 
 def run_executor(cloud: str, token: str, data_dir: Path):
@@ -151,11 +196,23 @@ def run_executor(cloud: str, token: str, data_dir: Path):
 
 def main():
     parser = argparse.ArgumentParser(description="智能锁 Windows 本地执行端")
+    parser.add_argument("uri", nargs="?", help=argparse.SUPPRESS)
     parser.add_argument("--cloud", help="云端地址，例如 http://服务器IP:8080")
     parser.add_argument("--pair", action="store_true", help="重新输入配对码")
     parser.add_argument("--name", default=socket.gethostname())
     parser.add_argument("--data-dir", type=Path, default=Path(__file__).parent / "runtime_data" / "executor")
     args = parser.parse_args()
+    if getattr(sys, "frozen", False) and not args.uri:
+        try:
+            install_bridge()
+            message_box("设备桥已安装。请返回网页，点击“连接本机设备”。")
+        except Exception as exc:
+            message_box(f"设备桥安装失败：{exc}", error=True)
+        return
+    uri_connection = parse_connect_uri(args.uri) if args.uri else None
+    if uri_connection and getattr(sys, "frozen", False):
+        install_bridge()
+        args.data_dir = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "DeviceTest" / "runtime_data"
     args.data_dir = args.data_dir.resolve()
     args.data_dir.mkdir(parents=True, exist_ok=True)
     # An OS lock is released automatically after a crash; two instances cannot share credentials/data.
@@ -179,14 +236,17 @@ def main():
             parser.error("此目录的执行端已运行")
     credentials = args.data_dir / "cloud-agent.json"
     saved = json.loads(credentials.read_text(encoding="utf-8")) if credentials.is_file() else {}
-    cloud = (args.cloud or saved.get("cloud") or input("云端地址: ").strip()).rstrip("/")
+    cloud = (uri_connection[0] if uri_connection else args.cloud or saved.get("cloud") or input("云端地址: ").strip()).rstrip("/")
     parsed = urlsplit(cloud)
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.path or parsed.query or parsed.fragment or parsed.username:
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.path or parsed.query or parsed.fragment or parsed.username or parsed.password:
         parser.error("请输入 http(s)://服务器IP:端口，不含路径或账号")
-    token = saved.get("token") if saved.get("cloud") == cloud and not args.pair else None
+    token = None if uri_connection else saved.get("token") if saved.get("cloud") == cloud and not args.pair else None
     if not token:
-        import getpass
-        code = getpass.getpass("网页中的一次性配对码: ").strip()
+        if uri_connection:
+            code = uri_connection[1]
+        else:
+            import getpass
+            code = getpass.getpass("网页中的一次性配对码: ").strip()
         status, value = request_json(cloud + "/bridge/enroll", {"code": code, "name": args.name, "version": VERSION})
         if status != 200:
             parser.error(value.get("error", "配对失败"))
@@ -201,4 +261,10 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as exc:
+        if getattr(sys, "frozen", False):
+            message_box(f"设备桥启动失败：{exc}", error=True)
+        else:
+            raise

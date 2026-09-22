@@ -2,7 +2,7 @@
 
 MQTT/BLE 内置密码权限用例每轮生成一组不重复的 6 位随机测试密码，同一轮的添加、查询、更新、替换、删除及回查复用对应值，重新开始测试时重新生成。实际密码随请求与结果保存，云端模式保存在当前用户的云端记录中。自定义用例填写的密码、连接认证凭据及非法格式负例保持原样；蓝牙/指纹凭证不作为密码随机化。
 
-云端部署：支持 Python 3.11＋MySQL、可编辑的 `config/server.toml` 和 `bash start_server.sh` 启动文件，无需 Docker。账号、公共/个人用例、连接配置及请求结果集中保存云端，每人配对自己的 Windows 执行端。详细步骤见 [云端部署说明](docs/CLOUD_DEPLOYMENT.md)。当前完整协议批次仍需保持网页与执行端运行。
+云端部署：支持 Python 3.11＋MySQL、可编辑的 `config/server.toml` 和 `bash start_server.sh`，无需 Docker。账号、用例、配置和报告保存在云端；MQTT 由云服务器执行。BLE 与串口通过页面下载的轻量 Windows 设备桥访问用户身边的硬件，无需安装 Python 或手动输入配对码。详细步骤见 [云端部署说明](docs/CLOUD_DEPLOYMENT.md)。
 
 ESP32 脱机 BLE：手机配置与下载原始记录，电脑导入生成 HTML/MD/JSON，多选记录可生成总 XLSX；使用流程、安全限制与合成样本见 [脱机测试说明](docs/BLE_OFFLINE.md)。
 

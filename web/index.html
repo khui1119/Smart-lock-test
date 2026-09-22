@@ -30,10 +30,15 @@
           <h1 id="pageTitle">MQTT 协议测试面板</h1>
           <p id="subtitle">选择测试项，一次执行，简洁看结果</p>
         </div>
-        <button type="button" id="cloudAccountButton" class="cloud-account-button hidden" aria-haspopup="dialog" aria-controls="cloudAccountDialog">
-          <span id="cloudOnlineDot" class="cloud-online-dot" aria-hidden="true"></span>
-          <span id="cloudAccountName">平台账号</span>
-        </button>
+        <div class="cloud-topbar-actions">
+          <button type="button" id="deviceBridgeButton" class="cloud-account-button hidden" aria-haspopup="dialog" aria-controls="deviceBridgeDialog">
+            <span id="deviceBridgeDot" class="cloud-online-dot" aria-hidden="true"></span>
+            <span id="deviceBridgeLabel">连接本机设备</span>
+          </button>
+          <button type="button" id="cloudAccountButton" class="cloud-account-button hidden" aria-haspopup="dialog" aria-controls="cloudAccountDialog">
+            <span id="cloudAccountName">平台账号</span>
+          </button>
+        </div>
       </header>
 
       <div id="protocolWorkspace">
@@ -1077,14 +1082,8 @@
         <article class="panel cloud-user-panel" aria-labelledby="cloudUserPanelTitle">
           <header class="cloud-user-header">
             <div><span class="section-kicker">ACCOUNT MANAGEMENT</span><h2 id="cloudUserPanelTitle">用户管理</h2><p>创建测试账号、分配角色并维护登录密码。</p></div>
-            <button id="openCreateCloudUser" type="button" class="primary">新增用户</button>
+            <div class="cloud-user-header-actions"><button id="refreshCloudUsers" type="button">刷新列表</button><button id="openCreateCloudUser" type="button" class="primary">新增用户</button></div>
           </header>
-          <div class="cloud-user-overview" aria-label="用户统计">
-            <div><span>全部用户</span><strong id="cloudUserTotal">—</strong></div>
-            <div><span>管理员</span><strong id="cloudAdminTotal">—</strong></div>
-            <div><span>测试人员</span><strong id="cloudTesterTotal">—</strong></div>
-            <button id="refreshCloudUsers" type="button">刷新列表</button>
-          </div>
           <div class="cloud-user-list-head" aria-hidden="true"><span>用户</span><span>角色</span><span>操作</span></div>
           <div id="cloudUsers" class="cloud-user-list" role="list"></div>
           <p id="cloudUsersMessage" class="cloud-list-message" role="status" aria-live="polite"></p>
@@ -1175,11 +1174,19 @@
       </dialog>
       <dialog id="cloudAccountDialog" class="cloud-account-dialog" aria-labelledby="cloudAccountTitle">
         <div class="cloud-account-card">
-          <header class="cloud-section-head"><h2 id="cloudAccountTitle">账号与设备连接</h2><button id="closeCloudAccountDialog" type="button" class="dialog-close" aria-label="关闭账号与设备连接">×</button></header>
-          <dl class="cloud-account-details"><dt>当前账号</dt><dd id="cloudAccountValue">—</dd><dt>执行电脑</dt><dd id="cloudAgentValue">尚未配对</dd><dt>连接状态</dt><dd id="cloudConnectionValue">检查中</dd></dl>
-          <div class="cloud-pair-box"><div><strong>连接这台 Windows 电脑</strong><p id="cloudPairHint">运行设备测试时，先启动 Windows 执行端，再生成配对码。</p></div><button id="cloudPairButton" type="button">生成配对码</button><output id="cloudPairCode" hidden></output></div>
+          <header class="cloud-section-head"><h2 id="cloudAccountTitle">账号信息</h2><button id="closeCloudAccountDialog" type="button" class="dialog-close" aria-label="关闭账号信息">×</button></header>
+          <dl class="cloud-account-details"><dt>当前账号</dt><dd id="cloudAccountValue">—</dd><dt>账号角色</dt><dd id="cloudAccountRole">—</dd></dl>
           <p id="cloudAccountMessage" class="cloud-inline-message" role="status" aria-live="polite"></p>
           <footer class="cloud-account-actions"><button id="cloudLogoutButton" type="button">退出登录</button></footer>
+        </div>
+      </dialog>
+      <dialog id="deviceBridgeDialog" class="cloud-account-dialog" aria-labelledby="deviceBridgeTitle">
+        <div class="cloud-account-card">
+          <header class="cloud-section-head"><div><h2 id="deviceBridgeTitle">本机设备连接</h2><p>BLE 和串口测试需要设备桥访问这台电脑上的硬件。</p></div><button id="closeDeviceBridgeDialog" type="button" class="dialog-close" aria-label="关闭本机设备连接">×</button></header>
+          <dl class="cloud-account-details"><dt>当前状态</dt><dd id="deviceBridgeStatus">未连接</dd><dt>当前电脑</dt><dd id="deviceBridgeComputer">—</dd></dl>
+          <ol class="device-bridge-steps"><li>下载并运行一次设备桥，完成自动安装。</li><li>返回页面，点击“连接本机设备”。</li><li>连接成功后即可运行 BLE 和串口测试。</li></ol>
+          <p id="deviceBridgeMessage" class="cloud-inline-message" role="status" aria-live="polite"></p>
+          <footer class="cloud-account-actions"><a class="button" href="/downloads/DeviceTestBridge.exe" download>下载设备桥</a><button id="connectDeviceBridge" type="button" class="primary">连接本机设备</button></footer>
         </div>
       </dialog>
       </main>

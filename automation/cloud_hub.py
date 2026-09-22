@@ -64,6 +64,8 @@ class Hub:
         self.pairings: dict[str, tuple[int, float]] = {}
         self.online: dict[str, tuple[str, float]] = {}
         self.jobs: dict[str, Job] = {}
+        self.mqtt_sessions: dict[str, int] = {}
+        self.listen_sessions: dict[str, int] = {}
         self.attempts: dict[str, list[float]] = {}
         self.db.initialize(recover=recover)
         try:
@@ -512,6 +514,13 @@ class HubHandler(BaseHTTPRequestHandler):
             return self.reply(target.read_bytes(), content_type=self.mime(target), headers={
                 "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
             })
+        if path == "/downloads/DeviceTestBridge.exe" and method == "GET":
+            target = Path(__file__).resolve().parents[1] / "downloads" / "DeviceTestBridge.exe"
+            if not target.is_file():
+                raise HubError("设备桥安装包尚未部署", 404)
+            return self.reply(target.read_bytes(), content_type="application/octet-stream", headers={
+                "Content-Disposition": 'attachment; filename="DeviceTestBridge.exe"'
+            })
         if path.startswith("/cloud/"):
             return self.cloud_api(user, path, method, body)
         if path.startswith("/api/"):
@@ -582,6 +591,15 @@ class HubHandler(BaseHTTPRequestHandler):
 
     def managed_api(self, user, path, method, body):
         """Cloud-owned data never falls back to the connected computer's files."""
+        mqtt_paths = {
+            "/api/build", "/api/run", "/api/mqtt/concurrent-query", "/api/mqtt/session/start",
+            "/api/mqtt/session/stop", "/api/listen", "/api/listen/start", "/api/listen/poll",
+            "/api/listen/stop", "/api/report",
+        }
+        if path in mqtt_paths:
+            if method != "POST":
+                raise HubError("接口请求方式无效", 405)
+            return self.cloud_mqtt_api(user, path, body)
         with self.hub.cv:
             content = self.hub.content
             if path == "/api/custom-cases/load" and method == "POST":
@@ -607,6 +625,56 @@ class HubHandler(BaseHTTPRequestHandler):
                 return {"presets": BLE_PRESETS, "safeBatch": [case["id"] for case in cases if case["defaultSelected"] and case["direction"] != "event"],
                         "cases": cases, "firmwareProfiles": ble_firmware_profiles_payload()}
         return None
+
+    def cloud_mqtt_api(self, user: int, path: str, body: dict):
+        """Execute MQTT on the cloud host; BLE and serial requests still use the on-demand bridge."""
+        from automation import mqtt_service
+        try:
+            if path == "/api/build":
+                message = mqtt_service.build_message(body)
+                return {"ok": True, "topic": message.topic, "payload": message.payload, "json": message.json()}
+            if path == "/api/mqtt/session/start":
+                result = mqtt_service.start_mqtt_batch_session(body, mqtt_service.import_paho())
+                with self.hub.cv:
+                    self.hub.mqtt_sessions[result["sessionId"]] = user
+                return result
+            if path in {"/api/run", "/api/mqtt/concurrent-query"}:
+                session_id = str(body.get("mqttSessionId") or "")
+                if session_id:
+                    with self.hub.cv:
+                        if self.hub.mqtt_sessions.get(session_id) != user:
+                            raise HubError("MQTT 会话不存在或不属于当前账号", 404)
+                return mqtt_service.run_mqtt_case_with_profile(body) if path == "/api/run" else mqtt_service.run_mqtt_concurrent_query(body)
+            if path == "/api/mqtt/session/stop":
+                session_id = str(body.get("sessionId") or "")
+                with self.hub.cv:
+                    if self.hub.mqtt_sessions.get(session_id) != user:
+                        return {"ok": True, "sessionId": session_id, "stopped": False}
+                    self.hub.mqtt_sessions.pop(session_id, None)
+                return mqtt_service.stop_mqtt_batch_session(body)
+            if path == "/api/listen":
+                return mqtt_service.run_mqtt_listen(body)
+            if path == "/api/listen/start":
+                result = mqtt_service.start_listen_session(body)
+                with self.hub.cv:
+                    self.hub.listen_sessions[result["sessionId"]] = user
+                return result
+            if path in {"/api/listen/poll", "/api/listen/stop"}:
+                session_id = str(body.get("sessionId") or "")
+                with self.hub.cv:
+                    if self.hub.listen_sessions.get(session_id) != user:
+                        raise HubError("MQTT 监听会话不存在或不属于当前账号", 404)
+                    if path.endswith("/stop"):
+                        self.hub.listen_sessions.pop(session_id, None)
+                return mqtt_service.stop_listen_session(body) if path.endswith("/stop") else mqtt_service.poll_listen_session(body)
+            if path == "/api/report":
+                from automation.reporting import save_report
+                return save_report(body, self.hub.root / "reports" / str(user))
+        except HubError:
+            raise
+        except Exception as exc:
+            raise HubError(str(exc) or "MQTT 云端执行失败") from exc
+        raise HubError("接口不存在", 404)
 
     @staticmethod
     def mime(path: Path) -> str:

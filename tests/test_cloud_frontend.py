@@ -78,6 +78,11 @@ def test_login_redirects_into_platform_and_cloud_controls_live_in_main_ui():
     assert "setInterval" not in login
     assert 'id="userManagementTab" class="hidden"' in html
     assert 'id="cloudAccountDialog"' in html
+    assert 'id="deviceBridgeButton"' in html
+    assert 'href="/downloads/DeviceTestBridge.exe"' in html
+    assert 'id="cloudUserTotal"' not in html
+    assert 'Windows 执行端' not in html
+    assert 'devicetest://connect' in platform
     assert 'id="createCloudUserDialog"' in html
     assert 'id="editCloudUserDialog"' in html
     assert 'id="resetCloudPasswordDialog"' in html

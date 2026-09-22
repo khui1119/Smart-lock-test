@@ -7,6 +7,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def build():
+    bridge = ROOT / "downloads" / "DeviceTestBridge.exe"
+    if not bridge.is_file():
+        raise SystemExit("缺少 downloads/DeviceTestBridge.exe，请先运行 scripts/build_device_bridge.ps1")
     output = ROOT / "dist" / ("cloud-deployment-" + datetime.now().strftime("%Y%m%d-%H%M%S"))
     output.mkdir(parents=True, exist_ok=True)
     common = [p for p in (ROOT / "web").iterdir() if p.is_file()]
@@ -19,17 +22,12 @@ def build():
         "automation/custom_case_catalog.py", "automation/device_profile_service.py", "automation/device_profiles.py",
         "automation/capability_catalog.py", "automation/ble_profiles.py", "automation/cases.py",
         "automation/case_definitions.py", "automation/ble_case_data.py", "automation/case_templates.py",
+        "automation/mqtt_service.py", "automation/mqtt_runtime.py", "automation/mqtt_business_concurrency.py", "automation/mqtt_log_format.py",
+        "automation/reporting.py", "automation/result_diagnostics.py", "ble_protocol.py",
+        "downloads/DeviceTestBridge.exe",
         "deploy/Dockerfile", "deploy/nginx.conf", ".dockerignore", "docs/CLOUD_DEPLOYMENT.md",
     )] + common
-    worker = [ROOT / name for name in (
-        "windows_executor.py", "mqtt_visual_runner.py", "mqtt_protocol.py", "ble_protocol.py",
-        "requirements-executor.txt", "启动云端执行器.cmd", "config/default.json", "profiles/device_profiles.json",
-        "docs/CLOUD_DEPLOYMENT.md",
-    )] + common + list((ROOT / "automation").glob("*.py"))
-    # Mosquitto is an optional existing bundled executable, with its redistribution notices.
-    runtime = ROOT / "runtime" / "mosquitto"
-    worker += [p for p in runtime.rglob("*") if p.is_file() and p.suffix.lower() in {".exe", ".dll", ".txt", ".md"}]
-    for name, files in (("smartlock-cloud.zip", cloud), ("smartlock-windows-executor.zip", worker)):
+    for name, files in (("smartlock-cloud.zip", cloud),):
         with ZipFile(output / name, "w", ZIP_DEFLATED) as archive:
             for path in sorted(set(files)):
                 relative = path.relative_to(ROOT).as_posix()

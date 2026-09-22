@@ -1,64 +1,43 @@
 # DeviceTest 云服务器部署手册
 
-适用环境：CentOS 7、Python 3.11、MySQL 5.7，部署目录 `/www/websites/DeviceTest`，HTTP 端口 `8766`。本方案直接运行 Python，不需要 Docker。
+适用环境：CentOS 7、Python 3.11、MySQL 5.7，默认目录 `/www/websites/DeviceTest`，HTTP 端口 `8766`。无需 Docker。
 
-## 一、首次部署
+## 首次部署
 
-### 1. 上传并解压
-
-在 Windows PowerShell 执行，替换私钥、用户名和服务器 IP：
+在 Windows PowerShell 上传：
 
 ```powershell
 scp -i "C:\密钥目录\私钥文件" "E:\部署包目录\smartlock-cloud.zip" 用户名@服务器公网IP:~/
 ```
 
-私钥有口令时，按提示输入即可。然后登录服务器执行：
+私钥有口令时按提示输入。登录服务器后执行：
 
 ```bash
 sudo mkdir -p /www/websites/DeviceTest
 sudo python3 -m zipfile -e ~/smartlock-cloud.zip /www/websites/DeviceTest
 sudo chown -R "$(id -un):$(id -gn)" /www/websites/DeviceTest
 cd /www/websites/DeviceTest
-```
-
-### 2. 安装依赖
-
-```bash
 python3 -m venv .venv-cloud
 .venv-cloud/bin/python -m pip install -r requirements-cloud.txt
 ```
 
-如果服务器的 Python 缺少 SSL，使用已经上传的 `cloud-wheels.zip` 离线安装：
-
-```bash
-sudo python3 -m zipfile -e ~/cloud-wheels.zip /www/websites/DeviceTest/cloud-wheels
-sudo chown -R "$(id -un):$(id -gn)" cloud-wheels
-.venv-cloud/bin/python -m pip install --no-index --find-links cloud-wheels -r requirements-cloud.txt
-```
-
-### 3. 创建 MySQL 数据库
-
-在 MySQL 管理终端执行，并把示例密码换成随机的数据库专用密码：
+创建 MySQL 数据库。密码请自行随机生成，不要使用示例文字：
 
 ```sql
 CREATE DATABASE device_test CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
-CREATE USER 'device_test_app'@'127.0.0.1' IDENTIFIED BY '请替换为随机密码';
+CREATE USER 'device_test_app'@'127.0.0.1' IDENTIFIED BY '随机数据库密码';
 GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX
 ON device_test.* TO 'device_test_app'@'127.0.0.1';
 FLUSH PRIVILEGES;
 ```
 
-无需向公网开放 MySQL 的 `3306` 端口。
-
-### 4. 配置平台
+复制并编辑配置：
 
 ```bash
 cp config/server.example.toml config/server.toml
 chmod 600 config/server.toml
 vi config/server.toml
 ```
-
-填写：
 
 ```toml
 [server]
@@ -72,82 +51,61 @@ host = "127.0.0.1"
 port = 3306
 name = "device_test"
 user = "device_test_app"
-password = "刚才创建的数据库密码"
+password = "随机数据库密码"
 
 [storage]
 data_dir = "../data"
 ```
 
-`data` 目录会自动创建，用于报告、加密文件和平台主密钥。数据库和此目录必须一起备份。修改配置后需要重启服务。
+`data` 会自动创建，用于主密钥、报告和加密资源。账号、角色和平台配置保存在 MySQL。MySQL 与 `data/master.key` 必须一起备份。
 
-### 5. 检查并创建管理员
+检查配置、创建唯一的系统管理员 `admin` 并启动：
 
 ```bash
 bash start_server.sh --check-config
 bash start_server.sh --check-db
 bash start_server.sh --create-user admin --role admin
-```
-
-平台密码只要求非空，输入时不会显示，也不会写入命令历史。其他账号可在登录后的“用户管理”中创建。
-
-### 6. 启动服务
-
-启动服务：
-
-```bash
-bash start_server.sh
+bash start_server.sh start
 bash start_server.sh status
 curl --fail http://127.0.0.1:8766/health
 ```
 
-返回 `{"ok":true,"version":3}` 表示服务正常。
+平台密码只要求非空。其他账号由管理员登录后在“用户管理”中创建。
 
-### 7. 开放访问端口
-
-服务器 firewalld 正在运行时执行一次：
+首次部署只需开放一次服务器防火墙端口，并在云厂商安全组中放行 TCP `8766`：
 
 ```bash
 sudo firewall-cmd --permanent --add-port=8766/tcp
 sudo firewall-cmd --reload
 ```
 
-还要在云服务器控制台的安全组中放行 TCP `8766`。浏览器访问：
+浏览器访问 `http://服务器公网IP:8766`。MySQL 的 `3306` 不需要向公网开放。
 
-```text
-http://服务器公网IP:8766
-```
+## 使用方式
 
-## 二、日常管理
+MQTT 测试由云服务器直接执行，因此页面填写的 Broker 地址必须能从 CentOS 服务器访问。
 
-查看状态和日志：
+BLE 和串口设备连接在每位用户自己的 Windows 电脑上，需要轻量设备桥：
+
+1. 登录平台，点击顶部“连接本机设备”。
+2. 点击“下载设备桥”，运行下载的 `DeviceTestBridge.exe`。它会安装到当前用户目录并注册启动链接，不需要管理员权限或 Python。
+3. 回到网页再次点击“连接本机设备”。网页会自动启动设备桥并完成一次性授权，无需复制配对码。
+
+设备桥主动连接云服务器，Windows 电脑无需开放端口。更换电脑时关闭旧电脑上的设备桥，等待页面显示离线，再在新电脑执行以上步骤。
+
+## 日常命令
 
 ```bash
 cd /www/websites/DeviceTest
 bash start_server.sh status
-tail -n 100 data/cloud.log
-curl --fail http://127.0.0.1:8766/health
-```
-
-停止：
-
-```bash
-bash start_server.sh stop
-```
-
-重启：
-
-```bash
 bash start_server.sh restart
+bash start_server.sh stop
+tail -n 100 data/cloud.log
 ```
 
-## 三、上传新版
+## 更新平台
 
-1. 在 Windows 上传新版 `smartlock-cloud.zip`，命令与首次上传相同。
-2. 备份 `config/server.toml`、整个 `data` 目录和 MySQL 数据库。
-3. 将新版先解压到临时目录，再覆盖程序文件。上传和解压期间旧服务继续运行。
-4. 执行 `restart`，服务只在重启切换版本时短暂中断。
-
-服务器命令：
+先上传新版 `smartlock-cloud.zip`。服务器上执行：
 
 ```bash
 cd /www/websites/DeviceTest
@@ -163,17 +121,10 @@ sudo cp -a "$update_dir"/. /www/websites/DeviceTest/
 sudo chown -R "$(id -un):$(id -gn)" /www/websites/DeviceTest
 rm -rf "$update_dir"
 cd /www/websites/DeviceTest
+.venv-cloud/bin/python -m pip install -r requirements-cloud.txt
 bash start_server.sh --check-db
 bash start_server.sh restart
 curl --fail http://127.0.0.1:8766/health
 ```
 
-更新后在浏览器按 `Ctrl+F5`。如果部署包同时包含新版 Windows 执行端，也要同步更新每台测试电脑，两端协议版本必须一致。
-
-## 四、Windows 执行端为什么仍然需要
-
-网页、账号、密码哈希、角色和每个账号的页面配置都保存在云端 MySQL。`data/master.key` 是服务器用于加密配置的主密钥，必须和 MySQL 一起备份；报告和较大的加密资源保存在服务器 `data` 目录。
-
-新电脑可以直接用浏览器打开 `http://服务器IP:8766`，登录后查看报告、管理账号和修改配置，这些操作不需要安装执行端。实际运行设备测试时仍需启动 Windows 执行端，因为 BLE、串口和局域网设备连接发生在测试人员身边的电脑上，远程 CentOS 服务器无法直接访问这些硬件。
-
-首次使用：解压同版本 Windows 执行端包，安装其中的 `requirements-executor.txt`，双击 `启动云端执行器.cmd`，填写云端地址；然后在网页右上角账号菜单生成配对码，把它输入执行端命令窗口的“网页中的一次性配对码”提示处。配对成功后令牌会保存在该电脑，正常情况下以后直接启动执行端即可，无需再次配对。个人电脑无需开放入站端口，执行端会主动连接云服务器。
+覆盖更新不会删除现有 `config/server.toml`、MySQL 数据和 `data`。本次新增云端 MQTT 依赖 `paho-mqtt`，因此更新时不能省略依赖安装。更新后浏览器按 `Ctrl+F5`；新版设备桥已包含在平台下载入口中，用户重新下载安装即可升级。

@@ -162,7 +162,7 @@ def report_firmware_versions(report: dict[str, Any]) -> dict[str, str]:
     return versions
 
 
-def save_report(body: dict[str, Any]) -> dict[str, Any]:
+def save_report(body: dict[str, Any], report_root: Path | None = None) -> dict[str, Any]:
     records = body.get("records") or []
     summary = body.get("summary") or {}
     report_protocol = body.get("protocol") or "mqtt"
@@ -172,12 +172,13 @@ def save_report(body: dict[str, Any]) -> dict[str, Any]:
 
     records = [{**record, "resultCategory": result_category(record)} for record in records]
     summary = {**summary, **summarize_results(records, summary.get("total", 0))}
-    REPORT_ROOT.mkdir(parents=True, exist_ok=True)
+    target_root = (report_root or REPORT_ROOT).resolve()
+    target_root.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     prefix = report_protocol if report_protocol in {"ble", "consistency"} else "mqtt"
-    json_path = REPORT_ROOT / f"{prefix}_report_{stamp}.json"
-    md_path = REPORT_ROOT / f"{prefix}_report_{stamp}.md"
-    html_path = REPORT_ROOT / f"{prefix}_report_{stamp}.html"
+    json_path = target_root / f"{prefix}_report_{stamp}.json"
+    md_path = target_root / f"{prefix}_report_{stamp}.md"
+    html_path = target_root / f"{prefix}_report_{stamp}.html"
     payload = {
         "generatedAt": datetime.now().isoformat(timespec="seconds"),
         "protocol": report_protocol,

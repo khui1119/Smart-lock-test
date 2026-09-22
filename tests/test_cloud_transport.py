@@ -70,6 +70,26 @@ def test_http_auth_csrf_and_cookie_flags(cloud):
     assert call(client, url + "/platform")[0] == 401
 
 
+def test_cloud_mqtt_runs_without_bridge_and_sessions_are_account_scoped(cloud, monkeypatch):
+    from automation import mqtt_service
+    hub, url = cloud
+    alice, bob = browser(), browser()
+    login(alice, url)
+    login(bob, url, "bob")
+    status, payload, _ = call(alice, url + "/api/build", {"uuid": "114C27", "cmd": "getConfig", "data": "sysInfo"})
+    assert status == 200 and json.loads(payload)["topic"].endswith("/114C27")
+    assert call(browser(), url + "/downloads/DeviceTestBridge.exe")[0] == 401
+
+    monkeypatch.setattr(mqtt_service, "start_mqtt_batch_session", lambda body, mqtt: {"ok": True, "sessionId": "session-a", "status": "ready"})
+    monkeypatch.setattr(mqtt_service, "import_paho", lambda: object())
+    monkeypatch.setattr(mqtt_service, "stop_mqtt_batch_session", lambda body: {"ok": True, "sessionId": body["sessionId"], "stopped": True})
+    assert call(alice, url + "/api/mqtt/session/start", {})[0] == 200
+    other = json.loads(call(bob, url + "/api/mqtt/session/stop", {"sessionId": "session-a"})[1])
+    assert other["stopped"] is False
+    owner = json.loads(call(alice, url + "/api/mqtt/session/stop", {"sessionId": "session-a"})[1])
+    assert owner["stopped"] is True
+
+
 def test_http_dispatch_and_reports_are_bound_to_account(cloud):
     hub, url = cloud
     alice, bob = browser(), browser()
@@ -82,17 +102,21 @@ def test_http_dispatch_and_reports_are_bound_to_account(cloud):
     state = json.loads(call(alice, url + "/cloud/status")[1])
     assert b"SMARTLOCK_STORAGE_SCOPE" in call(alice, url + "/platform")[1]
     assert call(alice, url + "/api/config")[0] == 200
-    assert call(bob, url + "/api/report", {}, headers={"X-Smartlock-Binding": state["binding"]})[0] == 503
+    assert call(bob, url + "/api/report", {})[0] == 200
     with concurrent.futures.ThreadPoolExecutor() as pool:
-        pending = pool.submit(call, alice, url + "/api/report", {}, {"X-Smartlock-Binding": state["binding"]})
+        pending = pool.submit(call, alice, url + "/api/ble/status", {}, {"X-Smartlock-Binding": state["binding"]})
         job = hub.poll(token, boot, wait=1)["job"]
-        relative = job["id"] + "/synthetic.html"
-        result = {"status": 200, "body": {"ok": True, "viewUrl": "/reports/" + relative}}
+        assert job["path"] == "/api/ble/status"
+        result = {"status": 200, "body": {"ok": True, "connected": False}}
         assert executor.request_json(url + "/bridge/result", {
             "version": VERSION, "boot": boot, "id": job["id"], "result": result,
-            "files": [{"name": relative, "data": base64.b64encode(b"<h1>synthetic</h1>").decode()}],
+            "files": [],
         }, token)[0] == 200
         assert pending.result()[0] == 200
+    relative = "synthetic/report.html"
+    target = hub.root / "reports" / "1" / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(b"<h1>synthetic</h1>")
     status, data, headers = call(alice, url + "/reports/" + relative)
     assert status == 200 and data == b"<h1>synthetic</h1>"
     assert "sandbox" in headers["Content-Security-Policy"]
@@ -112,6 +136,22 @@ def test_executor_does_not_repeat_device_request_after_transport_failure(monkeyp
     with pytest.raises(ValueError):
         executor.execute_job({"id": "1" * 32, "method": "POST", "path": "http://other/api/run", "body": {}}, "http://127.0.0.1:1", "test", tmp_path)
     assert len(attempts) == 1
+
+
+def test_device_bridge_uri_validation():
+    cloud, code = executor.parse_connect_uri(
+        "devicetest://connect?server=http%3A%2F%2F192.0.2.1%3A8766&code=A1B2C3D4E5F6"
+    )
+    assert cloud == "http://192.0.2.1:8766" and code == "A1B2C3D4E5F6"
+    for value in (
+        "https://example.test/connect?server=http://127.0.0.1&code=A1B2C3D4E5F6",
+        "devicetest://connect?server=http://user@example.test&code=A1B2C3D4E5F6",
+        "devicetest://connect?server=http://:password@example.test&code=A1B2C3D4E5F6",
+        "devicetest://connect?server=http://example.test/path&code=A1B2C3D4E5F6",
+        "devicetest://connect?server=http://example.test&code=bad",
+    ):
+        with pytest.raises(ValueError):
+            executor.parse_connect_uri(value)
 
 
 def test_report_upload_preserves_same_names_in_different_directories(tmp_path):

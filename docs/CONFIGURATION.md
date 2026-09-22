@@ -115,4 +115,4 @@ python mqtt_visual_runner.py
 
 ## 云端执行模式
 
-云端服务使用 `config/server.toml` 配置 MySQL、HTTP 端口和数据目录，运行 `bash start_server.sh` 启动。具体步骤见 [云端部署说明](CLOUD_DEPLOYMENT.md)。账号、协议连接配置、公共型号和公共/个人自定义用例以云端为准；Windows 执行端仅保留身份凭据、运行缓存和本机报告副本。浏览器配置按账号隔离，重新配对电脑不改变云端配置归属。以上本机 JSON 配置说明仅适用于独立本地模式。
+云端服务使用 `config/server.toml` 配置 MySQL、HTTP 端口和数据目录，运行 `bash start_server.sh` 启动。具体步骤见 [云端部署说明](CLOUD_DEPLOYMENT.md)。账号、协议连接配置、公共型号和公共/个人自定义用例以云端为准；MQTT Broker 由云服务器连接。Windows 设备桥仅保留一次性授权换取的身份凭据和 BLE/串口运行缓存。浏览器配置按账号隔离，更换电脑不改变云端配置归属。以上本机 JSON 配置说明仅适用于独立本地模式。

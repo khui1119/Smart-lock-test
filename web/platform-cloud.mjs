@@ -3,6 +3,7 @@ const byId = (id) => document.getElementById(id);
 
 if (cloud) {
   const accountDialog = byId("cloudAccountDialog");
+  const bridgeDialog = byId("deviceBridgeDialog");
   const adminTab = byId("userManagementTab");
   let usersLoaded = false;
 
@@ -34,14 +35,12 @@ if (cloud) {
   function renderStatus(status) {
     Object.assign(cloud, status);
     byId("cloudAccountName").textContent = status.user;
-    byId("cloudAccountValue").textContent = `${status.user}（${status.role === "admin" ? "管理员" : "测试人员"}）`;
-    byId("cloudAgentValue").textContent = status.agent || "尚未配对";
-    byId("cloudConnectionValue").textContent = status.online ? "在线，可以运行设备测试" : "离线";
-    byId("cloudOnlineDot").classList.toggle("online", status.online);
-    byId("cloudPairButton").disabled = status.online;
-    byId("cloudPairHint").textContent = status.online
-      ? "当前执行端已连接。更换电脑前请先关闭旧执行端。"
-      : "运行设备测试时，先启动 Windows 执行端，再生成配对码。";
+    byId("cloudAccountValue").textContent = status.user;
+    byId("cloudAccountRole").textContent = status.role === "admin" ? "管理员" : "测试人员";
+    byId("deviceBridgeDot").classList.toggle("online", Boolean(status.online));
+    byId("deviceBridgeLabel").textContent = status.online ? "本机设备已连接" : "连接本机设备";
+    byId("deviceBridgeStatus").textContent = status.online ? "已连接" : "未连接";
+    byId("deviceBridgeComputer").textContent = status.agent || "—";
   }
 
   async function refreshStatus(showFailure = false) {
@@ -112,19 +111,11 @@ if (cloud) {
     return row;
   }
 
-  function updateUserTotals(users) {
-    const adminCount = users.filter((user) => user.role === "admin").length;
-    byId("cloudUserTotal").textContent = String(users.length);
-    byId("cloudAdminTotal").textContent = String(adminCount);
-    byId("cloudTesterTotal").textContent = String(users.length - adminCount);
-  }
-
   async function loadUsers() {
     setMessage(byId("cloudUsersMessage"), "正在加载用户…");
     try {
       const result = await api("/cloud/users");
       byId("cloudUsers").replaceChildren(...result.users.map(userRow));
-      updateUserTotals(result.users);
       usersLoaded = true;
       setMessage(byId("cloudUsersMessage"));
     } catch (error) {
@@ -134,6 +125,7 @@ if (cloud) {
   }
 
   byId("cloudAccountButton").classList.remove("hidden");
+  byId("deviceBridgeButton").classList.remove("hidden");
   renderStatus(cloud);
   byId("cloudAccountButton").addEventListener("click", () => {
     setMessage(byId("cloudAccountMessage"));
@@ -141,17 +133,32 @@ if (cloud) {
     refreshStatus(true);
   });
   byId("closeCloudAccountDialog").addEventListener("click", () => accountDialog.close());
-  byId("cloudPairButton").addEventListener("click", async (event) => {
+  byId("deviceBridgeButton").addEventListener("click", () => {
+    setMessage(byId("deviceBridgeMessage"));
+    openDialog(bridgeDialog);
+    refreshStatus(true);
+  });
+  byId("closeDeviceBridgeDialog").addEventListener("click", () => bridgeDialog.close());
+  byId("connectDeviceBridge").addEventListener("click", async (event) => {
     event.currentTarget.disabled = true;
-    setMessage(byId("cloudAccountMessage"));
+    setMessage(byId("deviceBridgeMessage"), "正在启动设备桥…");
     try {
       const result = await api("/cloud/pair", {});
-      const output = byId("cloudPairCode");
-      output.textContent = result.code;
-      output.hidden = false;
-      byId("cloudPairHint").textContent = "请在 Windows 执行端命令窗口的“网页中的一次性配对码”提示处输入，5 分钟内有效。";
-    } catch (error) { setMessage(byId("cloudAccountMessage"), error.message, true); }
-    finally { event.currentTarget.disabled = Boolean(cloud.online); }
+      location.href = `devicetest://connect?server=${encodeURIComponent(location.origin)}&code=${encodeURIComponent(result.code)}`;
+      for (let attempt = 0; attempt < 15; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        await refreshStatus(false);
+        if (cloud.online) {
+          setMessage(byId("deviceBridgeMessage"), "本机设备已连接");
+          return;
+        }
+      }
+      setMessage(byId("deviceBridgeMessage"), "尚未连接。请先下载并运行设备桥，再点击连接。", true);
+    } catch (error) {
+      setMessage(byId("deviceBridgeMessage"), error.message, true);
+    } finally {
+      event.currentTarget.disabled = false;
+    }
   });
   byId("cloudLogoutButton").addEventListener("click", async (event) => {
     event.currentTarget.disabled = true;
@@ -241,4 +248,5 @@ if (cloud) {
   }
 
   setInterval(() => refreshStatus(false), 15000);
+
 }

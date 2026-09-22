@@ -16,6 +16,7 @@ firmware/**/sdkconfig
 firmware/**/sdkconfig.old
 build/
 dist/
+/downloads/*.exe
 runtime_data/
 .venv-executor/
 *.spec

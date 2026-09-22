@@ -1,0 +1,240 @@
+from __future__ import annotations
+
+import json
+import queue
+import threading
+import time
+from typing import Any
+
+import mqtt_protocol as protocol
+from automation.device_profile_service import mqtt_case_eligibility, run_mqtt_case_with_profile as execute_mqtt_case_with_profile
+from automation.mqtt_runtime import run_mqtt_case as execute_mqtt_case, run_mqtt_concurrent_queries, start_mqtt_batch_session, stop_mqtt_batch_session
+
+LISTEN_SESSIONS: dict[str, "ListenSession"] = {}
+LISTEN_SESSIONS_LOCK = threading.Lock()
+
+def run_mqtt_case_with_profile(request: dict[str, Any]) -> dict[str, Any]:
+    return execute_mqtt_case_with_profile(request, run_mqtt_case)
+
+def build_message(request: dict[str, Any]) -> protocol.MqttMessage:
+    direction = request.get("direction", "command")
+    device_uuid = request["uuid"]
+    cmd = request["cmd"]
+    data = request.get("data")
+    if request.get("customCommand"):
+        if direction != "command":
+            raise protocol.ProtocolError("自定义 MQTT 用例目前只支持平台下发指令")
+        if not isinstance(cmd, str) or not cmd.strip() or len(cmd) > 64:
+            raise protocol.ProtocolError("自定义 MQTT cmd 必须是 1~64 位非空字符串")
+        payload = protocol.build_message(cmd.strip(), device_uuid, data)
+        return protocol.MqttMessage(protocol.command_topic(device_uuid), payload)
+    if request.get("allowInvalid"):
+        payload = protocol.build_message(cmd, device_uuid, data)
+        if direction == "command":
+            return protocol.MqttMessage(protocol.command_topic(device_uuid), payload)
+        if direction == "event":
+            return protocol.MqttMessage(protocol.EVENT_TOPIC, payload)
+    if direction == "command":
+        return protocol.cmd_request(cmd, device_uuid, data)
+    if direction == "event":
+        return protocol.event_report(cmd, device_uuid, data)
+    raise protocol.ProtocolError("消息方向必须是 command 或 event")
+
+
+def run_mqtt_case(request: dict[str, Any]) -> dict[str, Any]:
+    message = build_message(request)
+    return execute_mqtt_case(request, message, import_paho())
+
+
+def run_mqtt_concurrent_query(request: dict[str, Any]) -> dict[str, Any]:
+    """Run safe read requests together; no state-changing MQTT command allowed."""
+    raw_queries = request.get("queries") or [
+        {"caseId": "getConfig.doorInfo", "cmd": "getConfig", "data": "doorInfo"},
+        {"caseId": "getPermission", "cmd": "getPermission", "data": {"page": 0, "size": 5}},
+    ]
+    if not isinstance(raw_queries, list) or not raw_queries:
+        raise protocol.ProtocolError("并发查询参数无效")
+    messages = []
+    for query in raw_queries:
+        if not isinstance(query, dict):
+            raise protocol.ProtocolError("并发查询项必须是对象")
+        case_id = str(query.get("caseId") or "").strip()
+        eligibility = mqtt_case_eligibility({**request, "caseId": case_id})
+        if not eligibility.get("sendAllowed"):
+            return {"ok": False, "error": "；".join(eligibility.get("reasons") or []), "eligibility": eligibility}
+        cmd = str(query.get("cmd") or "")
+        if cmd not in {"getConfig", "getPermission"}:
+            raise protocol.ProtocolError("并发查询只允许 getConfig 或 getPermission")
+        messages.append(protocol.cmd_request(cmd, request["uuid"], query.get("data")))
+    return run_mqtt_concurrent_queries(request, messages, import_paho())
+
+
+def run_mqtt_listen(request: dict[str, Any]) -> dict[str, Any]:
+    broker = request.get("broker") or {}
+    host = broker.get("host")
+    if not host:
+        raise protocol.ProtocolError("请填写 MQTT Host")
+
+    mqtt = import_paho()
+    port = int(broker.get("port") or 1883)
+    keepalive = int(broker.get("keepalive") or 30)
+    timeout = float(request.get("timeout") or 5)
+    client_id = broker.get("clientId") or f"mqtt-listen-{protocol.serial_no()}"
+    username = broker.get("username") or None
+    password = broker.get("password") or None
+    topic = request.get("topic") or protocol.EVENT_TOPIC
+    received: queue.Queue[dict[str, Any]] = queue.Queue()
+    events: list[dict[str, Any]] = []
+    subscribed = threading.Event()
+
+    def on_connect(client, userdata, flags, reason_code, properties=None):
+        events.append({"type": "connect", "reason": str(reason_code)})
+        client.subscribe(topic, qos=0)
+
+    def on_subscribe(client, userdata, mid, reason_codes, properties=None):
+        events.append({"type": "subscribe", "mid": mid})
+        subscribed.set()
+
+    def on_message(client, userdata, mqtt_message):
+        raw = mqtt_message.payload.decode("utf-8", errors="replace")
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError:
+            payload = raw
+        received.put({"topic": mqtt_message.topic, "payload": payload, "raw": raw})
+
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=client_id)
+    if username:
+        client.username_pw_set(username, password)
+    client.on_connect = on_connect
+    client.on_subscribe = on_subscribe
+    client.on_message = on_message
+
+    started = time.time()
+    try:
+        client.connect(host, port, keepalive=keepalive)
+        client.loop_start()
+        if not subscribed.wait(timeout=min(timeout, 2)):
+            events.append({"type": "subscribeTimeout", "message": "订阅确认超时，仍继续监听"})
+        replies = collect_messages(received, timeout)
+    finally:
+        client.loop_stop()
+        client.disconnect()
+
+    return {
+        "ok": True,
+        "elapsedMs": int((time.time() - started) * 1000),
+        "listenTopic": topic,
+        "received": replies,
+        "events": events,
+    }
+
+
+class ListenSession:
+    def __init__(self, request: dict[str, Any]) -> None:
+        broker = request.get("broker") or {}
+        host = broker.get("host")
+        if not host:
+            raise protocol.ProtocolError("请填写 MQTT Host")
+        self.session_id = protocol.serial_no()
+        self.topic = request.get("topic") or protocol.EVENT_TOPIC
+        self.events: list[dict[str, Any]] = []
+        self.messages: queue.Queue[dict[str, Any]] = queue.Queue()
+        self.started = time.time()
+        mqtt = import_paho()
+        client_id = broker.get("clientId") or f"mqtt-live-{self.session_id}"
+        self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=client_id)
+        username = broker.get("username") or None
+        password = broker.get("password") or None
+        if username:
+            self.client.username_pw_set(username, password)
+        self.client.on_connect = self.on_connect
+        self.client.on_subscribe = self.on_subscribe
+        self.client.on_message = self.on_message
+        self.client.connect(host, int(broker.get("port") or 1883), keepalive=int(broker.get("keepalive") or 30))
+        self.client.loop_start()
+
+    def on_connect(self, client, userdata, flags, reason_code, properties=None):
+        self.events.append({"type": "connect", "reason": str(reason_code)})
+        client.subscribe(self.topic, qos=0)
+
+    def on_subscribe(self, client, userdata, mid, reason_codes, properties=None):
+        self.events.append({"type": "subscribe", "mid": mid})
+
+    def on_message(self, client, userdata, mqtt_message):
+        raw = mqtt_message.payload.decode("utf-8", errors="replace")
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError:
+            payload = raw
+        self.messages.put({"topic": mqtt_message.topic, "payload": payload, "raw": raw})
+
+    def poll(self) -> list[dict[str, Any]]:
+        items = []
+        while True:
+            try:
+                items.append(self.messages.get_nowait())
+            except queue.Empty:
+                return items
+
+    def stop(self) -> None:
+        self.client.loop_stop()
+        self.client.disconnect()
+
+
+def start_listen_session(request: dict[str, Any]) -> dict[str, Any]:
+    session = ListenSession(request)
+    with LISTEN_SESSIONS_LOCK:
+        LISTEN_SESSIONS[session.session_id] = session
+    time.sleep(0.35)
+    return {
+        "ok": True,
+        "sessionId": session.session_id,
+        "listenTopic": session.topic,
+        "events": session.events,
+    }
+
+
+def poll_listen_session(request: dict[str, Any]) -> dict[str, Any]:
+    session_id = request.get("sessionId")
+    with LISTEN_SESSIONS_LOCK:
+        session = LISTEN_SESSIONS.get(session_id)
+    if not session:
+        return {"ok": False, "error": "监听会话不存在或已停止"}
+    return {
+        "ok": True,
+        "sessionId": session.session_id,
+        "listenTopic": session.topic,
+        "elapsedMs": int((time.time() - session.started) * 1000),
+        "received": session.poll(),
+        "events": session.events,
+    }
+
+
+def stop_listen_session(request: dict[str, Any]) -> dict[str, Any]:
+    session_id = request.get("sessionId")
+    with LISTEN_SESSIONS_LOCK:
+        session = LISTEN_SESSIONS.pop(session_id, None)
+    if session:
+        session.stop()
+    return {"ok": True}
+
+
+def collect_messages(messages: queue.Queue[dict[str, Any]], timeout: float) -> list[dict[str, Any]]:
+    deadline = time.time() + timeout
+    items = []
+    while time.time() < deadline:
+        try:
+            items.append(messages.get(timeout=0.2))
+        except queue.Empty:
+            if items:
+                break
+    return items
+
+
+def import_paho():
+    try:
+        import paho.mqtt.client as mqtt
+    except ImportError as exc:
+        raise protocol.ProtocolError("缺少 paho-mqtt 依赖，请先运行：pip install -r requirements.txt") from exc
+    return mqtt
