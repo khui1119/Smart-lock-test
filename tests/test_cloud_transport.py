@@ -1,11 +1,13 @@
 """Exercise HTTP boundaries and the real loopback executor without device I/O."""
 import base64
 import concurrent.futures
+import http.client
 import http.cookiejar
 import json
 import threading
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 from pathlib import Path
 
 import pytest
@@ -76,6 +78,26 @@ def test_http_auth_csrf_and_cookie_flags(cloud):
     assert call(client, url + "/cloud/status")[0] == 401
     status, _, headers = call(browser_without_redirects(), url + "/platform")
     assert status == 302 and headers["Location"] == "/"
+
+
+def test_static_assets_reuse_http_connection_and_cache_non_html(cloud):
+    _, url = cloud
+    target = urlsplit(url)
+    connection = http.client.HTTPConnection(target.hostname, target.port, timeout=4)
+    try:
+        connection.request("GET", "/health")
+        health = connection.getresponse()
+        assert health.status == 200 and health.version == 11
+        health.read()
+        first_socket = connection.sock
+        connection.request("GET", "/cloud-ui.mjs")
+        asset = connection.getresponse()
+        assert asset.status == 200 and asset.version == 11
+        assert asset.getheader("Cache-Control") == "private, max-age=300"
+        asset.read()
+        assert connection.sock is first_socket
+    finally:
+        connection.close()
 
 
 def test_cloud_mqtt_runs_without_bridge_and_sessions_are_account_scoped(cloud, monkeypatch):

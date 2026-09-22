@@ -375,15 +375,18 @@ class HubServer(ThreadingHTTPServer):
     def __init__(self, address: tuple, hub: Hub, web_root: Path, secure_cookies: bool = False, bridge_path: Path | None = None):
         self.hub, self.web_root, self.secure_cookies = hub, web_root.resolve(), secure_cookies
         self.bridge_path = (bridge_path or Path("downloads/DeviceTestBridge.exe")).resolve()
-        self.web_archive = zipfile.ZipFile(self.web_root) if self.web_root.suffix.lower() == ".zip" else None
-        # Index and decompress the small immutable frontend once at startup.  Avoid
-        # scanning the ZIP and inflating modules on every browser request.
-        self.web_assets = ({name: self.web_archive.read(name) for name in self.web_archive.namelist()
-                            if not name.endswith("/")} if self.web_archive else None)
+        self.web_assets = None
+        if self.web_root.suffix.lower() == ".zip":
+            # The frontend is small and immutable for this process. Loading it once
+            # avoids repeated ZIP scans, decompression and cross-thread archive I/O.
+            with zipfile.ZipFile(self.web_root) as archive:
+                self.web_assets = {name: archive.read(name) for name in archive.namelist() if not name.endswith("/")}
         super().__init__(address, HubHandler)
 
 
 class HubHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
     server_version = "SmartLockHub/1"
 
     def setup(self):
@@ -403,11 +406,12 @@ class HubHandler(BaseHTTPRequestHandler):
         cookie.load(self.headers.get("Cookie", ""))
         return cookie["smartlock_session"].value if "smartlock_session" in cookie else ""
 
-    def reply(self, data: bytes, status: int = 200, content_type: str = "application/json; charset=utf-8", headers: dict | None = None):
+    def reply(self, data: bytes, status: int = 200, content_type: str = "application/json; charset=utf-8", headers: dict | None = None,
+              cache_control: str = "no-store"):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache_control)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Frame-Options", "DENY")
@@ -746,8 +750,7 @@ class HubHandler(BaseHTTPRequestHandler):
 
     def serve_static(self, name: str, user: int | None = None):
         name = unquote(name).lstrip("/")
-        archive = self.server.web_archive
-        if archive is not None:
+        if self.server.web_assets is not None:
             if name not in self.server.web_assets:
                 raise HubError("页面不存在", 404)
             data = self.server.web_assets[name]
@@ -767,4 +770,5 @@ class HubHandler(BaseHTTPRequestHandler):
             config = json.dumps(status, ensure_ascii=True).replace("<", "\\u003c")
             injected = f'<script>window.SMARTLOCK_CLOUD={config};window.SMARTLOCK_STORAGE_SCOPE=window.SMARTLOCK_CLOUD.scope;document.documentElement.classList.add("cloud-mode");document.documentElement.dataset.cloudRole=window.SMARTLOCK_CLOUD.role;</script><script src="/cloud-session.js"></script>'
             data = data.replace(b"</head>", injected.encode() + b"</head>", 1)
-        return self.reply(data, content_type=self.mime(display_path))
+        cache_control = "no-store" if display_path.suffix.lower() in {".html", ".htm"} else "private, max-age=300"
+        return self.reply(data, content_type=self.mime(display_path), cache_control=cache_control)
