@@ -202,7 +202,7 @@ def main():
     parser.add_argument("--name", default=socket.gethostname())
     parser.add_argument("--data-dir", type=Path, default=Path(__file__).parent / "runtime_data" / "executor")
     args = parser.parse_args()
-    if getattr(sys, "frozen", False) and not args.uri:
+    if getattr(sys, "frozen", False) and not args.uri and not args.cloud:
         try:
             install_bridge()
             message_box("设备桥已安装。请返回网页，点击“连接本机设备”。")

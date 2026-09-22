@@ -412,6 +412,23 @@ class HubHandler(BaseHTTPRequestHandler):
     def json(self, value: dict, status: int = 200, headers: dict | None = None):
         self.reply(json_bytes(value), status, headers=headers)
 
+    def redirect(self, location: str):
+        self.reply(b"", status=302, content_type="text/plain; charset=utf-8", headers={"Location": location})
+
+    def serve_download(self, path: Path, filename: str):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(path.stat().st_size))
+        self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+        self.send_header("Cache-Control", "private, no-cache")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "DENY")
+        self.end_headers()
+        with path.open("rb") as source:
+            while chunk := source.read(1024 * 1024):
+                self.wfile.write(chunk)
+
     def do_GET(self):
         self.handle_request("GET")
 
@@ -486,7 +503,13 @@ class HubHandler(BaseHTTPRequestHandler):
                 except HubError:
                     pass
             return self.serve_static("cloud.html" if path == "/" else path[1:])
-        user = self.hub.user_for_session(self.token())
+        if path == "/platform" and method == "GET":
+            try:
+                user = self.hub.user_for_session(self.token())
+            except HubError:
+                return self.redirect("/")
+        else:
+            user = self.hub.user_for_session(self.token())
         account_header = self.headers.get("X-Smartlock-Account")
         if account_header and account_header != str(user):
             raise HubError("登录账号已切换，请刷新页面", 409)
@@ -518,9 +541,7 @@ class HubHandler(BaseHTTPRequestHandler):
             target = Path(__file__).resolve().parents[1] / "downloads" / "DeviceTestBridge.exe"
             if not target.is_file():
                 raise HubError("设备桥安装包尚未部署", 404)
-            return self.reply(target.read_bytes(), content_type="application/octet-stream", headers={
-                "Content-Disposition": 'attachment; filename="DeviceTestBridge.exe"'
-            })
+            return self.serve_download(target, "DeviceTestBridge.exe")
         if path.startswith("/cloud/"):
             return self.cloud_api(user, path, method, body)
         if path.startswith("/api/"):

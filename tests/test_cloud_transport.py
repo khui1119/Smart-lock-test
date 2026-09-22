@@ -36,6 +36,13 @@ def browser():
     return urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
 
+def browser_without_redirects():
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+
+
 def call(client, url, body=None, headers=None):
     headers = {"Content-Type": "application/json", "X-Smartlock-Request": "1", **(headers or {})}
     request = urllib.request.Request(url, None if body is None else json_bytes(body), headers)
@@ -67,7 +74,8 @@ def test_http_auth_csrf_and_cookie_flags(cloud):
         assert response.geturl() == url + "/platform"
     assert call(client, url + "/cloud/logout", {})[0] == 200
     assert call(client, url + "/cloud/status")[0] == 401
-    assert call(client, url + "/platform")[0] == 401
+    status, _, headers = call(browser_without_redirects(), url + "/platform")
+    assert status == 302 and headers["Location"] == "/"
 
 
 def test_cloud_mqtt_runs_without_bridge_and_sessions_are_account_scoped(cloud, monkeypatch):
