@@ -92,17 +92,11 @@ bash start_server.sh --create-user admin --role admin
 
 ### 6. 启动服务
 
-先以前台方式确认能正常启动：
+启动服务：
 
 ```bash
 bash start_server.sh
-```
-
-按 `Ctrl+C` 停止，再转为后台运行：
-
-```bash
-nohup bash start_server.sh > data/cloud.log 2>&1 < /dev/null &
-echo $! > data/cloud.pid
+bash start_server.sh status
 curl --fail http://127.0.0.1:8766/health
 ```
 
@@ -129,7 +123,7 @@ http://服务器公网IP:8766
 
 ```bash
 cd /www/websites/DeviceTest
-ps -p "$(cat data/cloud.pid)" -o pid,cmd
+bash start_server.sh status
 tail -n 100 data/cloud.log
 curl --fail http://127.0.0.1:8766/health
 ```
@@ -137,46 +131,40 @@ curl --fail http://127.0.0.1:8766/health
 停止：
 
 ```bash
-kill "$(cat data/cloud.pid)"
-rm -f data/cloud.pid
+bash start_server.sh stop
 ```
 
 重启：
 
 ```bash
-kill "$(cat data/cloud.pid)"
-rm -f data/cloud.pid
-nohup bash start_server.sh > data/cloud.log 2>&1 < /dev/null &
-echo $! > data/cloud.pid
+bash start_server.sh restart
 ```
 
 ## 三、上传新版
 
 1. 在 Windows 上传新版 `smartlock-cloud.zip`，命令与首次上传相同。
-2. 确认没有正在运行的测试，然后停止服务。
-3. 备份 `config/server.toml`、整个 `data` 目录和 MySQL 数据库。
-4. 将新版解压到原目录。部署包不会覆盖真实配置和 `data`。
-5. 检查数据库并重新启动。
+2. 备份 `config/server.toml`、整个 `data` 目录和 MySQL 数据库。
+3. 将新版先解压到临时目录，再覆盖程序文件。上传和解压期间旧服务继续运行。
+4. 执行 `restart`，服务只在重启切换版本时短暂中断。
 
 服务器命令：
 
 ```bash
 cd /www/websites/DeviceTest
-kill "$(cat data/cloud.pid)"
-rm -f data/cloud.pid
-
 backup_dir="$HOME/DeviceTest-backup-$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$backup_dir"
 cp config/server.toml "$backup_dir/server.toml"
 tar -czf "$backup_dir/data.tgz" data
 mysqldump --single-transaction --skip-lock-tables --protocol=TCP -h 127.0.0.1 -P 3306 -u device_test_app -p device_test > "$backup_dir/device_test.sql"
 
-sudo python3 -m zipfile -e ~/smartlock-cloud.zip /www/websites/DeviceTest
+update_dir="$(mktemp -d)"
+python3 -m zipfile -e ~/smartlock-cloud.zip "$update_dir"
+sudo cp -a "$update_dir"/. /www/websites/DeviceTest/
 sudo chown -R "$(id -un):$(id -gn)" /www/websites/DeviceTest
+rm -rf "$update_dir"
 cd /www/websites/DeviceTest
 bash start_server.sh --check-db
-nohup bash start_server.sh > data/cloud.log 2>&1 < /dev/null &
-echo $! > data/cloud.pid
+bash start_server.sh restart
 curl --fail http://127.0.0.1:8766/health
 ```
 
@@ -184,6 +172,8 @@ curl --fail http://127.0.0.1:8766/health
 
 ## 四、Windows 执行端为什么仍然需要
 
-网页和账号数据已经在云端，但 BLE、串口和局域网设备连接发生在测试人员身边的 Windows 电脑上，远程 CentOS 服务器无法直接访问这些硬件。因此，每位测试人员运行设备测试时仍需启动自己的 Windows 执行端；只查看报告、管理账号和编辑云端数据时不需要启动。
+网页、账号、密码哈希、角色和每个账号的页面配置都保存在云端 MySQL。`data/master.key` 是服务器用于加密配置的主密钥，必须和 MySQL 一起备份；报告和较大的加密资源保存在服务器 `data` 目录。
 
-首次使用：解压同版本 Windows 执行端包，安装其中的 `requirements-executor.txt`，双击 `启动云端执行器.cmd`，填写云端地址，并在平台右上角账号菜单生成配对码。个人电脑无需开放入站端口，执行端会主动连接云服务器。
+新电脑可以直接用浏览器打开 `http://服务器IP:8766`，登录后查看报告、管理账号和修改配置，这些操作不需要安装执行端。实际运行设备测试时仍需启动 Windows 执行端，因为 BLE、串口和局域网设备连接发生在测试人员身边的电脑上，远程 CentOS 服务器无法直接访问这些硬件。
+
+首次使用：解压同版本 Windows 执行端包，安装其中的 `requirements-executor.txt`，双击 `启动云端执行器.cmd`，填写云端地址；然后在网页右上角账号菜单生成配对码，把它输入执行端命令窗口的“网页中的一次性配对码”提示处。配对成功后令牌会保存在该电脑，正常情况下以后直接启动执行端即可，无需再次配对。个人电脑无需开放入站端口，执行端会主动连接云服务器。

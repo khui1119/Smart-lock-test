@@ -41,7 +41,7 @@ if (cloud) {
     byId("cloudPairButton").disabled = status.online;
     byId("cloudPairHint").textContent = status.online
       ? "当前执行端已连接。更换电脑前请先关闭旧执行端。"
-      : "使用一次性配对码，将当前电脑的执行端连接到此账号。";
+      : "运行设备测试时，先启动 Windows 执行端，再生成配对码。";
   }
 
   async function refreshStatus(showFailure = false) {
@@ -66,31 +66,57 @@ if (cloud) {
     openDialog(byId("resetCloudPasswordDialog"), byId("resetCloudPasswordValue"));
   }
 
+  function openDeleteDialog(user) {
+    byId("deleteCloudUserId").value = String(user.id);
+    byId("deleteCloudUserAccount").textContent = `即将删除：${user.name}`;
+    setMessage(byId("deleteCloudUserMessage"));
+    openDialog(byId("deleteCloudUserDialog"));
+  }
+
   function userRow(user) {
-    const row = document.createElement("tr");
-    const nameCell = document.createElement("td");
-    const roleCell = document.createElement("td");
-    const actionCell = document.createElement("td");
+    const row = document.createElement("article");
+    const identity = document.createElement("div");
+    const avatar = document.createElement("span");
+    const nameBox = document.createElement("div");
     const name = document.createElement("strong");
+    const detail = document.createElement("small");
     const role = document.createElement("span");
     const actions = document.createElement("div");
     const edit = document.createElement("button");
     const reset = document.createElement("button");
+    const remove = document.createElement("button");
+    row.className = "cloud-user-row";
+    row.setAttribute("role", "listitem");
+    identity.className = "cloud-user-identity";
+    avatar.className = "cloud-user-avatar";
+    avatar.textContent = user.name.slice(0, 2).toUpperCase();
     name.textContent = user.name;
+    detail.textContent = user.system ? "系统账号" : user.id === cloud.userId ? "当前账号" : "平台账号";
     role.className = `cloud-role-badge ${user.role}`;
-    role.textContent = user.role === "admin" ? "admin" : "测试人员";
+    role.textContent = user.role === "admin" ? "管理员" : "测试人员";
     actions.className = "cloud-user-actions";
-    edit.type = reset.type = "button";
+    edit.type = reset.type = remove.type = "button";
     edit.textContent = "编辑";
     reset.textContent = "重置密码";
+    remove.textContent = "删除";
+    remove.className = "cloud-user-delete";
     edit.addEventListener("click", () => openEditDialog(user));
     reset.addEventListener("click", () => openResetDialog(user));
-    nameCell.append(name);
-    roleCell.append(role);
-    actions.append(edit, reset);
-    actionCell.append(actions);
-    row.append(nameCell, roleCell, actionCell);
+    remove.addEventListener("click", () => openDeleteDialog(user));
+    nameBox.append(name, detail);
+    identity.append(avatar, nameBox);
+    if (!user.system) actions.append(edit);
+    actions.append(reset);
+    if (!user.system && user.id !== cloud.userId) actions.append(remove);
+    row.append(identity, role, actions);
     return row;
+  }
+
+  function updateUserTotals(users) {
+    const adminCount = users.filter((user) => user.role === "admin").length;
+    byId("cloudUserTotal").textContent = String(users.length);
+    byId("cloudAdminTotal").textContent = String(adminCount);
+    byId("cloudTesterTotal").textContent = String(users.length - adminCount);
   }
 
   async function loadUsers() {
@@ -98,6 +124,7 @@ if (cloud) {
     try {
       const result = await api("/cloud/users");
       byId("cloudUsers").replaceChildren(...result.users.map(userRow));
+      updateUserTotals(result.users);
       usersLoaded = true;
       setMessage(byId("cloudUsersMessage"));
     } catch (error) {
@@ -122,7 +149,7 @@ if (cloud) {
       const output = byId("cloudPairCode");
       output.textContent = result.code;
       output.hidden = false;
-      byId("cloudPairHint").textContent = "请在 Windows 执行端输入此配对码，5 分钟内有效且只能使用一次。";
+      byId("cloudPairHint").textContent = "请在 Windows 执行端命令窗口的“网页中的一次性配对码”提示处输入，5 分钟内有效。";
     } catch (error) { setMessage(byId("cloudAccountMessage"), error.message, true); }
     finally { event.currentTarget.disabled = Boolean(cloud.online); }
   });
@@ -134,6 +161,16 @@ if (cloud) {
 
   document.querySelectorAll("[data-close-cloud-dialog]").forEach((button) => {
     button.addEventListener("click", () => button.closest("dialog")?.close());
+  });
+  document.querySelectorAll("[data-password-toggle]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const input = byId(button.dataset.passwordToggle);
+      const visible = input.type === "text";
+      input.type = visible ? "password" : "text";
+      button.textContent = visible ? "显示" : "隐藏";
+      button.setAttribute("aria-pressed", String(!visible));
+      input.focus();
+    });
   });
 
   if (cloud.role === "admin") {
@@ -157,7 +194,6 @@ if (cloud) {
         await api("/cloud/users", { name: byId("newCloudUserName").value.trim(), password: byId("newCloudUserPassword").value, role: byId("newCloudUserRole").value });
         byId("createCloudUserDialog").close();
         await loadUsers();
-        setMessage(byId("cloudUsersMessage"), "账号已创建");
       } catch (error) { setMessage(byId("createCloudUserMessage"), error.message, true); }
       finally { submit.disabled = false; }
     });
@@ -173,7 +209,6 @@ if (cloud) {
         await api("/cloud/users", payload);
         byId("editCloudUserDialog").close();
         await Promise.all([loadUsers(), refreshStatus(false)]);
-        setMessage(byId("cloudUsersMessage"), "用户信息已保存");
       } catch (error) { setMessage(byId("editCloudUserMessage"), error.message, true); }
       finally { submit.disabled = false; }
     });
@@ -187,8 +222,19 @@ if (cloud) {
         await api("/cloud/users", { action: "update", id, password: byId("resetCloudPasswordValue").value });
         if (id === cloud.userId) { location.replace("/"); return; }
         byId("resetCloudPasswordDialog").close();
-        setMessage(byId("cloudUsersMessage"), "密码已重置");
       } catch (error) { setMessage(byId("resetCloudPasswordMessage"), error.message, true); }
+      finally { submit.disabled = false; }
+    });
+    byId("deleteCloudUserForm").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const submit = event.submitter;
+      submit.disabled = true;
+      setMessage(byId("deleteCloudUserMessage"));
+      try {
+        await api("/cloud/users", { action: "delete", id: Number(byId("deleteCloudUserId").value) });
+        byId("deleteCloudUserDialog").close();
+        await loadUsers();
+      } catch (error) { setMessage(byId("deleteCloudUserMessage"), error.message, true); }
       finally { submit.disabled = false; }
     });
     loadUsers().catch(() => {});

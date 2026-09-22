@@ -87,6 +87,19 @@ def test_admin_can_manage_roles_and_reset_passwords_without_removing_last_admin(
     assert call(admin, url + "/cloud/users", {"action": "update", "id": 3, "password": ""})[0] == 400
 
 
+def test_system_admin_is_protected_and_other_users_can_be_deleted(content_cloud):
+    hub, url, clients = content_cloud
+    admin = clients["admin"]
+    users = json.loads(call(admin, url + "/cloud/users")[1])["users"]
+    assert next(item for item in users if item["name"] == "admin")["system"] is True
+    assert call(admin, url + "/cloud/users", {"action": "delete", "id": 1})[0] == 409
+    assert call(admin, url + "/cloud/users", {"action": "update", "id": 1, "name": "root"})[0] == 409
+    assert call(admin, url + "/cloud/users", {"name": "Admin", "password": "pass", "role": "admin"})[0] == 400
+    assert call(admin, url + "/cloud/users", {"action": "delete", "id": 3})[0] == 200
+    assert hub.db.execute("SELECT id FROM users WHERE id=?", (3,)).fetchone() is None
+    assert call(clients["bob"], url + "/cloud/status")[0] == 401
+
+
 def test_cloud_resources_and_large_documents_are_encrypted_and_persistent(content_cloud):
     hub, url, clients = content_cloud
     raw = b"synthetic-firmware-content"

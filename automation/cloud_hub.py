@@ -8,6 +8,7 @@ import json
 import mimetypes
 import re
 import secrets
+import shutil
 import threading
 import time
 from dataclasses import dataclass, field
@@ -77,15 +78,24 @@ class Hub:
             raise HubError("用户名须为 1–40 位字母、数字、点、横线；密码不能为空")
         if role not in {"admin", "user"}:
             raise HubError("账号角色无效")
+        if name.casefold() == "admin" and role != "admin":
+            raise HubError("系统账号 admin 必须使用管理员角色")
         salt = secrets.token_hex(16)
         hashed = password_hash(password, salt)
         with self.cv:
+            if name.casefold() == "admin" and self.db.execute("SELECT id FROM users WHERE LOWER(name)=?", ("admin",)).fetchone():
+                raise HubError("系统账号 admin 已存在")
             try:
                 self.db.execute("INSERT INTO users(name,salt,password,role) VALUES(?,?,?,?)", (name, salt, hashed, role))
                 self.db.commit()
             except self.db.integrity_errors as exc:
                 self.db.rollback()
                 raise HubError("用户名已存在") from exc
+
+    @staticmethod
+    def is_system_admin(account) -> bool:
+        """The canonical admin login is a protected identity, separate from the admin role."""
+        return str(account["name"]).casefold() == "admin"
 
     def update_user(self, actor: int, target: int, name: str | None = None, role: str | None = None, password: str | None = None) -> None:
         """Update an account without exposing password material or weakening the last admin."""
@@ -103,6 +113,13 @@ class Hub:
             account = self.db.execute("SELECT id,name,role FROM users WHERE id=?", (target,)).fetchone()
             if not account:
                 raise HubError("账号不存在", 404)
+            if self.is_system_admin(account):
+                if name is not None and name != account["name"]:
+                    raise HubError("系统账号 admin 的用户名不能修改", 409)
+                if role is not None and role != "admin":
+                    raise HubError("系统账号 admin 必须保留管理员角色", 409)
+            elif name is not None and name.casefold() == "admin":
+                raise HubError("系统账号 admin 已存在", 409)
             if role is not None and target == actor and role != account["role"]:
                 raise HubError("不能修改自己的管理员角色", 409)
             if role == "user" and account["role"] == "admin":
@@ -123,6 +140,39 @@ class Hub:
                 raise HubError("用户名已存在") from exc
             if password is not None:
                 self.sessions = {key: value for key, value in self.sessions.items() if value[0] != target}
+
+    def delete_user(self, actor: int, target: int) -> None:
+        if not isinstance(target, int):
+            raise HubError("账号编号无效")
+        with self.cv:
+            account = self.db.execute("SELECT id,name,role FROM users WHERE id=?", (target,)).fetchone()
+            if not account:
+                raise HubError("账号不存在", 404)
+            if self.is_system_admin(account):
+                raise HubError("系统账号 admin 不允许删除", 409)
+            if target == actor:
+                raise HubError("不能删除当前登录账号", 409)
+            self.db.begin()
+            try:
+                self.db.execute("DELETE FROM cloud_documents WHERE owner=?", (target,))
+                self.db.execute("DELETE FROM history WHERE user=?", (target,))
+                self.db.execute("DELETE FROM agents WHERE user=?", (target,))
+                self.db.execute("DELETE FROM users WHERE id=?", (target,))
+                self.db.commit()
+            except Exception:
+                self.db.rollback()
+                raise
+            self.sessions = {key: value for key, value in self.sessions.items() if value[0] != target}
+            self.pairings = {key: value for key, value in self.pairings.items() if value[0] != target}
+            self.jobs = {key: value for key, value in self.jobs.items() if value.user != target}
+        for directory in (self.root / "reports" / str(target), self.root / "resources" / str(target)):
+            shutil.rmtree(directory, ignore_errors=True)
+
+    def users(self) -> list[dict]:
+        return [
+            {**dict(row), "system": self.is_system_admin(row)}
+            for row in self.db.execute("SELECT id,name,role FROM users ORDER BY id")
+        ]
 
     def rate_limit(self, key: str, limit: int = 15) -> None:
         now = time.time()
@@ -515,11 +565,13 @@ class HubHandler(BaseHTTPRequestHandler):
                             body["role"] if "role" in body else None,
                             body["password"] if "password" in body else None,
                         )
+                    elif action == "delete":
+                        self.hub.delete_user(user, body.get("id"))
                     elif action == "create":
                         self.hub.add_user(body.get("name", ""), body.get("password", ""), body.get("role", "user"))
                     else:
                         raise HubError("账号操作无效")
-                return self.json({"ok": True, "users": [dict(row) for row in self.hub.db.execute("SELECT id,name,role FROM users ORDER BY id")]})
+                return self.json({"ok": True, "users": self.hub.users()})
             if path == "/cloud/public-cases":
                 self.hub.require_admin(user)
                 if method == "POST":

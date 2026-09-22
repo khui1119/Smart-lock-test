@@ -81,6 +81,11 @@ def test_login_redirects_into_platform_and_cloud_controls_live_in_main_ui():
     assert 'id="createCloudUserDialog"' in html
     assert 'id="editCloudUserDialog"' in html
     assert 'id="resetCloudPasswordDialog"' in html
+    assert 'id="deleteCloudUserDialog"' in html
+    assert 'data-password-toggle="newCloudUserPassword"' in html
+    assert 'role.textContent = user.role === "admin" ? "管理员" : "测试人员"' in platform
+    assert 'action: "delete"' in platform
+    assert '"账号已创建"' not in platform
     assert "公共自定义用例" not in html
     assert 'cloud.role === "admin"' in platform
     assert 'action: "update"' in platform

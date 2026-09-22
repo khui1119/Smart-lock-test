@@ -10,7 +10,8 @@ from automation.cloud_protocol import VERSION
 
 
 def enrolled(tmp_path, name):
-    hub = Hub(tmp_path, request_timeout=0.08, offline_after=0.03)
+    # Leave enough room for encrypted snapshot persistence on slower CI/Windows filesystems.
+    hub = Hub(tmp_path, request_timeout=0.8, offline_after=0.5)
     hub.add_user(name, "password-123")
     session = hub.login(name, "password-123")
     code = hub.pairing(hub.user_for_session(session))

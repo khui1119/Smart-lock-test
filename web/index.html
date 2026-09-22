@@ -1074,10 +1074,20 @@
       </section>
 
       <section id="userManagementWorkspace" class="cloud-admin-workspace hidden" aria-labelledby="pageTitle">
-        <article class="panel cloud-user-panel">
-          <header class="cloud-section-head"><div><h2>用户列表</h2><p>管理平台登录账号与角色</p></div><div class="cloud-user-toolbar"><button id="refreshCloudUsers" type="button">刷新</button><button id="openCreateCloudUser" type="button" class="primary">新增用户</button></div></header>
-          <div class="table-wrap"><table class="cloud-user-table"><thead><tr><th>用户名</th><th>角色</th><th>操作</th></tr></thead><tbody id="cloudUsers"></tbody></table></div>
-          <p id="cloudUsersMessage" class="status" role="status" aria-live="polite"></p>
+        <article class="panel cloud-user-panel" aria-labelledby="cloudUserPanelTitle">
+          <header class="cloud-user-header">
+            <div><span class="section-kicker">ACCOUNT MANAGEMENT</span><h2 id="cloudUserPanelTitle">用户管理</h2><p>创建测试账号、分配角色并维护登录密码。</p></div>
+            <button id="openCreateCloudUser" type="button" class="primary">新增用户</button>
+          </header>
+          <div class="cloud-user-overview" aria-label="用户统计">
+            <div><span>全部用户</span><strong id="cloudUserTotal">—</strong></div>
+            <div><span>管理员</span><strong id="cloudAdminTotal">—</strong></div>
+            <div><span>测试人员</span><strong id="cloudTesterTotal">—</strong></div>
+            <button id="refreshCloudUsers" type="button">刷新列表</button>
+          </div>
+          <div class="cloud-user-list-head" aria-hidden="true"><span>用户</span><span>角色</span><span>操作</span></div>
+          <div id="cloudUsers" class="cloud-user-list" role="list"></div>
+          <p id="cloudUsersMessage" class="cloud-list-message" role="status" aria-live="polite"></p>
         </article>
       </section>
 
@@ -1085,7 +1095,7 @@
         <form id="createCloudUserForm" class="cloud-dialog-form">
           <header><h2 id="createCloudUserTitle">新增用户</h2><button type="button" class="dialog-close" data-close-cloud-dialog aria-label="关闭新增用户弹窗">×</button></header>
           <label>用户名<input id="newCloudUserName" maxlength="40" autocomplete="off" required /></label>
-          <label>密码<input id="newCloudUserPassword" type="password" autocomplete="new-password" required /></label>
+          <label>密码<span class="cloud-password-field"><input id="newCloudUserPassword" type="password" autocomplete="new-password" required /><button type="button" data-password-toggle="newCloudUserPassword" aria-pressed="false">显示</button></span></label>
           <label>角色<select id="newCloudUserRole"><option value="user">测试人员</option><option value="admin">管理员</option></select></label>
           <p id="createCloudUserMessage" class="cloud-inline-message" role="status" aria-live="polite"></p>
           <footer><button type="button" data-close-cloud-dialog>取消</button><button type="submit" class="primary">创建账号</button></footer>
@@ -1107,9 +1117,19 @@
         <form id="resetCloudPasswordForm" class="cloud-dialog-form">
           <header><div><h2 id="resetCloudPasswordTitle">重置密码</h2><p id="resetCloudPasswordAccount"></p></div><button type="button" class="dialog-close" data-close-cloud-dialog aria-label="关闭重置密码弹窗">×</button></header>
           <input id="resetCloudPasswordUserId" type="hidden" />
-          <label>新密码<input id="resetCloudPasswordValue" type="password" autocomplete="new-password" required /></label>
+          <label>新密码<span class="cloud-password-field"><input id="resetCloudPasswordValue" type="password" autocomplete="new-password" required /><button type="button" data-password-toggle="resetCloudPasswordValue" aria-pressed="false">显示</button></span></label>
           <p id="resetCloudPasswordMessage" class="cloud-inline-message" role="status" aria-live="polite"></p>
           <footer><button type="button" data-close-cloud-dialog>取消</button><button type="submit" class="primary">确认重置</button></footer>
+        </form>
+      </dialog>
+
+      <dialog id="deleteCloudUserDialog" class="cloud-management-dialog" aria-labelledby="deleteCloudUserTitle">
+        <form id="deleteCloudUserForm" class="cloud-dialog-form">
+          <header><div><h2 id="deleteCloudUserTitle">删除用户</h2><p id="deleteCloudUserAccount"></p></div><button type="button" class="dialog-close" data-close-cloud-dialog aria-label="关闭删除用户弹窗">×</button></header>
+          <input id="deleteCloudUserId" type="hidden" />
+          <p class="cloud-delete-warning">该用户的云端配置、执行端绑定和测试报告会一并删除，操作无法撤销。</p>
+          <p id="deleteCloudUserMessage" class="cloud-inline-message" role="status" aria-live="polite"></p>
+          <footer><button type="button" data-close-cloud-dialog>取消</button><button type="submit" class="danger">确认删除</button></footer>
         </form>
       </dialog>
 
@@ -1157,7 +1177,7 @@
         <div class="cloud-account-card">
           <header class="cloud-section-head"><h2 id="cloudAccountTitle">账号与设备连接</h2><button id="closeCloudAccountDialog" type="button" class="dialog-close" aria-label="关闭账号与设备连接">×</button></header>
           <dl class="cloud-account-details"><dt>当前账号</dt><dd id="cloudAccountValue">—</dd><dt>执行电脑</dt><dd id="cloudAgentValue">尚未配对</dd><dt>连接状态</dt><dd id="cloudConnectionValue">检查中</dd></dl>
-          <div class="cloud-pair-box"><div><strong>Windows 执行端</strong><p id="cloudPairHint">使用一次性配对码，将当前电脑的执行端连接到此账号。</p></div><button id="cloudPairButton" type="button">生成配对码</button><output id="cloudPairCode" hidden></output></div>
+          <div class="cloud-pair-box"><div><strong>连接这台 Windows 电脑</strong><p id="cloudPairHint">运行设备测试时，先启动 Windows 执行端，再生成配对码。</p></div><button id="cloudPairButton" type="button">生成配对码</button><output id="cloudPairCode" hidden></output></div>
           <p id="cloudAccountMessage" class="cloud-inline-message" role="status" aria-live="polite"></p>
           <footer class="cloud-account-actions"><button id="cloudLogoutButton" type="button">退出登录</button></footer>
         </div>
