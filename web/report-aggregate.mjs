@@ -44,7 +44,7 @@ function renderCloudReport(file) {
   actions.className = "cloud-report-actions";
   if (file.previewable) {
     const preview = document.createElement("a");
-    preview.href = file.url;
+    preview.href = file.name.toLowerCase().endsWith(".md") ? `/reports/edit?path=${encodeURIComponent(file.path)}` : file.url;
     preview.textContent = "在线预览";
     preview.target = "_blank";
     preview.rel = "noopener";

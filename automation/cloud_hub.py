@@ -6,8 +6,10 @@ import hashlib
 import hmac
 import json
 import mimetypes
+import os
 import re
 import secrets
+import hashlib
 import shutil
 import threading
 import time
@@ -529,6 +531,8 @@ class HubHandler(BaseHTTPRequestHandler):
                 return self.redirect("/")
         else:
             user = self.hub.user_for_session(self.token())
+        if path == "/reports/edit" and method == "GET":
+            return self.serve_static("markdown-editor.html", user)
         account_header = self.headers.get("X-Smartlock-Account")
         if account_header and account_header != str(user):
             raise HubError("登录账号已切换，请刷新页面", 409)
@@ -568,6 +572,40 @@ class HubHandler(BaseHTTPRequestHandler):
                 raise HubError("报告不存在", 404)
             target.unlink()
             return self.json({"ok": True})
+        if path == "/cloud/reports/markdown" and method in {"GET", "POST"}:
+            relative = body.get("path") if method == "POST" else parse_qs(urlsplit(self.path).query).get("path", [""])[0]
+            if not isinstance(relative, str) or not relative.lower().endswith(".md"):
+                raise HubError("仅支持 Markdown 报告")
+            root = self.hub.root / "reports" / str(user)
+            target = safe_report_path(root, relative)
+            if not target.is_file():
+                raise HubError("报告不存在", 404)
+            if method == "GET":
+                try:
+                    content = target.read_text(encoding="utf-8")
+                except UnicodeDecodeError:
+                    raise HubError("报告不是 UTF-8 文本", 415)
+                return self.json({"ok": True, "path": relative, "content": content, "revision": self.markdown_revision(content)})
+            content, revision = body.get("content"), body.get("revision")
+            if not isinstance(content, str) or not isinstance(revision, str):
+                raise HubError("缺少 Markdown 内容或版本")
+            if len(content.encode("utf-8")) > MAX_BODY:
+                raise HubError("Markdown 内容过大", 413)
+            with self.hub.cv:
+                try:
+                    current = target.read_text(encoding="utf-8")
+                except UnicodeDecodeError:
+                    raise HubError("报告不是 UTF-8 文本", 415)
+                actual = self.markdown_revision(current)
+                if revision != actual:
+                    raise HubError("报告已被其他操作修改，请重新加载", 409)
+                temporary = target.with_name(target.name + f".{secrets.token_hex(8)}.partial")
+                try:
+                    temporary.write_text(content, encoding="utf-8", newline="")
+                    os.replace(temporary, target)
+                finally:
+                    temporary.unlink(missing_ok=True)
+            return self.json({"ok": True, "path": relative, "revision": self.markdown_revision(content)})
         if path.startswith("/reports/") and method == "GET":
             root = self.hub.root / "reports" / str(self.target_user(user))
             target = safe_report_path(root, unquote(path[len("/reports/"):]))
@@ -747,6 +785,10 @@ class HubHandler(BaseHTTPRequestHandler):
             return "text/plain; charset=utf-8"
         result = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
         return result + "; charset=utf-8" if result.startswith("text/") else result
+
+    @staticmethod
+    def markdown_revision(content: str) -> str:
+        return hashlib.sha256(content.encode("utf-8")).hexdigest()
 
     def serve_static(self, name: str, user: int | None = None):
         name = unquote(name).lstrip("/")

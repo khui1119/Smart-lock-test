@@ -157,13 +157,22 @@ def test_http_dispatch_and_reports_are_bound_to_account(cloud):
     status, data, headers = call(alice, url + "/reports/" + relative)
     assert status == 200 and data == b"<h1>synthetic</h1>"
     assert headers["Content-Disposition"] == "inline"
+    markdown_path = "synthetic/preview.md"
+    status, body, _ = call(alice, url + "/cloud/reports/markdown?path=" + markdown_path)
+    document = json.loads(body)
+    assert status == 200 and document["content"] == "preview" and document["revision"]
+    updated = "# edited\n<script>alert(1)</script>"
+    status, body, _ = call(alice, url + "/cloud/reports/markdown", {"path": markdown_path, "content": updated, "revision": document["revision"]})
+    assert status == 200 and (target.parent / "preview.md").read_text(encoding="utf-8") == updated
+    status, _, _ = call(alice, url + "/cloud/reports/markdown", {"path": markdown_path, "content": "stale", "revision": document["revision"]})
+    assert status == 409
     assert "sandbox" in headers["Content-Security-Policy"]
     status, data, headers = call(alice, url + "/reports/synthetic/preview.log")
     assert status == 200 and data == b"preview"
     assert headers["Content-Type"] == "text/plain; charset=utf-8"
     assert headers["Content-Disposition"] == "inline"
     status, data, headers = call(alice, url + "/reports/synthetic/preview.md")
-    assert status == 200 and data == b"preview"
+    assert status == 200 and data == updated.encode()
     assert headers["Content-Type"] == "text/plain; charset=utf-8"
     assert headers["Content-Disposition"] == "inline"
     status, data, headers = call(alice, url + "/reports/" + relative + "?download=1")
