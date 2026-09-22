@@ -1,6 +1,7 @@
 """Linux cloud entry point, with explicit MySQL configuration and offline SQLite mode."""
 import argparse
 import getpass
+import zipfile
 from pathlib import Path
 
 from automation.cloud_settings import load_settings
@@ -15,6 +16,8 @@ def main():
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--data-dir", type=Path, default=Path("runtime_data/cloud"))
     parser.add_argument("--secure-cookies", action="store_true")
+    parser.add_argument("--web-zip", type=Path, help="前端资源 ZIP；省略时使用源码 web/目录")
+    parser.add_argument("--bridge-path", type=Path, help="独立设备桥安装包路径")
     commands = parser.add_mutually_exclusive_group()
     commands.add_argument("--create-user", metavar="USERNAME")
     commands.add_argument("--check-config", action="store_true", help="检查配置格式，不连接数据库")
@@ -65,7 +68,11 @@ def main():
             hub.add_user(args.create_user, password, role=args.role)
             print("账号已创建")
             return
-        server = HubServer((args.host, args.port), hub, Path(__file__).parent / "web", args.secure_cookies)
+        web_zip = args.web_zip or (Path.cwd() / "devicetest-web.zip")
+        if not web_zip.is_file():
+            web_zip = Path(__file__).parent / "web"
+        bridge = args.bridge_path or (Path.cwd() / "downloads" / "DeviceTestBridge.exe")
+        server = HubServer((args.host, args.port), hub, web_zip, args.secure_cookies, bridge)
         hub.db.initialize(recover=True)
         print(f"云端服务已启动：端口 {server.server_port}；数据库 {hub.db.dialect}；数据目录 {hub.root}", flush=True)
         server.serve_forever()

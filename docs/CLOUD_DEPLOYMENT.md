@@ -4,17 +4,19 @@
 
 ## 首次部署
 
-在 Windows PowerShell 上传：
+发布包由 `scripts/build_cloud_packages.py` 生成，包含以下独立文件：`devicetest-first-deploy.zip`（首次部署）、`devicetest-daily-update.zip`（日常更新）、`devicetest-device-bridge-update.zip`（仅设备桥更新），以及其中的 `devicetest-server.pyz` 和 `devicetest-web.zip`。后端 pyz 会直接读取前端 ZIP，无需解压网页资源。
+
+在 Windows PowerShell 上传首次部署包：
 
 ```powershell
-scp -i "C:\密钥目录\私钥文件" "E:\部署包目录\smartlock-cloud.zip" 用户名@服务器公网IP:~/
+scp -i "C:\密钥目录\私钥文件" "E:\部署包目录\devicetest-first-deploy.zip" 用户名@服务器公网IP:~/
 ```
 
 私钥有口令时按提示输入。登录服务器后执行：
 
 ```bash
 sudo mkdir -p /www/websites/DeviceTest
-sudo python3 -m zipfile -e ~/smartlock-cloud.zip /www/websites/DeviceTest
+sudo python3 -m zipfile -e ~/devicetest-first-deploy.zip /www/websites/DeviceTest
 sudo chown -R "$(id -un):$(id -gn)" /www/websites/DeviceTest
 cd /www/websites/DeviceTest
 python3 -m venv .venv-cloud
@@ -103,9 +105,15 @@ bash start_server.sh stop
 tail -n 100 data/cloud.log
 ```
 
+## 日常更新、设备桥更新与回滚
+
+日常更新只上传并解压 `devicetest-daily-update.zip`，然后执行 `bash start_server.sh restart`。更新包不包含 `config/server.toml`、`data/`、MySQL 数据库或设备桥，服务器上的持久数据不会被覆盖或删除。设备桥更新单独上传 `devicetest-device-bridge-update.zip`，替换 `downloads/DeviceTestBridge.exe` 后用户重新下载；前后端日常更新无需重复上传设备桥。
+
+更新前按下方命令备份配置、数据和数据库；回滚时停止服务，恢复对应版本的 `devicetest-server.pyz`、`devicetest-web.zip`、`start_server.sh`，再恢复 `config/server.toml`、`data/` 和 MySQL 备份，最后执行 `bash start_server.sh start` 并检查 `/health`。
+
 ## 更新平台
 
-先上传新版 `smartlock-cloud.zip`。服务器上执行：
+先上传新版 `devicetest-daily-update.zip`。服务器上执行：
 
 ```bash
 cd /www/websites/DeviceTest
@@ -116,7 +124,7 @@ tar -czf "$backup_dir/data.tgz" data
 mysqldump --single-transaction --skip-lock-tables --protocol=TCP -h 127.0.0.1 -P 3306 -u device_test_app -p device_test > "$backup_dir/device_test.sql"
 
 update_dir="$(mktemp -d)"
-python3 -m zipfile -e ~/smartlock-cloud.zip "$update_dir"
+python3 -m zipfile -e ~/devicetest-daily-update.zip "$update_dir"
 sudo cp -a "$update_dir"/. /www/websites/DeviceTest/
 sudo chown -R "$(id -un):$(id -gn)" /www/websites/DeviceTest
 rm -rf "$update_dir"

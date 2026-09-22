@@ -11,6 +11,7 @@ import secrets
 import shutil
 import threading
 import time
+import zipfile
 from dataclasses import dataclass, field
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -371,8 +372,10 @@ class Hub:
 class HubServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address: tuple, hub: Hub, web_root: Path, secure_cookies: bool = False):
+    def __init__(self, address: tuple, hub: Hub, web_root: Path, secure_cookies: bool = False, bridge_path: Path | None = None):
         self.hub, self.web_root, self.secure_cookies = hub, web_root.resolve(), secure_cookies
+        self.bridge_path = (bridge_path or Path("downloads/DeviceTestBridge.exe")).resolve()
+        self.web_archive = zipfile.ZipFile(self.web_root) if self.web_root.suffix.lower() == ".zip" else None
         super().__init__(address, HubHandler)
 
 
@@ -568,7 +571,7 @@ class HubHandler(BaseHTTPRequestHandler):
                 "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
             })
         if path == "/downloads/DeviceTestBridge.exe" and method == "GET":
-            target = Path(__file__).resolve().parents[1] / "downloads" / "DeviceTestBridge.exe"
+            target = self.server.bridge_path
             if not target.is_file():
                 raise HubError("设备桥安装包尚未部署", 404)
             return self.serve_download(target, "DeviceTestBridge.exe")
@@ -735,11 +738,22 @@ class HubHandler(BaseHTTPRequestHandler):
         return result + "; charset=utf-8" if result.startswith("text/") else result
 
     def serve_static(self, name: str, user: int | None = None):
-        path = safe_report_path(self.server.web_root, unquote(name))
-        if not path.is_file():
-            raise HubError("页面不存在", 404)
-        data = path.read_bytes()
-        if path.name == "index.html":
+        name = unquote(name).lstrip("/")
+        archive = self.server.web_archive
+        if archive is not None:
+            if name not in archive.namelist() or name.endswith("/"):
+                raise HubError("页面不存在", 404)
+            data = archive.read(name)
+            suffix = Path(name).suffix
+            display_path = Path(name)
+        else:
+            path = safe_report_path(self.server.web_root, name)
+            if not path.is_file():
+                raise HubError("页面不存在", 404)
+            data = path.read_bytes()
+            suffix = path.suffix
+            display_path = path
+        if display_path.name == "index.html":
             status = self.hub.status(user)
             # Read before any application module, and fence every API request to this binding.
             with self.hub.cv:
@@ -747,4 +761,4 @@ class HubHandler(BaseHTTPRequestHandler):
             config = json.dumps(status, ensure_ascii=True).replace("<", "\\u003c")
             injected = f'<script>window.SMARTLOCK_CLOUD={config};window.SMARTLOCK_STORAGE_SCOPE=window.SMARTLOCK_CLOUD.scope;document.documentElement.classList.add("cloud-mode");document.documentElement.dataset.cloudRole=window.SMARTLOCK_CLOUD.role;</script><script src="/cloud-session.js"></script>'
             data = data.replace(b"</head>", injected.encode() + b"</head>", 1)
-        return self.reply(data, content_type=self.mime(path))
+        return self.reply(data, content_type=self.mime(display_path))

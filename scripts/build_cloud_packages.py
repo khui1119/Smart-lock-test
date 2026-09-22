@@ -1,46 +1,44 @@
-"""Create clean source deployment zips; never package credentials, reports or logs."""
+"""Build immutable cloud release artifacts."""
 from datetime import datetime
 from pathlib import Path
-from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
+DIST = ROOT / "dist"
 
+def zip_web(target: Path) -> None:
+    with ZipFile(target, "w", ZIP_DEFLATED) as z:
+        for path in sorted((ROOT / "web").iterdir()):
+            if path.is_file(): z.write(path, path.name)
 
-def build():
+def zip_server(target: Path) -> None:
+    with ZipFile(target, "w", ZIP_DEFLATED) as z:
+        z.writestr("__main__.py", "from cloud_server import main\nmain()\n")
+        for path in sorted(ROOT.rglob("*.py")):
+            if "cloud-wheels" not in path.parts and ".venv" not in path.parts:
+                z.write(path, path.relative_to(ROOT).as_posix())
+        for relative in ("config/default.json", "profiles/device_profiles.json"):
+            z.write(ROOT / relative, relative)
+
+def zip_files(target: Path, files: list[Path], root_files: set[Path] | None = None) -> None:
+    root_files = root_files or set()
+    with ZipFile(target, "w", ZIP_DEFLATED) as z:
+        for path in files:
+            arcname = path.name if path in root_files else path.relative_to(ROOT).as_posix()
+            z.write(path, arcname)
+
+def build() -> None:
+    out = DIST / ("cloud-release-" + datetime.now().strftime("%Y%m%d-%H%M%S"))
+    out.mkdir(parents=True, exist_ok=True)
     bridge = ROOT / "downloads" / "DeviceTestBridge.exe"
-    if not bridge.is_file():
-        raise SystemExit("缺少 downloads/DeviceTestBridge.exe，请先运行 scripts/build_device_bridge.ps1")
-    output = ROOT / "dist" / ("cloud-deployment-" + datetime.now().strftime("%Y%m%d-%H%M%S"))
-    output.mkdir(parents=True, exist_ok=True)
-    common = [p for p in (ROOT / "web").iterdir() if p.is_file()]
-    cloud = [ROOT / name for name in (
-        "cloud_server.py", "start_server.sh", "requirements-cloud.txt", "mqtt_protocol.py",
-        "config/server.example.toml", "config/default.json", "profiles/device_profiles.json",
-        "automation/__init__.py", "automation/cloud_hub.py", "automation/cloud_protocol.py",
-        "automation/cloud_content.py", "automation/cloud_database.py", "automation/cloud_settings.py",
-        "automation/configuration.py", "automation/connection_parameters.py", "automation/runtime_paths.py",
-        "automation/custom_case_catalog.py", "automation/device_profile_service.py", "automation/device_profiles.py",
-        "automation/capability_catalog.py", "automation/ble_profiles.py", "automation/cases.py",
-        "automation/case_definitions.py", "automation/ble_case_data.py", "automation/case_templates.py",
-        "automation/mqtt_service.py", "automation/mqtt_runtime.py", "automation/mqtt_business_concurrency.py", "automation/mqtt_log_format.py",
-        "automation/reporting.py", "automation/result_diagnostics.py", "ble_protocol.py",
-        "downloads/DeviceTestBridge.exe",
-        "deploy/Dockerfile", "deploy/nginx.conf", ".dockerignore", "docs/CLOUD_DEPLOYMENT.md",
-    )] + common
-    for name, files in (("smartlock-cloud.zip", cloud),):
-        with ZipFile(output / name, "w", ZIP_DEFLATED) as archive:
-            for path in sorted(set(files)):
-                relative = path.relative_to(ROOT).as_posix()
-                if path.suffix == ".sh":
-                    info = ZipInfo(relative)
-                    info.create_system = 3
-                    info.external_attr = 0o100755 << 16
-                    info.compress_type = ZIP_DEFLATED
-                    archive.writestr(info, path.read_bytes().replace(b"\r\n", b"\n"))
-                else:
-                    archive.write(path, relative)
-        print(output / name)
+    if not bridge.is_file(): raise SystemExit("缺少 downloads/DeviceTestBridge.exe，请先运行 scripts/build_device_bridge.ps1")
+    web, server = out / "devicetest-web.zip", out / "devicetest-server.pyz"
+    zip_web(web); zip_server(server)
+    common = [ROOT / "start_server.sh", ROOT / "requirements-cloud.txt", ROOT / "config/server.example.toml", ROOT / "docs/CLOUD_DEPLOYMENT.md"]
+    zip_files(out / "devicetest-first-deploy.zip", [server, web, *common, bridge], {server, web})
+    zip_files(out / "devicetest-daily-update.zip", [server, web, ROOT / "start_server.sh", ROOT / "requirements-cloud.txt"], {server, web})
+    zip_files(out / "devicetest-device-bridge-update.zip", [bridge])
+    print(out)
+    for path in sorted(out.iterdir()): print(f"{path.name}: {path.stat().st_size} bytes")
 
-
-if __name__ == "__main__":
-    build()
+if __name__ == "__main__": build()

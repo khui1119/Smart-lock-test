@@ -11,6 +11,9 @@ else
     SMARTLOCK_PYTHON=python3
 fi
 SMARTLOCK_CONFIG=${CLOUD_CONFIG:-$SMARTLOCK_ROOT/config/server.toml}
+SMARTLOCK_SERVER=${CLOUD_SERVER:-$SMARTLOCK_ROOT/devicetest-server.pyz}
+SMARTLOCK_WEB=${CLOUD_WEB_ZIP:-$SMARTLOCK_ROOT/devicetest-web.zip}
+SMARTLOCK_BRIDGE=${CLOUD_BRIDGE:-$SMARTLOCK_ROOT/downloads/DeviceTestBridge.exe}
 SMARTLOCK_RUN_DIR=${CLOUD_RUN_DIR:-$SMARTLOCK_ROOT/data}
 SMARTLOCK_PID_FILE=$SMARTLOCK_RUN_DIR/cloud.pid
 SMARTLOCK_LOG_FILE=${CLOUD_LOG_FILE:-$SMARTLOCK_RUN_DIR/cloud.log}
@@ -38,14 +41,14 @@ running_pid() {
         *)
             if kill -0 "$pid" 2>/dev/null; then
                 case "$(ps -p "$pid" -o args= 2>/dev/null || true)" in
-                    *"$SMARTLOCK_ROOT/cloud_server.py"*) printf '%s\n' "$pid"; return 0;;
+                    *"$SMARTLOCK_ROOT/cloud_server.py"*|*"$SMARTLOCK_SERVER"*) printf '%s\n' "$pid"; return 0;;
                 esac
             fi;;
     esac
     if command -v pgrep >/dev/null 2>&1; then
-        for pid in $(pgrep -f "$SMARTLOCK_ROOT/cloud_server.py" 2>/dev/null || true); do
+        for pid in $(pgrep -f "$SMARTLOCK_ROOT/cloud_server.py|$SMARTLOCK_SERVER" 2>/dev/null || true); do
             case "$(ps -p "$pid" -o args= 2>/dev/null || true)" in
-                *"$SMARTLOCK_ROOT/cloud_server.py"*) printf '%s\n' "$pid"; return 0;;
+                *"$SMARTLOCK_ROOT/cloud_server.py"*|*"$SMARTLOCK_SERVER"*) printf '%s\n' "$pid"; return 0;;
             esac
         done
     fi
@@ -61,7 +64,11 @@ start_service() {
     rm -f "$SMARTLOCK_PID_FILE"
     check_runtime
     umask 077
-    nohup "$SMARTLOCK_PYTHON" -u "$SMARTLOCK_ROOT/cloud_server.py" --config "$SMARTLOCK_CONFIG" >"$SMARTLOCK_LOG_FILE" 2>&1 </dev/null &
+    if [ -f "$SMARTLOCK_SERVER" ]; then
+        nohup "$SMARTLOCK_PYTHON" "$SMARTLOCK_SERVER" --config "$SMARTLOCK_CONFIG" --web-zip "$SMARTLOCK_WEB" --bridge-path "$SMARTLOCK_BRIDGE" >"$SMARTLOCK_LOG_FILE" 2>&1 </dev/null &
+    else
+        nohup "$SMARTLOCK_PYTHON" -u "$SMARTLOCK_ROOT/cloud_server.py" --config "$SMARTLOCK_CONFIG" --bridge-path "$SMARTLOCK_BRIDGE" >"$SMARTLOCK_LOG_FILE" 2>&1 </dev/null &
+    fi
     pid=$!
     printf '%s\n' "$pid" >"$SMARTLOCK_PID_FILE"
     sleep 1
@@ -102,7 +109,11 @@ case "$command" in
         if pid=$(running_pid); then printf 'DeviceTest cloud is running (PID %s).\n' "$pid"; else printf '%s\n' 'DeviceTest cloud is not running.'; exit 1; fi;;
     foreground)
         shift; check_runtime; umask 077
-        exec "$SMARTLOCK_PYTHON" -u "$SMARTLOCK_ROOT/cloud_server.py" --config "$SMARTLOCK_CONFIG" "$@";;
+        if [ -f "$SMARTLOCK_SERVER" ]; then
+            exec "$SMARTLOCK_PYTHON" "$SMARTLOCK_SERVER" --config "$SMARTLOCK_CONFIG" --web-zip "$SMARTLOCK_WEB" --bridge-path "$SMARTLOCK_BRIDGE" "$@"
+        else
+            exec "$SMARTLOCK_PYTHON" -u "$SMARTLOCK_ROOT/cloud_server.py" --config "$SMARTLOCK_CONFIG" --bridge-path "$SMARTLOCK_BRIDGE" "$@"
+        fi;;
     *)
         check_runtime; umask 077
         exec "$SMARTLOCK_PYTHON" -u "$SMARTLOCK_ROOT/cloud_server.py" --config "$SMARTLOCK_CONFIG" "$@";;
