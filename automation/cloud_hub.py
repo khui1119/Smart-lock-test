@@ -376,6 +376,10 @@ class HubServer(ThreadingHTTPServer):
         self.hub, self.web_root, self.secure_cookies = hub, web_root.resolve(), secure_cookies
         self.bridge_path = (bridge_path or Path("downloads/DeviceTestBridge.exe")).resolve()
         self.web_archive = zipfile.ZipFile(self.web_root) if self.web_root.suffix.lower() == ".zip" else None
+        # Index and decompress the small immutable frontend once at startup.  Avoid
+        # scanning the ZIP and inflating modules on every browser request.
+        self.web_assets = ({name: self.web_archive.read(name) for name in self.web_archive.namelist()
+                            if not name.endswith("/")} if self.web_archive else None)
         super().__init__(address, HubHandler)
 
 
@@ -735,9 +739,7 @@ class HubHandler(BaseHTTPRequestHandler):
     def mime(path: Path) -> str:
         if path.suffix in {".js", ".mjs"}:
             return "text/javascript; charset=utf-8"
-        if path.suffix.lower() == ".md":
-            return "text/markdown; charset=utf-8"
-        if path.suffix.lower() == ".log":
+        if path.suffix.lower() in {".md", ".log", ".txt", ".csv"}:
             return "text/plain; charset=utf-8"
         result = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
         return result + "; charset=utf-8" if result.startswith("text/") else result
@@ -746,10 +748,9 @@ class HubHandler(BaseHTTPRequestHandler):
         name = unquote(name).lstrip("/")
         archive = self.server.web_archive
         if archive is not None:
-            if name not in archive.namelist() or name.endswith("/"):
+            if name not in self.server.web_assets:
                 raise HubError("页面不存在", 404)
-            data = archive.read(name)
-            suffix = Path(name).suffix
+            data = self.server.web_assets[name]
             display_path = Path(name)
         else:
             path = safe_report_path(self.server.web_root, name)

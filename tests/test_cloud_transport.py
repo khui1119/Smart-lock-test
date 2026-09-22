@@ -140,6 +140,10 @@ def test_http_dispatch_and_reports_are_bound_to_account(cloud):
     assert status == 200 and data == b"preview"
     assert headers["Content-Type"] == "text/plain; charset=utf-8"
     assert headers["Content-Disposition"] == "inline"
+    status, data, headers = call(alice, url + "/reports/synthetic/preview.md")
+    assert status == 200 and data == b"preview"
+    assert headers["Content-Type"] == "text/plain; charset=utf-8"
+    assert headers["Content-Disposition"] == "inline"
     status, data, headers = call(alice, url + "/reports/" + relative + "?download=1")
     assert status == 200 and data == b"<h1>synthetic</h1>" and headers["Content-Disposition"].startswith("attachment;")
     assert call(bob, url + "/reports/" + relative)[0] == 404
