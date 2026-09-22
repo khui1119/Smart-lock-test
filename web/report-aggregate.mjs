@@ -44,7 +44,8 @@ function renderCloudReport(file) {
   actions.className = "cloud-report-actions";
   if (file.previewable) {
     const preview = document.createElement("a");
-    preview.href = file.name.toLowerCase().endsWith(".md") ? `/reports/edit?path=${encodeURIComponent(file.path)}` : file.url;
+    const ownerQuery = file.url.includes("?") ? file.url.slice(file.url.indexOf("?")) : "";
+    preview.href = file.name.toLowerCase().endsWith(".md") ? `/reports/edit?path=${encodeURIComponent(file.path)}${ownerQuery.replace("?", "&")}` : file.url;
     preview.textContent = "在线预览";
     preview.target = "_blank";
     preview.rel = "noopener";

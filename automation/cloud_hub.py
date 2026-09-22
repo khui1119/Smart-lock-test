@@ -9,7 +9,6 @@ import mimetypes
 import os
 import re
 import secrets
-import hashlib
 import shutil
 import threading
 import time
@@ -532,6 +531,7 @@ class HubHandler(BaseHTTPRequestHandler):
         else:
             user = self.hub.user_for_session(self.token())
         if path == "/reports/edit" and method == "GET":
+            self.target_user(user)
             return self.serve_static("markdown-editor.html", user)
         account_header = self.headers.get("X-Smartlock-Account")
         if account_header and account_header != str(user):
@@ -573,10 +573,13 @@ class HubHandler(BaseHTTPRequestHandler):
             target.unlink()
             return self.json({"ok": True})
         if path == "/cloud/reports/markdown" and method in {"GET", "POST"}:
-            relative = body.get("path") if method == "POST" else parse_qs(urlsplit(self.path).query).get("path", [""])[0]
+            query = parse_qs(urlsplit(self.path).query)
+            requested_user = body.get("user") if method == "POST" else query.get("user", [None])[0]
+            owner = self.target_user(user, requested_user)
+            relative = body.get("path") if method == "POST" else query.get("path", [""])[0]
             if not isinstance(relative, str) or not relative.lower().endswith(".md"):
                 raise HubError("仅支持 Markdown 报告")
-            root = self.hub.root / "reports" / str(user)
+            root = self.hub.root / "reports" / str(owner)
             target = safe_report_path(root, relative)
             if not target.is_file():
                 raise HubError("报告不存在", 404)
@@ -634,9 +637,9 @@ class HubHandler(BaseHTTPRequestHandler):
             return self.serve_static("index.html" if path == "/platform" else path.lstrip("/"), user)
         raise HubError("接口不存在", 404)
 
-    def target_user(self, current):
+    def target_user(self, current, requested=None):
         query = parse_qs(urlsplit(self.path).query)
-        target = int(query.get("user", [current])[0])
+        target = int(requested if requested is not None else query.get("user", [current])[0])
         with self.hub.cv:
             if target != current:
                 self.hub.require_admin(current)

@@ -80,6 +80,10 @@ def test_login_redirects_into_platform_and_cloud_controls_live_in_main_ui():
     assert 'id="cloudAccountDialog"' in html
     assert 'id="deviceBridgeButton"' in html
     assert 'href="/downloads/DeviceTestBridge.exe"' in html
+    editor = (ROOT / "web/markdown-editor.mjs").read_text(encoding="utf-8")
+    assert "/vendor/marked.esm.js" in editor and "/vendor/purify.es.mjs" in editor
+    assert "DOMPurify.sanitize(marked.parse(value)" in editor
+    assert "script" not in editor.split("function render", 1)[1].split("}", 1)[0]
     assert 'id="cloudUserTotal"' not in html
     assert 'Windows 执行端' not in html
     assert 'devicetest://connect' in platform
