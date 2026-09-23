@@ -7,7 +7,11 @@ from automation.protocol_catalog_service import empty_document, operate
 
 def test_local_protocol_catalog_persists_review_and_rejects_stale_edit(tmp_path):
     path = tmp_path / "protocol_catalog.json"
-    assert local_api("list", path=path)["revision"] == 0
+    initial = local_api("list", path=path)
+    assert initial["revision"] == 0
+    assert [(item["displayName"], item["status"]) for item in initial["builtins"]] == [
+        ("海外锁 MQTT 协议", "builtin"), ("海外锁 BLE 协议", "builtin")]
+    assert not initial["catalog"]["published"]
     fields = {"adapterId": "sample", "transport": "mqtt", "displayName": "Sample", "version": "1",
               "requestSchema": {"type": "object", "required": ["cmd"]}, "responseSchema": {"type": "object"}}
     evidence = {key: {"status": "confirmed", "source": "sample.md section 1"} for key in fields}

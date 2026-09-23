@@ -26,6 +26,10 @@ CATALOG_PATH = data_path("profiles", "protocol_catalog.json")
 _LOCK = threading.RLock()
 _MAX_CATALOG_BYTES = 2 * 1024 * 1024
 _MAX_DRAFTS = 100
+_BUILTIN_PROTOCOLS = (
+    {"protocolId": "overseas-lock-mqtt", "transport": "mqtt", "displayName": "海外锁 MQTT 协议", "status": "builtin"},
+    {"protocolId": "overseas-lock-ble", "transport": "ble", "displayName": "海外锁 BLE 协议", "status": "builtin"},
+)
 
 
 def empty_document() -> dict[str, Any]:
@@ -47,7 +51,7 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, mode
     document = normalize_document(document)
     catalog = ProtocolCatalog.from_dict(document["catalog"])
     if action == "list":
-        return document, {"ok": True, **document}
+        return document, {"ok": True, **document, "builtins": list(_BUILTIN_PROTOCOLS)}
     if action == "validate":
         return document, {"ok": True, "issues": list(validate_draft(catalog, str(body.get("draftId") or "")))}
     if action == "generate-cases":

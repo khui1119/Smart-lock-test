@@ -4,7 +4,8 @@ const FIELD_LABELS = {
   adapterId: "适配器 ID", transport: "传输类型", displayName: "显示名称", version: "协议版本",
   requestSchema: "请求 Schema", responseSchema: "响应 Schema",
 };
-const state = { revision: 0, catalog: { drafts: [], published: [], bindings: [] }, selectedDraftId: "", issues: [], confirmationId: "", hasValidation: false, loaded: false, busy: false };
+const state = { revision: 0, catalog: { drafts: [], published: [], bindings: [] }, builtins: [], selectedDraftId: "", issues: [], confirmationId: "", hasValidation: false, loaded: false, busy: false };
+const readOnly = globalThis.SMARTLOCK_CLOUD?.role === "user";
 
 function setStatus(target, message, kind = "") {
   target.textContent = message;
@@ -15,7 +16,9 @@ function setStatus(target, message, kind = "") {
 }
 
 function apiError(payload, response) {
-  return new Error(payload?.error || `请求失败（HTTP ${response.status}）`);
+  const error = new Error(payload?.error || `请求失败（HTTP ${response.status}）`);
+  error.status = response.status;
+  return error;
 }
 
 async function request(path, body) {
@@ -29,60 +32,104 @@ async function request(path, body) {
 
 function acceptCatalog(payload) {
   state.revision = payload.revision;
-  state.catalog = payload.catalog;
+  state.catalog = {
+    drafts: payload.drafts ?? payload.catalog?.drafts ?? [],
+    published: payload.published ?? payload.catalog?.published ?? [],
+    bindings: payload.bindings ?? payload.catalog?.bindings ?? [],
+  };
+  state.builtins = payload.builtins ?? payload.catalog?.builtins ?? state.builtins;
   state.loaded = true;
   renderLists();
 }
 
 async function loadCatalog() {
   if (state.busy) return;
+  state.loaded = false;
+  byId("protocolImportButton").disabled = true;
+  byId("protocolCreateDraft").disabled = true;
   setStatus(byId("protocolCatalogMessage"), "正在读取协议目录…");
   try {
     acceptCatalog(await request("/api/protocol-catalog"));
     setStatus(byId("protocolCatalogMessage"), `目录已加载 · 修订 ${state.revision}`);
   } catch (error) {
-    setStatus(byId("protocolCatalogMessage"), error.message, "error");
+    setStatus(byId("protocolCatalogMessage"), error.status === 404
+      ? "协议管理接口不存在（HTTP 404）。请部署匹配的前后端版本并重启服务。"
+      : error.message, "error");
   }
-}
-
-function listButton(item, label, action) {
-  const li = document.createElement("li");
-  const button = document.createElement("button");
-  button.type = "button";
-  button.textContent = label;
-  button.addEventListener("click", action);
-  li.append(button);
-  return li;
 }
 
 function renderLists() {
-  const drafts = byId("protocolDraftList");
-  drafts.replaceChildren();
-  if (!state.catalog.drafts.length) {
-    const empty = document.createElement("li"); empty.textContent = "暂无草稿"; drafts.append(empty);
+  const list = byId("protocolCatalogList");
+  list.replaceChildren();
+  const entries = [
+    ...state.builtins.map((item) => ({ kind: "builtin", item })),
+    ...state.catalog.drafts.map((item) => ({ kind: "draft", item })),
+    ...state.catalog.published.map((item) => ({ kind: "published", item })),
+  ];
+  if (!entries.length) {
+    const empty = document.createElement("li");
+    empty.className = "management-empty";
+    empty.textContent = "暂无协议记录";
+    list.append(empty);
   }
-  for (const draft of state.catalog.drafts) {
-    const fields = draft.fields || {};
-    const label = `${fields.displayName || "未命名协议"} · ${fields.transport || "传输未定"} · ${fields.version || "版本未定"}`;
-    drafts.append(listButton(draft, label, () => selectDraft(draft.draftId)));
+  for (const { kind, item } of entries) {
+    const row = document.createElement("li");
+    row.className = `management-row protocol-row ${kind}`;
+    row.setAttribute("role", "listitem");
+    const identity = document.createElement("div");
+    identity.className = "management-name";
+    const title = document.createElement("strong");
+    const detail = document.createElement("small");
+    const transport = document.createElement("span");
+    const status = document.createElement("span");
+    status.className = "management-status";
+    const actions = document.createElement("div");
+    actions.className = "management-actions";
+    const button = document.createElement("button");
+    button.type = "button";
+    if (kind === "builtin") {
+      title.textContent = item.displayName || item.protocolId;
+      detail.textContent = item.protocolId;
+      transport.textContent = String(item.transport || "未知").toUpperCase();
+      status.textContent = "内置兼容·未登记版本";
+      button.textContent = "兼容信息";
+      button.addEventListener("click", () => {
+        setStatus(byId("protocolCatalogMessage"), `${item.displayName || item.protocolId} 是内置兼容实现，未登记为版本化协议。`);
+      });
+    } else if (kind === "draft") {
+      const fields = item.fields || {};
+      title.textContent = fields.displayName || "未命名协议";
+      detail.textContent = `来源：${item.sourceReference || "未填写"} · 草稿`;
+      transport.textContent = fields.transport || "传输未定";
+      status.textContent = "待审核草稿";
+      button.textContent = "打开草稿";
+      button.disabled = readOnly;
+      button.addEventListener("click", () => {
+        selectDraft(item.draftId);
+        byId("protocolEditorDialog").showModal();
+      });
+    } else {
+      title.textContent = item.metadata?.displayName || item.adapterId;
+      detail.textContent = `${item.adapterId} · v${item.version}（不可变）`;
+      transport.textContent = String(item.transport || "未知").toUpperCase();
+      status.textContent = "已发布版本";
+      button.textContent = "查看证据";
+      button.addEventListener("click", () => {
+        const evidence = byId("protocolPublishedEvidence");
+        evidence.textContent = JSON.stringify({ sourceReference: item.sourceReference, fieldEvidence: item.fieldEvidence, examples: item.examples }, null, 2);
+        evidence.hidden = false;
+        setStatus(byId("protocolCatalogMessage"), `已发布版本 ${item.adapterId} / ${item.transport} / ${item.version} 为不可变记录。`);
+      });
+    }
+    identity.append(title, detail);
+    actions.append(button);
+    row.append(identity, transport, status, actions);
+    list.append(row);
   }
-  const published = byId("protocolPublishedList");
-  published.replaceChildren();
-  if (!state.catalog.published.length) {
-    const empty = document.createElement("li"); empty.textContent = "暂无已发布版本"; published.append(empty);
-  }
-  for (const item of state.catalog.published) {
-    const row = listButton(item, `${item.metadata.displayName} · ${item.transport} · v${item.version}（不可变）`, () => {
-      setStatus(byId("protocolEditorMessage"), `已发布版本 ${item.adapterId} / ${item.transport} / ${item.version} 为不可变记录。`);
-      const evidence = byId("protocolPublishedEvidence");
-      evidence.textContent = JSON.stringify({ sourceReference: item.sourceReference, fieldEvidence: item.fieldEvidence, examples: item.examples }, null, 2);
-      evidence.hidden = false;
-    });
-    const note = document.createElement("small");
-    note.textContent = "资料已发布，执行仍需已安装适配器与型号绑定";
-    row.append(note);
-    published.append(row);
-  }
+  byId("protocolCatalogMessage").textContent = readOnly
+    ? "当前账号仅可查看协议目录；草稿编辑、导入和发布需要管理员权限。"
+    : `目录已加载 · 修订 ${state.revision}`;
+  for (const id of ["protocolImportButton", "protocolCreateDraft", "protocolSourceFile"]) byId(id).disabled = readOnly || !state.loaded;
 }
 
 function makeEvidenceRows() {
@@ -222,7 +269,15 @@ async function createDraft(sourceReference) {
   const result = await mutate("import", { sourceReference: reference, fields, fieldEvidence, examples: [] });
   state.selectedDraftId = result.draftId;
   renderLists(); selectDraft(result.draftId);
+  if (byId("protocolSourceDialog").open) byId("protocolSourceDialog").close();
+  byId("protocolEditorDialog").showModal();
   setStatus(byId("protocolEditorMessage"), "已创建空白草稿。未从文档提取或推测协议字段。", "info");
+}
+
+function importErrorMessage(error) {
+  return error.status === 404
+    ? "协议导入接口不存在（HTTP 404）。前后端版本可能不匹配，请部署匹配版本并重启服务后重试。"
+    : error.message;
 }
 
 async function saveDraft(event) {
@@ -301,6 +356,9 @@ function onEditorChange() {
 
 async function readSourceFile(file) {
   if (!file) return;
+  if (!state.loaded) {
+    setStatus(byId("protocolSourceStatus"), "协议目录尚未连接，请刷新目录并确认服务已更新。", "error"); return;
+  }
   const extension = file.name.split(".").pop()?.toLowerCase();
   if (!["md", "txt"].includes(extension)) {
     setStatus(byId("protocolSourceStatus"), "只支持 .md 或 .txt 文档。", "error"); return;
@@ -317,15 +375,37 @@ async function readSourceFile(file) {
     await createDraft(file.name);
     setStatus(byId("protocolSourceStatus"), "草稿已创建。文档正文仅在此浏览器预览，没有上传。", "ok");
   } catch (error) {
-    setStatus(byId("protocolSourceStatus"), error.message, "error");
+    setStatus(byId("protocolSourceStatus"), importErrorMessage(error), "error");
   }
 }
 
 makeEvidenceRows();
 byId("protocolCatalogRefresh").addEventListener("click", loadCatalog);
-byId("protocolCreateDraft").addEventListener("click", async () => {
-  try { await createDraft(byId("protocolSourceReference").value); }
-  catch (error) { setStatus(byId("protocolSourceStatus"), error.message, "error"); }
+byId("protocolEditorClose").addEventListener("click", () => byId("protocolEditorDialog").close());
+byId("protocolEditorCancel").addEventListener("click", () => byId("protocolEditorDialog").close());
+byId("protocolSourceClose").addEventListener("click", () => byId("protocolSourceDialog").close());
+byId("protocolImportButton").disabled = true;
+byId("protocolCreateDraft").disabled = true;
+byId("protocolSourceFile").disabled = true;
+byId("protocolSourceReference").disabled = readOnly;
+if (readOnly) byId("protocolSourceStatus").textContent = "当前账号仅可查看协议目录；导入、编辑和发布需要管理员权限。";
+byId("protocolImportButton").addEventListener("click", () => {
+  byId("protocolSourceTitle").textContent = "导入协议文档";
+  byId("protocolSourceFileLabel").hidden = false;
+  byId("protocolManualSourceFields").hidden = true;
+  byId("protocolSourceDialog").showModal();
+  byId("protocolSourceFile").focus();
+});
+byId("protocolCreateDraft").addEventListener("click", () => {
+  byId("protocolSourceTitle").textContent = "新建协议草稿";
+  byId("protocolSourceFileLabel").hidden = true;
+  byId("protocolManualSourceFields").hidden = false;
+  byId("protocolSourceDialog").showModal();
+  byId("protocolSourceReference").focus();
+});
+byId("protocolCreateDraftSubmit").addEventListener("click", async () => {
+  try { await createDraft(byId("protocolSourceReference").value || "手工创建"); }
+  catch (error) { setStatus(byId("protocolSourceStatus"), importErrorMessage(error), "error"); }
 });
 byId("protocolSourceFile").addEventListener("change", (event) => readSourceFile(event.target.files?.[0]));
 byId("protocolEditorForm").addEventListener("submit", saveDraft);

@@ -173,7 +173,9 @@ def test_executor_uses_cloud_profile_snapshot_without_device_io(tmp_path, monkey
 def test_protocol_catalog_is_cloud_owned_and_admin_only(content_cloud):
     hub, url, clients = content_cloud
     admin, alice = clients["admin"], clients["alice"]
-    assert json.loads(call(alice, url + "/api/protocol-catalog")[1])["revision"] == 0
+    initial = json.loads(call(alice, url + "/api/protocol-catalog")[1])
+    assert initial["revision"] == 0
+    assert [item["transport"] for item in initial["builtins"]] == ["mqtt", "ble"]
     body = {"revision": 0, "sourceReference": "manual:sample", "fields": {}, "fieldEvidence": {}}
     assert call(alice, url + "/api/protocol-catalog/import", body)[0] == 403
     status, payload, _ = call(admin, url + "/api/protocol-catalog/import", body)

@@ -37,6 +37,8 @@ export function createDeviceProfileManager({
 }) {
   const fields = {
     openDialog: el("openDeviceProfileDialog"),
+    pageList: el("modelManagementList"),
+    pageMessage: el("modelManagementMessage"),
     dialog: el("deviceProfileDialog"),
     form: el("deviceProfileForm"),
     closeDialog: el("closeDeviceProfileDialog"),
@@ -78,13 +80,14 @@ export function createDeviceProfileManager({
 
   function bindActions() {
     document.body.append(fields.dialog);
-    el("openDeviceProfilePageDialog")?.addEventListener("click", openManager);
+    el("openDeviceProfilePageDialog")?.addEventListener("click", () => openManager());
+    el("refreshDeviceProfilePageList")?.addEventListener("click", () => void load());
     fields.mqttProfile.addEventListener("change", () => {
       renderCases();
       updateAutomationModeUi();
       updateExecutionUi();
     });
-    fields.openDialog.addEventListener("click", openManager);
+    fields.openDialog.addEventListener("click", () => openManager());
     fields.closeDialog.addEventListener("click", closeManager);
     fields.cancelDialog.addEventListener("click", closeManager);
     fields.dialog.addEventListener("click", (event) => {
@@ -147,6 +150,7 @@ export function createDeviceProfileManager({
     if (globalThis.SMARTLOCK_CLOUD?.role === "user") {
       fields.saveDraft.hidden = true;
       fields.publish.hidden = true;
+      el("openDeviceProfilePageDialog").hidden = true;
     }
     fields.form.addEventListener("input", invalidatePublishReview);
     fields.saveDraft.addEventListener("click", saveDraft);
@@ -175,6 +179,7 @@ export function createDeviceProfileManager({
     renderSelectors();
     await loadProtocolCatalog();
     renderProtocolBindings();
+    renderManagementList();
     updateAutomationModeUi();
     updateExecutionUi();
   }
@@ -231,6 +236,49 @@ export function createDeviceProfileManager({
       fields.template.value = selectedTemplateId;
     } else if (templates.length === 1) {
       fields.template.value = templates[0].modelId;
+    }
+  }
+
+  function renderManagementList() {
+    if (!fields.pageList) return;
+    fields.pageList.replaceChildren();
+    const entries = profileEditorEntries(profiles);
+    fields.pageMessage.textContent = loadError || (entries.length ? `共 ${entries.length} 个型号` : "暂无型号");
+    for (const entry of entries) {
+      const profile = entry.editable;
+      const row = document.createElement("div");
+      row.className = "management-row";
+      row.setAttribute("role", "listitem");
+      const name = document.createElement("div");
+      name.className = "management-name";
+      const title = document.createElement("strong");
+      title.textContent = profile.displayName || profile.modelId;
+      const id = document.createElement("small");
+      id.textContent = `型号 ${profile.modelId} · ${profile.manufacturerIds?.length
+        ? `BLE 广播 ${profile.manufacturerIds.join("、")}` : "手动选择"}`;
+      name.append(title, id);
+      const protocols = document.createElement("span");
+      const bindings = (protocolCatalog.catalog?.bindings || []).filter((item) => item.modelId === profile.modelId);
+      protocols.textContent = ["ble", "mqtt"].map((transport) => {
+        const binding = bindings.find((item) => item.reference?.transport === transport)?.reference;
+        if (binding) return `${transport.toUpperCase()} ${binding.adapterId} v${binding.version}`;
+        if (transport === "mqtt" && !["001", "002"].includes(profile.modelId)) return "MQTT 未配置";
+        return `${transport.toUpperCase()} 内置兼容`;
+      }).join(" · ");
+      const status = document.createElement("span");
+      status.className = "management-status";
+      status.textContent = entry.draft
+        ? (entry.published ? "有未发布修改" : "草稿")
+        : `已发布 · v${profile.profileVersion || 1}`;
+      const actions = document.createElement("div");
+      actions.className = "management-actions";
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.textContent = globalThis.SMARTLOCK_CLOUD?.role === "user" ? "查看" : "查看 / 编辑";
+      edit.addEventListener("click", () => openManager(profile.modelId));
+      actions.append(edit);
+      row.append(name, protocols, status, actions);
+      fields.pageList.append(row);
     }
   }
 
@@ -311,6 +359,7 @@ export function createDeviceProfileManager({
       protocolCatalog = payload;
       fields.protocolBindingStatus.textContent = action === "bind" ? "协议版本绑定已保存。" : "已解绑，恢复旧协议路径。";
       renderProtocolBindings();
+      renderManagementList();
       renderCases();
       updateAutomationModeUi();
       updateExecutionUi();
@@ -447,13 +496,14 @@ export function createDeviceProfileManager({
     fields.openDialog.disabled = busy;
   }
 
-  function openManager() {
+  function openManager(modelId = "") {
     if (state.running || state.liveListenSessionId) {
       setStatus("请先停止当前任务再管理型号", "warn");
       return;
     }
-    fields.editorSelect.value = "";
-    resetEditor();
+    fields.editorSelect.value = modelId;
+    if (modelId) loadIntoEditor();
+    else resetEditor();
     fields.dialog.showModal();
     void loadProtocolCatalog().then(renderProtocolBindings);
   }

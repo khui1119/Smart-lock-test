@@ -2764,7 +2764,48 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
 .device-bridge-steps { display: grid; gap: 8px; margin: 0; padding-left: 22px; color: var(--muted); }
 .cloud-admin-workspace { display: grid; gap: 16px; }
 #protocolManagementWorkspace textarea { width: 100%; box-sizing: border-box; }
-#protocolPublishedEvidence { max-height: 360px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+#protocolSourceDialog { width: min(620px, calc(100% - 28px)); }
+#protocolSourceDialog #protocolManualSourceFields { display: grid; gap: 12px; }
+#protocolSourceDialog #protocolSourceFileLabel[hidden] { display: none; }
+#protocolSourceDialog #protocolManualSourceFields[hidden] { display: none; }
+#protocolSourceDialog #protocolSourcePrivacy,
+#protocolSourceDialog #protocolSourceStatus { color: var(--muted); }
+#protocolManagementWorkspace .protocol-list { margin: 0; padding: 0; list-style: none; }
+#protocolSourceDialog .protocol-local-preview label { display: grid; gap: 6px; margin-top: 12px; }
+#protocolManagementWorkspace .protocol-list-head,
+#protocolManagementWorkspace .protocol-row { grid-template-columns: minmax(220px, 1.5fr) minmax(100px, .55fr) minmax(190px, 1fr) auto; }
+#protocolManagementWorkspace .protocol-row > span:first-of-type { color: var(--text); }
+#protocolManagementWorkspace .protocol-row.builtin .management-status { color: var(--muted) !important; }
+#protocolManagementWorkspace .protocol-row button { min-height: 40px; }
+#protocolManagementWorkspace .management-empty { padding: 26px 28px; color: var(--muted); list-style: none; }
+#protocolPublishedEvidence { max-height: 360px; margin: 0 28px 20px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+#protocolEditorDialog { width: min(920px, calc(100% - 28px)); max-height: min(90vh, 1000px); overflow: auto; }
+.protocol-editor-content { display: grid; gap: 12px; padding: 24px; }
+.protocol-editor-header { align-items: flex-start; }
+.protocol-editor-header h2 { margin: 2px 0 0; }
+.protocol-editor-header p { margin: 6px 0 0; color: var(--muted); }
+.protocol-editor-content .cloud-dialog-form { padding: 0; }
+.protocol-editor-content #protocolFields { display: grid; gap: 14px; }
+.protocol-editor-content #protocolEvidenceFields { display: grid; gap: 12px; }
+.protocol-editor-content #protocolEvidenceFields fieldset { display: grid; grid-template-columns: minmax(140px, .65fr) minmax(0, 1.4fr); gap: 10px 16px; }
+.protocol-editor-content #protocolEvidenceFields legend { font-weight: 700; }
+.protocol-editor-content #protocolEvidenceFields label { display: grid; gap: 5px; }
+.protocol-editor-content #protocolEvidenceFields label:first-of-type { grid-column: 1 / -1; }
+.protocol-editor-content .cloud-user-header-actions { justify-content: flex-end; }
+@media (max-width: 760px) {
+  #protocolManagementWorkspace .cloud-user-header { align-items: flex-start; flex-wrap: wrap; padding: 22px 20px 4px; }
+  #protocolManagementWorkspace .cloud-user-header-actions { width: 100%; }
+  #protocolManagementWorkspace .cloud-user-header-actions button { flex: 1; }
+  #protocolManagementWorkspace .protocol-list-head { display: none; }
+  #protocolManagementWorkspace .protocol-row { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 16px; padding: 15px 20px; }
+  #protocolManagementWorkspace .protocol-row > span { grid-column: 1; }
+  #protocolManagementWorkspace .management-actions { grid-column: 2; grid-row: 1 / span 3; align-items: center; }
+  #protocolPublishedEvidence { margin-right: 20px; margin-left: 20px; }
+  #protocolEditorDialog { width: calc(100% - 16px); max-height: 94vh; }
+  .protocol-editor-content { padding: 20px; }
+  .protocol-editor-content #protocolEvidenceFields fieldset { grid-template-columns: 1fr; }
+  .protocol-editor-content #protocolEvidenceFields label:first-of-type { grid-column: auto; }
+}
 .cloud-user-panel { display: grid; gap: 20px; padding: 0; overflow: hidden; }
 .cloud-user-header { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 26px 28px 4px; }
 .cloud-user-header h2 { margin: 4px 0 0; font-size: 24px; }.cloud-user-header p { margin: 6px 0 0; color: var(--muted); }
@@ -2772,6 +2813,18 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
 .cloud-user-list-head, .cloud-user-row { display: grid; grid-template-columns: minmax(220px, 1fr) 130px minmax(260px, auto); gap: 18px; align-items: center; }
 .cloud-user-list-head { padding: 10px 28px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: #f8fafc; color: var(--muted); font-size: 12px; font-weight: 700; }
 .cloud-user-list { display: grid; }
+.management-list { display: grid; }
+.management-list-head, .management-row { display: grid; grid-template-columns: minmax(220px, 1.5fr) minmax(170px, 1fr) minmax(130px, .7fr) auto; gap: 16px; align-items: center; }
+.management-list-head { padding: 10px 28px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: #f8fafc; color: var(--muted); font-size: 12px; font-weight: 700; }
+.management-row { min-height: 72px; padding: 13px 28px; border-bottom: 1px solid var(--line); }
+.management-row:last-child { border-bottom: 0; }
+.management-row:hover { background: #fbfcfe; }
+.management-name { display: grid; min-width: 0; gap: 3px; }
+.management-name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.management-name small, .management-row > span { color: var(--muted); overflow-wrap: anywhere; }
+.management-status { color: var(--text) !important; font-weight: 600; }
+.management-actions { display: flex; justify-content: flex-end; }
+.management-actions button { min-height: 38px; }
 .cloud-user-row { min-height: 76px; padding: 13px 28px; border-bottom: 1px solid var(--line); }
 .cloud-user-row:hover { background: #fbfcfe; }
 .cloud-user-identity { display: flex; align-items: center; min-width: 0; gap: 12px; }
@@ -2811,6 +2864,7 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
 .cloud-report-actions .cloud-report-delete:hover, .cloud-report-actions .cloud-report-delete:focus-visible { border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); background: color-mix(in srgb, var(--bad) 7%, white); }
 .cloud-report-empty { padding: 34px 24px; color: var(--muted); text-align: center; }
 @media (max-width: 760px) { .cloud-user-header { align-items: flex-start; padding: 22px 20px 2px; }.cloud-user-list-head { display: none; }.cloud-user-row { grid-template-columns: 1fr auto; gap: 10px 14px; padding: 15px 20px; }.cloud-user-actions { grid-column: 1 / -1; justify-content: flex-start; padding-left: 50px; } }
+@media (max-width: 760px) { .management-list-head { display: none; }.management-row { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 16px; padding: 15px 20px; }.management-row > span { grid-column: 1; }.management-actions { grid-column: 2; grid-row: 1 / span 3; align-items: center; } }
 @media (max-width: 600px) { .cloud-section-head, .cloud-user-header { flex-wrap: wrap; }.cloud-user-header-actions { width: 100%; }.cloud-user-header-actions button { flex: 1; }.cloud-account-card, .cloud-dialog-form { padding: 20px; }.cloud-account-details { grid-template-columns: 1fr; gap: 3px; }.cloud-account-details dd { margin-bottom: 8px; }.cloud-user-actions { padding-left: 0; }.cloud-reports-head { padding: 18px; }.cloud-reports-head button { width: 100%; }.cloud-report-row { grid-template-columns: 44px minmax(0, 1fr); gap: 10px; padding: 14px 18px; }.cloud-report-actions { grid-column: 1 / -1; justify-content: flex-start; padding-left: 54px; }.cloud-report-actions a, .cloud-report-actions button { flex: 1; justify-content: center; }.cloud-report-info strong { white-space: normal; overflow-wrap: anywhere; } #cloudReportsStatus { padding: 10px 18px; } }
 
 .result-row {
