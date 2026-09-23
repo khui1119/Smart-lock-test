@@ -2,7 +2,8 @@ const byData = (root, name) => root.querySelector(`[data-${name}]`);
 const pretty = (value) => JSON.stringify(value, null, 2);
 
 export function draftForSave(draft) {
-  return { ...draft, status: "draft", executable: false };
+  const { review, ...editable } = draft;
+  return { ...editable, status: "draft", executable: false };
 }
 
 function addText(parent, tag, text, className = "") {
@@ -33,6 +34,9 @@ function renderDraft(panel, draft) {
   addText(card, "h4", draft.title || draft.caseId);
   addText(card, "p", `${draft.status || "draft"} · 不可执行 · ${draft.adapterId} ${draft.transport.toUpperCase()} v${draft.protocolVersion}`);
   addText(card, "p", `协议修订：${draft.protocolRevisionId || "未提供"} · 原文引用：${draft.sourceReference || "未提供"}`);
+  if (draft.review?.status === "confirmed") {
+    addText(card, "p", `已审核 · ${draft.review.reviewer} · ${draft.review.reviewedAt}`, "generated-case-review-status");
+  }
 
   if (draft.caseType === "workflow") {
     (draft.workflowSteps || []).forEach((step, index) => {
@@ -62,6 +66,13 @@ function renderDraft(panel, draft) {
   save.type = "button";
   save.dataset.generatedCaseSave = "";
   save.textContent = "保存草稿";
+  if (draft.review?.status !== "confirmed") {
+    const review = document.createElement("button");
+    review.type = "button";
+    review.dataset.generatedCaseReview = "";
+    review.textContent = "确认审核通过";
+    actions.append(review);
+  }
   const remove = document.createElement("button");
   remove.type = "button";
   remove.dataset.generatedCaseDelete = "";
@@ -172,6 +183,18 @@ export function createGeneratedCaseDraftManager({ getTransport }) {
             const draft = draftForSave(JSON.parse(card.querySelector("textarea").value));
             if (draft.caseId !== card.dataset.caseId) throw new Error("caseId 不能在编辑时更改");
             mutate(panel, "/api/generated-case-drafts/save", { draft }, "草稿已保存，仍不可执行。");
+          } catch (error) {
+            setStatus(panel, `JSON 无效：${error.message || error}`);
+          }
+        } else if (event.target.closest("[data-generated-case-review]")) {
+          try {
+            const edited = draftForSave(JSON.parse(card.querySelector("textarea").value));
+            if (JSON.stringify(edited) !== JSON.stringify(draftForSave(drafts.find((item) => item.caseId === card.dataset.caseId)))) {
+              return setStatus(panel, "请先保存当前编辑，再审核草稿。");
+            }
+            if (window.confirm(`审核通过“${drafts.find((item) => item.caseId === card.dataset.caseId)?.title || card.dataset.caseId}”？审核只记录人工确认，草稿仍不可执行。`)) {
+              mutate(panel, "/api/generated-case-drafts/review", { caseId: card.dataset.caseId }, "审核已记录；草稿仍不可执行。");
+            }
           } catch (error) {
             setStatus(panel, `JSON 无效：${error.message || error}`);
           }

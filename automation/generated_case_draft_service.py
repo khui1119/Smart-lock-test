@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from automation.protocol_catalog import CatalogError
+from automation.protocol_catalog import ProtocolCatalog
 from automation.protocol_catalog_service import operate as protocol_operation
 from automation.runtime_paths import data_path
 
@@ -17,6 +19,8 @@ _LOCK = threading.RLock()
 _MAX_DRAFTS = 500
 _MAX_BYTES = 2 * 1024 * 1024
 _IDENTITY = ("caseId", "transport", "adapterId", "protocolVersion", "protocolRevisionId", "sourceReference", "caseType")
+_REVIEW_FIELD = "review"
+_REVIEW_FIELDS = {_REVIEW_FIELD, "reviewer", "reviewedAt", "reviewedBy", "reviewStatus"}
 
 
 def empty_document() -> dict[str, Any]:
@@ -40,6 +44,16 @@ def _draft(value: Any) -> dict[str, Any]:
         raise CatalogError("用例草稿传输或类型无效")
     if draft.get("status") != "draft" or draft.get("executable") is not False:
         raise CatalogError("生成用例只能保持不可执行草稿状态")
+    review = draft.get(_REVIEW_FIELD)
+    if review is not None and (
+        not isinstance(review, dict)
+        or review.get("status") != "confirmed"
+        or not isinstance(review.get("reviewer"), str)
+        or not review["reviewer"].strip()
+        or not isinstance(review.get("reviewedAt"), str)
+        or not review["reviewedAt"].strip()
+    ):
+        raise CatalogError("用例审核元数据无效")
     if not isinstance(draft.get("title"), str) or not draft["title"].strip():
         raise CatalogError("用例草稿名称不能为空")
     if draft["caseType"] == "single":
@@ -94,11 +108,51 @@ def normalize_document(value: Any) -> dict[str, Any]:
     return result
 
 
-def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, protocol_document: dict[str, Any] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
+def _has_decidable_expectation(step: dict[str, Any]) -> bool:
+    status = step.get("expectedStatus")
+    return (
+        step.get("request") is not None
+        and step.get("expectedResponse") is not None
+        and status is not None
+        and not (isinstance(status, str) and status.strip().casefold() in {"", "unknown", "null"})
+    )
+
+
+def _has_policy(value: Any) -> bool:
+    if isinstance(value, str):
+        return bool(value.strip()) and value.strip().casefold() != "unknown"
+    return isinstance(value, (dict, list)) and bool(value)
+
+
+def _validate_review(draft: dict[str, Any], protocol_document: dict[str, Any] | None) -> None:
+    if protocol_document is None:
+        raise CatalogError("审核时必须校验已发布协议版本")
+    try:
+        protocol = ProtocolCatalog.from_dict(protocol_document.get("catalog"))
+    except (AttributeError, TypeError) as exc:
+        raise CatalogError("协议目录无效，不能审核") from exc
+    if not any(
+        (item.transport, item.adapter_id, item.version, item.revision_id, item.source_reference)
+        == (draft["transport"], draft["adapterId"], draft["protocolVersion"], draft["protocolRevisionId"], draft["sourceReference"])
+        for item in protocol.published
+    ):
+        raise CatalogError("草稿关联的已发布协议修订不存在或已变更")
+
+    steps = draft.get("workflowSteps", []) if draft["caseType"] == "workflow" else [draft]
+    main_steps = steps if draft["caseType"] == "single" else [step for step in steps if step.get("phase") == "main"]
+    if not main_steps or any(not _has_decidable_expectation(step) for step in main_steps):
+        raise CatalogError("单条用例及流程主步骤都必须填写可判定的预期回复和预期状态")
+    if draft["caseType"] == "workflow" and not all(
+        _has_policy(draft.get(key)) for key in ("failurePolicy", "timeoutPolicy")
+    ):
+        raise CatalogError("流程审核需要明确的失败策略和超时策略")
+
+
+def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, protocol_document: dict[str, Any] | None = None, reviewer: str | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
     document = normalize_document(document)
     if action == "list":
         return document, {"ok": True, **document}
-    if action not in {"generate", "save", "delete"}:
+    if action not in {"generate", "save", "review", "delete"}:
         raise CatalogError("用例草稿操作无效")
     if type(body.get("revision")) is not int or body["revision"] != document["revision"]:
         raise CatalogError("用例草稿已被其他页面修改，请重新加载")
@@ -112,13 +166,36 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, prot
         drafts.extend(additions)
         count = len(additions)
     elif action == "save":
-        updated = _draft(body.get("draft"))
+        raw_draft = body.get("draft")
+        if not isinstance(raw_draft, dict) or _REVIEW_FIELDS.intersection(raw_draft):
+            raise CatalogError("审核元数据由服务端管理，不能随草稿提交")
+        updated = _draft(raw_draft)
         index = next((index for index, item in enumerate(drafts) if item["caseId"] == updated["caseId"]), None)
         if index is None:
             raise CatalogError("用例草稿不存在；请先从已发布协议生成")
         if any(drafts[index][key] != updated[key] for key in _IDENTITY):
             raise CatalogError("用例草稿的协议版本和身份不可修改")
         drafts[index] = updated
+        count = 0
+    elif action == "review":
+        case_id = str(body.get("caseId") or "")
+        index = next((index for index, item in enumerate(drafts) if item["caseId"] == case_id), None)
+        if index is None:
+            raise CatalogError("用例草稿不存在")
+        if drafts[index].get(_REVIEW_FIELD):
+            raise CatalogError("此草稿已审核；修改并保存后可重新审核")
+        actor = str(reviewer or "").strip()
+        if not actor:
+            raise CatalogError("缺少服务端审核人身份")
+        _validate_review(drafts[index], protocol_document)
+        drafts[index] = {
+            **drafts[index],
+            _REVIEW_FIELD: {
+                "status": "confirmed",
+                "reviewer": actor,
+                "reviewedAt": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
+            },
+        }
         count = 0
     else:
         case_id = str(body.get("caseId") or "")
@@ -139,10 +216,11 @@ def local_api(action: str, body: dict[str, Any] | None = None, *, path: Path = D
             document = empty_document()
         except (OSError, ValueError) as exc:
             raise CatalogError(f"用例草稿目录读取失败：{exc}") from exc
-        if action == "generate" and protocol_document is None:
+        if action in {"generate", "review"} and protocol_document is None:
             from automation.protocol_catalog_service import local_api as protocol_api
             protocol_document = protocol_api("list")
-        updated, response = operate(document, action, body or {}, protocol_document=protocol_document)
+        updated, response = operate(document, action, body or {}, protocol_document=protocol_document,
+                                    reviewer="local" if action == "review" else None)
         if updated["revision"] != document["revision"]:
             path.parent.mkdir(parents=True, exist_ok=True)
             temporary = path.with_suffix(".tmp")
