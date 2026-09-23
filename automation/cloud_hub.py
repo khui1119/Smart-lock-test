@@ -726,8 +726,8 @@ class HubHandler(BaseHTTPRequestHandler):
                     raise HubError(str(exc), 409 if "其他页面修改" in str(exc) else 400) from exc
             if path.startswith("/api/protocol-catalog/") and method == "POST":
                 self.hub.require_admin(user)
-                if path in {"/api/protocol-catalog/bind", "/api/protocol-catalog/unbind"}:
-                    raise HubError("云端型号协议绑定须等待设备桥版本门禁接入", 409)
+                if path == "/api/protocol-catalog/preview-document":
+                    raise HubError("协议文件只能在本机服务离线导入", 403)
                 from automation.protocol_catalog import CatalogError
                 try:
                     return content.protocol_api(path.removeprefix("/api/protocol-catalog/"), body)

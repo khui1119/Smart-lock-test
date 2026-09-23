@@ -102,9 +102,10 @@
             <div id="mqttWorkflowSteps" class="mqtt-workflow-steps"></div>
           </section>
           <details class="mqtt-existing-case-manager generated-case-draft-panel" data-generated-case-draft-panel="mqtt">
-            <summary>协议生成用例草稿（不可执行）</summary>
-            <p>按 MQTT 已发布协议生成待审核草稿。未定义的预期保持未知；草稿不会加入测试列表。</p>
+            <summary>协议生成用例与离线模拟</summary>
+            <p>按已发布协议生成草稿；审核后可选择绑定型号，用模拟回复验证判定。模拟不发送设备命令。</p>
             <label>已发布 MQTT 协议<select data-generated-protocol-select aria-label="选择已发布 MQTT 协议"></select></label>
+            <label>测试型号<select data-generated-model-select aria-label="选择 MQTT 测试型号"></select></label>
             <button type="button" data-generated-case-create>生成草稿</button>
             <output data-generated-case-status role="status" aria-live="polite"></output>
             <div class="generated-case-draft-list" data-generated-case-draft-list></div>
@@ -172,9 +173,10 @@
             <div id="bleWorkflowSteps" class="mqtt-workflow-steps"></div>
           </section>
           <details class="mqtt-existing-case-manager generated-case-draft-panel" data-generated-case-draft-panel="ble">
-            <summary>协议生成用例草稿（不可执行）</summary>
-            <p>按 BLE 已发布协议生成待审核草稿。未定义的预期保持未知；草稿不会加入测试列表。</p>
+            <summary>协议生成用例与离线模拟</summary>
+            <p>按已发布协议生成草稿；审核后可选择绑定型号，用模拟回复验证判定。模拟不发送设备命令。</p>
             <label>已发布 BLE 协议<select data-generated-protocol-select aria-label="选择已发布 BLE 协议"></select></label>
+            <label>测试型号<select data-generated-model-select aria-label="选择 BLE 测试型号"></select></label>
             <button type="button" data-generated-case-create>生成草稿</button>
             <output data-generated-case-status role="status" aria-live="polite"></output>
             <div class="generated-case-draft-list" data-generated-case-draft-list></div>
@@ -1149,7 +1151,7 @@
             <header><h2 id="protocolSourceTitle">创建协议草稿</h2><button type="button" id="protocolSourceClose" class="dialog-close" aria-label="关闭创建协议草稿">关闭</button></header>
             <label id="protocolSourceFileLabel">选择协议文档（.md 或 .txt）<input id="protocolSourceFile" type="file" accept=".md,.txt,text/markdown,text/plain" aria-describedby="protocolSourceStatus" /></label>
             <div id="protocolManualSourceFields"><label>来源引用<input id="protocolSourceReference" maxlength="160" autocomplete="off" placeholder="如：文档名或章节" /></label><button type="button" id="protocolCreateDraftSubmit" class="primary">创建空白草稿</button></div>
-            <p id="protocolSourcePrivacy">文档正文只在此浏览器预览，不会上传；导入仅以文件名创建空白草稿。</p>
+            <p id="protocolSourcePrivacy">本地服务离线提取文档；正文只传至本机服务用于本次解析，不保存原文。云端页面不提供文件导入。</p>
             <output id="protocolSourceStatus" role="status" aria-live="polite">未选择文档。</output>
             <details id="protocolLocalPreviewPanel" class="protocol-local-preview" hidden>
               <summary>本地文档预览</summary>
@@ -1170,13 +1172,16 @@
                 <label>传输类型<input id="protocolTransport" autocomplete="off" required /></label>
                 <label>显示名称<input id="protocolDisplayName" autocomplete="off" required /></label>
                 <label>协议版本<input id="protocolVersion" autocomplete="off" required /></label>
-                <details open>
+                <section id="protocolCandidatePreview" class="protocol-candidate-preview" hidden><h3>提取的测试项</h3><ul id="protocolCandidateList"></ul></section>
+                <details>
                   <summary>字段来源与证据状态</summary>
                   <p>每个字段都需要选择状态并填写可核对的来源；未确认或冲突字段不能发布。</p>
                   <div id="protocolEvidenceFields"></div>
                 </details>
                 <label>请求 JSON Schema<textarea id="protocolRequestSchema" rows="7" spellcheck="false" required></textarea></label>
                 <label>响应 JSON Schema<textarea id="protocolResponseSchema" rows="7" spellcheck="false" required></textarea></label>
+                <label>协议功能（JSON 数组；每项含 id、label、source）<textarea id="protocolFeatures" rows="6" spellcheck="false"></textarea></label>
+                <details><summary>其他字段证据与冲突</summary><label>证据 JSON 对象<textarea id="protocolAdditionalEvidence" rows="6" spellcheck="false"></textarea></label></details>
                 <label>声明示例（至少 1 项 JSON；每项包含 request 和 expectedResponse）<textarea id="protocolExamples" rows="9" spellcheck="false"></textarea></label>
               </fieldset>
               <div class="cloud-user-header-actions">

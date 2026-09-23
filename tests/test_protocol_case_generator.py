@@ -46,6 +46,24 @@ def test_each_explicit_example_gets_an_independent_countable_parameter_draft():
     assert drafts[1]["request"]["data"]["slot"] == 2
 
 
+def test_document_command_without_explicit_reply_becomes_unknown_candidate():
+    source = _published([{"request": {"cmd": "getConfig"}, "expectedResponse": {"code": "000000"}}])
+    metadata = source.metadata
+    metadata["testCandidates"] = [
+        {"command": "getConfig", "title": "查询配置", "source": "spec.md 行 10"},
+        {"command": "control", "title": "远程控制", "source": "spec.md 行 30"},
+    ]
+    source = replace(source, metadata_json=json.dumps(metadata))
+    drafts = generate_case_drafts(source)
+    assert len(drafts) == 2
+    candidate = drafts[1]
+    assert candidate["request"] == {"cmd": "control"}
+    assert candidate["expectedStatus"] == "unknown"
+    assert candidate["dangerous"] is True
+    assert candidate["executable"] is False
+    assert candidate["evidenceSource"] == "spec.md 行 30"
+
+
 def test_missing_expectation_is_unknown_and_workflow_order_and_policies_are_preserved():
     source = _published([
         {"request": {"op": "probe"}},

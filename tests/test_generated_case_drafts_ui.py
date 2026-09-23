@@ -43,7 +43,9 @@ def test_generated_drafts_have_separate_mqtt_and_ble_managers():
     assert '"/api/generated-case-drafts/delete"' in module
     assert '"/api/generated-case-drafts/review"' in module
     assert "window.confirm(" in module
-    assert "草稿不会加入测试列表" in html
+    assert "模拟不发送设备命令" in html
+    assert 'data-generated-model-select' in html
+    assert '"/api/generated-case-drafts/simulate"' in module
     assert "createGeneratedCaseDraftManager" in app
     assert "state.cases" not in module
     assert 'getElementById("mqttOpenCustomCaseDialog")?.addEventListener("click", () => loadForTransport(getTransport()))' in module

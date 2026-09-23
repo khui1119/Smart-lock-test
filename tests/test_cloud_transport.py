@@ -62,19 +62,29 @@ def login(client, url, name="alice"):
     return call(client, url + "/cloud/login", {"username": name, "password": password})
 
 
-def test_cloud_binding_is_rejected_until_bridge_can_enforce_protocol_version(cloud):
+def test_cloud_binding_is_stored_but_bridge_runs_remain_blocked(cloud):
     from test_protocol_binding_gates import _bound_document
 
     hub, url = cloud
     admin = browser()
     login(admin, url, "admin")
-    assert call(admin, url + "/api/protocol-catalog/bind", {"revision": 0, "modelId": "001"})[0] == 409
+    assert call(admin, url + "/api/protocol-catalog/bind", {"revision": 0, "modelId": "001"})[0] == 400
     with hub.cv:
         hub.content.put(0, "protocol-catalog", _bound_document("ble"))
     for path in ("/api/ble/run", "/api/consistency/start", "/api/advanced/run-case"):
         status, payload, _ = call(admin, url + path, {})
         assert status == 409
         assert "设备桥尚未接入版本门禁" in json.loads(payload)["error"]
+    stored = json.loads(call(admin, url + "/api/protocol-catalog")[1])
+    binding = stored["catalog"]["bindings"][0]
+    assert call(admin, url + "/api/protocol-catalog/unbind", {
+        "revision": stored["revision"], "modelId": binding["modelId"], "transport": "ble",
+    })[0] == 200
+    stored = json.loads(call(admin, url + "/api/protocol-catalog")[1])
+    assert call(admin, url + "/api/protocol-catalog/bind", {
+        "revision": stored["revision"], "modelId": binding["modelId"],
+        "reference": binding["reference"], "supportedFeatures": {},
+    })[0] == 200
 
 
 def test_cloud_generated_case_drafts_are_account_scoped_and_never_forwarded(cloud):

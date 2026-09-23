@@ -130,6 +130,10 @@ function renderLists() {
     ? "当前账号仅可查看协议目录；草稿编辑、导入和发布需要管理员权限。"
     : `目录已加载 · 修订 ${state.revision}`;
   for (const id of ["protocolImportButton", "protocolCreateDraft", "protocolSourceFile"]) byId(id).disabled = readOnly || !state.loaded;
+  if (globalThis.SMARTLOCK_CLOUD) {
+    byId("protocolImportButton").disabled = true;
+    byId("protocolSourceFile").disabled = true;
+  }
 }
 
 function makeEvidenceRows() {
@@ -169,7 +173,21 @@ function selectDraft(draftId) {
   byId("protocolVersion").value = draft.fields.version || "";
   byId("protocolRequestSchema").value = JSON.stringify(draft.fields.requestSchema ?? {}, null, 2);
   byId("protocolResponseSchema").value = JSON.stringify(draft.fields.responseSchema ?? {}, null, 2);
+  byId("protocolFeatures").value = JSON.stringify(draft.fields.features ?? [], null, 2);
+  byId("protocolAdditionalEvidence").value = JSON.stringify(Object.fromEntries(
+    Object.entries(draft.fieldEvidence || {}).filter(([key]) => !FIELD_KEYS.includes(key))), null, 2);
   byId("protocolExamples").value = JSON.stringify(draft.examples || [], null, 2);
+  const candidates = draft.fields.testCandidates || [];
+  const candidateList = byId("protocolCandidateList");
+  candidateList.replaceChildren();
+  for (const candidate of candidates) {
+    const examples = (draft.examples || []).filter((item) => item.request?.cmd === candidate.command).length;
+    const source = candidate.source || draft.fields.features?.find((item) => item.command === candidate.command)?.source;
+    const row = document.createElement("li");
+    row.textContent = `${candidate.title || candidate.command} · ${examples ? `${examples} 组明确示例` : "预期待确认"} · ${source || "来源待确认"}`;
+    candidateList.append(row);
+  }
+  byId("protocolCandidatePreview").hidden = !candidates.length;
   for (const key of FIELD_KEYS) {
     byId("protocolEvidenceFields").querySelector(`[data-evidence-status="${key}"]`).value = draft.fieldEvidence?.[key]?.status || "unknown";
     byId("protocolEvidenceFields").querySelector(`[data-evidence-source="${key}"]`).value = draft.fieldEvidence?.[key]?.source || "";
@@ -190,17 +208,24 @@ function editorValue() {
   let fields;
   try {
     fields = {
+      ...(state.catalog.drafts.find((item) => item.draftId === state.selectedDraftId)?.fields || {}),
       adapterId: byId("protocolAdapterId").value.trim(),
       transport: byId("protocolTransport").value.trim(),
       displayName: byId("protocolDisplayName").value.trim(),
       version: byId("protocolVersion").value.trim(),
       requestSchema: JSON.parse(byId("protocolRequestSchema").value),
       responseSchema: JSON.parse(byId("protocolResponseSchema").value),
+      features: JSON.parse(byId("protocolFeatures").value || "[]"),
     };
     if (!fields.requestSchema || Array.isArray(fields.requestSchema) || typeof fields.requestSchema !== "object"
       || !fields.responseSchema || Array.isArray(fields.responseSchema) || typeof fields.responseSchema !== "object") {
       throw new Error("请求和响应 Schema 必须是 JSON 对象");
     }
+    if (!Array.isArray(fields.features)) throw new Error("协议功能必须是 JSON 数组");
+    fields.testCandidates = fields.features.map((feature) => ({
+      title: feature.label, command: feature.command || feature.id, source: feature.source,
+      status: "review_required", executable: false,
+    }));
   } catch (error) {
     throw new Error(`协议元数据 JSON 无效：${error.message}`);
   }
@@ -212,6 +237,10 @@ function editorValue() {
     throw new Error(`声明示例 JSON 无效：${error.message}`);
   }
   const fieldEvidence = {};
+  const additionalEvidence = JSON.parse(byId("protocolAdditionalEvidence").value || "{}");
+  if (!additionalEvidence || typeof additionalEvidence !== "object" || Array.isArray(additionalEvidence)) {
+    throw new Error("其他字段证据必须是 JSON 对象");
+  }
   for (const key of FIELD_KEYS) {
     fieldEvidence[key] = {
       status: byId("protocolEvidenceFields").querySelector(`[data-evidence-status="${key}"]`).value,
@@ -219,7 +248,7 @@ function editorValue() {
       conflictDetails: byId("protocolEvidenceFields").querySelector(`[data-evidence-conflict="${key}"]`).value.trim(),
     };
   }
-  return { fields, fieldEvidence, examples };
+  return { fields, fieldEvidence: { ...additionalEvidence, ...fieldEvidence }, examples };
 }
 
 function syncActionButtons() {
@@ -239,7 +268,9 @@ function showIssues(issues) {
   const list = byId("protocolIssueList");
   list.replaceChildren();
   for (const issue of issues) {
-    const li = document.createElement("li"); li.textContent = issue; list.append(li);
+    const li = document.createElement("li");
+    li.textContent = typeof issue === "string" ? issue : `${issue.message || "待确认"}（${issue.source || "来源未明"}）`;
+    list.append(li);
   }
   section.hidden = issues.length === 0;
   if (issues.length) section.focus();
@@ -371,9 +402,19 @@ async function readSourceFile(file) {
     byId("protocolLocalPreview").value = localText;
     byId("protocolLocalPreviewPanel").hidden = false;
     byId("protocolSourceReference").value = file.name;
-    setStatus(byId("protocolSourceStatus"), "正文仅在此浏览器预览；正在只用文件名创建空白草稿。", "info");
-    await createDraft(file.name);
-    setStatus(byId("protocolSourceStatus"), "草稿已创建。文档正文仅在此浏览器预览，没有上传。", "ok");
+    if (globalThis.SMARTLOCK_CLOUD) throw new Error("云端暂不接收协议文档；请在本机服务导入并审核。");
+    setStatus(byId("protocolSourceStatus"), "本机服务正在离线提取文档…", "info");
+    const preview = await request("/api/protocol-catalog/preview-document", { sourceReference: file.name, documentText: localText });
+    const extracted = preview.extraction;
+    if (!extracted?.fields || !extracted?.fieldEvidence || !Array.isArray(extracted?.examples)) throw new Error("文档提取响应无效");
+    const result = await mutate("import", extracted);
+    state.selectedDraftId = result.draftId;
+    selectDraft(result.draftId);
+    byId("protocolSourceDialog").close();
+    byId("protocolEditorDialog").showModal();
+    showIssues(extracted.issues || []);
+    setStatus(byId("protocolSourceStatus"), "草稿已在本机创建，文档冲突待人工核对。", "ok");
+    setStatus(byId("protocolEditorMessage"), `已提取 ${extracted.fields.features?.length || 0} 项功能、${extracted.examples.length} 组示例；请核对证据与待确认项。`, "info");
   } catch (error) {
     setStatus(byId("protocolSourceStatus"), importErrorMessage(error), "error");
   }
@@ -388,7 +429,8 @@ byId("protocolImportButton").disabled = true;
 byId("protocolCreateDraft").disabled = true;
 byId("protocolSourceFile").disabled = true;
 byId("protocolSourceReference").disabled = readOnly;
-if (readOnly) byId("protocolSourceStatus").textContent = "当前账号仅可查看协议目录；导入、编辑和发布需要管理员权限。";
+if (readOnly || globalThis.SMARTLOCK_CLOUD) byId("protocolSourceStatus").textContent = globalThis.SMARTLOCK_CLOUD
+  ? "协议文件只允许在本机服务离线导入。" : "当前账号仅可查看协议目录；导入、编辑和发布需要管理员权限。";
 byId("protocolImportButton").addEventListener("click", () => {
   byId("protocolSourceTitle").textContent = "导入协议文档";
   byId("protocolSourceFileLabel").hidden = false;

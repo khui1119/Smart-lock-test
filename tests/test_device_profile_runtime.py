@@ -443,12 +443,15 @@ def test_model_manager_offers_protocol_binding_rollback_and_unbind_with_cloud_ga
 
     assert 'id="deviceProtocolBindingControls"' in html
     assert 'id="deviceProtocolBindingStatus"' in html
-    assert "发布的协议资料不代表适配器已安装或可执行" in manager
-    assert "云端暂不支持型号协议绑定" in manager
+    assert "未接入适配器的版本会阻止设备测试" in manager
     assert 'for (const transport of ["ble", "mqtt"])' in manager
     assert 'textContent = current ? "绑定 / 回滚" : "绑定"' in manager
     assert 'textContent = "解绑（恢复旧路径）"' in manager
-    assert "Boolean(globalThis.SMARTLOCK_CLOUD)" in manager
+    assert 'globalThis.SMARTLOCK_CLOUD?.role === "user"' in manager
+    assert 'selectedProfile?.metadata?.features || []' in manager
+    assert 'currentBinding?.supportedFeatures || {}' in manager
+    assert 'body.supportedFeatures = supportedFeatures' in manager
+    assert 'status.dataset.protocolFeature = feature.id' in manager
     assert 'fetch(`/api/protocol-catalog/${action}`' in manager
 
 

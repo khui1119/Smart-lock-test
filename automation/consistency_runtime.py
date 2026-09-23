@@ -345,6 +345,9 @@ def start_consistency_session(body: dict[str, Any]) -> dict[str, Any]:
     actual = catalog.resolve_manufacturer(getattr(ble_session, "manufacturer_id", None)).profile
     if not actual or actual.model_id not in {"001", "002"}:
         raise protocol.ProtocolError("当前 BLE 型号不支持 MQTT 一致性测试")
+    from automation.protocol_catalog_service import explicit_binding_for_model
+    if any(explicit_binding_for_model(actual.model_id, transport) for transport in ("ble", "mqtt")):
+        raise protocol.ProtocolError("当前型号已关联新协议版本，一致性适配器尚未接入，执行已阻止")
     matched = getattr(ble_session, "connection_metadata", {}).get("matchedDevice") or {}
     body["uuid"] = str(matched.get("sn") or "").strip()
     if not body["uuid"]:

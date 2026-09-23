@@ -131,16 +131,26 @@ class ProtocolReference:
 class ProtocolBinding:
     model_id: str
     reference: ProtocolReference
+    supported_features_json: str = "{}"
+
+    @property
+    def supported_features(self) -> dict[str, str]:
+        return _object(self.supported_features_json)
 
     def to_dict(self) -> dict[str, Any]:
-        return {"modelId": self.model_id, "reference": self.reference.to_dict()}
+        return {"modelId": self.model_id, "reference": self.reference.to_dict(),
+                "supportedFeatures": self.supported_features}
 
     @classmethod
     def from_dict(cls, value: dict[str, Any]) -> ProtocolBinding:
         reference = value.get("reference")
         if not isinstance(reference, dict):
             raise CatalogError("binding reference 必须是对象")
-        return cls(_id(value.get("modelId"), "modelId"), ProtocolReference.from_dict(reference))
+        features = value.get("supportedFeatures", {})
+        if not isinstance(features, dict) or any(not isinstance(key, str) or state not in {"supported", "unsupported", "unknown"}
+                                                 for key, state in features.items()):
+            raise CatalogError("型号功能支持状态无效")
+        return cls(_id(value.get("modelId"), "modelId"), ProtocolReference.from_dict(reference), _json(features))
 
 
 @dataclass(frozen=True)
@@ -319,6 +329,14 @@ def validate_draft(catalog: ProtocolCatalog, draft_id: str) -> tuple[str, ...]:
                 errors.append(str(exc))
     if fields.get("transport") not in {"mqtt", "ble"}:
         errors.append("transport 仅支持 mqtt 或 ble")
+    features = fields.get("features", [])
+    if not isinstance(features, list) or any(not isinstance(item, dict) or not isinstance(item.get("id"), str)
+                                             or not item.get("id") or not isinstance(item.get("label"), str)
+                                             or not item.get("label") or not isinstance(item.get("source"), str)
+                                             or not item.get("source") for item in features):
+        errors.append("features 必须是包含 id、label、source 的数组")
+    elif len({item["id"] for item in features}) != len(features):
+        errors.append("features 包含重复功能 ID")
     for key in ("requestSchema", "responseSchema"):
         if key in fields:
             errors.extend(_schema_errors(fields[key], key))
@@ -393,12 +411,21 @@ def publish_draft(catalog: ProtocolCatalog, draft_id: str, *, confirmation_id: s
     return replace(catalog, drafts=tuple(d for d in catalog.drafts if d.draft_id != draft_id), published=catalog.published + (item,)), ref
 
 
-def bind_version(catalog: ProtocolCatalog, model_id: str, reference: ProtocolReference) -> ProtocolCatalog:
+def bind_version(catalog: ProtocolCatalog, model_id: str, reference: ProtocolReference,
+                 supported_features: dict[str, str] | None = None) -> ProtocolCatalog:
     if reference.kind != "published":
         raise CatalogError("只能绑定已发布协议版本")
-    if not any((item.adapter_id, item.transport, item.version) == (reference.adapter_id, reference.transport, reference.version) for item in catalog.published):
+    published = next((item for item in catalog.published if
+                      (item.adapter_id, item.transport, item.version) == (reference.adapter_id, reference.transport, reference.version)), None)
+    if published is None:
         raise CatalogError("绑定目标必须是已发布版本")
-    binding = ProtocolBinding(_id(model_id, "modelId"), reference)
+    feature_ids = {item["id"] for item in published.metadata.get("features", [])}
+    if supported_features is None:
+        supported_features = {}
+    if not isinstance(supported_features, dict) or any(key not in feature_ids or value not in {"supported", "unsupported", "unknown"}
+                                                        for key, value in supported_features.items()):
+        raise CatalogError("型号功能必须来自所选协议版本，且状态为支持、不支持或待确认")
+    binding = ProtocolBinding(_id(model_id, "modelId"), reference, _json(supported_features))
     retained = tuple(item for item in catalog.bindings if (item.model_id, item.reference.transport) != (binding.model_id, reference.transport))
     return replace(catalog, bindings=retained + (binding,))
 

@@ -79,7 +79,22 @@ function renderDraft(panel, draft) {
   remove.className = "danger";
   remove.textContent = "删除草稿";
   actions.append(save, remove);
+  if (draft.review?.status === "confirmed") {
+    const mockLabel = addText(card, "label", "模拟设备回复 JSON");
+    const mock = document.createElement("textarea");
+    mock.dataset.generatedMockReply = "";
+    mock.rows = 5;
+    mock.value = pretty(draft.expectedResponse || {});
+    mockLabel.append(mock);
+    const simulate = document.createElement("button");
+    simulate.type = "button";
+    simulate.dataset.generatedCaseSimulate = "";
+    simulate.textContent = "离线模拟此用例";
+    actions.append(simulate);
+  }
   card.append(actions);
+  const outcome = addText(card, "output", "");
+  outcome.dataset.generatedCaseOutcome = "";
   panel.querySelector("[data-generated-case-draft-list]").append(card);
 }
 
@@ -124,6 +139,26 @@ export function createGeneratedCaseDraftManager({ getTransport }) {
     byData(panel, "generated-case-create").disabled = !options.length;
   }
 
+  function renderModels(panel, profiles, bindings) {
+    const select = byData(panel, "generated-model-select");
+    const previous = select.value;
+    select.replaceChildren();
+    const empty = document.createElement("option");
+    empty.value = "";
+    empty.textContent = "选择已绑定此类协议的型号";
+    select.append(empty);
+    const transport = panel.dataset.generatedCaseDraftPanel;
+    for (const profile of profiles) {
+      if (profile.lifecycleStatus !== "published" || !bindings.some((item) => item.modelId === profile.modelId
+        && item.reference?.transport === transport)) continue;
+      const option = document.createElement("option");
+      option.value = profile.modelId;
+      option.textContent = `${profile.displayName || profile.modelId} · ${profile.modelId}`;
+      select.append(option);
+    }
+    if ([...select.options].some((item) => item.value === previous)) select.value = previous;
+  }
+
   function render() {
     panels.forEach((panel) => {
       const list = byData(panel, "generated-case-draft-list");
@@ -143,15 +178,20 @@ export function createGeneratedCaseDraftManager({ getTransport }) {
     const panel = panels.find((item) => item.dataset.generatedCaseDraftPanel === transport);
     if (!panel) return;
     try {
-      const [catalog, result] = await Promise.all([
+      const [catalog, profiles, result] = await Promise.all([
         fetch("/api/protocol-catalog").then(async (response) => {
           if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          return response.json();
+        }),
+        fetch("/api/device-profiles").then(async (response) => {
+          if (!response.ok) throw new Error(`型号目录 HTTP ${response.status}`);
           return response.json();
         }),
         request("/api/generated-case-drafts"),
       ]);
       renderProtocols(panel, catalog.catalog?.published || []);
-      setStatus(panel, "草稿独立保存，不会进入测试用例列表。");
+      renderModels(panel, profiles.profiles || [], catalog.catalog?.bindings || []);
+      setStatus(panel, "请选择已绑定型号；模拟只判定回复，不发送设备命令。");
       return result;
     } catch (error) {
       setStatus(panel, `草稿目录加载失败：${error.message || error}`);
@@ -200,6 +240,22 @@ export function createGeneratedCaseDraftManager({ getTransport }) {
           }
         } else if (event.target.closest("[data-generated-case-delete]")) {
           mutate(panel, "/api/generated-case-drafts/delete", { caseId: card.dataset.caseId }, "草稿已删除。");
+        } else if (event.target.closest("[data-generated-case-simulate]")) {
+          try {
+            const modelId = byData(panel, "generated-model-select").value;
+            if (!modelId) throw new Error("请先选择已绑定的型号");
+            const mockReply = JSON.parse(card.querySelector("[data-generated-mock-reply]").value);
+            fetch("/api/generated-case-drafts/simulate", {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ modelId, caseId: card.dataset.caseId, mockReply }),
+            }).then(async (response) => {
+              const result = await response.json();
+              if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+              const outcome = card.querySelector("[data-generated-case-outcome]");
+              outcome.textContent = `${result.status || (result.passed ? "passed" : "failed")}：${result.reason || "模拟完成"}（未发送）`;
+              setStatus(panel, outcome.textContent);
+            }).catch((error) => setStatus(panel, `模拟失败：${error.message || error}`));
+          } catch (error) { setStatus(panel, `模拟输入无效：${error.message || error}`); }
         }
       });
     });

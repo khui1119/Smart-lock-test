@@ -298,9 +298,7 @@ export function createDeviceProfileManager({
   function renderProtocolBindings() {
     if (!fields.protocolBindings) return;
     fields.protocolBindings.replaceChildren();
-    fields.protocolBindingNotice.textContent = globalThis.SMARTLOCK_CLOUD
-      ? "云端暂不支持型号协议绑定；设备桥版本门禁接入后开放。发布的协议资料不代表适配器已安装或可执行。"
-      : "发布的协议资料不代表适配器已安装或可执行；绑定仅保存版本引用，不会启用执行。";
+    fields.protocolBindingNotice.textContent = "协议版本与功能状态保存在平台目录；未接入适配器的版本会阻止设备测试。";
     const profile = publishedProfiles().find((item) => item.modelId === fields.modelId.value);
     if (!profile) {
       const note = document.createElement("p");
@@ -311,7 +309,8 @@ export function createDeviceProfileManager({
     const published = protocolCatalog.catalog?.published || [];
     const bindings = protocolCatalog.catalog?.bindings || [];
     for (const transport of ["ble", "mqtt"]) {
-      const current = bindings.find((item) => item.modelId === profile.modelId && item.reference?.transport === transport)?.reference;
+      const currentBinding = bindings.find((item) => item.modelId === profile.modelId && item.reference?.transport === transport);
+      const current = currentBinding?.reference;
       const row = document.createElement("div");
       row.className = "profile-field-grid";
       const label = document.createElement("label");
@@ -331,26 +330,73 @@ export function createDeviceProfileManager({
       });
       if (current) select.value = JSON.stringify({ adapterId: current.adapterId, transport, version: current.version, kind: current.kind || "published" });
       label.append(select);
+      const featureControls = document.createElement("div");
+      featureControls.className = "protocol-feature-controls";
+      const renderFeatures = () => {
+        featureControls.replaceChildren();
+        if (!select.value) return;
+        let selectedReference;
+        try { selectedReference = JSON.parse(select.value); } catch { return; }
+        const selectedProfile = compatible.find((item) => item.adapterId === selectedReference.adapterId
+          && item.version === selectedReference.version);
+        const features = selectedProfile?.metadata?.features || [];
+        const sameBinding = current?.adapterId === selectedReference.adapterId
+          && current?.version === selectedReference.version;
+        const savedStatuses = sameBinding ? currentBinding?.supportedFeatures || {} : {};
+        if (!features.length) {
+          const note = document.createElement("p");
+          note.textContent = "该协议版本未声明功能列表。";
+          featureControls.append(note);
+          return;
+        }
+        const heading = document.createElement("p");
+        heading.textContent = "该协议版本的功能支持状态";
+        featureControls.append(heading);
+        features.forEach((feature) => {
+          if (!feature?.id) return;
+          const featureLabel = document.createElement("label");
+          featureLabel.textContent = feature.label || feature.id;
+          const status = document.createElement("select");
+          status.dataset.protocolFeature = feature.id;
+          status.setAttribute("aria-label", `${feature.label || feature.id}支持状态`);
+          status.innerHTML = '<option value="unknown">待确认</option><option value="supported">支持</option><option value="unsupported">不支持</option>';
+          status.value = ["supported", "unsupported", "unknown"].includes(savedStatuses[feature.id])
+            ? savedStatuses[feature.id] : "unknown";
+          featureLabel.append(status);
+          featureControls.append(featureLabel);
+        });
+      };
+      select.addEventListener("change", renderFeatures);
+      renderFeatures();
       const bind = document.createElement("button");
       bind.type = "button";
       bind.textContent = current ? "绑定 / 回滚" : "绑定";
-      bind.disabled = Boolean(globalThis.SMARTLOCK_CLOUD) || !compatible.length;
-      bind.addEventListener("click", () => changeProtocolBinding("bind", profile.modelId, transport, select.value));
+      bind.disabled = globalThis.SMARTLOCK_CLOUD?.role === "user" || !compatible.length;
+      bind.addEventListener("click", () => {
+        const supportedFeatures = Object.fromEntries(
+          [...featureControls.querySelectorAll("[data-protocol-feature]")]
+            .map((control) => [control.dataset.protocolFeature, control.value]),
+        );
+        changeProtocolBinding("bind", profile.modelId, transport, select.value, supportedFeatures);
+      });
       const unbind = document.createElement("button");
       unbind.type = "button";
       unbind.textContent = "解绑（恢复旧路径）";
-      unbind.disabled = Boolean(globalThis.SMARTLOCK_CLOUD) || !current;
+      unbind.disabled = globalThis.SMARTLOCK_CLOUD?.role === "user" || !current;
       unbind.addEventListener("click", () => changeProtocolBinding("unbind", profile.modelId, transport));
-      row.append(label, bind, unbind);
+      row.append(label, featureControls, bind, unbind);
       fields.protocolBindings.append(row);
     }
   }
 
-  async function changeProtocolBinding(action, modelId, transport, referenceValue = "") {
+  async function changeProtocolBinding(action, modelId, transport, referenceValue = "", supportedFeatures = {}) {
     try {
       if (action === "bind" && !referenceValue) throw new Error("请选择已发布协议版本");
       const body = { modelId, transport, revision: protocolCatalog.revision };
-      if (action === "bind") body.reference = JSON.parse(referenceValue);
+      if (action === "bind") {
+        body.reference = JSON.parse(referenceValue);
+        body.supportedFeatures = supportedFeatures;
+      }
       const response = await fetch(`/api/protocol-catalog/${action}`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
       });

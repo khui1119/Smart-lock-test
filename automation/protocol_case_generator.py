@@ -148,4 +148,24 @@ def generate_case_drafts(source: PublishedProtocol | dict[str, Any]) -> list[dic
             "expectedStatus": status if has_response else "unknown",
             "passOnReceipt": False,
         })
+    covered = {item.get("request", {}).get("cmd") for item in protocol["examples"]
+               if isinstance(item, dict) and isinstance(item.get("request"), dict)}
+    for index, candidate in enumerate(protocol["metadata"].get("testCandidates", []), 1):
+        if not isinstance(candidate, dict):
+            continue
+        command = candidate.get("command")
+        if not isinstance(command, str) or not command or command in covered:
+            continue
+        drafts.append({
+            "caseId": _draft_id(protocol, index, "candidate"),
+            "title": str(candidate.get("title") or command),
+            "caseType": "single", "status": "draft", "executable": False,
+            "transport": protocol["transport"], "adapterId": protocol["adapterId"],
+            "protocolVersion": protocol["version"], "protocolRevisionId": protocol["revisionId"],
+            "sourceReference": protocol["sourceReference"],
+            "evidenceSource": candidate.get("source") or protocol["sourceReference"],
+            "request": {"cmd": command}, "expectedResponse": None, "expectedStatus": "unknown",
+            "dangerous": command in {"control", "clearPermission", "upgradeFirmware"},
+            "requiresSpecification": True, "passOnReceipt": False,
+        })
     return _json_copy(drafts)

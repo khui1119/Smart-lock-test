@@ -30,6 +30,14 @@ def test_local_protocol_catalog_persists_review_and_rejects_stale_edit(tmp_path)
     assert local_api("list", path=path)["revision"] == 3
 
 
+def test_document_preview_extracts_without_persisting_source(tmp_path):
+    path = tmp_path / "protocol_catalog.json"
+    text = '# 海外锁 MQTT 协议文档 V2.0.9\n## 查询 getConfig\n'
+    preview = local_api("preview-document", {"sourceReference": "sample.md", "documentText": text}, path=path)
+    assert preview["extraction"]["fields"]["version"] == "2.0.9"
+    assert not path.exists()
+
+
 def test_bind_is_per_published_model_and_can_restore_legacy_fallback():
     document = empty_document()
     fields = {"adapterId": "sample", "transport": "ble", "displayName": "Sample", "version": "1",

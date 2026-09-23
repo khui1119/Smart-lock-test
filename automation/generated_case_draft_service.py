@@ -152,6 +152,15 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, prot
     document = normalize_document(document)
     if action == "list":
         return document, {"ok": True, **document}
+    if action == "simulate":
+        if protocol_document is None:
+            raise CatalogError("缺少协议目录，无法模拟")
+        from automation.generated_case_execution import simulate_generated_case
+        return document, simulate_generated_case(
+            protocol_document, document,
+            model_id=str(body.get("modelId") or ""), case_id=str(body.get("caseId") or ""),
+            mock_reply=body.get("mockReply"),
+        )
     if action not in {"generate", "save", "review", "delete"}:
         raise CatalogError("用例草稿操作无效")
     if type(body.get("revision")) is not int or body["revision"] != document["revision"]:
@@ -216,7 +225,7 @@ def local_api(action: str, body: dict[str, Any] | None = None, *, path: Path = D
             document = empty_document()
         except (OSError, ValueError) as exc:
             raise CatalogError(f"用例草稿目录读取失败：{exc}") from exc
-        if action in {"generate", "review"} and protocol_document is None:
+        if action in {"generate", "review", "simulate"} and protocol_document is None:
             from automation.protocol_catalog_service import local_api as protocol_api
             protocol_document = protocol_api("list")
         updated, response = operate(document, action, body or {}, protocol_document=protocol_document,

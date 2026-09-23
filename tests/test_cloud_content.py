@@ -183,4 +183,7 @@ def test_protocol_catalog_is_cloud_owned_and_admin_only(content_cloud):
     draft_id = json.loads(payload)["draftId"]
     assert hub.content.get(0, "protocol-catalog")["catalog"]["drafts"][0]["draftId"] == draft_id
     assert call(admin, url + "/api/protocol-catalog/import", body)[0] == 409
+    assert call(admin, url + "/api/protocol-catalog/preview-document", {
+        "sourceReference": "private.md", "documentText": "# 海外锁 MQTT 协议文档 V2.0.9",
+    })[0] == 403
     assert json.loads(call(alice, url + "/api/protocol-catalog")[1])["revision"] == 1

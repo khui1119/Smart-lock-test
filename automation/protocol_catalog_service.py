@@ -68,6 +68,13 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, mode
         if published is None:
             raise CatalogError("协议版本尚未发布")
         return document, {"ok": True, "drafts": generate_case_drafts(published)}
+    if action == "preview-document":
+        from automation.protocol_document_import import extract_protocol_document
+        source = str(body.get("sourceReference") or "")
+        content = body.get("documentText")
+        if not isinstance(content, str) or len(content.encode("utf-8")) > 2 * 1024 * 1024:
+            raise CatalogError("协议文档必须是 2 MiB 以内的 UTF-8 文本")
+        return document, {"ok": True, "extraction": extract_protocol_document(source, content)}
     if action not in {"import", "edit", "confirm", "publish", "bind", "unbind"}:
         raise CatalogError("协议目录操作无效")
     if type(body.get("revision")) is not int or body["revision"] != document["revision"]:
@@ -106,7 +113,7 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, mode
             raw_reference = body.get("reference")
             if not isinstance(raw_reference, dict):
                 raise CatalogError("协议版本引用无效")
-            catalog = bind_version(catalog, model_id, ProtocolReference.from_dict(raw_reference))
+            catalog = bind_version(catalog, model_id, ProtocolReference.from_dict(raw_reference), body.get("supportedFeatures"))
         else:
             catalog = unbind_version(catalog, model_id, str(body.get("transport") or ""))
     updated = {"schemaVersion": 1, "revision": document["revision"] + 1, "catalog": catalog.to_dict()}

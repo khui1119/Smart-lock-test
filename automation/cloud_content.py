@@ -157,7 +157,7 @@ class CloudContent:
 
         document = self.get(user, "generated-case-drafts", empty_document())
         protocol_document = (self.get(0, "protocol-catalog", empty_protocol_document())
-                             if action in {"generate", "review"} else None)
+                             if action in {"generate", "review", "simulate"} else None)
         updated, response = operate(
             document, action, body, protocol_document=protocol_document,
             reviewer=f"user:{int(user)}" if action == "review" else None,
