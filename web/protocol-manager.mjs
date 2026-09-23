@@ -159,6 +159,57 @@ function makeEvidenceRows() {
   }
 }
 
+function renderMqttDetails(details) {
+  const preview = byId("protocolMqttDetailsPreview");
+  preview.hidden = byId("protocolTransport").value.trim().toLowerCase() !== "mqtt";
+  if (preview.hidden) return;
+  const topics = details?.topics || {};
+  const topicRoot = byId("protocolMqttTopics");
+  topicRoot.replaceChildren();
+  for (const [key, label] of [["commandRequest", "指令下发"], ["commandResponse", "指令应答"],
+    ["eventRequest", "事件上报"], ["eventResponse", "事件应答"]]) {
+    const item = topics[key] || {};
+    const row = document.createElement("div");
+    row.className = "protocol-mqtt-topic";
+    const name = document.createElement("strong"); name.textContent = label;
+    const value = document.createElement("code"); value.textContent = item.value || "待确认";
+    const source = document.createElement("small"); source.textContent = item.source || "来源待确认";
+    row.append(name, value, source);
+    topicRoot.append(row);
+  }
+  const tables = [
+    ["protocolMqttRequestParameters", details?.requestParameters, ["范围", "参数", "类型", "必填", "说明", "来源"],
+      (item) => [item.scope, item.name, item.type, item.required === true ? "是" : item.required === false ? "否" : "待确认", item.description, item.source]],
+    ["protocolMqttResponseParameters", details?.responseParameters, ["范围", "参数", "类型", "必填", "说明", "来源"],
+      (item) => [item.scope, item.name, item.type, item.required === true ? "是" : item.required === false ? "否" : "待确认", item.description, item.source]],
+    ["protocolMqttResultCodes", details?.resultCodes, ["范围", "结果码", "含义", "来源"],
+      (item) => [item.scope, item.code, item.meaning, item.source]],
+  ];
+  for (const [id, rows, headings, values] of tables) {
+    const root = byId(id);
+    root.replaceChildren();
+    if (!Array.isArray(rows) || !rows.length) {
+      root.textContent = "文档未明确提取，待人工确认。";
+      continue;
+    }
+    const table = document.createElement("table");
+    const head = document.createElement("thead");
+    const headRow = document.createElement("tr");
+    headings.forEach((label) => { const cell = document.createElement("th"); cell.textContent = label; headRow.append(cell); });
+    head.append(headRow);
+    const body = document.createElement("tbody");
+    rows.forEach((item) => {
+      const row = document.createElement("tr");
+      values(item || {}).forEach((value) => { const cell = document.createElement("td"); cell.textContent = String(value ?? "待确认"); row.append(cell); });
+      body.append(row);
+    });
+    table.append(head, body);
+    root.append(table);
+  }
+  byId("protocolMqttDetailsStatus").textContent = details?.topics
+    ? "按原文分组展示；冲突和缺失内容需人工核对。" : "该草稿尚无 MQTT 明细，请重新导入原文或在下方补充后校验。";
+}
+
 function selectDraft(draftId) {
   const draft = state.catalog.drafts.find((item) => item.draftId === draftId);
   if (!draft) return;
@@ -171,6 +222,8 @@ function selectDraft(draftId) {
   byId("protocolTransport").value = draft.fields.transport || "";
   byId("protocolDisplayName").value = draft.fields.displayName || "";
   byId("protocolVersion").value = draft.fields.version || "";
+  byId("protocolMqttDetails").value = JSON.stringify(draft.fields.mqttDetails ?? {}, null, 2);
+  renderMqttDetails(draft.fields.mqttDetails);
   byId("protocolRequestSchema").value = JSON.stringify(draft.fields.requestSchema ?? {}, null, 2);
   byId("protocolResponseSchema").value = JSON.stringify(draft.fields.responseSchema ?? {}, null, 2);
   byId("protocolFeatures").value = JSON.stringify(draft.fields.features ?? [], null, 2);
@@ -217,6 +270,7 @@ function editorValue() {
       responseSchema: JSON.parse(byId("protocolResponseSchema").value),
       features: JSON.parse(byId("protocolFeatures").value || "[]"),
     };
+    if (fields.transport.toLowerCase() === "mqtt") fields.mqttDetails = JSON.parse(byId("protocolMqttDetails").value || "{}");
     if (!fields.requestSchema || Array.isArray(fields.requestSchema) || typeof fields.requestSchema !== "object"
       || !fields.responseSchema || Array.isArray(fields.responseSchema) || typeof fields.responseSchema !== "object") {
       throw new Error("请求和响应 Schema 必须是 JSON 对象");
@@ -453,6 +507,14 @@ byId("protocolSourceFile").addEventListener("change", (event) => readSourceFile(
 byId("protocolEditorForm").addEventListener("submit", saveDraft);
 byId("protocolEditorForm").addEventListener("input", onEditorChange);
 byId("protocolEditorForm").addEventListener("change", onEditorChange);
+byId("protocolMqttDetails").addEventListener("input", () => {
+  try { renderMqttDetails(JSON.parse(byId("protocolMqttDetails").value || "{}")); }
+  catch { byId("protocolMqttDetailsStatus").textContent = "明细 JSON 格式有误，保存前请修正。"; }
+});
+byId("protocolTransport").addEventListener("input", () => {
+  try { renderMqttDetails(JSON.parse(byId("protocolMqttDetails").value || "{}")); }
+  catch { renderMqttDetails({}); }
+});
 byId("protocolValidateDraft").addEventListener("click", validateSelected);
 byId("protocolReviewDraft").addEventListener("click", reviewDraft);
 byId("protocolConfirmCheckbox").addEventListener("change", syncActionButtons);

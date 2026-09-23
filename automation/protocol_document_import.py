@@ -11,6 +11,7 @@ from typing import Any
 _COMMAND = re.compile(r"\b(getConfig|setConfig|getPermission|insertPermission|delPermission|clearPermission|control|upgradeFirmware|connect|alarm|access|breakLink)\b")
 _DANGEROUS = {"control", "upgradeFirmware", "clearPermission"}
 _EVENTS = {"connect", "alarm", "access", "breakLink"}
+_TOPIC_KEYS = ("commandRequest", "commandResponse", "eventRequest", "eventResponse")
 
 
 def _source(filename: str) -> str:
@@ -74,6 +75,199 @@ def _schema(properties: dict[str, Any], required: list[str] | None = None) -> di
     return result
 
 
+def _line_source(source: str, line: int) -> str:
+    return f"{Path(source).name} 行 {line}"
+
+
+def _split_table_row(line: str) -> list[str]:
+    return [cell.strip() for cell in line.strip().strip("|").split("|")]
+
+
+def _markdown_tables(lines: list[str]) -> list[dict[str, Any]]:
+    tables = []
+    index = 0
+    while index + 1 < len(lines):
+        if ("|" not in lines[index] or "|" not in lines[index + 1]
+                or not re.fullmatch(r"\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*", lines[index + 1])):
+            index += 1
+            continue
+        headers = _split_table_row(lines[index])
+        rows = []
+        row_index = index + 2
+        while row_index < len(lines) and "|" in lines[row_index] and lines[row_index].strip():
+            cells = _split_table_row(lines[row_index])
+            if len(cells) == len(headers):
+                rows.append({"cells": cells, "line": row_index + 1})
+            row_index += 1
+        tables.append({"headers": headers, "rows": rows, "line": index + 1})
+        index = row_index
+    return tables
+
+
+def _scope_for_heading(heading: str) -> str:
+    match = _COMMAND.search(heading)
+    if match:
+        return match.group(1)
+    if any(term in heading for term in ("通用字段", "全局结果码", "全局错误码")):
+        return "common"
+    return "common"
+
+
+def _column(headers: list[str], pattern: str) -> int | None:
+    return next((index for index, header in enumerate(headers) if re.search(pattern, header, re.I)), None)
+
+
+def _bool_required(value: str) -> bool | None:
+    if value.strip() in {"是", "必填", "必须", "required"}:
+        return True
+    if value.strip() in {"否", "非必填", "可选", "optional"}:
+        return False
+    return None
+
+
+def _extract_details(source: str, text: str, issues: list[dict[str, Any]]) -> dict[str, Any]:
+    lines = text.splitlines()
+    topics = {key: {"value": "", "source": ""} for key in _TOPIC_KEYS}
+    topic_pattern = re.compile(r"[A-Za-z0-9_#$+{}.-]+(?:/[A-Za-z0-9_#$+{}.-]+)+")
+    topic_heading = False
+    topic_section_start = 0
+    unknown_topic_candidates = []
+    for line_no, line in enumerate(lines, 1):
+        heading = re.match(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$", line)
+        if heading:
+            topic_heading = bool(re.search(r"topic|主题", heading.group(1), re.I))
+            topic_section_start = line_no if topic_heading else 0
+        explicit_topic_line = bool(re.search(r"\btopic\b|主题", line, re.I))
+        if not topic_heading and not explicit_topic_line:
+            continue
+        context_start = max(0, line_no - 6)
+        if topic_heading:
+            for prior in range(line_no - 2, max(topic_section_start - 2, -1), -1):
+                if re.match(r"^\s*(?:\d+[.)、]|[-*])\s+", lines[prior]):
+                    context_start = prior
+                    break
+        context = " ".join(lines[context_start:line_no])
+        for match in topic_pattern.finditer(line):
+            value = match.group(0).rstrip(".,:;，。；")
+            if not value:
+                continue
+            command_request = re.search(r"下行.{0,12}(?:指令|命令)|(?:指令|命令).{0,12}下行|command.{0,12}request|request.{0,12}command", context, re.I)
+            command_response = re.search(r"设备.{0,12}(?:上行|应答|响应|回复)|(?:指令|命令).{0,8}(?:应答|响应|回复)|command.{0,12}(?:response|reply)", context, re.I)
+            event_request = re.search(r"上行.{0,12}事件|事件.{0,12}(?:上报|上行)|event.{0,12}(?:request|report|publish)", context, re.I)
+            event_response = re.search(r"平台.{0,12}(?:下行|应答|响应|回复)|事件.{0,8}(?:应答|响应|回复)|event.{0,12}(?:response|reply)", context, re.I)
+            if event_response and re.search(r"事件|event", context, re.I):
+                key = "eventResponse"
+            elif event_request:
+                key = "eventRequest"
+            elif command_response:
+                key = "commandResponse"
+            elif command_request:
+                key = "commandRequest"
+            else:
+                unknown_topic_candidates.append(_line_source(source, line_no))
+                continue
+            if not topics[key]["value"]:
+                topics[key] = {"value": value, "source": _line_source(source, line_no)}
+    if unknown_topic_candidates:
+        issues.append({"message": "已发现 Topic 模板，但文档上下文未明确其用途，未映射：" + ", ".join(dict.fromkeys(unknown_topic_candidates)),
+                       "source": "; ".join(dict.fromkeys(unknown_topic_candidates)), "status": "unknown"})
+
+    request_parameters: list[dict[str, Any]] = []
+    response_parameters: list[dict[str, Any]] = []
+    result_codes: list[dict[str, Any]] = []
+    headings: list[tuple[int, str]] = []
+    for line_no, line in enumerate(lines, 1):
+        match = re.match(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$", line)
+        if match:
+            headings.append((line_no, match.group(1).strip()))
+
+    def heading_at(line_no: int) -> str:
+        return next((title for start, title in reversed(headings) if start <= line_no), "")
+
+    tables = _markdown_tables(lines)
+    for table in tables:
+        headers = table["headers"]
+        heading = heading_at(table["line"])
+        normalized = [re.sub(r"\s+", "", item).casefold() for item in headers]
+        first = normalized[0] if normalized else ""
+        code_col = _column(headers, r"^\s*code\s*$|代码")
+        meaning_col = _column(headers, r"含义|信息|说明|描述")
+        if code_col is not None and meaning_col is not None:
+            scope = _scope_for_heading(heading)
+            for row in table["rows"]:
+                code, meaning = row["cells"][code_col], row["cells"][meaning_col]
+                if code and meaning and re.fullmatch(r"[0-9]{5,6}(?:\s*[~～-]\s*[0-9]{5,6})?", code):
+                    result_codes.append({"scope": scope, "code": code, "meaning": meaning,
+                                         "source": _line_source(source, row["line"])})
+            continue
+        name_col = _column(headers, r"参数名|字段名|^\s*参数\s*$|^\s*字段\s*$|^\s*name\s*$")
+        type_col = _column(headers, r"类型|^\s*type\s*$")
+        description_col = _column(headers, r"说明|描述|含义|^\s*备注\s*$")
+        note_col = _column(headers, r"^\s*备注\s*$")
+        required_col = _column(headers, r"必须|必填|required")
+        if name_col is None or type_col is None or description_col is None:
+            if any(term in heading for term in ("参数", "字段", "结果码", "错误码")) and table["rows"]:
+                issues.append({"message": f"表格结构无法可靠解析，已跳过：{heading or '未命名章节'}",
+                               "source": _line_source(source, table["line"]), "status": "unknown"})
+            continue
+        scope = _scope_for_heading(heading)
+        preceding = " ".join(lines[max(0, table["line"] - 4):table["line"] - 1])
+        response_table = scope != "common" and bool(re.search(r"应答|响应|返回", preceding))
+        for row in table["rows"]:
+            cells = row["cells"]
+            name = cells[name_col]
+            if not name:
+                continue
+            description = cells[description_col]
+            if note_col is not None and note_col != description_col and cells[note_col]:
+                description = f"{description}；备注：{cells[note_col]}" if description else cells[note_col]
+            param = {"scope": scope, "name": name, "type": cells[type_col],
+                     "required": _bool_required(cells[required_col]) if required_col is not None else None,
+                     "description": description, "source": _line_source(source, row["line"])}
+            if scope == "common":
+                if name.casefold() == "code":
+                    response_parameters.append(param)
+                    if param["required"] is False and re.search(r"必须|必需", param["description"]):
+                        issues.append({"message": "通用 code 字段表格标为非必填，但备注要求应答必须携带；需确认。",
+                                       "source": param["source"], "status": "conflict"})
+                else:
+                    request_parameters.append(dict(param))
+                    response_parameters.append(dict(param))
+            elif response_table:
+                response_parameters.append(param)
+            else:
+                request_parameters.append(param)
+
+    # Capture explicit special-code prose not represented as a Markdown table.
+    current_heading = ""
+    in_special_codes = False
+    for line_no, line in enumerate(lines, 1):
+        heading = re.match(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$", line)
+        if heading:
+            current_heading = heading.group(1).strip()
+            in_special_codes = False
+        if re.search(r"特殊(?:结果|错误)码", line):
+            in_special_codes = True
+        scope = _scope_for_heading(current_heading)
+        if not in_special_codes or not re.search(r"\d{5,6}", line):
+            continue
+        if "|" in line:
+            continue
+        for match in re.finditer(r"(?<!\d)(\d{5,6})(?!\d)\s*[:：]?\s*([^/|；;，,]+)?", line):
+            meaning = (match.group(2) or "").strip(" `。；;，,:：")
+            if meaning:
+                result_codes.append({"scope": scope, "code": match.group(1), "meaning": meaning,
+                                     "source": _line_source(source, line_no)})
+
+    # Topics, parameters and codes must be grounded in source text; missing entries remain blank.
+    if any(not item["value"] for item in topics.values()):
+        missing = [key for key, item in topics.items() if not item["value"]]
+        issues.append({"message": "Topic 模板未能从文档中完整提取：" + ", ".join(missing),
+                       "source": source, "status": "unknown"})
+    return {"topics": topics, "requestParameters": request_parameters,
+            "responseParameters": response_parameters, "resultCodes": result_codes}
+
+
 def extract_protocol_document(source_reference: str, text: str) -> dict[str, Any]:
     """Extract an import payload plus conservative review candidates from UTF-8 text."""
     source = _source(source_reference)
@@ -132,10 +326,39 @@ def extract_protocol_document(source_reference: str, text: str) -> dict[str, Any
     if re.search(r"20000[^0-9]", text) and re.search(r"200000", text):
         if not any("20000" in item["message"] for item in issues):
             issues.append({"message": "文档错误码存在 20000 与 200000 写法差异，按章节复核", "source": source, "status": "conflict"})
+    mqtt_details = _extract_details(source, text, issues)
+    common_data = next((item for item in mqtt_details["requestParameters"]
+                        if item["scope"] == "common" and item["name"].casefold() == "data"), None)
+    optional_data = next((index for index, line in enumerate(text.splitlines(), 1)
+                          if re.search(r"data.{0,40}(?:不传|省略|可选|为空|空)", line, re.I)), None)
+    if common_data and common_data["required"] is True and optional_data:
+        issues.append({
+            "message": "通用字段表将 data 标为必填，但 getConfig 说明允许 data 不传或为空；需按命令确认，未改写 required。",
+            "source": f"{common_data['source']}; {_line_source(source, optional_data)}",
+            "status": "conflict",
+        })
+    topic_sources = [item["source"] for item in mqtt_details["topics"].values() if item["source"]]
+    common_sources = [item["source"] for item in mqtt_details["requestParameters"] + mqtt_details["responseParameters"]
+                      if item["scope"] == "common"]
+    code_sources = [item["source"] for item in mqtt_details["resultCodes"]]
+    details_source = "; ".join(dict.fromkeys(topic_sources + common_sources[:1] + code_sources[:1])) or source
+    details_complete = (
+        all(item["value"] and item["source"] for item in mqtt_details["topics"].values())
+        and bool(common_sources)
+        and any(item["scope"] == "common" and item["name"].casefold() == "code"
+                for item in mqtt_details["responseParameters"])
+        and any(item["scope"] == "common" for item in mqtt_details["resultCodes"])
+    )
+    evidence["mqttDetails"] = {
+        "status": "confirmed" if details_complete else "unknown",
+        "source": details_source,
+    }
     for index, issue in enumerate(issues, 1):
-        evidence[f"documentConflict.{index}"] = {
-            "status": "conflict", "source": issue["source"], "conflictDetails": issue["message"],
-        }
+        status = issue.get("status")
+        if status in {"conflict", "unknown"}:
+            key = "documentConflict" if status == "conflict" else "documentUnknown"
+            evidence[f"{key}.{index}"] = {"status": status, "source": issue["source"],
+                                           "conflictDetails": issue["message"]}
 
     examples: list[dict[str, Any]] = []
     # Only pair a request block with a later explicit reply block for the same command.
@@ -170,6 +393,7 @@ def extract_protocol_document(source_reference: str, text: str) -> dict[str, Any
             used_replies.add(reply_index)
             break
 
+    fields["mqttDetails"] = mqtt_details
     return {"sourceReference": source, "fields": fields, "fieldEvidence": evidence,
             "examples": examples, "issues": issues}
 

@@ -27,6 +27,16 @@ def _definition(version="1", transport="mqtt", evidence_status="confirmed"):
         "requestSchema": {"type": "object", "properties": {"cmd": {"type": "string"}}, "required": ["cmd"]},
         "responseSchema": {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]},
     }
+    if transport == "mqtt":
+        fields["mqttDetails"] = {
+            "topics": {"commandRequest": {"value": "device/{uuid}/cmd", "source": "spec section 2"},
+                       "commandResponse": {"value": "device/cmd/reply", "source": "spec section 2"}},
+            "requestParameters": [{"scope": "common", "name": "cmd", "type": "string", "required": True,
+                                   "description": "command", "source": "spec section 2"}],
+            "responseParameters": [{"scope": "common", "name": "ok", "type": "boolean", "required": True,
+                                    "description": "outcome", "source": "spec section 2"}],
+            "resultCodes": [{"scope": "common", "code": "true", "meaning": "success", "source": "spec section 2"}],
+        }
     evidence = {key: {"status": evidence_status, "source": "spec section 2"} for key in fields}
     return fields, evidence
 
@@ -56,6 +66,23 @@ def test_missing_metadata_and_unconfirmed_fields_block_validation():
     assert any("字段尚未确认: responseSchema" in item for item in errors)
     with pytest.raises(CatalogError, match="未通过验证"):
         confirm_for_publication(catalog, draft_id, confirmed=True)
+
+
+def test_mqtt_requires_sourced_topics_parameters_and_codes_before_publication():
+    fields, evidence = _definition()
+    del fields["mqttDetails"]
+    del evidence["mqttDetails"]
+    catalog, draft_id = import_draft(ProtocolCatalog(), source_reference="manual://no-mqtt-details",
+                                     fields=fields, field_evidence=evidence)
+    issues = validate_draft(catalog, draft_id)
+    assert any("缺少 Topic" in issue for issue in issues)
+    assert any("缺少已确认的原文证据" in issue for issue in issues)
+
+    fields, evidence = _definition()
+    fields["mqttDetails"]["topics"]["commandRequest"]["source"] = ""
+    catalog, draft_id = import_draft(ProtocolCatalog(), source_reference="manual://bad-topic-source",
+                                     fields=fields, field_evidence=evidence)
+    assert any("commandRequest 缺少原文值或来源" in issue for issue in validate_draft(catalog, draft_id))
 
 
 def test_duplicate_document_version_stays_one_draft():

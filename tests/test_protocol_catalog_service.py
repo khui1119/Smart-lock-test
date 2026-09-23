@@ -13,7 +13,12 @@ def test_local_protocol_catalog_persists_review_and_rejects_stale_edit(tmp_path)
         ("海外锁 MQTT 协议", "builtin"), ("海外锁 BLE 协议", "builtin")]
     assert not initial["catalog"]["published"]
     fields = {"adapterId": "sample", "transport": "mqtt", "displayName": "Sample", "version": "1",
-              "requestSchema": {"type": "object", "required": ["cmd"]}, "responseSchema": {"type": "object"}}
+              "requestSchema": {"type": "object", "required": ["cmd"]}, "responseSchema": {"type": "object"},
+              "mqttDetails": {"topics": {"commandRequest": {"value": "cmd/{uuid}", "source": "sample.md section 1"},
+                                          "commandResponse": {"value": "cmd/reply", "source": "sample.md section 1"}},
+                              "requestParameters": [{"scope": "common", "name": "cmd", "type": "string", "source": "sample.md section 1"}],
+                              "responseParameters": [{"scope": "common", "name": "code", "type": "string", "source": "sample.md section 1"}],
+                              "resultCodes": [{"scope": "common", "code": "000000", "meaning": "成功", "source": "sample.md section 1"}]}}
     evidence = {key: {"status": "confirmed", "source": "sample.md section 1"} for key in fields}
     imported = local_api("import", {"revision": 0, "sourceReference": "sample.md", "fields": fields,
                                     "fieldEvidence": evidence, "examples": [{"request": {"cmd": "read"}, "expectedResponse": {}}]}, path=path)

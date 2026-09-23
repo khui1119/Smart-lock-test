@@ -9,6 +9,15 @@ def _bound_document(transport):
     document = protocol_catalog_service.empty_document()
     fields = {"adapterId": "sample", "transport": transport, "displayName": "Sample", "version": "2",
               "requestSchema": {"type": "object"}, "responseSchema": {"type": "object"}}
+    if transport == "mqtt":
+        source = "sample.md section 1"
+        fields["mqttDetails"] = {
+            "topics": {"commandRequest": {"value": "cmd/{uuid}", "source": source},
+                       "commandResponse": {"value": "cmd/reply", "source": source}},
+            "requestParameters": [{"scope": "common", "name": "cmd", "type": "string", "source": source}],
+            "responseParameters": [{"scope": "common", "name": "code", "type": "string", "source": source}],
+            "resultCodes": [{"scope": "common", "code": "000000", "meaning": "success", "source": source}],
+        }
     evidence = {key: {"status": "confirmed", "source": "sample.md section 1"} for key in fields}
     document, imported = protocol_catalog_service.operate(document, "import", {
         "revision": 0, "sourceReference": "sample.md", "fields": fields,

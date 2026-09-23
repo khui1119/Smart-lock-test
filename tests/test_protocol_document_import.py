@@ -1,5 +1,8 @@
 from automation.protocol_catalog import ProtocolCatalog, import_draft, validate_draft
 from automation.protocol_document_import import extract_protocol_document
+from pathlib import Path
+
+import pytest
 
 
 def test_extracts_schema_examples_candidates_and_conflicts():
@@ -115,3 +118,122 @@ def test_unconfirmed_version_is_not_marked_confirmed():
     result = extract_protocol_document("sample.md", "# Overseas MQTT protocol\n")
     assert result["fields"]["version"] == "unknown"
     assert result["fieldEvidence"]["version"]["status"] == "unknown"
+
+
+def test_extracts_topics_parameters_and_scoped_result_codes_with_line_sources():
+    text = '''# Overseas MQTT protocol V2.1
+## Topic rules
+command request access_device/v1/cmd/{#uuid}
+command response access_device/v1/cmd/reply
+event request access_device/v1/event
+event response access_device/v1/event/{#uuid}/reply
+## Common fields
+|参数名|说明|类型|必须|备注|
+|---|---|---|---|---|
+|serialNo|消息序列号|string|是|response echoes request|
+|code|结果码|string|否|response 必须携带|
+## getPermission
+请求 data 参数
+|参数名|说明|类型|必须|备注|
+|---|---|---|---|---|
+|page|页码|Int|是|从 0 开始|
+应答 data 参数
+|参数名|说明|类型|
+|---|---|---|
+|total|总记录数|Int|
+特殊结果码
+|code|信息|
+|---|---|
+|20000|保留原文错误码|
+## 4.1 全局结果码表
+|分类|code|含义|
+|---|---|---|
+|成功|000000|执行成功|
+'''
+
+    result = extract_protocol_document("mini.md", text)
+    details = result["fields"]["mqttDetails"]
+
+    assert details["topics"]["commandRequest"] == {
+        "value": "access_device/v1/cmd/{#uuid}", "source": "mini.md 行 3",
+    }
+    assert details["topics"]["eventResponse"]["value"] == "access_device/v1/event/{#uuid}/reply"
+    assert {item["name"] for item in details["requestParameters"] if item["scope"] == "getPermission"} == {"page"}
+    assert {item["name"] for item in details["responseParameters"] if item["scope"] == "getPermission"} == {"total"}
+    assert {item["code"] for item in details["resultCodes"]} == {"20000", "000000"}
+    assert result["fieldEvidence"]["mqttDetails"]["status"] == "confirmed"
+    assert any("code 字段" in item["message"] for item in result["issues"])
+
+
+def test_real_overseas_document_extracts_topics_parameters_codes_and_conflicts():
+    path = Path(r"E:\项目\设备\海外锁\002\文档\协议\海外锁MQTT协议文档V2.0.md")
+    if not path.is_file():
+        pytest.skip("真实样本文档只在指定开发机提供")
+
+    result = extract_protocol_document(path.name, path.read_text(encoding="utf-8"))
+    details = result["fields"]["mqttDetails"]
+
+    assert details["topics"]["commandRequest"]["value"] == "access_device/v1/cmd/{#uuid}"
+    assert details["topics"]["commandResponse"]["value"] == "access_device/v1/cmd/reply"
+    assert details["topics"]["eventRequest"]["value"] == "access_device/v1/event"
+    assert details["topics"]["eventResponse"]["value"] == "access_device/v1/event/{#uuid}/reply"
+    assert any(item["scope"] == "getPermission" and item["name"] == "page"
+               for item in details["requestParameters"])
+    assert any(item["scope"] == "getPermission" and item["name"] == "content"
+               for item in details["responseParameters"])
+    assert {item["code"] for item in details["resultCodes"] if item["scope"] == "setConfig"} >= {"20000", "200001"}
+    assert any(item["status"] == "conflict" and "20000" in item["message"] for item in result["issues"])
+    assert any(item["status"] == "conflict" and "data" in item["message"] for item in result["issues"])
+    assert all(item["source"].startswith(path.name + " 行 ")
+               for item in details["requestParameters"] + details["responseParameters"] + details["resultCodes"])
+
+
+def test_extracts_arbitrary_vendor_topic_templates_from_labeled_topic_rules():
+    text = '''# Acme MQTT protocol V1.0
+## Topic rules
+Command request (platform downlink): acme/lock/{deviceId}/command
+Command response (device reply): acme/lock/reply
+Event request (device publish): acme/events/{deviceId}
+Event response (platform reply): acme/events/{deviceId}/reply
+'''
+
+    result = extract_protocol_document("acme.md", text)
+    topics = result["fields"]["mqttDetails"]["topics"]
+
+    assert topics["commandRequest"]["value"] == "acme/lock/{deviceId}/command"
+    assert topics["commandResponse"]["value"] == "acme/lock/reply"
+    assert topics["eventRequest"]["value"] == "acme/events/{deviceId}"
+    assert topics["eventResponse"]["value"] == "acme/events/{deviceId}/reply"
+    assert all(item["source"].startswith("acme.md 行 ") for item in topics.values())
+
+
+def test_unlabeled_topic_template_stays_unknown_instead_of_being_guessed():
+    result = extract_protocol_document("acme.md", "# Acme MQTT\n## Topic rules\nacme/thing/events\n")
+
+    assert all(not item["value"] for item in result["fields"]["mqttDetails"]["topics"].values())
+    assert result["fieldEvidence"]["mqttDetails"]["status"] == "unknown"
+    assert any(item.get("status") == "unknown" and "Topic" in item["message"] for item in result["issues"])
+    assert any(key.startswith("documentUnknown.") and item["status"] == "unknown"
+               for key, item in result["fieldEvidence"].items())
+
+
+def test_general_data_requiredness_is_preserved_and_get_config_difference_is_evidence_conflict():
+    text = '''# Acme MQTT protocol V1.0
+## 通用字段说明
+|参数名|说明|类型|必须|备注|
+|---|---|---|---|---|
+|data|业务数据|object|是|通用字段|
+## getConfig
+- data 不传 / 空：返回全部配置
+'''
+
+    result = extract_protocol_document("acme.md", text)
+    details = result["fields"]["mqttDetails"]
+    data = next(item for item in details["requestParameters"] if item["scope"] == "common" and item["name"] == "data")
+    issue = next(item for item in result["issues"] if item.get("status") == "conflict" and "data" in item["message"])
+    conflict_evidence = next(item for key, item in result["fieldEvidence"].items()
+                             if key.startswith("documentConflict.") and "data" in item.get("conflictDetails", ""))
+
+    assert data["required"] is True
+    assert "行 5" in data["source"] and "行 7" in issue["source"]
+    assert conflict_evidence["status"] == "conflict"

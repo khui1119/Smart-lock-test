@@ -306,6 +306,39 @@ def _matches(value: Any, schema: dict[str, Any], path: str) -> list[str]:
     return errors
 
 
+def _mqtt_detail_errors(details: Any) -> list[str]:
+    if not isinstance(details, dict):
+        return ["MQTT 协议缺少 Topic、发送参数、响应参数和结果码明细"]
+    errors = []
+    topics = details.get("topics")
+    if not isinstance(topics, dict):
+        errors.append("MQTT Topic 必须是对象")
+        topics = {}
+    for key in ("commandRequest", "commandResponse"):
+        item = topics.get(key)
+        if not isinstance(item, dict) or not str(item.get("value") or "").strip() or not str(item.get("source") or "").strip():
+            errors.append(f"MQTT Topic {key} 缺少原文值或来源")
+    for key, item in topics.items():
+        if key in {"commandRequest", "commandResponse"}:
+            continue
+        if not isinstance(item, dict) or not str(item.get("value") or "").strip() or not str(item.get("source") or "").strip():
+            errors.append(f"MQTT Topic {key} 缺少原文值或来源")
+    for key, required_keys in (("requestParameters", ("scope", "name", "type", "source")),
+                               ("responseParameters", ("scope", "name", "type", "source")),
+                               ("resultCodes", ("scope", "code", "meaning", "source"))):
+        rows = details.get(key)
+        if not isinstance(rows, list) or not rows:
+            errors.append(f"MQTT {key} 必须包含有原文来源的条目")
+            continue
+        for index, row in enumerate(rows, 1):
+            if not isinstance(row, dict) or any(not isinstance(row.get(name), str) or not row[name].strip()
+                                                for name in required_keys):
+                errors.append(f"MQTT {key} 第 {index} 项缺少必要内容或来源")
+            if key != "resultCodes" and isinstance(row, dict) and row.get("required") is not None and type(row["required"]) is not bool:
+                errors.append(f"MQTT {key} 第 {index} 项必填状态无效")
+    return errors
+
+
 def validate_draft(catalog: ProtocolCatalog, draft_id: str) -> tuple[str, ...]:
     draft = _draft(catalog, draft_id)
     fields, evidence = draft.fields, draft.evidence
@@ -329,6 +362,10 @@ def validate_draft(catalog: ProtocolCatalog, draft_id: str) -> tuple[str, ...]:
                 errors.append(str(exc))
     if fields.get("transport") not in {"mqtt", "ble"}:
         errors.append("transport 仅支持 mqtt 或 ble")
+    if fields.get("transport") == "mqtt":
+        errors.extend(_mqtt_detail_errors(fields.get("mqttDetails")))
+        if "mqttDetails" not in evidence:
+            errors.append("MQTT 明细缺少已确认的原文证据")
     features = fields.get("features", [])
     if not isinstance(features, list) or any(not isinstance(item, dict) or not isinstance(item.get("id"), str)
                                              or not item.get("id") or not isinstance(item.get("label"), str)

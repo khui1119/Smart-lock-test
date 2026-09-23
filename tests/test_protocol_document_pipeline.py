@@ -9,6 +9,21 @@ from automation.protocol_document_import import extract_protocol_document
 
 def test_import_review_bind_and_simulate_without_device_io():
     text = '''# 海外锁 MQTT 协议文档 V2.0.9
+## Topic 规则
+下行指令 Topic：`access_device/v1/cmd/{#uuid}`
+设备上行应答 Topic：`access_device/v1/cmd/reply`
+设备主动上行事件 Topic：`access_device/v1/event`
+平台事件应答 Topic：`access_device/v1/event/{#uuid}/reply`
+## 通用字段说明
+|参数名|说明|类型|必须|备注|
+|---|---|---|---|---|
+|serialNo|序号|string|是|应答回显|
+|cmd|指令|string|是|命令名称|
+|code|结果码|string|否|应答字段|
+## 4.1 全局结果码表
+|分类|code|含义|
+|---|---|---|
+|成功|000000|执行成功|
 ## 2.1 配置查询 getConfig
 请求示例
 ```json
