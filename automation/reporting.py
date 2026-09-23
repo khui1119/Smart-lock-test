@@ -655,6 +655,7 @@ def render_ble_html_report(report: dict[str, Any]) -> str:
     details > p, details > h3, details > pre {{ margin-left: 14px; margin-right: 14px; }}
     h3 {{ margin-top: 18px; margin-bottom: 8px; font-size: 15px; }}
     pre {{ overflow: auto; padding: 12px; color: #17212b; background: #f3f5f6; border: 1px solid #e0e4e7; border-radius: 4px; font: 13px/1.5 Consolas, monospace; white-space: pre-wrap; word-break: break-word; }}
+    .case-detail > pre {{ color: #000; border: 0; }}
     code {{ font-family: Consolas, monospace; }}
     @media (max-width: 640px) {{ main {{ width: calc(100% - 16px); margin-top: 12px; }} h1 {{ font-size: 22px; }} .category-counts {{ gap: 8px; font-size: 12px; }} .case-detail summary > span:first-child {{ align-items: flex-start; flex-direction: column; gap: 2px; }} }}
   </style>

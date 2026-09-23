@@ -1181,6 +1181,7 @@ def test_ble_report_uses_frames_and_plaintext_without_mqtt_fields():
     assert "返回帧解析" not in rendered
     assert "解析：平台向设备发送查询 MAC指令" in markdown
     assert "完整返回帧:" in markdown
+    assert ".case-detail > pre { color: #000; border: 0; }" in rendered
     assert '<details class="category" id="category-1" open>' not in rendered
     assert '<details class="category" id="category-1">' in rendered
 
