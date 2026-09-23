@@ -49,6 +49,9 @@ export function createDeviceProfileManager({
     capabilities: el("deviceProfileCapabilities"),
     capabilitySummary: el("deviceProfileCapabilitySummary"),
     capabilityFilters: [...document.querySelectorAll("[data-profile-capability-filter]")],
+    protocolBindings: el("deviceProtocolBindingControls"),
+    protocolBindingNotice: el("deviceProtocolBindingNotice"),
+    protocolBindingStatus: el("deviceProtocolBindingStatus"),
     preview: el("deviceProfilePreview"),
     reviewSection: el("deviceProfileReviewSection"),
     editorStatus: el("deviceProfileEditorStatus"),
@@ -71,6 +74,7 @@ export function createDeviceProfileManager({
   let bleConnectedProfile = null;
   let loadError = "";
   let pendingPublishSignature = "";
+  let protocolCatalog = { revision: 0, catalog: { published: [], bindings: [] } };
 
   function bindActions() {
     document.body.append(fields.dialog);
@@ -147,6 +151,8 @@ export function createDeviceProfileManager({
     fields.form.addEventListener("input", invalidatePublishReview);
     fields.saveDraft.addEventListener("click", saveDraft);
     fields.publish.addEventListener("click", publishDraft);
+    fields.editorSelect.addEventListener("change", renderProtocolBindings);
+    fields.modelId.addEventListener("input", renderProtocolBindings);
   }
 
   async function load() {
@@ -167,6 +173,8 @@ export function createDeviceProfileManager({
       console.warn("读取 Device Profile 失败，执行保持阻止状态", error);
     }
     renderSelectors();
+    await loadProtocolCatalog();
+    renderProtocolBindings();
     updateAutomationModeUi();
     updateExecutionUi();
   }
@@ -226,6 +234,91 @@ export function createDeviceProfileManager({
     }
   }
 
+  async function loadProtocolCatalog() {
+    try {
+      const response = await fetch("/api/protocol-catalog");
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      protocolCatalog = await response.json();
+    } catch (error) {
+      protocolCatalog = { revision: 0, catalog: { published: [], bindings: [] } };
+      fields.protocolBindingStatus.textContent = `协议目录加载失败：${error.message || error}`;
+    }
+    renderCases();
+    updateExecutionUi();
+  }
+
+  function renderProtocolBindings() {
+    if (!fields.protocolBindings) return;
+    fields.protocolBindings.replaceChildren();
+    fields.protocolBindingNotice.textContent = globalThis.SMARTLOCK_CLOUD
+      ? "云端暂不支持型号协议绑定；设备桥版本门禁接入后开放。发布的协议资料不代表适配器已安装或可执行。"
+      : "发布的协议资料不代表适配器已安装或可执行；绑定仅保存版本引用，不会启用执行。";
+    const profile = publishedProfiles().find((item) => item.modelId === fields.modelId.value);
+    if (!profile) {
+      const note = document.createElement("p");
+      note.textContent = "保存并发布型号后，可在此绑定 BLE 或 MQTT 协议版本。";
+      fields.protocolBindings.append(note);
+      return;
+    }
+    const published = protocolCatalog.catalog?.published || [];
+    const bindings = protocolCatalog.catalog?.bindings || [];
+    for (const transport of ["ble", "mqtt"]) {
+      const current = bindings.find((item) => item.modelId === profile.modelId && item.reference?.transport === transport)?.reference;
+      const row = document.createElement("div");
+      row.className = "profile-field-grid";
+      const label = document.createElement("label");
+      label.textContent = `${transport.toUpperCase()} 协议版本`;
+      const select = document.createElement("select");
+      select.setAttribute("aria-label", `${transport.toUpperCase()} 协议版本`);
+      const compatible = published.filter((item) => item.transport === transport);
+      const empty = document.createElement("option");
+      empty.value = "";
+      empty.textContent = compatible.length ? "选择已发布版本" : "暂无已发布版本";
+      select.append(empty);
+      compatible.forEach((item) => {
+        const option = document.createElement("option");
+        option.value = JSON.stringify({ adapterId: item.adapterId, transport, version: item.version, kind: "published" });
+        option.textContent = `${item.adapterId} · ${item.version}${current?.adapterId === item.adapterId && current?.version === item.version ? "（当前）" : ""}`;
+        select.append(option);
+      });
+      if (current) select.value = JSON.stringify({ adapterId: current.adapterId, transport, version: current.version, kind: current.kind || "published" });
+      label.append(select);
+      const bind = document.createElement("button");
+      bind.type = "button";
+      bind.textContent = current ? "绑定 / 回滚" : "绑定";
+      bind.disabled = Boolean(globalThis.SMARTLOCK_CLOUD) || !compatible.length;
+      bind.addEventListener("click", () => changeProtocolBinding("bind", profile.modelId, transport, select.value));
+      const unbind = document.createElement("button");
+      unbind.type = "button";
+      unbind.textContent = "解绑（恢复旧路径）";
+      unbind.disabled = Boolean(globalThis.SMARTLOCK_CLOUD) || !current;
+      unbind.addEventListener("click", () => changeProtocolBinding("unbind", profile.modelId, transport));
+      row.append(label, bind, unbind);
+      fields.protocolBindings.append(row);
+    }
+  }
+
+  async function changeProtocolBinding(action, modelId, transport, referenceValue = "") {
+    try {
+      if (action === "bind" && !referenceValue) throw new Error("请选择已发布协议版本");
+      const body = { modelId, transport, revision: protocolCatalog.revision };
+      if (action === "bind") body.reference = JSON.parse(referenceValue);
+      const response = await fetch(`/api/protocol-catalog/${action}`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      });
+      const payload = await response.json();
+      if (!response.ok || payload?.ok === false) throw new Error(payload?.error || `HTTP ${response.status}`);
+      protocolCatalog = payload;
+      fields.protocolBindingStatus.textContent = action === "bind" ? "协议版本绑定已保存。" : "已解绑，恢复旧协议路径。";
+      renderProtocolBindings();
+      renderCases();
+      updateAutomationModeUi();
+      updateExecutionUi();
+    } catch (error) {
+      fields.protocolBindingStatus.textContent = `协议版本操作失败：${error.message || error}`;
+    }
+  }
+
   function templateDisplayName(template) {
     return template?.modelId === "LOCK_BASELINE"
       ? "默认功能配置"
@@ -263,18 +356,34 @@ export function createDeviceProfileManager({
     return state.protocol === "ble" ? selectedBleProfile() : selectedMqttProfile();
   }
 
+  function currentProtocolBinding(profile = currentExecutionProfile()) {
+    return (protocolCatalog.catalog?.bindings || []).find((item) =>
+      item.modelId === profile?.modelId && item.reference?.transport === state.protocol)?.reference || null;
+  }
+
   function evaluateCase(item) {
+    const profile = currentExecutionProfile();
+    const binding = currentProtocolBinding(profile);
+    if (binding) return {
+      status: "blocked", sendAllowed: false, modelId: profile.modelId,
+      profileVersion: profile.profileVersion, source: "protocol-binding",
+      protocolReference: binding,
+      requiredCapabilities: item?.requiredCapabilities || [], capabilityDecisions: [],
+      resultStatuses: ["blocked"], reasons: ["当前型号绑定的新协议版本尚无适配器，未发送设备命令"],
+    };
     return evaluateCaseCapabilities(
       item,
-      currentExecutionProfile(),
+      profile,
       state.protocol === "ble" ? "broadcast" : "manual",
     );
   }
 
   function requireExecutionProfile() {
-    if (currentExecutionProfile()) return true;
+    if (currentExecutionProfile() && !currentProtocolBinding()) return true;
     setStatus(
-      state.protocol === "mqtt"
+      currentProtocolBinding()
+        ? "当前型号绑定的新协议版本尚无适配器，执行已阻止"
+        : state.protocol === "mqtt"
         ? "请先选择有效的已发布型号"
         : "广播未唯一识别到有效的已发布型号，执行已阻止",
       "warn",
@@ -322,8 +431,8 @@ export function createDeviceProfileManager({
       ? `${bleProfile.displayName || bleProfile.modelId}${bleProfile.profileVersion ? ` · v${bleProfile.profileVersion}` : ""}`
       : device ? "未知型号（执行已阻止）" : "未扫描";
     fields.runSelected.disabled = state.protocol === "mqtt"
-      ? state.running || !profile
-      : state.running || !state.bleSessionId || !profile;
+      ? state.running || !profile || Boolean(currentProtocolBinding(profile))
+      : state.running || !state.bleSessionId || !profile || Boolean(currentProtocolBinding(profile));
   }
 
   function setConnectedBleProfile(profile) {
@@ -346,6 +455,7 @@ export function createDeviceProfileManager({
     fields.editorSelect.value = "";
     resetEditor();
     fields.dialog.showModal();
+    void loadProtocolCatalog().then(renderProtocolBindings);
   }
 
   function closeManager() {
@@ -365,6 +475,7 @@ export function createDeviceProfileManager({
     invalidatePublishReview();
     fields.preview.textContent = "填写完成后点击“检查并发布”。";
     fields.editorStatus.textContent = loadError || "未保存";
+    renderProtocolBindings();
   }
 
   function loadIntoEditor() {
@@ -644,6 +755,7 @@ export function createDeviceProfileManager({
       await load();
       fields.editorSelect.value = draft.modelId;
       loadIntoEditor();
+      renderProtocolBindings();
       fields.editorStatus.textContent = "草稿已保存，尚未用于自动化执行";
     } catch (error) {
       fields.editorStatus.textContent = `保存失败：${error.message || error}`;
@@ -669,6 +781,7 @@ export function createDeviceProfileManager({
       await load();
       fields.editorSelect.value = draft.modelId;
       loadIntoEditor();
+      renderProtocolBindings();
       fields.editorStatus.textContent = `${draft.displayName} 已发布；MQTT 页面现在可以选择此型号`;
       renderCases();
     } catch (error) {

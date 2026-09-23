@@ -1,0 +1,188 @@
+const byData = (root, name) => root.querySelector(`[data-${name}]`);
+const pretty = (value) => JSON.stringify(value, null, 2);
+
+export function draftForSave(draft) {
+  return { ...draft, status: "draft", executable: false };
+}
+
+function addText(parent, tag, text, className = "") {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  if (className) node.className = className;
+  parent.append(node);
+  return node;
+}
+
+function showJson(parent, label, value) {
+  addText(parent, "h5", label);
+  addText(parent, "pre", pretty(value));
+}
+
+function showExpected(parent, value, status) {
+  if (status === "unknown" || value == null) {
+    addText(parent, "p", "预期未知，需人工确认；收到回复本身不代表通过。", "generated-case-unknown");
+  }
+  if (value != null) showJson(parent, "已声明的预期回复", value);
+  if (status && status !== "unknown") showJson(parent, "已声明的预期状态", status);
+}
+
+function renderDraft(panel, draft) {
+  const card = document.createElement("article");
+  card.className = "generated-case-draft-card";
+  card.dataset.caseId = draft.caseId;
+  addText(card, "h4", draft.title || draft.caseId);
+  addText(card, "p", `${draft.status || "draft"} · 不可执行 · ${draft.adapterId} ${draft.transport.toUpperCase()} v${draft.protocolVersion}`);
+  addText(card, "p", `协议修订：${draft.protocolRevisionId || "未提供"} · 原文引用：${draft.sourceReference || "未提供"}`);
+
+  if (draft.caseType === "workflow") {
+    (draft.workflowSteps || []).forEach((step, index) => {
+      const section = document.createElement("section");
+      section.className = "generated-case-draft-step";
+      addText(section, "h5", `步骤 ${step.order || index + 1}：${step.label || "未命名"}（${step.phase || "main"}）`);
+      showJson(section, "请求", step.request);
+      showExpected(section, step.expectedResponse, step.expectedStatus);
+      card.append(section);
+    });
+  } else {
+    if (draft.variant?.parameters !== undefined) showJson(card, "参数变体", draft.variant.parameters);
+    showJson(card, "请求", draft.request);
+    showExpected(card, draft.expectedResponse, draft.expectedStatus);
+  }
+
+  const editorLabel = addText(card, "label", "可编辑 JSON 草稿");
+  const editor = document.createElement("textarea");
+  editor.rows = 14;
+  editor.spellcheck = false;
+  editor.setAttribute("aria-label", `编辑 ${draft.title || draft.caseId} JSON 草稿`);
+  editor.value = pretty(draft);
+  editorLabel.append(editor);
+  const actions = document.createElement("div");
+  actions.className = "generated-case-draft-actions";
+  const save = document.createElement("button");
+  save.type = "button";
+  save.dataset.generatedCaseSave = "";
+  save.textContent = "保存草稿";
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.dataset.generatedCaseDelete = "";
+  remove.className = "danger";
+  remove.textContent = "删除草稿";
+  actions.append(save, remove);
+  card.append(actions);
+  panel.querySelector("[data-generated-case-draft-list]").append(card);
+}
+
+export function createGeneratedCaseDraftManager({ getTransport }) {
+  const panels = [...document.querySelectorAll("[data-generated-case-draft-panel]")];
+  let revision = 0;
+  let drafts = [];
+
+  async function request(path, body) {
+    const response = await fetch(path, body ? {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    } : undefined);
+    const payload = await response.json();
+    if (!response.ok || payload?.ok === false) throw new Error(payload?.error || `HTTP ${response.status}`);
+    if (!Number.isInteger(payload.revision) || !Array.isArray(payload.drafts)) {
+      throw new Error("用例草稿目录响应格式无效");
+    }
+    revision = payload.revision;
+    drafts = payload.drafts;
+    render();
+    return payload;
+  }
+
+  function renderProtocols(panel, published) {
+    const select = byData(panel, "generated-protocol-select");
+    const previous = select.value;
+    select.replaceChildren();
+    const options = published.filter((item) => item.transport === panel.dataset.generatedCaseDraftPanel);
+    const empty = document.createElement("option");
+    empty.value = "";
+    empty.textContent = options.length ? "选择已发布协议版本" : "暂无已发布协议版本";
+    select.append(empty);
+    options.forEach((item) => {
+      const option = document.createElement("option");
+      option.value = JSON.stringify({ adapterId: item.adapterId, transport: item.transport, version: item.version, kind: "published" });
+      option.textContent = `${item.adapterId} · ${item.version}`;
+      select.append(option);
+    });
+    if ([...select.options].some((item) => item.value === previous)) select.value = previous;
+    byData(panel, "generated-case-create").disabled = !options.length;
+  }
+
+  function render() {
+    panels.forEach((panel) => {
+      const list = byData(panel, "generated-case-draft-list");
+      list.replaceChildren();
+      const transport = panel.dataset.generatedCaseDraftPanel;
+      const filtered = drafts.filter((draft) => draft.transport === transport);
+      filtered.forEach((draft) => renderDraft(panel, draft));
+      if (!filtered.length) addText(list, "p", "暂无协议生成草稿。");
+    });
+  }
+
+  function setStatus(panel, message) {
+    byData(panel, "generated-case-status").textContent = message;
+  }
+
+  async function loadForTransport(transport = getTransport()) {
+    const panel = panels.find((item) => item.dataset.generatedCaseDraftPanel === transport);
+    if (!panel) return;
+    try {
+      const [catalog, result] = await Promise.all([
+        fetch("/api/protocol-catalog").then(async (response) => {
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          return response.json();
+        }),
+        request("/api/generated-case-drafts"),
+      ]);
+      renderProtocols(panel, catalog.catalog?.published || []);
+      setStatus(panel, "草稿独立保存，不会进入测试用例列表。");
+      return result;
+    } catch (error) {
+      setStatus(panel, `草稿目录加载失败：${error.message || error}`);
+    }
+  }
+
+  async function mutate(panel, path, body, successMessage) {
+    try {
+      await request(path, { revision, ...body });
+      setStatus(panel, successMessage);
+    } catch (error) {
+      setStatus(panel, `操作失败：${error.message || error}`);
+    }
+  }
+
+  function bindActions() {
+    panels.forEach((panel) => {
+      const transport = panel.dataset.generatedCaseDraftPanel;
+      panel.querySelector("[data-generated-case-create]").addEventListener("click", () => {
+        const value = panel.querySelector("[data-generated-protocol-select]").value;
+        if (!value) return setStatus(panel, "请选择已发布协议版本。");
+        mutate(panel, "/api/generated-case-drafts/generate", { reference: JSON.parse(value) }, "已生成待审核草稿。");
+      });
+      byData(panel, "generated-case-draft-list").addEventListener("click", (event) => {
+        const card = event.target.closest("[data-case-id]");
+        if (!card) return;
+        if (event.target.closest("[data-generated-case-save]")) {
+          try {
+            const draft = draftForSave(JSON.parse(card.querySelector("textarea").value));
+            if (draft.caseId !== card.dataset.caseId) throw new Error("caseId 不能在编辑时更改");
+            mutate(panel, "/api/generated-case-drafts/save", { draft }, "草稿已保存，仍不可执行。");
+          } catch (error) {
+            setStatus(panel, `JSON 无效：${error.message || error}`);
+          }
+        } else if (event.target.closest("[data-generated-case-delete]")) {
+          mutate(panel, "/api/generated-case-drafts/delete", { caseId: card.dataset.caseId }, "草稿已删除。");
+        }
+      });
+    });
+    document.getElementById("mqttOpenCustomCaseDialog")?.addEventListener("click", () => loadForTransport(getTransport()));
+    document.getElementById("bleOpenCustomCaseDialog")?.addEventListener("click", () => loadForTransport(getTransport()));
+  }
+
+  return { bindActions, loadForTransport };
+}

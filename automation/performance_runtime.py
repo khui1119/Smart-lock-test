@@ -272,7 +272,7 @@ def _percentile(values: list[float], percentile: float) -> float | None:
 
 def _lock_wifi_rssi_snapshot(ssid: str, session_id: str = "") -> dict[str, Any]:
     """Read target AP RSSI from lock-side WiFi scan through active BLE."""
-    from automation.ble_runtime import BLE_SESSIONS, BLE_SESSIONS_LOCK, run_ble_visual_case
+    from automation.ble_runtime import BLE_SESSIONS, BLE_SESSIONS_LOCK, run_ble_visual_case_with_profile
     with BLE_SESSIONS_LOCK:
         if session_id:
             session = BLE_SESSIONS.get(session_id)
@@ -282,10 +282,16 @@ def _lock_wifi_rssi_snapshot(ssid: str, session_id: str = "") -> dict[str, Any]:
     if len(sessions) != 1:
         return {"source": "lock-ble-wifi-scan", "available": False, "error": "请先在 WiFi 性能页面连接并认证 BLE 门锁"}
     session_id = sessions[0].session_id
+    scan_started = False
     try:
-        run_ble_visual_case({"caseId": "wifi.scanOn", "sessionId": session_id, "ble": {"headerMode": "none"}, "timeout": 8})
+        started = run_ble_visual_case_with_profile({"caseId": "wifi.scanOn", "sessionId": session_id, "ble": {"headerMode": "none"}, "timeout": 8})
+        if not started.get("ok"):
+            return {"source": "lock-ble-wifi-scan", "available": False, "ssid": ssid, "error": started.get("error") or "锁端 WiFi 扫描未启动"}
+        scan_started = True
         time.sleep(2)
-        result = run_ble_visual_case({"caseId": "wifi.list", "sessionId": session_id, "ble": {"headerMode": "none"}, "timeout": 12})
+        result = run_ble_visual_case_with_profile({"caseId": "wifi.list", "sessionId": session_id, "ble": {"headerMode": "none"}, "timeout": 12})
+        if not result.get("ok"):
+            return {"source": "lock-ble-wifi-scan", "available": False, "ssid": ssid, "error": result.get("error") or "锁端 WiFi 列表未返回"}
         wifi_list = next((message.get("payload", {}).get("wifiList") for message in result.get("received") or [] if isinstance(message, dict) and isinstance(message.get("payload", {}).get("wifiList"), list)), [])
         matched = [item for item in wifi_list if str(item.get("ssid") or "") == ssid]
         if not matched:
@@ -295,10 +301,11 @@ def _lock_wifi_rssi_snapshot(ssid: str, session_id: str = "") -> dict[str, Any]:
     except Exception as exc:
         return {"source": "lock-ble-wifi-scan", "available": False, "ssid": ssid, "error": str(exc)}
     finally:
-        try:
-            run_ble_visual_case({"caseId": "wifi.scanOff", "sessionId": session_id, "ble": {"headerMode": "none"}, "timeout": 8})
-        except Exception:
-            pass
+        if scan_started:
+            try:
+                run_ble_visual_case_with_profile({"caseId": "wifi.scanOff", "sessionId": session_id, "ble": {"headerMode": "none"}, "timeout": 8})
+            except Exception:
+                pass
 
 
 def _summarize_lock_wifi_rssi(samples: list[dict[str, Any]]) -> dict[str, Any]:

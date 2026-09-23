@@ -972,6 +972,55 @@ span {
   margin-top: 10px;
 }
 
+.generated-case-draft-panel {
+  display: grid;
+  gap: 8px;
+}
+
+.generated-case-draft-list {
+  display: grid;
+  gap: 10px;
+}
+
+.generated-case-draft-card,
+.generated-case-draft-step {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: white;
+}
+
+.generated-case-draft-card h4,
+.generated-case-draft-card h5,
+.generated-case-draft-card p {
+  margin: 0;
+}
+
+.generated-case-draft-card pre {
+  max-height: 180px;
+  margin: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.generated-case-draft-card textarea {
+  width: 100%;
+  font-family: ui-monospace, Consolas, monospace;
+}
+
+.generated-case-draft-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.generated-case-unknown {
+  color: var(--warn);
+  font-weight: 600;
+}
+
 .mqtt-case-dialog {
   width: min(1080px, calc(100vw - 32px));
   max-height: calc(100vh - 40px);

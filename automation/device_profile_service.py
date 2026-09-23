@@ -273,7 +273,7 @@ def publish_device_profile(
         }
 
 
-def mqtt_case_eligibility(request: dict[str, Any]) -> dict[str, Any]:
+def mqtt_case_eligibility(request: dict[str, Any], *, protocol_catalog_document: dict[str, Any] | None = None) -> dict[str, Any]:
     case_id = str(request.get("caseId") or "").strip()
     model_id = str(request.get("modelId") or "").strip()
     if not case_id:
@@ -327,6 +327,20 @@ def mqtt_case_eligibility(request: dict[str, Any]) -> dict[str, Any]:
                 resolution.reason or "未选择有效的已发布型号"
             ],
         }
+    from automation.protocol_catalog_service import explicit_binding_for_model
+    try:
+        binding = explicit_binding_for_model(resolution.profile.model_id, "mqtt", protocol_catalog_document)
+    except (OSError, ValueError) as exc:
+        binding = {"error": str(exc)}
+    if binding:
+        return {
+            "status": "blocked", "sendAllowed": False,
+            "modelId": resolution.profile.model_id, "profileVersion": resolution.profile.version,
+            "source": "protocol-binding", "requiredCapabilities": required,
+            "capabilityDecisions": [], "protocolReference": binding,
+            "reasons": ["型号已关联新的 MQTT 协议版本，但对应适配器尚未接入；未发送设备命令"
+                        if "error" not in binding else "协议目录读取失败；未发送设备命令"],
+        }
     decision = catalog.evaluate_required_capabilities(
         resolution.profile,
         required,
@@ -375,8 +389,10 @@ def profile_blocked_result(
 def run_mqtt_case_with_profile(
     request: dict[str, Any],
     execute_case: Callable[[dict[str, Any]], dict[str, Any]],
+    *,
+    protocol_catalog_document: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    eligibility = mqtt_case_eligibility(request)
+    eligibility = mqtt_case_eligibility(request, protocol_catalog_document=protocol_catalog_document)
     if not eligibility["sendAllowed"]:
         return profile_blocked_result(eligibility)
     result = execute_case(request)

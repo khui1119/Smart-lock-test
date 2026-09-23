@@ -97,6 +97,14 @@
             </div>
             <div id="mqttWorkflowSteps" class="mqtt-workflow-steps"></div>
           </section>
+          <details class="mqtt-existing-case-manager generated-case-draft-panel" data-generated-case-draft-panel="mqtt">
+            <summary>协议生成用例草稿（不可执行）</summary>
+            <p>按 MQTT 已发布协议生成待审核草稿。未定义的预期保持未知；草稿不会加入测试列表。</p>
+            <label>已发布 MQTT 协议<select data-generated-protocol-select aria-label="选择已发布 MQTT 协议"></select></label>
+            <button type="button" data-generated-case-create>生成草稿</button>
+            <output data-generated-case-status role="status" aria-live="polite"></output>
+            <div class="generated-case-draft-list" data-generated-case-draft-list></div>
+          </details>
           <details class="mqtt-existing-case-manager">
             <summary>删除或恢复 MQTT 用例</summary>
             <p>自定义用例保存在平台目录，删除后永久移除；内置用例只会隐藏，可随时恢复。</p>
@@ -155,6 +163,14 @@
             </div>
             <div id="bleWorkflowSteps" class="mqtt-workflow-steps"></div>
           </section>
+          <details class="mqtt-existing-case-manager generated-case-draft-panel" data-generated-case-draft-panel="ble">
+            <summary>协议生成用例草稿（不可执行）</summary>
+            <p>按 BLE 已发布协议生成待审核草稿。未定义的预期保持未知；草稿不会加入测试列表。</p>
+            <label>已发布 BLE 协议<select data-generated-protocol-select aria-label="选择已发布 BLE 协议"></select></label>
+            <button type="button" data-generated-case-create>生成草稿</button>
+            <output data-generated-case-status role="status" aria-live="polite"></output>
+            <div class="generated-case-draft-list" data-generated-case-draft-list></div>
+          </details>
           <details class="mqtt-existing-case-manager">
             <summary>删除或恢复 BLE 用例</summary>
             <p>自定义用例保存在平台目录；内置用例只会隐藏，可随时恢复。</p>
@@ -179,7 +195,7 @@
           <header class="mqtt-case-dialog-head">
             <div>
               <h2 id="deviceProfileDialogTitle">型号管理</h2>
-              <p>按下面 3 步填写。发布后，MQTT 可手动选择型号，BLE 可按广播编号自动识别。</p>
+              <p>按下面 4 步填写。发布后，MQTT 可手动选择型号，BLE 可按广播编号自动识别。</p>
             </div>
             <button type="button" id="closeDeviceProfileDialog" class="dialog-close" aria-label="关闭型号管理">×</button>
           </header>
@@ -251,6 +267,19 @@
                 <small>这是广播中的型号编号，不是设备 SN。不使用 BLE 时可以留空。</small>
               </label>
               <p class="profile-info-note">MQTT：发布成功后，会自动出现在 MQTT 页面的“已发布型号”列表中。</p>
+            </section>
+
+            <section class="profile-step" id="deviceProtocolBindings">
+              <div class="profile-step-head">
+                <span class="profile-step-number">4</span>
+                <div>
+                  <h3>协议版本绑定</h3>
+                  <p>仅已发布型号可绑定。选择较早版本可回滚；解绑后恢复旧协议路径。</p>
+                </div>
+              </div>
+              <p class="profile-info-note" id="deviceProtocolBindingNotice">发布的协议资料不代表适配器已安装或可执行。</p>
+              <div id="deviceProtocolBindingControls"></div>
+              <output id="deviceProtocolBindingStatus" role="status" aria-live="polite"></output>
             </section>
 
             <section id="deviceProfileReviewSection" class="profile-review hidden" aria-live="polite">

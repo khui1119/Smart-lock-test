@@ -409,7 +409,7 @@ def test_device_profile_manager_uses_guided_labels_and_publish_confirmation():
         encoding="utf-8"
     )
 
-    assert "按下面 3 步填写" in html
+    assert "按下面 4 步填写" in html
     assert "填写型号信息" in html
     assert "设置功能差异" in html
     assert "设置识别方式" in html
@@ -435,6 +435,21 @@ def test_device_profile_manager_uses_guided_labels_and_publish_confirmation():
     app = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
     assert "deviceProfileManager.evaluateCase(type2Case)" in app
     assert "deviceProfileManager.caseEligibility" not in app
+
+
+def test_model_manager_offers_protocol_binding_rollback_and_unbind_with_cloud_gate():
+    html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+    manager = (ROOT / "web" / "device-profile-manager.mjs").read_text(encoding="utf-8")
+
+    assert 'id="deviceProtocolBindingControls"' in html
+    assert 'id="deviceProtocolBindingStatus"' in html
+    assert "发布的协议资料不代表适配器已安装或可执行" in manager
+    assert "云端暂不支持型号协议绑定" in manager
+    assert 'for (const transport of ["ble", "mqtt"])' in manager
+    assert 'textContent = current ? "绑定 / 回滚" : "绑定"' in manager
+    assert 'textContent = "解绑（恢复旧路径）"' in manager
+    assert "Boolean(globalThis.SMARTLOCK_CLOUD)" in manager
+    assert 'fetch(`/api/protocol-catalog/${action}`' in manager
 
 
 def test_published_profiles_expose_mqtt_firmware_labels_and_public_004_name():

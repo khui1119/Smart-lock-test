@@ -2,6 +2,7 @@ import pytest
 
 from automation.protocol_catalog import CatalogError
 from automation.protocol_catalog_service import local_api
+from automation.protocol_catalog_service import empty_document, operate
 
 
 def test_local_protocol_catalog_persists_review_and_rejects_stale_edit(tmp_path):
@@ -23,3 +24,30 @@ def test_local_protocol_catalog_persists_review_and_rejects_stale_edit(tmp_path)
     assert published["catalog"]["published"][0]["version"] == "1"
     assert not published["catalog"]["bindings"]
     assert local_api("list", path=path)["revision"] == 3
+
+
+def test_bind_is_per_published_model_and_can_restore_legacy_fallback():
+    document = empty_document()
+    fields = {"adapterId": "sample", "transport": "ble", "displayName": "Sample", "version": "1",
+              "requestSchema": {"type": "object"}, "responseSchema": {"type": "object"}}
+    evidence = {key: {"status": "confirmed", "source": "sample.md section 1"} for key in fields}
+    document, imported = operate(document, "import", {"revision": 0, "sourceReference": "sample.md", "fields": fields,
+                                                      "fieldEvidence": evidence, "examples": [{"request": {}, "expectedResponse": {}}]})
+    document, confirmed = operate(document, "confirm", {"revision": 1, "draftId": imported["draftId"], "confirmed": True})
+    document, published = operate(document, "publish", {"revision": 2, "draftId": imported["draftId"],
+                                                        "confirmationId": confirmed["confirmationId"]})
+    unchanged, generated = operate(document, "generate-cases", {"reference": published["reference"]})
+    assert unchanged["revision"] == document["revision"]
+    assert len(generated["drafts"]) == 1
+    assert generated["drafts"][0]["status"] == "draft"
+    assert generated["drafts"][0]["executable"] is False
+    assert generated["drafts"][0]["expectedStatus"] == "unknown"
+    with pytest.raises(CatalogError, match="尚未发布"):
+        operate(document, "generate-cases", {"reference": {**published["reference"], "version": "missing"}})
+    bind = {"revision": 3, "modelId": "001", "reference": published["reference"]}
+    with pytest.raises(CatalogError, match="已发布型号"):
+        operate(document, "bind", bind, model_ids={"002"})
+    document, _ = operate(document, "bind", bind, model_ids={"001", "002"})
+    assert [(item["modelId"], item["reference"]["transport"]) for item in document["catalog"]["bindings"]] == [("001", "ble")]
+    document, _ = operate(document, "unbind", {"revision": 4, "modelId": "001", "transport": "ble"}, model_ids={"001"})
+    assert not document["catalog"]["bindings"]

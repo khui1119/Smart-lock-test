@@ -10,10 +10,13 @@ from typing import Any
 from automation.protocol_catalog import (
     CatalogError,
     ProtocolCatalog,
+    ProtocolReference,
+    bind_version,
     confirm_for_publication,
     edit_draft,
     import_draft,
     publish_draft,
+    unbind_version,
     validate_draft,
 )
 from automation.runtime_paths import data_path
@@ -39,7 +42,7 @@ def normalize_document(document: Any) -> dict[str, Any]:
     return {"schemaVersion": 1, "revision": revision, "catalog": catalog.to_dict()}
 
 
-def operate(document: dict[str, Any], action: str, body: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, model_ids: set[str] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
     """Return updated document and API result; caller controls durable storage."""
     document = normalize_document(document)
     catalog = ProtocolCatalog.from_dict(document["catalog"])
@@ -47,7 +50,21 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any]) -> tupl
         return document, {"ok": True, **document}
     if action == "validate":
         return document, {"ok": True, "issues": list(validate_draft(catalog, str(body.get("draftId") or "")))}
-    if action not in {"import", "edit", "confirm", "publish"}:
+    if action == "generate-cases":
+        from automation.protocol_case_generator import generate_case_drafts
+        raw_reference = body.get("reference")
+        if not isinstance(raw_reference, dict):
+            raise CatalogError("协议版本引用无效")
+        reference = ProtocolReference.from_dict(raw_reference)
+        if reference.kind != "published":
+            raise CatalogError("只能从已发布协议生成用例草稿")
+        published = next((item for item in catalog.published if
+                          (item.adapter_id, item.transport, item.version) ==
+                          (reference.adapter_id, reference.transport, reference.version)), None)
+        if published is None:
+            raise CatalogError("协议版本尚未发布")
+        return document, {"ok": True, "drafts": generate_case_drafts(published)}
+    if action not in {"import", "edit", "confirm", "publish", "bind", "unbind"}:
         raise CatalogError("协议目录操作无效")
     if type(body.get("revision")) is not int or body["revision"] != document["revision"]:
         raise CatalogError("协议目录已被其他页面修改，请重新加载")
@@ -74,9 +91,20 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any]) -> tupl
     elif action == "confirm":
         catalog, token = confirm_for_publication(catalog, str(body.get("draftId") or ""), confirmed=body.get("confirmed"))
         result["confirmationId"] = token
-    else:
+    elif action == "publish":
         catalog, reference = publish_draft(catalog, str(body.get("draftId") or ""), confirmation_id=str(body.get("confirmationId") or ""))
         result["reference"] = reference.to_dict()
+    else:
+        model_id = str(body.get("modelId") or "").strip()
+        if model_ids is None or model_id not in model_ids:
+            raise CatalogError("只能为已发布型号设置协议版本")
+        if action == "bind":
+            raw_reference = body.get("reference")
+            if not isinstance(raw_reference, dict):
+                raise CatalogError("协议版本引用无效")
+            catalog = bind_version(catalog, model_id, ProtocolReference.from_dict(raw_reference))
+        else:
+            catalog = unbind_version(catalog, model_id, str(body.get("transport") or ""))
     updated = {"schemaVersion": 1, "revision": document["revision"] + 1, "catalog": catalog.to_dict()}
     if len(json.dumps(updated, ensure_ascii=False, allow_nan=False).encode("utf-8")) > _MAX_CATALOG_BYTES:
         raise CatalogError("协议目录超过 2 MiB 上限")
@@ -91,10 +119,22 @@ def local_api(action: str, body: dict[str, Any] | None = None, *, path: Path = C
             document = empty_document()
         except (OSError, ValueError) as exc:
             raise CatalogError(f"协议目录读取失败：{exc}") from exc
-        updated, response = operate(document, action, body or {})
+        model_ids = None
+        if action in {"bind", "unbind"}:
+            from automation.device_profiles import load_device_profile_catalog
+            model_ids = {profile.model_id for profile in load_device_profile_catalog(strict=True).list_published()}
+        updated, response = operate(document, action, body or {}, model_ids=model_ids)
         if updated["revision"] != document["revision"]:
             path.parent.mkdir(parents=True, exist_ok=True)
             temporary = path.with_suffix(".tmp")
             temporary.write_text(json.dumps(updated, ensure_ascii=False, indent=2), encoding="utf-8")
             temporary.replace(path)
         return response
+
+
+def explicit_binding_for_model(model_id: str, transport: str, document: dict[str, Any] | None = None) -> dict[str, str] | None:
+    """Return an explicit new-version binding; absent means existing compatibility behavior."""
+    source = document if document is not None else local_api("list")
+    catalog = ProtocolCatalog.from_dict(normalize_document(source)["catalog"])
+    return next((item.reference.to_dict() for item in catalog.bindings
+                 if item.model_id == model_id and item.reference.transport == transport), None)

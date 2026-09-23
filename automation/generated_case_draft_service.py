@@ -1,0 +1,151 @@
+"""Review-only generated case drafts, separate from executable custom cases."""
+
+from __future__ import annotations
+
+import json
+import threading
+from pathlib import Path
+from typing import Any
+
+from automation.protocol_catalog import CatalogError
+from automation.protocol_catalog_service import operate as protocol_operation
+from automation.runtime_paths import data_path
+
+
+DRAFT_PATH = data_path("config", "generated_case_drafts.json")
+_LOCK = threading.RLock()
+_MAX_DRAFTS = 500
+_MAX_BYTES = 2 * 1024 * 1024
+_IDENTITY = ("caseId", "transport", "adapterId", "protocolVersion", "protocolRevisionId", "sourceReference", "caseType")
+
+
+def empty_document() -> dict[str, Any]:
+    return {"schemaVersion": 1, "revision": 0, "drafts": []}
+
+
+def _copy(value: Any) -> Any:
+    try:
+        return json.loads(json.dumps(value, ensure_ascii=False, allow_nan=False))
+    except (TypeError, ValueError) as exc:
+        raise CatalogError("用例草稿必须是有限且 JSON 可序列化的数据") from exc
+
+
+def _draft(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise CatalogError("用例草稿必须是对象")
+    draft = _copy(value)
+    if any(not isinstance(draft.get(key), str) or not draft[key].strip() for key in _IDENTITY):
+        raise CatalogError("用例草稿缺少协议版本或用例标识")
+    if draft["transport"] not in {"ble", "mqtt"} or draft["caseType"] not in {"single", "workflow"}:
+        raise CatalogError("用例草稿传输或类型无效")
+    if draft.get("status") != "draft" or draft.get("executable") is not False:
+        raise CatalogError("生成用例只能保持不可执行草稿状态")
+    if not isinstance(draft.get("title"), str) or not draft["title"].strip():
+        raise CatalogError("用例草稿名称不能为空")
+    if draft["caseType"] == "single":
+        if "request" not in draft:
+            raise CatalogError("单条用例缺少 request")
+        if draft.get("expectedResponse") is None:
+            draft["expectedStatus"] = "unknown"
+    else:
+        steps = draft.get("workflowSteps")
+        if not isinstance(steps, list) or not steps:
+            raise CatalogError("工作流至少需要一个步骤")
+        if draft.get("failurePolicy") in (None, "", {}) or draft.get("timeoutPolicy") in (None, "", {}):
+            raise CatalogError("工作流必须声明失败和超时策略")
+        seen_cleanup = False
+        main_count = 0
+        for index, step in enumerate(steps, 1):
+            if not isinstance(step, dict) or step.get("phase") not in {"main", "cleanup"} or "request" not in step:
+                raise CatalogError(f"工作流步骤 {index} 缺少阶段或请求")
+            if step["phase"] == "cleanup":
+                seen_cleanup = True
+            else:
+                main_count += 1
+                if seen_cleanup:
+                    raise CatalogError("工作流主步骤必须在清理步骤之前")
+            if step.get("expectedResponse") is None:
+                step["expectedStatus"] = "unknown"
+            step["passOnReceipt"] = False
+        if not main_count:
+            raise CatalogError("工作流至少需要一个主步骤")
+    draft["status"] = "draft"
+    draft["executable"] = False
+    draft["passOnReceipt"] = False
+    return draft
+
+
+def normalize_document(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict) or value.get("schemaVersion") != 1:
+        raise CatalogError("用例草稿目录版本无效")
+    revision = value.get("revision")
+    if type(revision) is not int or revision < 0:
+        raise CatalogError("用例草稿修订号无效")
+    raw = value.get("drafts")
+    if not isinstance(raw, list) or len(raw) > _MAX_DRAFTS:
+        raise CatalogError("用例草稿数量无效")
+    drafts = [_draft(item) for item in raw]
+    ids = [item["caseId"] for item in drafts]
+    if len(ids) != len(set(ids)):
+        raise CatalogError("用例草稿 ID 重复")
+    result = {"schemaVersion": 1, "revision": revision, "drafts": drafts}
+    if len(json.dumps(result, ensure_ascii=False, allow_nan=False).encode("utf-8")) > _MAX_BYTES:
+        raise CatalogError("用例草稿目录超过 2 MiB 上限")
+    return result
+
+
+def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, protocol_document: dict[str, Any] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
+    document = normalize_document(document)
+    if action == "list":
+        return document, {"ok": True, **document}
+    if action not in {"generate", "save", "delete"}:
+        raise CatalogError("用例草稿操作无效")
+    if type(body.get("revision")) is not int or body["revision"] != document["revision"]:
+        raise CatalogError("用例草稿已被其他页面修改，请重新加载")
+    drafts = list(document["drafts"])
+    if action == "generate":
+        if protocol_document is None:
+            raise CatalogError("缺少已发布协议目录")
+        _, generated = protocol_operation(protocol_document, "generate-cases", {"reference": body.get("reference")})
+        existing = {item["caseId"] for item in drafts}
+        additions = [_draft(item) for item in generated["drafts"] if item["caseId"] not in existing]
+        drafts.extend(additions)
+        count = len(additions)
+    elif action == "save":
+        updated = _draft(body.get("draft"))
+        index = next((index for index, item in enumerate(drafts) if item["caseId"] == updated["caseId"]), None)
+        if index is None:
+            raise CatalogError("用例草稿不存在；请先从已发布协议生成")
+        if any(drafts[index][key] != updated[key] for key in _IDENTITY):
+            raise CatalogError("用例草稿的协议版本和身份不可修改")
+        drafts[index] = updated
+        count = 0
+    else:
+        case_id = str(body.get("caseId") or "")
+        if not any(item["caseId"] == case_id for item in drafts):
+            raise CatalogError("用例草稿不存在")
+        drafts = [item for item in drafts if item["caseId"] != case_id]
+        count = 0
+    updated = normalize_document({"schemaVersion": 1, "revision": document["revision"] + 1, "drafts": drafts})
+    return updated, {"ok": True, **updated, "generatedCount": count}
+
+
+def local_api(action: str, body: dict[str, Any] | None = None, *, path: Path = DRAFT_PATH,
+              protocol_document: dict[str, Any] | None = None) -> dict[str, Any]:
+    with _LOCK:
+        try:
+            document = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            document = empty_document()
+        except (OSError, ValueError) as exc:
+            raise CatalogError(f"用例草稿目录读取失败：{exc}") from exc
+        if action == "generate" and protocol_document is None:
+            from automation.protocol_catalog_service import local_api as protocol_api
+            protocol_document = protocol_api("list")
+        updated, response = operate(document, action, body or {}, protocol_document=protocol_document)
+        if updated["revision"] != document["revision"]:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = path.with_suffix(".tmp")
+            temporary.write_text(json.dumps(updated, ensure_ascii=False, indent=2), encoding="utf-8")
+            temporary.replace(path)
+        return response

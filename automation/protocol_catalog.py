@@ -326,13 +326,37 @@ def validate_draft(catalog: ProtocolCatalog, draft_id: str) -> tuple[str, ...]:
         errors.append("发布前至少需要一组明确的请求与预期回复示例")
     if isinstance(fields.get("requestSchema"), dict) and isinstance(fields.get("responseSchema"), dict):
         for index, example in enumerate(draft.examples, 1):
-            if "request" not in example or "expectedResponse" not in example:
-                errors.append(f"示例 {index} 必须明确声明 request 和 expectedResponse")
-                continue
             try:
                 _json(example)
             except CatalogError as exc:
                 errors.append(f"示例 {index}: {exc}")
+                continue
+            steps = example.get("workflowSteps")
+            if steps is not None:
+                if not isinstance(steps, list) or not steps or not any(isinstance(step, dict) and step.get("phase") == "main" for step in steps):
+                    errors.append(f"示例 {index} 工作流至少需要一个 main 步骤")
+                    continue
+                if example.get("failurePolicy") in (None, "", {}) or example.get("timeoutPolicy") in (None, "", {}):
+                    errors.append(f"示例 {index} 工作流必须明确声明失败和超时策略")
+                seen_cleanup = False
+                for step_index, step in enumerate(steps, 1):
+                    if not isinstance(step, dict) or step.get("phase") not in {"main", "cleanup"}:
+                        errors.append(f"示例 {index} 步骤 {step_index} phase 无效")
+                        continue
+                    if step["phase"] == "cleanup":
+                        seen_cleanup = True
+                    elif seen_cleanup:
+                        errors.append(f"示例 {index} 工作流 main 步骤必须在 cleanup 之前")
+                    if "request" not in step or "expectedResponse" not in step:
+                        errors.append(f"示例 {index} 步骤 {step_index} 必须明确声明 request 和 expectedResponse")
+                        continue
+                    if not _schema_errors(fields["requestSchema"], "requestSchema"):
+                        errors.extend(_matches(step["request"], fields["requestSchema"], f"示例 {index}.步骤 {step_index}.request"))
+                    if not _schema_errors(fields["responseSchema"], "responseSchema"):
+                        errors.extend(_matches(step["expectedResponse"], fields["responseSchema"], f"示例 {index}.步骤 {step_index}.expectedResponse"))
+                continue
+            if "request" not in example or "expectedResponse" not in example:
+                errors.append(f"示例 {index} 必须明确声明 request 和 expectedResponse")
                 continue
             if not _schema_errors(fields["requestSchema"], "requestSchema"):
                 errors.extend(_matches(example["request"], fields["requestSchema"], f"示例 {index}.request"))
@@ -382,6 +406,16 @@ def bind_version(catalog: ProtocolCatalog, model_id: str, reference: ProtocolRef
 def rollback_binding(catalog: ProtocolCatalog, model_id: str, transport: str, adapter_id: str, version: str) -> ProtocolCatalog:
     """Rollback one model by changing its version reference; revisions stay immutable."""
     return bind_version(catalog, model_id, ProtocolReference(_id(adapter_id, "adapterId"), _id(transport, "transport"), _id(version, "version")))
+
+
+def unbind_version(catalog: ProtocolCatalog, model_id: str, transport: str) -> ProtocolCatalog:
+    """Remove an explicit binding to restore the legacy compatibility path."""
+    model_id = _id(model_id, "modelId")
+    if transport not in {"mqtt", "ble"}:
+        raise CatalogError("transport 仅支持 mqtt 或 ble")
+    return replace(catalog, bindings=tuple(
+        item for item in catalog.bindings if (item.model_id, item.reference.transport) != (model_id, transport)
+    ))
 
 
 def resolve_binding(catalog: ProtocolCatalog, model_id: str, transport: str, *, legacy_fallback: ProtocolReference | None = None) -> ProtocolReference | None:

@@ -62,6 +62,60 @@ def login(client, url, name="alice"):
     return call(client, url + "/cloud/login", {"username": name, "password": password})
 
 
+def test_cloud_binding_is_rejected_until_bridge_can_enforce_protocol_version(cloud):
+    from test_protocol_binding_gates import _bound_document
+
+    hub, url = cloud
+    admin = browser()
+    login(admin, url, "admin")
+    assert call(admin, url + "/api/protocol-catalog/bind", {"revision": 0, "modelId": "001"})[0] == 409
+    with hub.cv:
+        hub.content.put(0, "protocol-catalog", _bound_document("ble"))
+    for path in ("/api/ble/run", "/api/consistency/start", "/api/advanced/run-case"):
+        status, payload, _ = call(admin, url + path, {})
+        assert status == 409
+        assert "设备桥尚未接入版本门禁" in json.loads(payload)["error"]
+
+
+def test_cloud_generated_case_drafts_are_account_scoped_and_never_forwarded(cloud):
+    from test_protocol_binding_gates import _bound_document
+
+    hub, url = cloud
+    protocol = _bound_document("mqtt")
+    with hub.cv:
+        hub.content.put(0, "protocol-catalog", protocol)
+    alice, bob = browser(), browser()
+    login(alice, url)
+    login(bob, url, "bob")
+    reference = protocol["catalog"]["published"][0]
+    selected = {key: reference[key] for key in ("adapterId", "transport", "version")}
+    status, payload, _ = call(alice, url + "/api/generated-case-drafts/generate", {"revision": 0, "reference": selected})
+    assert status == 200
+    generated = json.loads(payload)
+    assert len(generated["drafts"]) == 1 and generated["drafts"][0]["executable"] is False
+    assert json.loads(call(bob, url + "/api/generated-case-drafts")[1])["drafts"] == []
+    assert json.loads(call(alice, url + "/api/generated-case-drafts")[1])["drafts"] == generated["drafts"]
+    invalid = {**generated["drafts"][0], "executable": True}
+    assert call(alice, url + "/api/generated-case-drafts/save", {"revision": 1, "draft": invalid})[0] == 400
+
+
+def test_cloud_mqtt_execution_blocks_an_existing_protocol_binding(cloud):
+    from test_protocol_binding_gates import _bound_document
+
+    hub, url = cloud
+    with hub.cv:
+        hub.content.put(0, "protocol-catalog", _bound_document("mqtt"))
+    alice = browser()
+    login(alice, url)
+    status, payload, _ = call(alice, url + "/api/run", {
+        "caseId": "getConfig.sysInfo", "modelId": "001", "uuid": "offline-id",
+        "cmd": "getConfig", "data": "sysInfo",
+    })
+    result = json.loads(payload)
+    assert status == 200 and result["sent"] is False
+    assert result["eligibility"]["source"] == "protocol-binding"
+
+
 def test_http_auth_csrf_and_cookie_flags(cloud):
     hub, url = cloud
     client = browser()
@@ -266,8 +320,8 @@ def test_relay_allowlist_matches_existing_protocol_routes():
         if isinstance(method, ast.FunctionDef) and method.name in {"do_GET", "do_POST"}:
             for node in ast.walk(method):
                 if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.startswith("/api/"):
-                    # Protocol management is cloud-owned; it must never relay to a device bridge.
-                    if node.value.startswith("/api/protocol-catalog"):
+                    # Reviewed protocols and generated drafts are cloud-owned.
+                    if node.value.startswith(("/api/protocol-catalog", "/api/generated-case-drafts")):
                         continue
                     assert allowed_request(method.name[3:], node.value), node.value
     assert allowed_request("POST", "/api/device-profiles/001/publish")

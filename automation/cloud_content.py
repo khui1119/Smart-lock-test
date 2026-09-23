@@ -142,9 +142,25 @@ class CloudContent:
         from automation.protocol_catalog_service import empty_document, operate
 
         document = self.get(0, "protocol-catalog", empty_document())
-        updated, response = operate(document, action, body)
+        model_ids = None
+        if action in {"bind", "unbind"}:
+            from automation.device_profiles import DeviceProfileCatalog
+            model_ids = {profile.model_id for profile in DeviceProfileCatalog.from_document(self.profiles(), strict=True).list_published()}
+        updated, response = operate(document, action, body, model_ids=model_ids)
         if updated["revision"] != document["revision"]:
             self.put(0, "protocol-catalog", updated)
+        return response
+
+    def generated_case_draft_api(self, user, action, body):
+        from automation.generated_case_draft_service import empty_document, operate
+        from automation.protocol_catalog_service import empty_document as empty_protocol_document
+
+        document = self.get(user, "generated-case-drafts", empty_document())
+        protocol_document = (self.get(0, "protocol-catalog", empty_protocol_document())
+                             if action == "generate" else None)
+        updated, response = operate(document, action, body, protocol_document=protocol_document)
+        if updated["revision"] != document["revision"]:
+            self.put(user, "generated-case-drafts", updated)
         return response
 
     def profile_api(self, path, body, actor):

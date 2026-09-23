@@ -100,6 +100,26 @@ def test_examples_are_checked_against_declared_schema_and_unsupported_schema_blo
     assert any("不支持的 schema 关键字 $ref" in item for item in validate_draft(catalog, draft_id))
 
 
+def test_workflow_example_requires_explicit_steps_policies_and_expectations():
+    steps = [{"phase": "main", "request": {"cmd": "read"}, "expectedResponse": {"ok": True}},
+             {"phase": "cleanup", "request": {"cmd": "restore"}, "expectedResponse": {"ok": True}}]
+    catalog, draft_id = _draft(ProtocolCatalog(), examples=[{
+        "workflowSteps": steps, "failurePolicy": "stop-main-run-cleanup",
+        "timeoutPolicy": {"seconds": 5, "onTimeout": "unknown"},
+    }])
+    assert validate_draft(catalog, draft_id) == ()
+    published, _ = _publish(catalog, draft_id)
+    from automation.protocol_case_generator import generate_case_drafts
+    generated = generate_case_drafts(published.published[0])
+    assert len(generated) == 1 and generated[0]["caseType"] == "workflow"
+    assert generated[0]["executable"] is False
+
+    catalog, draft_id = _draft(ProtocolCatalog(), examples=[{"workflowSteps": [{"phase": "main", "request": {"cmd": "read"}}]}])
+    issues = validate_draft(catalog, draft_id)
+    assert any("失败和超时策略" in issue for issue in issues)
+    assert any("expectedResponse" in issue for issue in issues)
+
+
 def test_publication_requires_separate_confirmation_and_keeps_revision_immutable():
     catalog, draft_id = _draft(ProtocolCatalog(), examples=[{"request": {"cmd": "read"}, "expectedResponse": {"ok": True}}])
     with pytest.raises(CatalogError, match="明确确认"):

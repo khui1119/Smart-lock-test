@@ -1436,6 +1436,22 @@ def ble_case_eligibility(request: dict[str, Any]) -> dict[str, Any]:
             "reasons": [resolution.reason or "广播未识别到有效的已发布型号"],
             "profileEvidence": resolution.to_dict(),
         }
+    from automation.protocol_catalog_service import explicit_binding_for_model
+    try:
+        binding = explicit_binding_for_model(resolution.profile.model_id, "ble")
+    except (OSError, ValueError) as exc:
+        binding = {"error": str(exc)}
+    if binding:
+        return {
+            "status": "blocked", "sendAllowed": False,
+            "modelId": resolution.profile.model_id, "profileVersion": resolution.profile.version,
+            "source": "protocol-binding", "manufacturerId": manufacturer_id,
+            "requiredCapabilities": required, "capabilityDecisions": [],
+            "protocolReference": binding,
+            "reasons": ["型号已关联新的 BLE 协议版本，但对应适配器尚未接入；未发送设备命令"
+                        if "error" not in binding else "协议目录读取失败；未发送设备命令"],
+            "profileEvidence": resolution.to_dict(),
+        }
     decision = catalog.evaluate_required_capabilities(
         resolution.profile,
         required,

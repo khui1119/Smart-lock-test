@@ -49,6 +49,7 @@ import {
 } from "./mqtt-case-catalog.mjs";
 import { customBleCaseMetadata, customBlePreset, customBleWorkflowStepRequest, judgeCustomBleData, loadBleCaseCatalog, readBleCaseCatalog } from "./ble-case-catalog.mjs";
 import { createBleCaseManager } from "./ble-case-manager.mjs";
+import { createGeneratedCaseDraftManager } from "./generated-case-drafts.mjs";
 import { createDeviceProfileManager } from "./device-profile-manager.mjs";
 import { mqttFirmwareTarget } from "./device-profile-domain.mjs";
 import { readMqttConnection, setConnectionParameterSchema } from "./shared-connection-parameters.mjs";
@@ -232,6 +233,7 @@ const fields = {
 };
 
 const deviceProfileManager = createDeviceProfileManager({ state, appendResultRecord, connectedBleDevice, maskBroker, renderCases, setStatus, updateAutomationModeUi });
+const generatedCaseDraftManager = createGeneratedCaseDraftManager({ getTransport: () => state.protocol });
 let bleCaseManager = null;
 init();
 
@@ -246,6 +248,7 @@ async function init() {
       updateAutomationModeUi();
     },
   });
+  generatedCaseDraftManager.bindActions();
   await loadServerConfiguration();
   restorePersistentFields(persistentPageFields());
   window.dispatchEvent(new CustomEvent("shared-ble-connection-sync-request"));

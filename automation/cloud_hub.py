@@ -474,9 +474,9 @@ class HubHandler(BaseHTTPRequestHandler):
             if self.headers.get_content_type() != "application/json" or self.headers.get("Transfer-Encoding"):
                 raise HubError("需要 JSON 请求", 415)
             length = int(self.headers.get("Content-Length", "0"))
-            if path.startswith("/api/protocol-catalog/") and length > 2 * 1024 * 1024:
+            if path.startswith(("/api/protocol-catalog/", "/api/generated-case-drafts/")) and length > 2 * 1024 * 1024:
                 self.close_connection = True
-                raise HubError("协议目录请求超过 2 MiB", 413)
+                raise HubError("协议或用例草稿请求超过 2 MiB", 413)
             if not 0 < length <= MAX_BODY:
                 self.close_connection = True
                 raise HubError("请求大小无效", 413)
@@ -717,8 +717,17 @@ class HubHandler(BaseHTTPRequestHandler):
                 return content.profile_api(path, body, self.hub.account(user)["name"])
             if path == "/api/protocol-catalog" and method == "GET":
                 return content.protocol_api("list", body)
+            if path == "/api/generated-case-drafts" and method == "GET":
+                return content.generated_case_draft_api(user, "list", body)
+            if path.startswith("/api/generated-case-drafts/") and method == "POST":
+                try:
+                    return content.generated_case_draft_api(user, path.removeprefix("/api/generated-case-drafts/"), body)
+                except ValueError as exc:
+                    raise HubError(str(exc), 409 if "其他页面修改" in str(exc) else 400) from exc
             if path.startswith("/api/protocol-catalog/") and method == "POST":
                 self.hub.require_admin(user)
+                if path in {"/api/protocol-catalog/bind", "/api/protocol-catalog/unbind"}:
+                    raise HubError("云端型号协议绑定须等待设备桥版本门禁接入", 409)
                 from automation.protocol_catalog import CatalogError
                 try:
                     return content.protocol_api(path.removeprefix("/api/protocol-catalog/"), body)
@@ -740,6 +749,12 @@ class HubHandler(BaseHTTPRequestHandler):
                 cases = list_ble_cases("002")
                 return {"presets": BLE_PRESETS, "safeBatch": [case["id"] for case in cases if case["defaultSelected"] and case["direction"] != "event"],
                         "cases": cases, "firmwareProfiles": ble_firmware_profiles_payload()}
+        if path in {"/api/ble/run", "/api/consistency/start", "/api/advanced/run-case"}:
+            from automation.protocol_catalog_service import empty_document, normalize_document
+            with self.hub.cv:
+                protocol_document = normalize_document(self.hub.content.get(0, "protocol-catalog", empty_document()))
+            if protocol_document["catalog"]["bindings"]:
+                raise HubError("云端已有新协议绑定，设备桥尚未接入版本门禁；未发送设备请求", 409)
         return None
 
     def cloud_mqtt_api(self, user: int, path: str, body: dict):
@@ -760,7 +775,10 @@ class HubHandler(BaseHTTPRequestHandler):
                     with self.hub.cv:
                         if self.hub.mqtt_sessions.get(session_id) != user:
                             raise HubError("MQTT 会话不存在或不属于当前账号", 404)
-                return mqtt_service.run_mqtt_case_with_profile(body) if path == "/api/run" else mqtt_service.run_mqtt_concurrent_query(body)
+                from automation.protocol_catalog_service import empty_document
+                protocol_document = self.hub.content.get(0, "protocol-catalog", empty_document())
+                return (mqtt_service.run_mqtt_case_with_profile(body, protocol_catalog_document=protocol_document)
+                        if path == "/api/run" else mqtt_service.run_mqtt_concurrent_query(body, protocol_catalog_document=protocol_document))
             if path == "/api/mqtt/session/stop":
                 session_id = str(body.get("sessionId") or "")
                 with self.hub.cv:
