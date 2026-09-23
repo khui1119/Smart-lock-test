@@ -1081,6 +1081,58 @@ def test_result_detail_omits_redundant_first_frames_and_topic_summary_cards():
     assert 'fields.sentPayloadLabel.textContent = ble ? "发送帧解析" : "完整执行流程"' in app_js
 
 
+def test_ble_markdown_code_blocks_render_with_one_dark_text_frame():
+    import subprocess
+
+    root = Path(__file__).resolve().parents[1]
+    markdown = render_markdown_report({
+        "protocol": "ble",
+        "generatedAt": "2026-09-23T12:00:00",
+        "summary": {"total": 1},
+        "records": [{"name": "查询版本", "cmd": "0x01", "status": "成功", "sent": {"payload": {"rawHex": "AA01"}}, "received": []}],
+    })
+    result = subprocess.run(
+        ["node", "--input-type=module", "-e", 'import {marked} from "./web/vendor/marked.esm.js"; process.stdout.write(marked.parse(await new Promise(r=>{let s="";process.stdin.setEncoding("utf8");process.stdin.on("data",c=>s+=c);process.stdin.on("end",()=>r(s));})));'],
+        input=markdown,
+        text=True,
+        encoding="utf-8",
+        cwd=root,
+        capture_output=True,
+        check=True,
+    )
+    rendered = result.stdout
+    assert "### 发送帧解析" in markdown
+    assert "<pre><code" in rendered and "AA01" in rendered
+    assert rendered.count("<pre>") == 1 and rendered.count("<code") == 1
+    cloud_css = (root / "web" / "cloud.css").read_text(encoding="utf-8")
+    assert ".markdown-preview pre code {" in cloud_css
+    assert "border:0; background:transparent; color:inherit" in cloud_css
+    assert ".markdown-preview pre {" in cloud_css and "color:#000" in cloud_css
+
+
+def test_case_list_hides_danger_badge_but_keeps_safety_metadata_controls():
+    root = Path(__file__).resolve().parents[1]
+    app_js = (root / "web" / "app.js").read_text(encoding="utf-8")
+    index_html = (root / "web" / "index.html").read_text(encoding="utf-8")
+    assert 'item.dangerous ? \'<em class="danger-tag">危险</em>\'' not in app_js
+    assert "item.dangerous" in app_js
+    assert "!item.allowInvalid && !item.dangerous" in app_js
+    assert 'id="mqttCustomDangerous"' in index_html and 'id="bleCustomDangerous"' in index_html
+
+
+def test_report_exports_do_not_open_windows_automatically_and_keep_links():
+    root = Path(__file__).resolve().parents[1]
+    app_js = (root / "web" / "app.js").read_text(encoding="utf-8")
+    consistency = (root / "web" / "consistency.mjs").read_text(encoding="utf-8")
+    performance = (root / "web" / "performance.mjs").read_text(encoding="utf-8")
+    assert "window.open" not in app_js and "location.replace(response.viewUrl)" not in app_js
+    assert "window.open" not in consistency and "location.replace(result.viewUrl)" not in consistency
+    assert "window.open" not in performance
+    assert 'link.textContent = "打开 HTML 报告"' in app_js
+    assert '"HTML", result.html' in consistency
+    assert "showExportedReport(output" in performance
+
+
 def test_html_report_is_read_only_static_preview():
     report = {
         "generatedAt": "2026-07-10T12:00:00",

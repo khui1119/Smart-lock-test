@@ -1160,7 +1160,6 @@ function appendCaseGroups(container, cases, kind, variant) {
       const tags = [
         item.custom ? '<em class="custom-tag">自定义</em>' : "",
         item.caseType === "workflow" ? '<em class="workflow-tag">闭环</em>' : "",
-        item.dangerous ? '<em class="danger-tag">危险</em>' : "",
         eligibility.status === "not-supported" ? '<em class="danger-tag">not-supported</em>' : "",
         eligibility.status === "blocked" ? '<em class="danger-tag">blocked</em>' : "",
       ].filter(Boolean).join("");
@@ -3511,11 +3510,6 @@ async function exportReport() {
     setStatus("暂无结果可导出", "warn");
     return;
   }
-  const previewWindow = window.open("", "_blank");
-  if (previewWindow) {
-    previewWindow.document.title = "正在生成测试报告";
-    previewWindow.document.body.textContent = "正在生成测试报告...";
-  }
   const response = await postJson("/api/report", {
     protocol: state.protocol,
     suite: state.reportSuite || suiteLabel(),
@@ -3523,10 +3517,16 @@ async function exportReport() {
     records: state.records,
   });
   if (response.ok) {
-    if (previewWindow && response.viewUrl) previewWindow.location.replace(response.viewUrl);
     setStatus(`只读报告已导出：${response.html}`, "ok");
+    if (response.viewUrl) {
+      const link = document.createElement("a");
+      link.href = response.viewUrl;
+      link.target = "_blank";
+      link.rel = "noopener";
+      link.textContent = "打开 HTML 报告";
+      fields.status.append(" ", link);
+    }
   } else {
-    if (previewWindow) previewWindow.close();
     setStatus(response.error || "报告导出失败", "bad");
   }
 }

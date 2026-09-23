@@ -114,13 +114,10 @@ function renderRecords() {
 
 async function exportReport() {
   if (!records.length) return;
-  const preview = window.open("", "_blank");
-  if (preview) preview.document.body.textContent = "正在生成测试报告…";
   byId("consistencyExport").disabled = true;
   try {
     const snapshot = records.map(record => consistencyRecord(record, runContext));
     const result = await postJson("/api/report", { protocol: "consistency", suite: "BLE/MQTT 一致性", records: snapshot });
-    if (preview && result.viewUrl) preview.location.replace(result.viewUrl);
     byId("consistencyMessage").textContent = "报告已导出（HTML / Markdown / JSON）";
     byId("consistencyReportLinks").innerHTML = [["HTML", result.html], ["Markdown", result.markdown], ["JSON", result.json]].map(([label,path]) => {
       const name = String(path || "").split(/[\\/]/).at(-1);
