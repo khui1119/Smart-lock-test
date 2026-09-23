@@ -73,6 +73,8 @@ export function createDeviceProfileManager({
   let pendingPublishSignature = "";
 
   function bindActions() {
+    document.body.append(fields.dialog);
+    el("openDeviceProfilePageDialog")?.addEventListener("click", openManager);
     fields.mqttProfile.addEventListener("change", () => {
       renderCases();
       updateAutomationModeUi();

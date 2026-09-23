@@ -138,6 +138,15 @@ class CloudContent:
             self.put(0, "profiles", document)
         return document
 
+    def protocol_api(self, action, body):
+        from automation.protocol_catalog_service import empty_document, operate
+
+        document = self.get(0, "protocol-catalog", empty_document())
+        updated, response = operate(document, action, body)
+        if updated["revision"] != document["revision"]:
+            self.put(0, "protocol-catalog", updated)
+        return response
+
     def profile_api(self, path, body, actor):
         from automation.device_profiles import DeviceProfileCatalog
         from automation.device_profile_service import (

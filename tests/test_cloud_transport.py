@@ -266,6 +266,9 @@ def test_relay_allowlist_matches_existing_protocol_routes():
         if isinstance(method, ast.FunctionDef) and method.name in {"do_GET", "do_POST"}:
             for node in ast.walk(method):
                 if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.startswith("/api/"):
+                    # Protocol management is cloud-owned; it must never relay to a device bridge.
+                    if node.value.startswith("/api/protocol-catalog"):
+                        continue
                     assert allowed_request(method.name[3:], node.value), node.value
     assert allowed_request("POST", "/api/device-profiles/001/publish")
     assert not allowed_request("POST", "/api/physical/mqtt/start")

@@ -1,0 +1,417 @@
+"""Pure, offline domain for versioned protocol adapter definitions."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from dataclasses import dataclass, replace
+from typing import Any, Iterable
+
+
+class CatalogError(ValueError):
+    pass
+
+
+_REQUIRED = ("adapterId", "transport", "displayName", "version", "requestSchema", "responseSchema")
+_EVIDENCE_STATES = {"confirmed", "unknown", "conflict"}
+_SCHEMA_KEYS = {"type", "properties", "required", "additionalProperties", "items", "enum"}
+_SCHEMA_TYPES = {"object", "array", "string", "number", "integer", "boolean", "null"}
+_PLACEHOLDERS = {"unknown", "tbd", "todo", "n/a", "not provided", "unspecified"}
+
+
+def _json(value: Any) -> str:
+    try:
+        return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise CatalogError("数据必须是有限且 JSON 可序列化的值") from exc
+
+
+def _object(raw: str) -> dict[str, Any]:
+    value = json.loads(raw)
+    if not isinstance(value, dict):
+        raise CatalogError("目录记录必须是 JSON 对象")
+    return value
+
+
+def _id(value: str, label: str) -> str:
+    value = str(value or "").strip()
+    if not value or len(value) > 160:
+        raise CatalogError(f"{label}必须为 1~160 位非空字符串")
+    return value
+
+
+@dataclass(frozen=True)
+class ProtocolDraft:
+    draft_id: str
+    source_reference: str
+    fields_json: str
+    evidence_json: str
+    examples_json: str
+    confirmation_id: str = ""
+
+    @property
+    def fields(self) -> dict[str, Any]:
+        return _object(self.fields_json)
+
+    @property
+    def evidence(self) -> dict[str, dict[str, Any]]:
+        return _object(self.evidence_json)
+
+    @property
+    def examples(self) -> list[dict[str, Any]]:
+        value = json.loads(self.examples_json)
+        if not isinstance(value, list):
+            raise CatalogError("examples 必须是 JSON 数组")
+        return value
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"draftId": self.draft_id, "sourceReference": self.source_reference,
+                "fields": self.fields, "fieldEvidence": self.evidence, "examples": self.examples,
+                "confirmationId": self.confirmation_id}
+
+    @classmethod
+    def from_dict(cls, value: dict[str, Any]) -> ProtocolDraft:
+        return cls(_id(value.get("draftId"), "draftId"), _id(value.get("sourceReference"), "sourceReference"),
+                   _json(value.get("fields")), _json(value.get("fieldEvidence")),
+                   _json(value.get("examples", [])), str(value.get("confirmationId") or ""))
+
+
+@dataclass(frozen=True)
+class PublishedProtocol:
+    adapter_id: str
+    transport: str
+    version: str
+    revision_id: str
+    source_reference: str
+    metadata_json: str
+    examples_json: str
+    evidence_json: str
+
+    @property
+    def metadata(self) -> dict[str, Any]:
+        return _object(self.metadata_json)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"adapterId": self.adapter_id, "transport": self.transport, "version": self.version,
+                "revisionId": self.revision_id, "sourceReference": self.source_reference,
+                "metadata": self.metadata, "examples": json.loads(self.examples_json),
+                "fieldEvidence": json.loads(self.evidence_json)}
+
+    @classmethod
+    def from_dict(cls, value: dict[str, Any]) -> PublishedProtocol:
+        metadata = value.get("metadata")
+        if not isinstance(metadata, dict):
+            raise CatalogError("published metadata 必须是对象")
+        return cls(_id(value.get("adapterId"), "adapterId"), _id(value.get("transport"), "transport"),
+                   _id(value.get("version"), "version"), _id(value.get("revisionId"), "revisionId"),
+                   _id(value.get("sourceReference"), "sourceReference"), _json(metadata),
+                   _json(value.get("examples", [])), _json(value.get("fieldEvidence", {})))
+
+
+@dataclass(frozen=True)
+class ProtocolReference:
+    adapter_id: str
+    transport: str
+    version: str
+    kind: str = "published"
+
+    def to_dict(self) -> dict[str, str]:
+        return {"adapterId": self.adapter_id, "transport": self.transport, "version": self.version, "kind": self.kind}
+
+    @classmethod
+    def from_dict(cls, value: dict[str, Any]) -> ProtocolReference:
+        kind = value.get("kind", "published")
+        if kind not in {"published", "builtin"}:
+            raise CatalogError("protocol reference kind 无效")
+        return cls(_id(value.get("adapterId"), "adapterId"), _id(value.get("transport"), "transport"),
+                   _id(value.get("version"), "version"), kind)
+
+
+@dataclass(frozen=True)
+class ProtocolBinding:
+    model_id: str
+    reference: ProtocolReference
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"modelId": self.model_id, "reference": self.reference.to_dict()}
+
+    @classmethod
+    def from_dict(cls, value: dict[str, Any]) -> ProtocolBinding:
+        reference = value.get("reference")
+        if not isinstance(reference, dict):
+            raise CatalogError("binding reference 必须是对象")
+        return cls(_id(value.get("modelId"), "modelId"), ProtocolReference.from_dict(reference))
+
+
+@dataclass(frozen=True)
+class ProtocolCatalog:
+    drafts: tuple[ProtocolDraft, ...] = ()
+    published: tuple[PublishedProtocol, ...] = ()
+    bindings: tuple[ProtocolBinding, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"drafts": [draft.to_dict() for draft in self.drafts],
+                "published": [item.to_dict() for item in self.published],
+                "bindings": [item.to_dict() for item in self.bindings]}
+
+    @classmethod
+    def from_dict(cls, value: dict[str, Any]) -> ProtocolCatalog:
+        if not isinstance(value, dict):
+            raise CatalogError("protocol catalog 必须是对象")
+        try:
+            drafts = tuple(ProtocolDraft.from_dict(item) for item in value.get("drafts", []))
+            published = tuple(PublishedProtocol.from_dict(item) for item in value.get("published", []))
+            bindings = tuple(ProtocolBinding.from_dict(item) for item in value.get("bindings", []))
+        except (TypeError, AttributeError) as exc:
+            raise CatalogError("protocol catalog record 格式无效") from exc
+        draft_ids = [item.draft_id for item in drafts]
+        published_ids = [(item.transport, item.adapter_id, item.version) for item in published]
+        binding_ids = [(item.model_id, item.reference.transport) for item in bindings]
+        if len(draft_ids) != len(set(draft_ids)) or len(published_ids) != len(set(published_ids)) or len(binding_ids) != len(set(binding_ids)):
+            raise CatalogError("协议目录包含重复标识")
+        if any((item.metadata.get("transport"), item.metadata.get("adapterId"), item.metadata.get("version"))
+               != (item.transport, item.adapter_id, item.version) for item in published):
+            raise CatalogError("已发布协议元数据与版本标识不一致")
+        if any((binding.reference.transport, binding.reference.adapter_id, binding.reference.version) not in published_ids
+               or binding.reference.kind != "published" for binding in bindings):
+            raise CatalogError("型号绑定指向未发布协议")
+        return cls(drafts, published, bindings)
+
+
+def builtin_reference(transport: str, adapter_id: str, version: str) -> ProtocolReference:
+    """Reference an existing adapter fallback without storing it in this catalog."""
+    return ProtocolReference(_id(adapter_id, "adapterId"), _id(transport, "transport"), _id(version, "version"), "builtin")
+
+
+def import_draft(
+    catalog: ProtocolCatalog,
+    *,
+    source_reference: str,
+    fields: dict[str, Any],
+    field_evidence: dict[str, dict[str, Any]],
+    examples: Iterable[dict[str, Any]] = (),
+) -> tuple[ProtocolCatalog, str]:
+    if not isinstance(fields, dict) or not isinstance(field_evidence, dict):
+        raise CatalogError("fields 和 fieldEvidence 必须是对象")
+    source_reference = _id(source_reference, "sourceReference")
+    identity = tuple(fields.get(key) for key in ("adapterId", "transport", "version"))
+    if any(item.source_reference == source_reference and
+           tuple(item.fields.get(key) for key in ("adapterId", "transport", "version")) == identity
+           for item in catalog.drafts):
+        raise CatalogError("相同来源与版本的协议草稿已存在")
+    evidence = _normalize_evidence(field_evidence)
+    example_list = list(examples)
+    if any(not isinstance(item, dict) for item in example_list):
+        raise CatalogError("examples 中每项必须是对象")
+    draft = ProtocolDraft(uuid.uuid4().hex, source_reference, _json(fields), _json(evidence), _json(example_list))
+    return replace(catalog, drafts=catalog.drafts + (draft,)), draft.draft_id
+
+
+def _normalize_evidence(field_evidence: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    result = {}
+    for key, raw in field_evidence.items():
+        if not isinstance(raw, dict) or raw.get("status") not in _EVIDENCE_STATES:
+            raise CatalogError(f"字段 {key} 的 evidence status 无效")
+        entry = {**raw, "status": raw["status"]}
+        if entry["status"] == "confirmed":
+            source = str(entry.get("source") or "").strip()
+            if not source or source.casefold() in _PLACEHOLDERS:
+                raise CatalogError(f"字段 {key} 的 confirmed evidence 必须提供具体 source")
+            entry["source"] = source
+        result[str(key)] = entry
+    return result
+
+
+def edit_draft(catalog: ProtocolCatalog, draft_id: str, *, fields: dict[str, Any], field_evidence: dict[str, dict[str, Any]], examples: Iterable[dict[str, Any]] | None = None) -> ProtocolCatalog:
+    old = _draft(catalog, draft_id)
+    if not isinstance(fields, dict) or not isinstance(field_evidence, dict):
+        raise CatalogError("fields 和 fieldEvidence 必须是对象")
+    example_list = list(examples) if examples is not None else old.examples
+    if any(not isinstance(item, dict) for item in example_list):
+        raise CatalogError("examples 中每项必须是对象")
+    updated = replace(old, fields_json=_json(fields), evidence_json=_json(_normalize_evidence(field_evidence)),
+                      examples_json=_json(example_list), confirmation_id="")
+    return replace(catalog, drafts=tuple(updated if item.draft_id == draft_id else item for item in catalog.drafts))
+
+
+def _schema_errors(schema: Any, path: str, depth: int = 0) -> list[str]:
+    if depth > 32:
+        return [f"{path}: schema 嵌套超过限制"]
+    if not isinstance(schema, dict):
+        return [f"{path}: schema 必须是对象"]
+    errors = [f"{path}: 不支持的 schema 关键字 {key}" for key in schema if key not in _SCHEMA_KEYS]
+    kind = schema.get("type")
+    if kind is not None and (not isinstance(kind, str) or kind not in _SCHEMA_TYPES):
+        errors.append(f"{path}: 不支持的 schema type")
+    properties = schema.get("properties", {})
+    if not isinstance(properties, dict):
+        errors.append(f"{path}.properties: 必须是对象")
+    else:
+        for name, child in properties.items():
+            errors.extend(_schema_errors(child, f"{path}.properties.{name}", depth + 1))
+    required = schema.get("required", [])
+    if not isinstance(required, list) or any(not isinstance(name, str) for name in required):
+        errors.append(f"{path}.required: 必须是字符串数组")
+    if "additionalProperties" in schema and not isinstance(schema["additionalProperties"], bool):
+        errors.append(f"{path}.additionalProperties: 仅支持布尔值")
+    if "items" in schema:
+        errors.extend(_schema_errors(schema["items"], f"{path}.items", depth + 1))
+    if "enum" in schema:
+        if not isinstance(schema["enum"], list) or not schema["enum"]:
+            errors.append(f"{path}.enum: 必须是非空数组")
+        else:
+            try:
+                _json(schema["enum"])
+            except CatalogError:
+                errors.append(f"{path}.enum: 必须是 JSON 值")
+    return errors
+
+
+def _matches(value: Any, schema: dict[str, Any], path: str) -> list[str]:
+    kind = schema.get("type")
+    checks = {
+        "object": lambda x: isinstance(x, dict), "array": lambda x: isinstance(x, list),
+        "string": lambda x: isinstance(x, str), "number": lambda x: isinstance(x, (int, float)) and not isinstance(x, bool),
+        "integer": lambda x: isinstance(x, int) and not isinstance(x, bool), "boolean": lambda x: isinstance(x, bool),
+        "null": lambda x: x is None,
+    }
+    if kind and not checks[kind](value):
+        return [f"{path}: 值不符合 type={kind}"]
+    if "enum" in schema and value not in schema["enum"]:
+        return [f"{path}: 值不在 enum 中"]
+    errors = []
+    if isinstance(value, dict):
+        for name in schema.get("required", []):
+            if name not in value:
+                errors.append(f"{path}: 缺少字段 {name}")
+        properties = schema.get("properties", {})
+        for name, child in properties.items():
+            if name in value:
+                errors.extend(_matches(value[name], child, f"{path}.{name}"))
+        if schema.get("additionalProperties") is False:
+            errors.extend(f"{path}: 不允许额外字段 {name}" for name in value if name not in properties)
+    if isinstance(value, list) and "items" in schema:
+        for index, item in enumerate(value):
+            errors.extend(_matches(item, schema["items"], f"{path}[{index}]"))
+    return errors
+
+
+def validate_draft(catalog: ProtocolCatalog, draft_id: str) -> tuple[str, ...]:
+    draft = _draft(catalog, draft_id)
+    fields, evidence = draft.fields, draft.evidence
+    errors = []
+    for key, item in evidence.items():
+        if item["status"] == "conflict":
+            errors.append(f"字段存在冲突: {key}")
+        elif item["status"] == "unknown":
+            errors.append(f"字段尚未确认: {key}")
+    for key in _REQUIRED:
+        value = fields.get(key)
+        if value is None or value == "" or value == {}:
+            errors.append(f"缺少必填字段: {key}")
+        if key not in evidence:
+            errors.append(f"字段尚未确认: {key}")
+    for name in ("adapterId", "transport", "displayName", "version"):
+        if fields.get(name) is not None:
+            try:
+                _id(str(fields[name]), name)
+            except CatalogError as exc:
+                errors.append(str(exc))
+    if fields.get("transport") not in {"mqtt", "ble"}:
+        errors.append("transport 仅支持 mqtt 或 ble")
+    for key in ("requestSchema", "responseSchema"):
+        if key in fields:
+            errors.extend(_schema_errors(fields[key], key))
+    if not draft.examples:
+        errors.append("发布前至少需要一组明确的请求与预期回复示例")
+    if isinstance(fields.get("requestSchema"), dict) and isinstance(fields.get("responseSchema"), dict):
+        for index, example in enumerate(draft.examples, 1):
+            if "request" not in example or "expectedResponse" not in example:
+                errors.append(f"示例 {index} 必须明确声明 request 和 expectedResponse")
+                continue
+            try:
+                _json(example)
+            except CatalogError as exc:
+                errors.append(f"示例 {index}: {exc}")
+                continue
+            if not _schema_errors(fields["requestSchema"], "requestSchema"):
+                errors.extend(_matches(example["request"], fields["requestSchema"], f"示例 {index}.request"))
+            if not _schema_errors(fields["responseSchema"], "responseSchema"):
+                errors.extend(_matches(example["expectedResponse"], fields["responseSchema"], f"示例 {index}.expectedResponse"))
+    return tuple(errors)
+
+
+def confirm_for_publication(catalog: ProtocolCatalog, draft_id: str, *, confirmed: bool) -> tuple[ProtocolCatalog, str]:
+    if confirmed is not True:
+        raise CatalogError("发布前必须明确确认该草稿")
+    errors = validate_draft(catalog, draft_id)
+    if errors:
+        raise CatalogError("草稿未通过验证: " + "; ".join(errors))
+    draft = _draft(catalog, draft_id)
+    token = uuid.uuid4().hex
+    updated = replace(draft, confirmation_id=token)
+    return replace(catalog, drafts=tuple(updated if item.draft_id == draft_id else item for item in catalog.drafts)), token
+
+
+def publish_draft(catalog: ProtocolCatalog, draft_id: str, *, confirmation_id: str) -> tuple[ProtocolCatalog, ProtocolReference]:
+    draft = _draft(catalog, draft_id)
+    if not confirmation_id or draft.confirmation_id != confirmation_id:
+        raise CatalogError("缺少有效的发布确认")
+    errors = validate_draft(catalog, draft_id)
+    if errors:
+        raise CatalogError("草稿未通过验证: " + "; ".join(errors))
+    fields = draft.fields
+    identity = (fields["adapterId"], fields["transport"], fields["version"])
+    if any((item.adapter_id, item.transport, item.version) == identity for item in catalog.published):
+        raise CatalogError("相同传输、适配器和版本已存在")
+    item = PublishedProtocol(*identity, uuid.uuid4().hex, draft.source_reference, _json(fields), draft.examples_json, draft.evidence_json)
+    ref = ProtocolReference(item.adapter_id, item.transport, item.version)
+    return replace(catalog, drafts=tuple(d for d in catalog.drafts if d.draft_id != draft_id), published=catalog.published + (item,)), ref
+
+
+def bind_version(catalog: ProtocolCatalog, model_id: str, reference: ProtocolReference) -> ProtocolCatalog:
+    if reference.kind != "published":
+        raise CatalogError("只能绑定已发布协议版本")
+    if not any((item.adapter_id, item.transport, item.version) == (reference.adapter_id, reference.transport, reference.version) for item in catalog.published):
+        raise CatalogError("绑定目标必须是已发布版本")
+    binding = ProtocolBinding(_id(model_id, "modelId"), reference)
+    retained = tuple(item for item in catalog.bindings if (item.model_id, item.reference.transport) != (binding.model_id, reference.transport))
+    return replace(catalog, bindings=retained + (binding,))
+
+
+def rollback_binding(catalog: ProtocolCatalog, model_id: str, transport: str, adapter_id: str, version: str) -> ProtocolCatalog:
+    """Rollback one model by changing its version reference; revisions stay immutable."""
+    return bind_version(catalog, model_id, ProtocolReference(_id(adapter_id, "adapterId"), _id(transport, "transport"), _id(version, "version")))
+
+
+def resolve_binding(catalog: ProtocolCatalog, model_id: str, transport: str, *, legacy_fallback: ProtocolReference | None = None) -> ProtocolReference | None:
+    binding = next((item for item in catalog.bindings if item.model_id == model_id and item.reference.transport == transport), None)
+    if binding:
+        return binding.reference
+    return legacy_fallback if legacy_fallback and legacy_fallback.transport == transport and legacy_fallback.kind == "builtin" else None
+
+
+def is_executable(
+    catalog: ProtocolCatalog,
+    model_id: str,
+    reference: ProtocolReference,
+    *,
+    supported_adapters: Iterable[tuple[str, str, str]] = (),
+    legacy_fallback: ProtocolReference | None = None,
+) -> bool:
+    """Fail closed unless the selected model ref points at an installed adapter."""
+    if (reference.transport, reference.adapter_id, reference.version) not in set(supported_adapters):
+        return False
+    selected = resolve_binding(catalog, model_id, reference.transport, legacy_fallback=legacy_fallback)
+    exists = reference.kind == "builtin" and reference == legacy_fallback or reference.kind == "published" and any(
+        (item.transport, item.adapter_id, item.version) == (reference.transport, reference.adapter_id, reference.version)
+        for item in catalog.published
+    )
+    return bool(exists and reference == selected)
+
+
+def _draft(catalog: ProtocolCatalog, draft_id: str) -> ProtocolDraft:
+    match = next((item for item in catalog.drafts if item.draft_id == draft_id), None)
+    if match is None:
+        raise CatalogError("协议草稿不存在")
+    return match

@@ -168,3 +168,17 @@ def test_executor_uses_cloud_profile_snapshot_without_device_io(tmp_path, monkey
     monkeypatch.setattr(windows_executor, "request_json", request)
     job = {"id": "a" * 32, "method": "GET", "path": "/api/presets", "body": {}, "cloudContext": {"profiles": snapshot}}
     assert windows_executor.execute_job(job, "http://127.0.0.1:1", "synthetic", tmp_path / "reports", target)["result"]["status"] == 200
+
+
+def test_protocol_catalog_is_cloud_owned_and_admin_only(content_cloud):
+    hub, url, clients = content_cloud
+    admin, alice = clients["admin"], clients["alice"]
+    assert json.loads(call(alice, url + "/api/protocol-catalog")[1])["revision"] == 0
+    body = {"revision": 0, "sourceReference": "manual:sample", "fields": {}, "fieldEvidence": {}}
+    assert call(alice, url + "/api/protocol-catalog/import", body)[0] == 403
+    status, payload, _ = call(admin, url + "/api/protocol-catalog/import", body)
+    assert status == 200
+    draft_id = json.loads(payload)["draftId"]
+    assert hub.content.get(0, "protocol-catalog")["catalog"]["drafts"][0]["draftId"] == draft_id
+    assert call(admin, url + "/api/protocol-catalog/import", body)[0] == 409
+    assert json.loads(call(alice, url + "/api/protocol-catalog")[1])["revision"] == 1

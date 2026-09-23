@@ -474,6 +474,9 @@ class HubHandler(BaseHTTPRequestHandler):
             if self.headers.get_content_type() != "application/json" or self.headers.get("Transfer-Encoding"):
                 raise HubError("需要 JSON 请求", 415)
             length = int(self.headers.get("Content-Length", "0"))
+            if path.startswith("/api/protocol-catalog/") and length > 2 * 1024 * 1024:
+                self.close_connection = True
+                raise HubError("协议目录请求超过 2 MiB", 413)
             if not 0 < length <= MAX_BODY:
                 self.close_connection = True
                 raise HubError("请求大小无效", 413)
@@ -712,6 +715,15 @@ class HubHandler(BaseHTTPRequestHandler):
                 return content.save_catalog(user, body)
             if path == "/api/device-profiles" and method == "GET":
                 return content.profile_api(path, body, self.hub.account(user)["name"])
+            if path == "/api/protocol-catalog" and method == "GET":
+                return content.protocol_api("list", body)
+            if path.startswith("/api/protocol-catalog/") and method == "POST":
+                self.hub.require_admin(user)
+                from automation.protocol_catalog import CatalogError
+                try:
+                    return content.protocol_api(path.removeprefix("/api/protocol-catalog/"), body)
+                except CatalogError as exc:
+                    raise HubError(str(exc), 409 if "其他页面修改" in str(exc) else 400) from exc
             if path.startswith("/api/device-profiles/") and method == "POST" and allowed_request(method, path):
                 self.hub.require_admin(user)
                 return content.profile_api(path, body, self.hub.account(user)["name"])

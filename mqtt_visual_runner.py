@@ -152,6 +152,13 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path == "/api/device-profiles":
             self.write_json(service_device_profile_catalog_payload())
             return
+        if parsed.path == "/api/protocol-catalog":
+            from automation.protocol_catalog_service import local_api
+            try:
+                self.write_json(local_api("list"))
+            except ValueError as exc:
+                self.write_json({"ok": False, "error": str(exc)}, status=400)
+            return
         if parsed.path == "/api/presets":
             cases = list_cases()
             safe_batch = [item["id"] for item in cases if item["defaultSelected"]]
@@ -209,6 +216,10 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.path == "/api/device-profiles/drafts":
                 self.write_json(service_save_device_profile_draft(body))
+                return
+            if self.path.startswith("/api/protocol-catalog/"):
+                from automation.protocol_catalog_service import local_api
+                self.write_json(local_api(self.path.removeprefix("/api/protocol-catalog/"), body))
                 return
             publish_match = DEVICE_PROFILE_PUBLISH_PATH.fullmatch(
                 urlparse(self.path).path
@@ -364,6 +375,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def read_json(self) -> dict[str, Any]:
         length = int(self.headers.get("Content-Length", "0"))
+        if self.path.startswith("/api/protocol-catalog/") and length > 2 * 1024 * 1024:
+            self.close_connection = True
+            raise protocol.ProtocolError("协议目录请求超过 2 MiB")
         if self.path in ("/api/performance/ble/import", "/api/performance/ble/offline-report", "/api/performance/aggregate-report") and length > 100 * 1024 * 1024:
             self.close_connection = True
             raise protocol.ProtocolError("离线文件请求过大")

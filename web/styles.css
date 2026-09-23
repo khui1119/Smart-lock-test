@@ -2714,6 +2714,8 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
 .cloud-account-actions .button:hover { border-color: var(--accent); }
 .device-bridge-steps { display: grid; gap: 8px; margin: 0; padding-left: 22px; color: var(--muted); }
 .cloud-admin-workspace { display: grid; gap: 16px; }
+#protocolManagementWorkspace textarea { width: 100%; box-sizing: border-box; }
+#protocolPublishedEvidence { max-height: 360px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .cloud-user-panel { display: grid; gap: 20px; padding: 0; overflow: hidden; }
 .cloud-user-header { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 26px 28px 4px; }
 .cloud-user-header h2 { margin: 4px 0 0; font-size: 24px; }.cloud-user-header p { margin: 6px 0 0; color: var(--muted); }

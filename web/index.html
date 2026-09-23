@@ -17,6 +17,8 @@
           <button type="button" id="mqttTab" class="active" data-workspace="mqtt">MQTT 协议自动化</button>
           <button type="button" id="bleTab" data-workspace="ble">BLE 协议自动化</button>
           <button type="button" id="consistencyTab" data-workspace="consistency">BLE/MQTT 一致性</button>
+          <button type="button" id="modelManagementTab" data-workspace="model-management">型号管理</button>
+          <button type="button" id="protocolManagementTab" data-workspace="protocol-management">协议管理</button>
           <button type="button" id="wifiPerformanceTab" data-workspace="wifi-performance">WiFi 性能</button>
           <button type="button" id="blePerformanceTab" data-workspace="ble-performance">蓝牙性能</button>
           <button type="button" id="reportAggregateTab" data-workspace="report-aggregate">报告汇总</button>
@@ -1078,6 +1080,80 @@
         </article>
       </section>
 
+      <section id="modelManagementWorkspace" class="cloud-admin-workspace hidden" aria-labelledby="pageTitle">
+        <article class="panel cloud-user-panel">
+          <header class="cloud-user-header">
+            <div><span class="section-kicker">MODEL MANAGEMENT</span><h2>型号管理</h2><p>维护识别规则与功能支持情况。测试页的快捷入口打开同一管理界面。</p></div>
+            <div class="cloud-user-header-actions"><button id="openDeviceProfilePageDialog" type="button" class="primary">打开型号管理</button></div>
+          </header>
+        </article>
+      </section>
+
+      <section id="protocolManagementWorkspace" class="cloud-admin-workspace hidden" aria-labelledby="pageTitle">
+        <article class="panel cloud-user-panel">
+          <header class="cloud-user-header"><div><span class="section-kicker">PROTOCOL MANAGEMENT</span><h2>协议管理</h2><p>导入协议元数据草稿，核对字段证据与示例后发布不可变版本。</p></div><div class="cloud-user-header-actions"><button type="button" id="protocolCatalogRefresh">刷新目录</button></div></header>
+          <section aria-labelledby="protocolImportTitle" class="cloud-dialog-form">
+            <h3 id="protocolImportTitle">创建协议草稿</h3>
+            <p>文件只在浏览器读取并本地预览。系统不会解析文档内容，也不会将正文发送到服务器。</p>
+            <label>协议文档（可选 .md 或 .txt）<input id="protocolSourceFile" type="file" accept=".md,.txt,text/markdown,text/plain" aria-describedby="protocolSourcePrivacy protocolSourceStatus" /></label>
+            <p id="protocolSourcePrivacy">云端模式也只保存来源引用和你手工填写的字段证据；文档正文只在本机浏览器预览。</p>
+            <output id="protocolSourceStatus" role="status" aria-live="polite">选择文件后会创建未知字段的空白草稿。</output>
+            <details id="protocolLocalPreviewPanel" hidden>
+              <summary>本地文档预览</summary>
+              <label>仅此浏览器可见的文件正文<textarea id="protocolLocalPreview" rows="8" readonly></textarea></label>
+            </details>
+            <label>来源引用<input id="protocolSourceReference" maxlength="160" autocomplete="off" placeholder="如：协议文件名 / 章节" /></label>
+            <button type="button" id="protocolCreateDraft" class="primary">新建空白草稿</button>
+          </section>
+          <p id="protocolCatalogMessage" class="cloud-list-message" role="status" aria-live="polite" aria-atomic="true"></p>
+        </article>
+        <div class="cloud-admin-workspace">
+          <article class="panel" aria-labelledby="protocolDraftListTitle">
+            <h3 id="protocolDraftListTitle">草稿与已发布版本</h3>
+            <h4>草稿</h4><ul id="protocolDraftList" aria-label="协议草稿列表"></ul>
+            <h4>已发布版本</h4><ul id="protocolPublishedList" aria-label="已发布协议版本列表"></ul>
+            <pre id="protocolPublishedEvidence" hidden></pre>
+          </article>
+          <article class="panel" aria-labelledby="protocolEditorTitle">
+            <h3 id="protocolEditorTitle">协议元数据编辑器</h3>
+            <p id="protocolEditorHint">选择一个草稿进行编辑和审核。发布至少需要一个明确声明的请求/预期响应示例。</p>
+            <form id="protocolEditorForm" class="cloud-dialog-form">
+              <fieldset id="protocolFields" disabled>
+                <legend>协议标识</legend>
+                <label>适配器 ID<input id="protocolAdapterId" autocomplete="off" required /></label>
+                <label>传输类型<input id="protocolTransport" autocomplete="off" required /></label>
+                <label>显示名称<input id="protocolDisplayName" autocomplete="off" required /></label>
+                <label>协议版本<input id="protocolVersion" autocomplete="off" required /></label>
+                <details open>
+                  <summary>字段来源与证据状态</summary>
+                  <p>每个字段都需要选择状态并填写可核对的来源；未确认或冲突字段不能发布。</p>
+                  <div id="protocolEvidenceFields"></div>
+                </details>
+                <label>请求 JSON Schema<textarea id="protocolRequestSchema" rows="7" spellcheck="false" required></textarea></label>
+                <label>响应 JSON Schema<textarea id="protocolResponseSchema" rows="7" spellcheck="false" required></textarea></label>
+                <label>声明示例（至少 1 项 JSON；每项包含 request 和 expectedResponse）<textarea id="protocolExamples" rows="9" spellcheck="false"></textarea></label>
+              </fieldset>
+              <div class="cloud-user-header-actions">
+                <button type="submit" id="protocolSaveDraft" disabled>保存草稿</button>
+                <button type="button" id="protocolValidateDraft" disabled>校验草稿</button>
+                <button type="button" id="protocolReviewDraft" class="primary" disabled>审核并确认发布</button>
+                <button type="button" id="protocolPublishDraft" class="primary" disabled hidden>发布版本</button>
+              </div>
+            </form>
+            <section id="protocolReviewPanel" hidden aria-labelledby="protocolReviewTitle">
+              <h4 id="protocolReviewTitle" tabindex="-1">发布前审核</h4>
+              <p id="protocolReviewSummary"></p>
+              <label><input id="protocolConfirmCheckbox" type="checkbox" />我已核对字段证据、请求/响应 Schema、声明示例和来源引用，确认发布此版本。</label>
+              <button type="button" id="protocolConfirmPublish" class="primary" disabled>确认此版本可发布</button>
+            </section>
+            <section id="protocolIssues" role="alert" tabindex="-1" aria-labelledby="protocolIssuesTitle" hidden>
+              <h4 id="protocolIssuesTitle">草稿需要修改</h4><ul id="protocolIssueList"></ul>
+            </section>
+            <output id="protocolEditorMessage" class="status" role="status" aria-live="polite" aria-atomic="true"></output>
+          </article>
+        </div>
+      </section>
+
       <section id="userManagementWorkspace" class="cloud-admin-workspace hidden" aria-labelledby="pageTitle">
         <article class="panel cloud-user-panel" aria-labelledby="cloudUserPanelTitle">
           <header class="cloud-user-header">
@@ -1200,5 +1276,6 @@
     <script type="module" src="/ble-offline-import.mjs"></script>
     <script type="module" src="/report-aggregate.mjs"></script>
     <script type="module" src="/embedded-broker.mjs"></script>
+    <script type="module" src="/protocol-manager.mjs"></script>
   </body>
 </html>
