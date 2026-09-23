@@ -4,6 +4,7 @@ import {
   readBleCaseCatalog,
   saveBleCaseCatalog,
 } from "./ble-case-catalog.mjs";
+import { saveParameterGroup } from "./parameter-groups.mjs";
 
 const byId = (id) => document.getElementById(id);
 
@@ -119,19 +120,45 @@ export function createBleCaseManager({ isBusy, notify, onChanged }) {
       if (!suites.length) throw new Error("请至少选择一套 BLE 自动化方案");
       const capabilities = byId("bleCustomCapabilities").value.split(/[,，\n]/).map((value) => value.trim()).filter(Boolean);
       const caseType = type.value === "workflow" ? "workflow" : "single";
-      const commandFields = caseType === "workflow"
-        ? { workflowSteps: [...steps.querySelectorAll(".workflow-step")].map(readStep) }
-        : {
-            command: bleCaseInput.normalizeCommand(byId("bleCustomCommand").value),
+      const catalog = readBleCaseCatalog();
+      let commandFields;
+      let records;
+      let catalogSaved = false;
+      if (caseType === "workflow") {
+        commandFields = { workflowSteps: [...steps.querySelectorAll(".workflow-step")].map(readStep) };
+      } else {
+        const command = bleCaseInput.normalizeCommand(byId("bleCustomCommand").value);
+        records = await saveParameterGroup({
+          text: byId("bleParameterGroupJson").value,
+          transport: "ble",
+          existingCases: catalog.cases,
+          runOrder: 90000 + catalog.cases.length,
+          baseCase: {
+            title,
+            category: byId("bleCustomCategory").value.trim() || "自定义协议",
+            command,
+            requiredCapabilities: capabilities,
+            dangerous: byId("bleCustomDangerous").checked,
+            allowInvalid: byId("bleCustomAllowInvalid").checked,
+            suites,
+          },
+          save: (cases) => saveBleCaseCatalog({ ...catalog, cases }),
+        });
+        if (records) {
+          catalogSaved = true;
+        } else {
+          commandFields = {
+            command,
             dataHex: bleCaseInput.normalizeHex(byId("bleCustomDataHex").value, "发送 dataHex"),
             expectedStatus: bleCaseInput.normalizeStatus(byId("bleCustomExpectedStatus").value),
             expectedDataHex: bleCaseInput.normalizeHex(byId("bleCustomExpectedDataHex").value, "预期回复 dataHex"),
           };
+        }
+      }
       if (caseType === "workflow" && commandFields.workflowSteps.filter((step) => step.phase === "main").length < 2) {
         throw new Error("BLE 逻辑闭环至少需要两个主流程步骤");
       }
-      const catalog = readBleCaseCatalog();
-      catalog.cases.push({
+      records ||= [{
         id: `custom.ble.${Date.now().toString(36)}.${Math.random().toString(36).slice(2, 8)}`,
         title,
         category: byId("bleCustomCategory").value.trim() || "自定义协议",
@@ -142,11 +169,16 @@ export function createBleCaseManager({ isBusy, notify, onChanged }) {
         allowInvalid: byId("bleCustomAllowInvalid").checked,
         suites,
         runOrder: 90000 + catalog.cases.length,
-      });
-      await saveBleCaseCatalog(catalog);
+      }];
+      if (!catalogSaved) {
+        catalog.cases.push(...records);
+        await saveBleCaseCatalog(catalog);
+      }
       await onChanged();
       dialog.close();
-      notify(`已添加自定义 BLE ${caseType === "workflow" ? "逻辑闭环" : "用例"}：${title}`, "ok");
+      notify(records.length > 1
+        ? `已添加 BLE 参数组：${records.length} 条独立用例`
+        : `已添加自定义 BLE ${caseType === "workflow" ? "逻辑闭环" : "用例"}：${records[0].title}`, "ok");
     } catch (error) {
       notify(error?.message || String(error), "bad");
     } finally {

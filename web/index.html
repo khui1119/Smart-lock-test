@@ -83,6 +83,10 @@
               <label class="json-field">发送 data（JSON；留空表示不发送 data）<textarea id="mqttCustomData" rows="5" placeholder='例如：{"mode":15}'></textarea></label>
               <label class="json-field">预期回复 data 子集（JSON；可不填）<textarea id="mqttCustomExpectedData" rows="5" placeholder='例如：{"state":{"enabled":1}}'></textarea></label>
             </div>
+            <label class="json-field parameter-group-json">多参数组（可选；JSON 数组）
+              <textarea id="mqttParameterGroupJson" rows="6" spellcheck="false" placeholder='[{"label":"名称","data":{},"expectedCode":"明确的六位数字预期"}]'></textarea>
+              <small>最多 50 组。每组都须明确填写 label、data 和协议已定义的六位 expectedCode；留空则沿用上方单条表单。</small>
+            </label>
           </section>
           <section id="mqttWorkflowCaseFields" class="mqtt-workflow-case-fields hidden">
             <div class="workflow-builder-head">
@@ -155,6 +159,10 @@
               <label class="json-field">发送 dataHex（可留空）<textarea id="bleCustomDataHex" rows="5" placeholder="例如 0104AABBCCDD"></textarea></label>
               <label class="json-field">预期回复 dataHex（可留空；填写后精确匹配）<textarea id="bleCustomExpectedDataHex" rows="5"></textarea></label>
             </div>
+            <label class="json-field parameter-group-json">多参数组（可选；JSON 数组）
+              <textarea id="bleParameterGroupJson" rows="6" spellcheck="false" placeholder='[{"label":"名称","dataHex":"","expectedStatus":"明确的 HEX 预期"}]'></textarea>
+              <small>最多 50 组。每组都须明确填写 label、dataHex 和协议已定义的 expectedStatus；留空则沿用上方单条表单。</small>
+            </label>
           </section>
           <section id="bleWorkflowCaseFields" class="mqtt-workflow-case-fields hidden">
             <div class="workflow-builder-head">

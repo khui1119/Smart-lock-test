@@ -50,6 +50,7 @@ import {
 import { customBleCaseMetadata, customBlePreset, customBleWorkflowStepRequest, judgeCustomBleData, loadBleCaseCatalog, readBleCaseCatalog } from "./ble-case-catalog.mjs";
 import { createBleCaseManager } from "./ble-case-manager.mjs";
 import { createGeneratedCaseDraftManager } from "./generated-case-drafts.mjs";
+import { saveParameterGroup } from "./parameter-groups.mjs";
 import { createDeviceProfileManager } from "./device-profile-manager.mjs";
 import { mqttFirmwareTarget } from "./device-profile-domain.mjs";
 import { readMqttConnection, setConnectionParameterSchema } from "./shared-connection-parameters.mjs";
@@ -145,6 +146,7 @@ const fields = {
   mqttCustomExpectedCode: el("mqttCustomExpectedCode"),
   mqttCustomData: el("mqttCustomData"),
   mqttCustomExpectedData: el("mqttCustomExpectedData"),
+  mqttParameterGroupJson: el("mqttParameterGroupJson"),
   mqttCustomProtocolSuite: el("mqttCustomProtocolSuite"),
   mqttCustomAllowInvalid: el("mqttCustomAllowInvalid"),
   mqttCustomDangerous: el("mqttCustomDangerous"),
@@ -649,7 +651,10 @@ async function addCustomMqttCase(event) {
     const suites = ["protocol"];
     if (!suites.length) throw new Error("请至少选择一套 MQTT 自动化方案");
     const caseType = fields.mqttCustomCaseType.value === "workflow" ? "workflow" : "single";
+    const catalog = readMqttCaseCatalog();
     let commandFields;
+    let caseRecords;
+    let catalogSaved = false;
     if (caseType === "workflow") {
       const workflowSteps = readCustomMqttWorkflowSteps();
       if (workflowSteps.filter((step) => step.phase === "main").length < 2) {
@@ -661,24 +666,45 @@ async function addCustomMqttCase(event) {
       };
     } else {
       const cmd = fields.mqttCustomCmd.value.trim();
-      const expectedCode = fields.mqttCustomExpectedCode.value.trim();
       if (!cmd || cmd.length > 64) throw new Error("CMD 必须是 1~64 位非空字符串");
-      if (!/^\d{6}$/.test(expectedCode)) throw new Error("预期 code 必须是 6 位数字字符串");
-      const data = parseCustomMqttJson(fields.mqttCustomData.value, "发送 data");
-      const expectedData = parseCustomMqttJson(fields.mqttCustomExpectedData.value, "预期回复 data");
-      commandFields = {
-        cmd,
-        data: data.value,
-        expectedCode,
-        customExpectedDataConfigured: expectedData.configured,
-        customExpectedData: expectedData.value,
-        dangerous: customMqttCommandIsDangerous(cmd, data.value),
-      };
+      caseRecords = await saveParameterGroup({
+        text: fields.mqttParameterGroupJson.value,
+        transport: "mqtt",
+        existingCases: catalog.cases,
+        runOrder: 90000 + catalog.cases.length,
+        baseCase: {
+          title,
+          category,
+          cmd,
+          dangerous: fields.mqttCustomDangerous.checked,
+          allowInvalid: fields.mqttCustomAllowInvalid.checked,
+          suites,
+        },
+        decorateCase: (record) => ({
+          ...record,
+          dangerous: record.dangerous || customMqttCommandIsDangerous(cmd, record.data),
+        }),
+        save: (cases) => saveMqttCaseCatalog({ ...catalog, cases }),
+      });
+      if (caseRecords) {
+        catalogSaved = true;
+      } else {
+        const expectedCode = fields.mqttCustomExpectedCode.value.trim();
+        if (!/^\d{6}$/.test(expectedCode)) throw new Error("预期 code 必须是 6 位数字字符串");
+        const data = parseCustomMqttJson(fields.mqttCustomData.value, "发送 data");
+        const expectedData = parseCustomMqttJson(fields.mqttCustomExpectedData.value, "预期回复 data");
+        commandFields = {
+          cmd,
+          data: data.value,
+          expectedCode,
+          customExpectedDataConfigured: expectedData.configured,
+          customExpectedData: expectedData.value,
+          dangerous: customMqttCommandIsDangerous(cmd, data.value),
+        };
+      }
     }
-    const catalog = readMqttCaseCatalog();
-    const id = `custom.mqtt.${Date.now().toString(36)}.${Math.random().toString(36).slice(2, 8)}`;
-    catalog.cases.push({
-      id,
+    caseRecords ||= [{
+      id: `custom.mqtt.${Date.now().toString(36)}.${Math.random().toString(36).slice(2, 8)}`,
       title,
       category,
       caseType,
@@ -687,13 +713,18 @@ async function addCustomMqttCase(event) {
       allowInvalid: fields.mqttCustomAllowInvalid.checked,
       suites,
       runOrder: 90000 + catalog.cases.length,
-    });
-    await saveMqttCaseCatalog(catalog);
+    }];
+    if (!catalogSaved) {
+      catalog.cases.push(...caseRecords);
+      await saveMqttCaseCatalog(catalog);
+    }
     applyMqttCaseCatalog();
     renderCases();
     updateAutomationModeUi();
     closeCustomMqttCaseDialog();
-    setStatus(`已添加自定义 MQTT ${caseType === "workflow" ? "逻辑闭环" : "用例"}：${title}`, "ok");
+    setStatus(caseRecords.length > 1
+      ? `已添加 MQTT 参数组：${caseRecords.length} 条独立用例`
+      : `已添加自定义 MQTT ${caseType === "workflow" ? "逻辑闭环" : "用例"}：${caseRecords[0].title}`, "ok");
   } catch (error) {
     setStatus(error?.message || String(error), "bad");
   }
