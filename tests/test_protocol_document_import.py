@@ -1,8 +1,12 @@
 from automation.protocol_catalog import ProtocolCatalog, import_draft, validate_draft
 from automation.protocol_document_import import extract_protocol_document
+import base64
+from io import BytesIO
 from pathlib import Path
+import zipfile
 
 import pytest
+from automation.protocol_catalog_service import empty_document, operate
 
 
 def test_extracts_schema_examples_candidates_and_conflicts():
@@ -237,3 +241,68 @@ def test_general_data_requiredness_is_preserved_and_get_config_difference_is_evi
     assert data["required"] is True
     assert "行 5" in data["source"] and "行 7" in issue["source"]
     assert conflict_evidence["status"] == "conflict"
+
+
+def _docx(xml: bytes) -> bytes:
+    stream = BytesIO()
+    with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("word/document.xml", xml)
+    return stream.getvalue()
+
+
+def test_docx_is_parsed_offline_with_paragraph_and_table_text_and_source_lines():
+    xml = '''<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Overseas MQTT protocol V2.3</w:t></w:r></w:p>
+<w:p><w:pPr><w:pStyle w:val="标题2"/></w:pPr><w:r><w:t>Topic rules</w:t></w:r></w:p>
+<w:p><w:r><w:t>Command request access_device/v1/cmd/{uuid}</w:t></w:r></w:p>
+<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Parameter</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Required</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>2.1 getConfig</w:t></w:r></w:p>
+<w:tbl>
+<w:tr><w:tc><w:p><w:r><w:t>参数名</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>说明</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>类型</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>必须</w:t></w:r></w:p></w:tc></w:tr>
+<w:tr><w:tc><w:p><w:r><w:t>page</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>页码</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Int</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>是</w:t></w:r></w:p></w:tc></w:tr>
+</w:tbl>
+<w:tbl>
+<w:tr><w:tc><w:p><w:r><w:t>code</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>信息</w:t></w:r></w:p></w:tc></w:tr>
+<w:tr><w:tc><w:p><w:r><w:t>200000</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>参数异常</w:t></w:r></w:p></w:tc></w:tr>
+</w:tbl>
+<w:p><w:r><w:t>{&quot;cmd&quot;:&quot;getConfig&quot;,&quot;serialNo&quot;:&quot;a&quot;}</w:t></w:r></w:p>
+<w:p><w:r><w:t>{&quot;cmd&quot;:&quot;getConfig&quot;,&quot;serialNo&quot;:&quot;a&quot;,&quot;code&quot;:&quot;000000&quot;}</w:t></w:r></w:p>
+<w:p><w:r><w:t>serialNo</w:t><w:tab/><w:t>yes</w:t></w:r></w:p>
+</w:body></w:document>'''.encode("utf-8")
+    result = extract_protocol_document("sample.docx", _docx(xml))
+    assert result["fields"]["version"] == "2.3"
+    assert result["fields"]["mqttDetails"]["topics"]["commandRequest"]["value"] == "access_device/v1/cmd/{uuid}"
+    assert result["fields"]["mqttDetails"]["topics"]["commandRequest"]["source"] == "sample.docx 行 3"
+    assert any(item["command"] == "getConfig" for item in result["fields"]["features"])
+    details = result["fields"]["mqttDetails"]
+    assert any(item["name"] == "page" and item["scope"] == "getConfig"
+               for item in details["requestParameters"])
+    assert any(item["code"] == "200000" and item["scope"] == "getConfig"
+               for item in details["resultCodes"])
+    assert [item["request"]["cmd"] for item in result["examples"]] == ["getConfig"]
+    assert "Parameter | Required" in result["documentPreview"]
+    assert "| 参数名 | 说明 | 类型 | 必须 |" in result["documentPreview"]
+    assert "# Overseas MQTT protocol V2.3" in result["documentPreview"]
+    assert "serialNo\tyes" in result["documentPreview"]
+
+
+def test_docx_preview_accepts_bounded_base64_without_persisting_original():
+    payload = _docx(b'''<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+<w:p><w:r><w:t>Overseas MQTT V2.0</w:t></w:r></w:p>
+</w:body></w:document>''')
+    encoded = base64.b64encode(payload).decode("ascii")
+    document, response = operate(empty_document(), "preview-document", {
+        "sourceReference": "sample.docx", "documentBase64": encoded,
+    })
+    assert document["revision"] == 0
+    assert response["extraction"]["documentPreview"] == "Overseas MQTT V2.0"
+
+
+def test_legacy_doc_and_oversized_expanded_docx_are_rejected():
+    with pytest.raises(ValueError, match="另存为 .docx"):
+        extract_protocol_document("legacy.doc", b"not a supported Word file")
+    bomb = _docx(b"<w:document>" + b" " * (8 * 1024 * 1024) + b"</w:document>")
+    assert len(bomb) < 2 * 1024 * 1024
+    with pytest.raises(ValueError, match="解压内容超过安全上限"):
+        extract_protocol_document("bomb.docx", bomb)

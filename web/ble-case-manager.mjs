@@ -216,7 +216,7 @@ export function createBleCaseManager({ isBusy, notify, onChanged }) {
 
   button.addEventListener("click", () => {
     if (isBusy()) return notify("请先停止当前任务再新增用例", "warn");
-    reset(); renderManager(); dialog.showModal(); byId("bleCustomTitle").focus();
+    reset(); renderManager(); dialog.showModal(); dialog.querySelector("[data-generated-case-draft-panel] summary")?.focus();
   });
   byId("bleCloseCustomCaseDialog").addEventListener("click", () => dialog.close());
   byId("bleCancelCustomCaseDialog").addEventListener("click", () => dialog.close());

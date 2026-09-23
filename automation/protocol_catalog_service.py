@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import base64
+import binascii
 import threading
 from pathlib import Path
 from typing import Any
@@ -72,7 +74,21 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, mode
         from automation.protocol_document_import import extract_protocol_document
         source = str(body.get("sourceReference") or "")
         content = body.get("documentText")
-        if not isinstance(content, str) or len(content.encode("utf-8")) > 2 * 1024 * 1024:
+        encoded = body.get("documentBase64")
+        if encoded is not None:
+            max_encoded = 4 * ((2 * 1024 * 1024 + 2) // 3)
+            if content is not None or not isinstance(encoded, str) or not encoded or len(encoded) % 4 or len(encoded) > max_encoded:
+                raise CatalogError("DOCX 文件无效或超过 2 MiB")
+            padding = len(encoded) - len(encoded.rstrip("="))
+            if len(encoded) // 4 * 3 - padding > 2 * 1024 * 1024:
+                raise CatalogError("DOCX 文件不能超过 2 MiB")
+            try:
+                content = base64.b64decode(encoded, validate=True)
+            except (ValueError, binascii.Error) as exc:
+                raise CatalogError("DOCX Base64 编码无效") from exc
+            if len(content) > 2 * 1024 * 1024:
+                raise CatalogError("DOCX 文件不能超过 2 MiB")
+        elif not isinstance(content, str) or len(content.encode("utf-8")) > 2 * 1024 * 1024:
             raise CatalogError("协议文档必须是 2 MiB 以内的 UTF-8 文本")
         return document, {"ok": True, "extraction": extract_protocol_document(source, content)}
     if action not in {"import", "edit", "confirm", "publish", "bind", "unbind"}:

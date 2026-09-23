@@ -386,7 +386,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def read_json(self) -> dict[str, Any]:
         length = int(self.headers.get("Content-Length", "0"))
-        if self.path.startswith(("/api/protocol-catalog/", "/api/generated-case-drafts/")) and length > 2 * 1024 * 1024:
+        if self.path == "/api/protocol-catalog/preview-document" and length > 3 * 1024 * 1024:
+            self.close_connection = True
+            raise protocol.ProtocolError("协议文档预览请求超过 3 MiB")
+        if self.path.startswith(("/api/protocol-catalog/", "/api/generated-case-drafts/")) and self.path != "/api/protocol-catalog/preview-document" and length > 2 * 1024 * 1024:
             self.close_connection = True
             raise protocol.ProtocolError("协议或用例草稿请求超过 2 MiB")
         if self.path in ("/api/performance/ble/import", "/api/performance/ble/offline-report", "/api/performance/aggregate-report") and length > 100 * 1024 * 1024:

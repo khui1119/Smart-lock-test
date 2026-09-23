@@ -1043,6 +1043,11 @@ span {
   max-height: calc(100vh - 42px);
 }
 
+.mqtt-custom-case-form > .mqtt-case-dialog-head,
+.mqtt-custom-case-form > .mqtt-case-dialog-foot { flex: none; }
+.case-dialog-scroll { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.case-management-heading { margin: 20px 16px 0; font-size: 16px; }
+
 .mqtt-case-dialog-head,
 .mqtt-case-dialog-foot {
   display: flex;
@@ -2764,7 +2769,10 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
 .device-bridge-steps { display: grid; gap: 8px; margin: 0; padding-left: 22px; color: var(--muted); }
 .cloud-admin-workspace { display: grid; gap: 16px; }
 #protocolManagementWorkspace textarea { width: 100%; box-sizing: border-box; }
-#protocolSourceDialog { width: min(620px, calc(100% - 28px)); }
+#protocolSourceDialog { width: min(620px, calc(100% - 28px)); max-height: min(90vh, 1000px); overflow-y: auto; }
+#protocolSourceDialog .cloud-dialog-form > header,
+#protocolEditorDialog .protocol-editor-header { position: sticky; top: 0; z-index: 2; margin: -24px -24px 0; padding: 36px 24px 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
+#protocolSourceDialog .cloud-dialog-form > header { padding-top: 32px; }
 #protocolSourceDialog #protocolManualSourceFields { display: grid; gap: 12px; }
 #protocolSourceDialog #protocolSourceFileLabel[hidden] { display: none; }
 #protocolSourceDialog #protocolManualSourceFields[hidden] { display: none; }
@@ -2784,7 +2792,7 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
 .protocol-editor-header { align-items: flex-start; }
 .protocol-editor-header h2 { margin: 2px 0 0; }
 .protocol-editor-header p { margin: 6px 0 0; color: var(--muted); }
-.protocol-editor-header .dialog-close { min-width: 68px; white-space: nowrap; flex: 0 0 auto; }
+.protocol-editor-header .dialog-close { white-space: nowrap; flex: 0 0 auto; }
 .protocol-editor-content .cloud-dialog-form { padding: 0; }
 .protocol-editor-content #protocolFields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .protocol-editor-content #protocolFields > :not(label) { grid-column: 1 / -1; }
@@ -2822,10 +2830,18 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
   #protocolPublishedEvidence { margin-right: 20px; margin-left: 20px; }
   #protocolEditorDialog { width: calc(100% - 16px); max-height: 94vh; }
   .protocol-editor-content { padding: 20px; }
+  #protocolEditorDialog .protocol-editor-header { margin: -20px -20px 0; padding: 32px 20px 12px; }
   .protocol-editor-content #protocolFields { grid-template-columns: 1fr; }
   .protocol-editor-content .cloud-user-header-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .protocol-editor-content #protocolEvidenceFields fieldset { grid-template-columns: 1fr; }
   .protocol-editor-content #protocolEvidenceFields label:first-of-type { grid-column: auto; }
+}
+@media (max-width: 620px) {
+  .mqtt-custom-case-form > .mqtt-case-dialog-head { align-items: flex-start; flex-direction: row; }
+  .mqtt-custom-case-form > .mqtt-case-dialog-head .dialog-close { flex: none; }
+}
+@media (max-width: 600px) {
+  #protocolSourceDialog .cloud-dialog-form > header { margin: -20px -20px 0; padding: 28px 20px 12px; }
 }
 .cloud-user-panel { display: grid; gap: 20px; padding: 0; overflow: hidden; }
 .cloud-user-header { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 26px 28px 4px; }

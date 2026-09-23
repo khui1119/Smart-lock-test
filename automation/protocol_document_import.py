@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import json
 import re
+import zipfile
+import zlib
+import xml.etree.ElementTree as ET
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +16,135 @@ _COMMAND = re.compile(r"\b(getConfig|setConfig|getPermission|insertPermission|de
 _DANGEROUS = {"control", "upgradeFirmware", "clearPermission"}
 _EVENTS = {"connect", "alarm", "access", "breakLink"}
 _TOPIC_KEYS = ("commandRequest", "commandResponse", "eventRequest", "eventResponse")
+_MAX_DOCX_BYTES = 2 * 1024 * 1024
+_MAX_DOCX_XML_BYTES = 8 * 1024 * 1024
+_MAX_DOCX_TEXT_BYTES = 2 * 1024 * 1024
+_WORD_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+
+def _docx_text(content: bytes) -> str:
+    if len(content) > _MAX_DOCX_BYTES:
+        raise ValueError("DOCX 文件不能超过 2 MiB")
+    try:
+        with zipfile.ZipFile(BytesIO(content)) as archive:
+            infos = archive.infolist()
+            if len(infos) > 4096 or sum(item.file_size for item in infos) > _MAX_DOCX_XML_BYTES:
+                raise ValueError("DOCX 解压内容超过安全上限")
+            documents = [item for item in infos if item.filename == "word/document.xml"]
+            if len(documents) != 1:
+                raise ValueError("DOCX 缺少唯一的 word/document.xml")
+            info = documents[0]
+            if info.flag_bits & 1 or info.file_size > _MAX_DOCX_XML_BYTES:
+                raise ValueError("DOCX 文档 XML 无效或超过安全上限")
+            with archive.open(info) as stream:
+                xml = stream.read(_MAX_DOCX_XML_BYTES + 1)
+            if len(xml) > _MAX_DOCX_XML_BYTES:
+                raise ValueError("DOCX 文档 XML 超过安全上限")
+            root = ET.fromstring(xml)
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, ET.ParseError, OSError, RuntimeError,
+            EOFError, NotImplementedError, zlib.error) as exc:
+        raise ValueError("DOCX 文件损坏或格式无效") from exc
+
+    def paragraph(node: ET.Element) -> str:
+        parts = []
+        for item in node.iter():
+            if item.tag == _WORD_NS + "t":
+                parts.append(item.text or "")
+            elif item.tag == _WORD_NS + "tab":
+                parts.append("\t")
+            elif item.tag in {_WORD_NS + "br", _WORD_NS + "cr"}:
+                parts.append("\n")
+        return "".join(parts).strip()
+
+    def heading_level(node: ET.Element) -> int | None:
+        properties = node.find(_WORD_NS + "pPr")
+        if properties is None:
+            return None
+        style = properties.find(_WORD_NS + "pStyle")
+        value = style.attrib.get(_WORD_NS + "val", "") if style is not None else ""
+        match = re.fullmatch(r"(?i)(?:heading|标题)\s*([1-6])", value)
+        if match:
+            return int(match.group(1))
+        outline = properties.find(_WORD_NS + "outlineLvl")
+        if outline is not None:
+            try:
+                level = int(outline.attrib[_WORD_NS + "val"])
+                if 0 <= level <= 5:
+                    return level + 1
+            except (KeyError, ValueError):
+                pass
+        return None
+
+    body = root.find(_WORD_NS + "body")
+    if body is None:
+        raise ValueError("DOCX 缺少正文")
+    output = []
+    for child in body:
+        if child.tag == _WORD_NS + "p":
+            value = paragraph(child)
+            if value:
+                level = heading_level(child)
+                output.append(("#" * level + " " + value) if level else value)
+        elif child.tag == _WORD_NS + "tbl":
+            rows = []
+            for row in child.findall(_WORD_NS + "tr"):
+                cells = []
+                for cell in row.findall(_WORD_NS + "tc"):
+                    value = " / ".join(filter(None, (paragraph(p) for p in cell.findall(_WORD_NS + "p"))))
+                    cells.append(re.sub(r"\s+", " ", value).strip())
+                if any(cells):
+                    rows.append(cells)
+            columns = len(rows[0]) if rows else 0
+            markdown_table = (len(rows) > 1 and columns > 1
+                              and all(len(row) == columns for row in rows)
+                              and all("|" not in cell for row in rows for cell in row)
+                              and all(cell for cell in rows[0]))
+            if markdown_table:
+                output.append("| " + " | ".join(rows[0]) + " |")
+                output.append("| " + " | ".join("---" for _ in range(columns)) + " |")
+                output.extend("| " + " | ".join(row) + " |" for row in rows[1:])
+            else:
+                output.extend(" | ".join(row) for row in rows)
+            if rows:
+                output.append("")
+
+    # Word stores many JSON examples as styled paragraphs instead of code fences.
+    # Only fence sequences that the standard JSON decoder confirms are complete objects.
+    marked = []
+    index = 0
+    decoder = json.JSONDecoder()
+    while index < len(output):
+        if not output[index].lstrip().startswith("{"):
+            marked.append(output[index])
+            index += 1
+            continue
+        parts = []
+        found = False
+        for end_index in range(index, min(index + 200, len(output))):
+            line = output[end_index]
+            if end_index > index and (line.startswith("#") or line.startswith("|")
+                                      or line.startswith("```")):
+                break
+            parts.append(line)
+            candidate = "\n".join(parts)
+            try:
+                value, consumed = decoder.raw_decode(candidate)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(value, dict) and not candidate[consumed:].strip():
+                marked.extend(("```json", candidate, "```"))
+                index = end_index + 1
+                found = True
+                break
+        if not found:
+            marked.append(output[index])
+            index += 1
+    text = "\n".join(marked)
+    if len(text.encode("utf-8")) > _MAX_DOCX_TEXT_BYTES:
+        raise ValueError("DOCX 提取文本超过 2 MiB")
+    if not text.strip():
+        raise ValueError("DOCX 中没有可读取的正文")
+    return text
 
 
 def _source(filename: str) -> str:
@@ -268,9 +401,20 @@ def _extract_details(source: str, text: str, issues: list[dict[str, Any]]) -> di
             "responseParameters": response_parameters, "resultCodes": result_codes}
 
 
-def extract_protocol_document(source_reference: str, text: str) -> dict[str, Any]:
-    """Extract an import payload plus conservative review candidates from UTF-8 text."""
+def extract_protocol_document(source_reference: str, text: str | bytes) -> dict[str, Any]:
+    """Extract a review draft from UTF-8 text or a locally supplied DOCX archive."""
     source = _source(source_reference)
+    suffix = Path(source).suffix.lower()
+    preview = None
+    if suffix == ".doc":
+        raise ValueError("旧版 .doc 无法可靠离线解析；请另存为 .docx 后导入")
+    if isinstance(text, bytes):
+        if suffix != ".docx":
+            raise ValueError("仅支持 .docx 二进制文档")
+        text = _docx_text(text)
+        preview = text
+    elif suffix == ".docx":
+        raise ValueError("DOCX 文档内容无效；请使用 .docx 文件导入")
     if not isinstance(text, str) or "MQTT" not in text[:500].upper():
         raise ValueError("首版只支持含 MQTT 标识的 Markdown 协议文档")
     overseas = "海外锁" in text[:500]
@@ -394,8 +538,11 @@ def extract_protocol_document(source_reference: str, text: str) -> dict[str, Any
             break
 
     fields["mqttDetails"] = mqtt_details
-    return {"sourceReference": source, "fields": fields, "fieldEvidence": evidence,
-            "examples": examples, "issues": issues}
+    result = {"sourceReference": source, "fields": fields, "fieldEvidence": evidence,
+              "examples": examples, "issues": issues}
+    if preview is not None:
+        result["documentPreview"] = preview
+    return result
 
 
 def parse_protocol_document(source_reference: str, text: str) -> dict[str, Any]:

@@ -445,23 +445,36 @@ async function readSourceFile(file) {
     setStatus(byId("protocolSourceStatus"), "协议目录尚未连接，请刷新目录并确认服务已更新。", "error"); return;
   }
   const extension = file.name.split(".").pop()?.toLowerCase();
-  if (!["md", "txt"].includes(extension)) {
-    setStatus(byId("protocolSourceStatus"), "只支持 .md 或 .txt 文档。", "error"); return;
+  if (!["md", "txt", "docx"].includes(extension)) {
+    setStatus(byId("protocolSourceStatus"), extension === "doc"
+      ? "旧版 .doc 无法可靠离线解析，请另存为 .docx 后导入。"
+      : "只支持 .md、.txt 或 .docx 文档。", "error"); return;
   }
   if (file.size > 2 * 1024 * 1024) {
     setStatus(byId("protocolSourceStatus"), "本地预览文件不能超过 2 MiB。", "error"); return;
   }
   try {
-    const localText = await file.text();
-    byId("protocolLocalPreview").value = localText;
-    byId("protocolLocalPreviewPanel").hidden = false;
-    byId("protocolSourceReference").value = file.name;
     if (globalThis.SMARTLOCK_CLOUD) throw new Error("云端暂不接收协议文档；请在本机服务导入并审核。");
+    const body = { sourceReference: file.name };
+    if (extension === "docx") {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      let binary = "";
+      for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+      }
+      body.documentBase64 = btoa(binary);
+    } else {
+      body.documentText = await file.text();
+    }
     setStatus(byId("protocolSourceStatus"), "本机服务正在离线提取文档…", "info");
-    const preview = await request("/api/protocol-catalog/preview-document", { sourceReference: file.name, documentText: localText });
+    const preview = await request("/api/protocol-catalog/preview-document", body);
     const extracted = preview.extraction;
     if (!extracted?.fields || !extracted?.fieldEvidence || !Array.isArray(extracted?.examples)) throw new Error("文档提取响应无效");
-    const result = await mutate("import", extracted);
+    const { documentPreview, ...importPayload } = extracted;
+    const result = await mutate("import", importPayload);
+    byId("protocolLocalPreview").value = extension === "docx" ? documentPreview || "" : body.documentText;
+    byId("protocolLocalPreviewPanel").hidden = false;
+    byId("protocolSourceReference").value = file.name;
     state.selectedDraftId = result.draftId;
     selectDraft(result.draftId);
     byId("protocolSourceDialog").close();

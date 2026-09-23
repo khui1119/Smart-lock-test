@@ -474,7 +474,7 @@ function openCustomMqttCaseDialog() {
   }
   resetCustomMqttCaseForm();
   fields.mqttCustomCaseDialog.showModal();
-  fields.mqttCustomTitle.focus();
+  fields.mqttCustomCaseDialog.querySelector("[data-generated-case-draft-panel] summary")?.focus();
 }
 
 function closeCustomMqttCaseDialog() {
