@@ -1125,12 +1125,15 @@ def test_report_exports_do_not_open_windows_automatically_and_keep_links():
     app_js = (root / "web" / "app.js").read_text(encoding="utf-8")
     consistency = (root / "web" / "consistency.mjs").read_text(encoding="utf-8")
     performance = (root / "web" / "performance.mjs").read_text(encoding="utf-8")
+    styles = (root / "web" / "styles.css").read_text(encoding="utf-8")
     assert "window.open" not in app_js and "location.replace(response.viewUrl)" not in app_js
     assert "window.open" not in consistency and "location.replace(result.viewUrl)" not in consistency
+    assert "if (preview)" not in consistency
     assert "window.open" not in performance
     assert 'link.textContent = "打开 HTML 报告"' in app_js
     assert '"HTML", result.html' in consistency
     assert "showExportedReport(output" in performance
+    assert "#sentPayload {\n  background: #f3f5f6;\n  color: #000;\n}" in styles
 
 
 def test_html_report_is_read_only_static_preview():

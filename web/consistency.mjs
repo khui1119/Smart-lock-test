@@ -123,7 +123,7 @@ async function exportReport() {
       const name = String(path || "").split(/[\\/]/).at(-1);
       return `<a href="${String(path).startsWith("/reports/") ? path : `/reports/${encodeURIComponent(name)}`}" target="_blank" rel="noopener" ${label === "HTML" ? "" : "download"}>${label} 报告</a>`;
     }).join(" · ");
-  } catch (error) { if (preview) preview.close(); byId("consistencyMessage").textContent = `导出失败：${error.message}`; }
+  } catch (error) { byId("consistencyMessage").textContent = `导出失败：${error.message}`; }
   finally { byId("consistencyExport").disabled = !records.length; }
 }
 
