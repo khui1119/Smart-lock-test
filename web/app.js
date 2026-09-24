@@ -320,6 +320,9 @@ function bindActions() {
   fields.mqttAddWorkflowCleanupStep.addEventListener("click", () => appendCustomMqttWorkflowStep("cleanup"));
   fields.mqttCustomCaseDialog.addEventListener("click", closeCustomMqttDialogFromBackdrop);
   fields.mqttCustomCaseForm.addEventListener("submit", addCustomMqttCase);
+  window.addEventListener("platform-case-management-edit", (event) => {
+    if (event.detail?.transport === "mqtt") editCustomMqttCase(event.detail.caseId);
+  });
   fields.mqttDeleteCase.addEventListener("click", deleteSelectedMqttCase);
   fields.mqttRestoreCase.addEventListener("click", restoreSelectedMqttCase);
   bindPersistentFields(persistentPageFields());
@@ -487,6 +490,9 @@ function closeCustomMqttDialogFromBackdrop(event) {
 
 function resetCustomMqttCaseForm() {
   fields.mqttCustomCaseForm.reset();
+  delete fields.mqttCustomCaseForm.dataset.editingCaseId;
+  fields.mqttCustomCaseForm.querySelector('[type="submit"]').textContent = "添加用例";
+  fields.mqttCustomCaseDialog.querySelector(".case-management-heading").textContent = "手动新增用例";
   fields.mqttCustomCategory.value = "自定义协议";
   fields.mqttCustomExpectedCode.value = "000000";
   fields.mqttCustomProtocolSuite.checked = true;
@@ -495,6 +501,32 @@ function resetCustomMqttCaseForm() {
   fields.mqttWorkflowSteps.innerHTML = "";
   appendCustomMqttWorkflowStep("main", { label: "主流程步骤 1" });
   appendCustomMqttWorkflowStep("main", { label: "主流程步骤 2" });
+  updateCustomMqttCaseTypeUi();
+}
+
+function editCustomMqttCase(caseId) {
+  const record = readMqttCaseCatalog().cases.find((item) => item.id === caseId);
+  if (!record) { setStatus(`未找到 MQTT 手动用例：${caseId}`, "bad"); return; }
+  resetCustomMqttCaseForm();
+  fields.mqttCustomCaseForm.dataset.editingCaseId = caseId;
+  fields.mqttCustomCaseForm.querySelector('[type="submit"]').textContent = "保存修改";
+  fields.mqttCustomCaseDialog.querySelector(".case-management-heading").textContent = "编辑手动用例";
+  fields.mqttCustomTitle.value = record.title || "";
+  fields.mqttCustomCategory.value = record.category || "自定义协议";
+  fields.mqttCustomDangerous.checked = Boolean(record.dangerous);
+  fields.mqttCustomAllowInvalid.checked = Boolean(record.allowInvalid);
+  fields.mqttCustomCaseType.value = record.caseType === "workflow" ? "workflow" : "single";
+  if (record.caseType === "workflow") {
+    fields.mqttWorkflowSteps.replaceChildren();
+    (record.workflowSteps || []).forEach((step) => appendCustomMqttWorkflowStep(step.phase || "main", step));
+  } else {
+    fields.mqttCustomCmd.value = record.cmd || "";
+    fields.mqttCustomExpectedCode.value = record.expectedCode || "000000";
+    fields.mqttCustomData.value = record.data == null ? "" : JSON.stringify(record.data, null, 2);
+    fields.mqttCustomExpectedData.value = record.customExpectedDataConfigured
+      ? JSON.stringify(record.customExpectedData, null, 2) : "";
+    fields.mqttParameterGroupJson.value = "";
+  }
   updateCustomMqttCaseTypeUi();
 }
 
@@ -652,6 +684,9 @@ async function addCustomMqttCase(event) {
     if (!suites.length) throw new Error("请至少选择一套 MQTT 自动化方案");
     const caseType = fields.mqttCustomCaseType.value === "workflow" ? "workflow" : "single";
     const catalog = readMqttCaseCatalog();
+    const editingId = fields.mqttCustomCaseForm.dataset.editingCaseId;
+    const original = editingId ? catalog.cases.find((item) => item.id === editingId) : null;
+    if (editingId && !original) throw new Error("正在编辑的 MQTT 用例已不存在，请重新打开后再试");
     let commandFields;
     let caseRecords;
     let catalogSaved = false;
@@ -667,7 +702,7 @@ async function addCustomMqttCase(event) {
     } else {
       const cmd = fields.mqttCustomCmd.value.trim();
       if (!cmd || cmd.length > 64) throw new Error("CMD 必须是 1~64 位非空字符串");
-      caseRecords = await saveParameterGroup({
+      caseRecords = editingId ? null : await saveParameterGroup({
         text: fields.mqttParameterGroupJson.value,
         transport: "mqtt",
         existingCases: catalog.cases,
@@ -704,7 +739,8 @@ async function addCustomMqttCase(event) {
       }
     }
     caseRecords ||= [{
-      id: `custom.mqtt.${Date.now().toString(36)}.${Math.random().toString(36).slice(2, 8)}`,
+      ...(original || {}),
+      id: original?.id || `custom.mqtt.${Date.now().toString(36)}.${Math.random().toString(36).slice(2, 8)}`,
       title,
       category,
       caseType,
@@ -712,17 +748,18 @@ async function addCustomMqttCase(event) {
       dangerous: fields.mqttCustomDangerous.checked || commandFields.dangerous,
       allowInvalid: fields.mqttCustomAllowInvalid.checked,
       suites,
-      runOrder: 90000 + catalog.cases.length,
+      runOrder: original?.runOrder ?? 90000 + catalog.cases.length,
     }];
     if (!catalogSaved) {
-      catalog.cases.push(...caseRecords);
+      if (original) catalog.cases = catalog.cases.map((item) => item.id === editingId ? caseRecords[0] : item);
+      else catalog.cases.push(...caseRecords);
       await saveMqttCaseCatalog(catalog);
     }
     applyMqttCaseCatalog();
     renderCases();
     updateAutomationModeUi();
     closeCustomMqttCaseDialog();
-    setStatus(caseRecords.length > 1
+    setStatus(editingId ? `已更新自定义 MQTT 用例：${caseRecords[0].title}` : caseRecords.length > 1
       ? `已添加 MQTT 参数组：${caseRecords.length} 条独立用例`
       : `已添加自定义 MQTT ${caseType === "workflow" ? "逻辑闭环" : "用例"}：${caseRecords[0].title}`, "ok");
   } catch (error) {

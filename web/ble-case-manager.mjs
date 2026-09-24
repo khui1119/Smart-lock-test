@@ -71,6 +71,32 @@ export function createBleCaseManager({ isBusy, notify, onChanged }) {
   const steps = byId("bleWorkflowSteps");
   let sourceCases = [];
 
+  function editCase(caseId) {
+    const record = readBleCaseCatalog().cases.find((item) => item.id === caseId);
+    if (!record) return notify(`未找到 BLE 手动用例：${caseId}`, "bad");
+    reset();
+    form.dataset.editingCaseId = caseId;
+    byId("bleAddCustomCase").textContent = "保存修改";
+    dialog.querySelector(".case-management-heading").textContent = "编辑手动用例";
+    byId("bleCustomTitle").value = record.title || "";
+    byId("bleCustomCategory").value = record.category || "自定义协议";
+    byId("bleCustomCapabilities").value = (record.requiredCapabilities || []).join(", ");
+    byId("bleCustomDangerous").checked = Boolean(record.dangerous);
+    byId("bleCustomAllowInvalid").checked = Boolean(record.allowInvalid);
+    type.value = record.caseType === "workflow" ? "workflow" : "single";
+    if (record.caseType === "workflow") {
+      steps.replaceChildren();
+      (record.workflowSteps || []).forEach((step) => steps.appendChild(stepCard(step.phase || "main", step)));
+    } else {
+      byId("bleCustomCommand").value = record.command == null ? "" : Number(record.command).toString(16).padStart(2, "0").toUpperCase();
+      byId("bleCustomDataHex").value = record.dataHex || "";
+      byId("bleCustomExpectedStatus").value = String(record.expectedStatus || "00").replace(/^0x/i, "");
+      byId("bleCustomExpectedDataHex").value = record.expectedDataHex || "";
+      byId("bleParameterGroupJson").value = "";
+    }
+    setTypeUi();
+  }
+
   function setTypeUi() {
     const workflowMode = type.value === "workflow";
     single.classList.toggle("hidden", workflowMode);
@@ -79,6 +105,9 @@ export function createBleCaseManager({ isBusy, notify, onChanged }) {
 
   function reset() {
     form.reset();
+    delete form.dataset.editingCaseId;
+    byId("bleAddCustomCase").textContent = "添加用例";
+    dialog.querySelector(".case-management-heading").textContent = "手动新增用例";
     byId("bleCustomCategory").value = "自定义协议";
     byId("bleCustomExpectedStatus").value = "00";
     byId("bleCustomProtocolSuite").checked = true;
@@ -121,6 +150,9 @@ export function createBleCaseManager({ isBusy, notify, onChanged }) {
       const capabilities = byId("bleCustomCapabilities").value.split(/[,，\n]/).map((value) => value.trim()).filter(Boolean);
       const caseType = type.value === "workflow" ? "workflow" : "single";
       const catalog = readBleCaseCatalog();
+      const editingId = form.dataset.editingCaseId;
+      const original = editingId ? catalog.cases.find((item) => item.id === editingId) : null;
+      if (editingId && !original) throw new Error("正在编辑的 BLE 用例已不存在，请重新打开后再试");
       let commandFields;
       let records;
       let catalogSaved = false;
@@ -128,7 +160,7 @@ export function createBleCaseManager({ isBusy, notify, onChanged }) {
         commandFields = { workflowSteps: [...steps.querySelectorAll(".workflow-step")].map(readStep) };
       } else {
         const command = bleCaseInput.normalizeCommand(byId("bleCustomCommand").value);
-        records = await saveParameterGroup({
+        records = editingId ? null : await saveParameterGroup({
           text: byId("bleParameterGroupJson").value,
           transport: "ble",
           existingCases: catalog.cases,
@@ -159,7 +191,8 @@ export function createBleCaseManager({ isBusy, notify, onChanged }) {
         throw new Error("BLE 逻辑闭环至少需要两个主流程步骤");
       }
       records ||= [{
-        id: `custom.ble.${Date.now().toString(36)}.${Math.random().toString(36).slice(2, 8)}`,
+        ...(original || {}),
+        id: original?.id || `custom.ble.${Date.now().toString(36)}.${Math.random().toString(36).slice(2, 8)}`,
         title,
         category: byId("bleCustomCategory").value.trim() || "自定义协议",
         caseType,
@@ -168,15 +201,16 @@ export function createBleCaseManager({ isBusy, notify, onChanged }) {
         dangerous: byId("bleCustomDangerous").checked,
         allowInvalid: byId("bleCustomAllowInvalid").checked,
         suites,
-        runOrder: 90000 + catalog.cases.length,
+        runOrder: original?.runOrder ?? 90000 + catalog.cases.length,
       }];
       if (!catalogSaved) {
-        catalog.cases.push(...records);
+        if (original) catalog.cases = catalog.cases.map((item) => item.id === editingId ? records[0] : item);
+        else catalog.cases.push(...records);
         await saveBleCaseCatalog(catalog);
       }
       await onChanged();
       dialog.close();
-      notify(records.length > 1
+      notify(editingId ? `已更新自定义 BLE 用例：${records[0].title}` : records.length > 1
         ? `已添加 BLE 参数组：${records.length} 条独立用例`
         : `已添加自定义 BLE ${caseType === "workflow" ? "逻辑闭环" : "用例"}：${records[0].title}`, "ok");
     } catch (error) {
@@ -217,6 +251,9 @@ export function createBleCaseManager({ isBusy, notify, onChanged }) {
   button.addEventListener("click", () => {
     if (isBusy()) return notify("请先停止当前任务再新增用例", "warn");
     reset(); renderManager(); dialog.showModal(); dialog.querySelector("[data-generated-case-draft-panel] summary")?.focus();
+  });
+  window.addEventListener("platform-case-management-edit", (event) => {
+    if (event.detail?.transport === "ble") editCase(event.detail.caseId);
   });
   byId("bleCloseCustomCaseDialog").addEventListener("click", () => dialog.close());
   byId("bleCancelCustomCaseDialog").addEventListener("click", () => dialog.close());

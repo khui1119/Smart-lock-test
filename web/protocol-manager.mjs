@@ -169,14 +169,43 @@ function renderMqttDetails(details) {
   for (const [key, label] of [["commandRequest", "指令下发"], ["commandResponse", "指令应答"],
     ["eventRequest", "事件上报"], ["eventResponse", "事件应答"]]) {
     const item = topics[key] || {};
+    const optional = key === "eventRequest" || key === "eventResponse";
+    const status = optional ? item.status || (item.value?.trim() && item.source?.trim() ? "confirmed" : "unknown") : "confirmed";
     const row = document.createElement("div");
     row.className = "protocol-mqtt-topic";
     const name = document.createElement("strong"); name.textContent = label;
-    const value = document.createElement("code"); value.textContent = item.value || "待确认";
-    const source = document.createElement("small"); source.textContent = item.source || "来源待确认";
-    row.append(name, value, source);
+    const valueLabel = document.createElement("label");
+    valueLabel.textContent = "Topic 值";
+    const value = document.createElement("input");
+    value.type = "text"; value.value = status === "not_applicable" ? "" : item.value || "";
+    value.autocomplete = "off"; value.dataset.topicValue = key;
+    value.setAttribute("aria-label", `${label} Topic 值`);
+    value.required = !optional;
+    value.disabled = status === "not_applicable";
+    valueLabel.append(value);
+    const sourceLabel = document.createElement("label");
+    sourceLabel.textContent = optional && status === "not_applicable" ? "人工依据 / 来源" : "来源";
+    const source = document.createElement("input");
+    source.type = "text"; source.value = item.source || ""; source.maxLength = 240;
+    source.autocomplete = "off"; source.dataset.topicSource = key;
+    source.setAttribute("aria-label", `${label} 来源或人工依据`);
+    sourceLabel.append(source);
+    row.append(name, valueLabel, sourceLabel);
+    if (optional) {
+      const statusLabel = document.createElement("label"); statusLabel.textContent = "状态";
+      const statusSelect = document.createElement("select"); statusSelect.dataset.topicStatus = key;
+      for (const [value, text] of [["unknown", "待确认"], ["confirmed", "已核对原文"], ["not_applicable", "无此 Topic / 不适用"]]) {
+        const option = document.createElement("option"); option.value = value; option.textContent = text;
+        statusSelect.append(option);
+      }
+      statusSelect.value = status;
+      statusSelect.setAttribute("aria-label", `${label} 状态`);
+      statusLabel.append(statusSelect);
+      row.append(statusLabel);
+    }
     topicRoot.append(row);
   }
+  if (readOnly) topicRoot.querySelectorAll("input, select, textarea, button").forEach((control) => { control.disabled = true; });
   const tables = [
     ["protocolMqttRequestParameters", details?.requestParameters, ["范围", "参数", "类型", "必填", "说明", "来源"],
       (item) => [item.scope, item.name, item.type, item.required === true ? "是" : item.required === false ? "否" : "待确认", item.description, item.source]],
@@ -207,8 +236,35 @@ function renderMqttDetails(details) {
     root.append(table);
   }
   byId("protocolMqttDetailsStatus").textContent = details?.topics
-    ? "按原文分组展示；冲突和缺失内容需人工核对。" : "该草稿尚无 MQTT 明细，请重新导入原文或在下方补充后校验。";
+    ? "Topic 值和来源可直接编辑。事件 Topic 必须核对原文或明确标为不适用并填写人工依据。原文冲突仍需单独核对。"
+    : "该草稿尚无 MQTT 明细，请重新导入原文或在下方补充后校验。";
 }
+
+function syncMqttTopicEditor(event) {
+  const target = event.target;
+  const key = target.dataset.topicValue || target.dataset.topicSource || target.dataset.topicStatus;
+  if (!key) return;
+  let details;
+  try { details = JSON.parse(byId("protocolMqttDetails").value || "{}"); }
+  catch { return; }
+  details.topics ||= {};
+  const item = { ...(details.topics[key] || {}) };
+  const value = byId("protocolMqttTopics").querySelector(`[data-topic-value="${key}"]`);
+  const source = byId("protocolMqttTopics").querySelector(`[data-topic-source="${key}"]`);
+  const status = byId("protocolMqttTopics").querySelector(`[data-topic-status="${key}"]`);
+  if (value) value.disabled = status?.value === "not_applicable";
+  item.source = source?.value.trim() || "";
+  item.value = status?.value === "not_applicable" ? "" : value?.value || "";
+  if (status) item.status = status.value;
+  if (value?.disabled) value.value = "";
+  details.topics[key] = item;
+  byId("protocolMqttDetails").value = JSON.stringify(details, null, 2);
+  const sourceLabel = source?.closest("label");
+  if (sourceLabel && status) sourceLabel.firstChild.textContent = status.value === "not_applicable" ? "人工依据 / 来源" : "来源";
+}
+
+byId("protocolMqttTopics").addEventListener("input", syncMqttTopicEditor);
+byId("protocolMqttTopics").addEventListener("change", syncMqttTopicEditor);
 
 function selectDraft(draftId) {
   const draft = state.catalog.drafts.find((item) => item.draftId === draftId);
@@ -246,10 +302,10 @@ function selectDraft(draftId) {
     byId("protocolEvidenceFields").querySelector(`[data-evidence-source="${key}"]`).value = draft.fieldEvidence?.[key]?.source || "";
     byId("protocolEvidenceFields").querySelector(`[data-evidence-conflict="${key}"]`).value = draft.fieldEvidence?.[key]?.conflictDetails || "";
   }
-  byId("protocolFields").disabled = false;
-  byId("protocolSaveDraft").disabled = false;
-  byId("protocolValidateDraft").disabled = false;
-  byId("protocolReviewDraft").disabled = false;
+  byId("protocolFields").disabled = readOnly;
+  byId("protocolSaveDraft").disabled = readOnly;
+  byId("protocolValidateDraft").disabled = readOnly;
+  byId("protocolReviewDraft").disabled = readOnly;
   byId("protocolIssues").hidden = true;
   byId("protocolReviewPanel").hidden = true;
   byId("protocolConfirmCheckbox").checked = false;
@@ -308,12 +364,12 @@ function editorValue() {
 function syncActionButtons() {
   const selected = Boolean(state.selectedDraftId);
   byId("protocolPublishDraft").hidden = !state.confirmationId;
-  byId("protocolPublishDraft").disabled = !selected || !state.confirmationId || !state.hasValidation || state.issues.length > 0 || state.busy;
+  byId("protocolPublishDraft").disabled = readOnly || !selected || !state.confirmationId || !state.hasValidation || state.issues.length > 0 || state.busy;
   for (const id of ["protocolSaveDraft", "protocolValidateDraft", "protocolReviewDraft", "protocolConfirmPublish"]) {
     const button = byId(id);
-    if (button) button.disabled = state.busy || (id !== "protocolConfirmPublish" && !selected);
+    if (button) button.disabled = readOnly || state.busy || (id !== "protocolConfirmPublish" && !selected);
   }
-  if (byId("protocolConfirmPublish")) byId("protocolConfirmPublish").disabled = state.busy || !byId("protocolConfirmCheckbox").checked;
+  if (byId("protocolConfirmPublish")) byId("protocolConfirmPublish").disabled = readOnly || state.busy || !byId("protocolConfirmCheckbox").checked;
 }
 
 function showIssues(issues) {

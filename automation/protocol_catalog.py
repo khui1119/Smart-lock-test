@@ -316,10 +316,31 @@ def _mqtt_detail_errors(details: Any) -> list[str]:
         topics = {}
     for key in ("commandRequest", "commandResponse"):
         item = topics.get(key)
+        if isinstance(item, dict) and item.get("status") == "not_applicable":
+            errors.append(f"MQTT 必填 Topic {key} 不能标为不适用")
         if not isinstance(item, dict) or not str(item.get("value") or "").strip() or not str(item.get("source") or "").strip():
             errors.append(f"MQTT Topic {key} 缺少原文值或来源")
+    for key in ("eventRequest", "eventResponse"):
+        item = topics.get(key)
+        if not isinstance(item, dict):
+            errors.append(f"MQTT 可选 Topic {key} 状态未确认")
+            continue
+        # Older imported drafts had no status field. Preserve their behavior
+        # when both the source value and its citation are present.
+        status = item.get("status")
+        if status is None and str(item.get("value") or "").strip() and str(item.get("source") or "").strip():
+            status = "confirmed"
+        if status == "not_applicable":
+            if item.get("value") != "":
+                errors.append(f"MQTT 可选 Topic {key} 不适用时 value 必须为空")
+            if not str(item.get("source") or "").strip():
+                errors.append(f"MQTT 可选 Topic {key} 不适用时必须填写人工依据")
+        elif status != "confirmed":
+            errors.append(f"MQTT 可选 Topic {key} 状态未确认")
+        elif not str(item.get("value") or "").strip() or not str(item.get("source") or "").strip():
+            errors.append(f"MQTT 可选 Topic {key} 已确认但缺少原文值或来源")
     for key, item in topics.items():
-        if key in {"commandRequest", "commandResponse"}:
+        if key in {"commandRequest", "commandResponse", "eventRequest", "eventResponse"}:
             continue
         if not isinstance(item, dict) or not str(item.get("value") or "").strip() or not str(item.get("source") or "").strip():
             errors.append(f"MQTT Topic {key} 缺少原文值或来源")

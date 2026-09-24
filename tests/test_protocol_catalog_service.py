@@ -14,8 +14,10 @@ def test_local_protocol_catalog_persists_review_and_rejects_stale_edit(tmp_path)
     assert not initial["catalog"]["published"]
     fields = {"adapterId": "sample", "transport": "mqtt", "displayName": "Sample", "version": "1",
               "requestSchema": {"type": "object", "required": ["cmd"]}, "responseSchema": {"type": "object"},
-              "mqttDetails": {"topics": {"commandRequest": {"value": "cmd/{uuid}", "source": "sample.md section 1"},
-                                          "commandResponse": {"value": "cmd/reply", "source": "sample.md section 1"}},
+        "mqttDetails": {"topics": {"commandRequest": {"value": "cmd/{uuid}", "source": "sample.md section 1"},
+                                            "commandResponse": {"value": "cmd/reply", "source": "sample.md section 1"},
+                                            "eventRequest": {"value": "event", "source": "sample.md section 2", "status": "confirmed"},
+                                            "eventResponse": {"value": "event/reply", "source": "sample.md section 2", "status": "confirmed"}},
                               "requestParameters": [{"scope": "common", "name": "cmd", "type": "string", "source": "sample.md section 1"}],
                               "responseParameters": [{"scope": "common", "name": "code", "type": "string", "source": "sample.md section 1"}],
                               "resultCodes": [{"scope": "common", "code": "000000", "meaning": "成功", "source": "sample.md section 1"}]}}

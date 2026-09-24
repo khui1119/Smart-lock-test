@@ -15,6 +15,7 @@ from automation.protocol_catalog import (
     resolve_binding,
     rollback_binding,
     validate_draft,
+    _mqtt_detail_errors,
 )
 
 
@@ -30,7 +31,9 @@ def _definition(version="1", transport="mqtt", evidence_status="confirmed"):
     if transport == "mqtt":
         fields["mqttDetails"] = {
             "topics": {"commandRequest": {"value": "device/{uuid}/cmd", "source": "spec section 2"},
-                       "commandResponse": {"value": "device/cmd/reply", "source": "spec section 2"}},
+                       "commandResponse": {"value": "device/cmd/reply", "source": "spec section 2"},
+                       "eventRequest": {"value": "device/event", "source": "spec section 3", "status": "confirmed"},
+                       "eventResponse": {"value": "device/event/reply", "source": "spec section 3", "status": "confirmed"}},
             "requestParameters": [{"scope": "common", "name": "cmd", "type": "string", "required": True,
                                    "description": "command", "source": "spec section 2"}],
             "responseParameters": [{"scope": "common", "name": "ok", "type": "boolean", "required": True,
@@ -83,6 +86,47 @@ def test_mqtt_requires_sourced_topics_parameters_and_codes_before_publication():
     catalog, draft_id = import_draft(ProtocolCatalog(), source_reference="manual://bad-topic-source",
                                      fields=fields, field_evidence=evidence)
     assert any("commandRequest 缺少原文值或来源" in issue for issue in validate_draft(catalog, draft_id))
+
+
+def test_optional_mqtt_topic_can_be_explicitly_not_applicable_with_human_evidence():
+    fields, evidence = _definition()
+    fields["mqttDetails"]["topics"]["eventResponse"] = {
+        "status": "not_applicable", "value": "", "source": "人工核对：当前设备没有事件应答 Topic",
+    }
+    assert _mqtt_detail_errors(fields["mqttDetails"]) == []
+
+
+def test_unknown_or_unsourced_optional_topics_block_publication():
+    fields, evidence = _definition()
+    fields["mqttDetails"]["topics"]["eventRequest"] = {
+        "status": "unknown", "value": "device/event", "source": "spec section 3",
+    }
+    fields["mqttDetails"]["topics"]["eventResponse"] = {
+        "status": "confirmed", "value": "device/event/reply", "source": "",
+    }
+    errors = _mqtt_detail_errors(fields["mqttDetails"])
+    assert any("eventRequest 状态未确认" in issue for issue in errors)
+    assert any("eventResponse 已确认但缺少原文值或来源" in issue for issue in errors)
+
+
+def test_legacy_optional_topics_without_status_remain_confirmed_when_sourced():
+    fields, _ = _definition()
+    fields["mqttDetails"]["topics"]["eventRequest"] = {
+        "value": "device/event", "source": "spec section 3",
+    }
+    fields["mqttDetails"]["topics"]["eventResponse"] = {
+        "value": "device/event/reply", "source": "spec section 3",
+    }
+    assert _mqtt_detail_errors(fields["mqttDetails"]) == []
+
+
+def test_required_command_topics_cannot_be_marked_not_applicable():
+    fields, evidence = _definition()
+    fields["mqttDetails"]["topics"]["commandRequest"] = {
+        "status": "not_applicable", "value": "", "source": "人工核对",
+    }
+    assert any("必填 Topic commandRequest 不能标为不适用"
+               in issue for issue in _mqtt_detail_errors(fields["mqttDetails"]))
 
 
 def test_duplicate_document_version_stays_one_draft():

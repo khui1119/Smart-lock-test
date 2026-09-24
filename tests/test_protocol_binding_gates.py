@@ -13,7 +13,9 @@ def _bound_document(transport):
         source = "sample.md section 1"
         fields["mqttDetails"] = {
             "topics": {"commandRequest": {"value": "cmd/{uuid}", "source": source},
-                       "commandResponse": {"value": "cmd/reply", "source": source}},
+                       "commandResponse": {"value": "cmd/reply", "source": source},
+                       "eventRequest": {"value": "event/{uuid}", "source": source, "status": "confirmed"},
+                       "eventResponse": {"value": "event/reply", "source": source, "status": "confirmed"}},
             "requestParameters": [{"scope": "common", "name": "cmd", "type": "string", "source": source}],
             "responseParameters": [{"scope": "common", "name": "code", "type": "string", "source": source}],
             "resultCodes": [{"scope": "common", "code": "000000", "meaning": "success", "source": source}],

@@ -2803,9 +2803,12 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
 .protocol-mqtt-preview h3 { margin: 0 0 4px; font-size: 16px; }
 .protocol-mqtt-preview > p { margin: 0 0 12px; color: var(--muted); }
 .protocol-mqtt-preview > div { display: grid; gap: 8px; }
-.protocol-mqtt-topic { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 2px 12px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
-.protocol-mqtt-topic code { overflow-wrap: anywhere; }
-.protocol-mqtt-topic small { grid-column: 2; color: var(--muted); }
+.protocol-mqtt-topic { display: grid; grid-template-columns: 140px minmax(0, 1fr); align-items: start; gap: 8px 12px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
+.protocol-mqtt-topic strong { grid-column: 1; grid-row: 1; padding-top: 25px; }
+.protocol-mqtt-topic label { display: grid; gap: 4px; min-width: 0; color: var(--muted); font-size: 13px; }
+.protocol-mqtt-topic > label { grid-column: 2; }
+.protocol-mqtt-topic input, .protocol-mqtt-topic select { box-sizing: border-box; width: 100%; min-width: 0; min-height: 40px; }
+@media (max-width: 600px) { .protocol-mqtt-topic { grid-template-columns: 1fr; } .protocol-mqtt-topic strong, .protocol-mqtt-topic > label { grid-column: 1; } .protocol-mqtt-topic strong { padding-top: 0; } }
 .protocol-mqtt-preview details { margin-top: 10px; }
 .protocol-mqtt-preview details > div { overflow-x: auto; margin-top: 8px; }
 .protocol-mqtt-preview table { width: 100%; min-width: 720px; border-collapse: collapse; font-size: 13px; }
@@ -2862,6 +2865,20 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
 .management-status { color: var(--text) !important; font-weight: 600; }
 .management-actions { display: flex; justify-content: flex-end; }
 .management-actions button { min-height: 38px; }
+.case-management-filters { display: flex; align-items: end; gap: 12px; flex-wrap: wrap; padding: 0 28px 18px; }
+.case-management-filters label { display: grid; gap: 5px; min-width: 170px; }
+.case-management-filters input { min-width: min(260px, 100%); }
+.case-management-filters [role="group"] { display: flex; gap: 6px; }
+.case-management-filters [aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-dark); }
+#caseManagementList { max-height: min(62vh, 720px); overflow-y: auto; }
+.case-management-list-head, .case-management-row { grid-template-columns: minmax(220px, 1.7fr) 120px minmax(150px, .8fr) auto; }
+.case-management-row button { min-height: 38px; }
+@media (max-width: 760px) {
+  .case-management-filters { padding: 0 20px 16px; }
+  .case-management-filters label { flex: 1 1 180px; }
+  .case-management-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .case-management-row button { grid-column: 2; grid-row: 1 / span 3; }
+}
 .cloud-user-row { min-height: 76px; padding: 13px 28px; border-bottom: 1px solid var(--line); }
 .cloud-user-row:hover { background: #fbfcfe; }
 .cloud-user-identity { display: flex; align-items: center; min-width: 0; gap: 12px; }

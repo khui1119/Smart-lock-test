@@ -192,9 +192,11 @@ export function createGeneratedCaseDraftManager({ getTransport }) {
       renderProtocols(panel, catalog.catalog?.published || []);
       renderModels(panel, profiles.profiles || [], catalog.catalog?.bindings || []);
       setStatus(panel, "请选择已绑定型号；模拟只判定回复，不发送设备命令。");
+      window.dispatchEvent(new CustomEvent("platform-generated-case-drafts-loaded", { detail: { transport } }));
       return result;
     } catch (error) {
       setStatus(panel, `草稿目录加载失败：${error.message || error}`);
+      window.dispatchEvent(new CustomEvent("platform-generated-case-drafts-loaded", { detail: { transport, error: error.message || String(error) } }));
     }
   }
 
