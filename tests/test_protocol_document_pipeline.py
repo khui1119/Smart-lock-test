@@ -36,13 +36,13 @@ def test_import_review_bind_and_simulate_without_device_io():
 '''
     extraction = extract_protocol_document("sample.md", text)
     assert extraction["fields"]["version"] == "2.0.9"
-    protocol, imported = protocol_operation(empty_protocols(), "import", {"revision": 0, **extraction})
+    protocol, imported = protocol_operation(empty_protocols(), "import", {"revision": 0, "targetModelId": "002", **extraction}, model_ids={"002"})
     draft_id = imported["draftId"]
     assert protocol_operation(protocol, "validate", {"draftId": draft_id})[1]["issues"] == []
     protocol, confirmed = protocol_operation(protocol, "confirm", {"revision": 1, "draftId": draft_id, "confirmed": True})
     protocol, published = protocol_operation(protocol, "publish", {
         "revision": 2, "draftId": draft_id, "confirmationId": confirmed["confirmationId"],
-    })
+    }, model_ids={"002"})
     protocol, _ = protocol_operation(protocol, "bind", {
         "revision": 3, "modelId": "002", "reference": published["reference"],
         "supportedFeatures": {"getConfig": "supported"},

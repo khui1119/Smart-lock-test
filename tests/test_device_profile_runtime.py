@@ -444,7 +444,8 @@ def test_model_manager_offers_protocol_binding_rollback_and_unbind_with_cloud_ga
     assert 'id="deviceProtocolBindingControls"' in html
     assert 'id="deviceProtocolBindingStatus"' in html
     assert "未接入适配器的版本会阻止设备测试" in manager
-    assert 'for (const transport of ["ble", "mqtt"])' in manager
+    assert "for (const { id: transport, displayName } of protocolTypes())" in manager
+    assert "protocolCatalog.catalog?.protocolTypes" in manager
     assert 'textContent = current ? "绑定 / 回滚" : "绑定"' in manager
     assert 'textContent = "解绑（恢复旧路径）"' in manager
     assert 'globalThis.SMARTLOCK_CLOUD?.role === "user"' in manager

@@ -4,7 +4,7 @@ const FIELD_LABELS = {
   adapterId: "适配器 ID", transport: "传输类型", displayName: "显示名称", version: "协议版本",
   requestSchema: "请求 Schema", responseSchema: "响应 Schema",
 };
-const state = { revision: 0, catalog: { drafts: [], published: [], bindings: [] }, builtins: [], selectedDraftId: "", issues: [], confirmationId: "", hasValidation: false, loaded: false, busy: false, filterTransport: "all", filterKind: "all" };
+const state = { revision: 0, catalog: { drafts: [], published: [], bindings: [], protocolTypes: [] }, builtins: [], models: [], selectedDraftId: "", issues: [], confirmationId: "", hasValidation: false, loaded: false, busy: false, filterTransport: "all", filterName: "all" };
 const readOnly = globalThis.SMARTLOCK_CLOUD?.role === "user";
 
 function setStatus(target, message, kind = "") {
@@ -36,10 +36,93 @@ function acceptCatalog(payload) {
     drafts: payload.drafts ?? payload.catalog?.drafts ?? [],
     published: payload.published ?? payload.catalog?.published ?? [],
     bindings: payload.bindings ?? payload.catalog?.bindings ?? [],
+    protocolTypes: payload.protocolTypes ?? payload.catalog?.protocolTypes ?? [],
   };
   state.builtins = payload.builtins ?? payload.catalog?.builtins ?? state.builtins;
   state.loaded = true;
+  renderTree();
+  renderTypeOptions();
+  renderModelOptions();
   renderLists();
+}
+
+async function loadModels() {
+  const response = await request("/api/device-profiles");
+  state.models = (response.profiles || []).filter((item) => item.lifecycleStatus === "published" || item.lifecycleStatus === "已发布");
+  renderModelOptions();
+}
+
+function renderModelOptions() {
+  for (const id of ["protocolSourceModel", "protocolTargetModel"]) {
+    const select = byId(id);
+    const selected = select.value;
+    select.replaceChildren(new Option("请选择已发布型号", ""));
+    for (const item of state.models) select.add(new Option(`${item.modelId} · ${item.displayName || item.modelId}`, item.modelId));
+    if (state.models.some((item) => item.modelId === selected)) select.value = selected;
+  }
+}
+
+function protocolTypes() {
+  const types = state.catalog.protocolTypes.length ? state.catalog.protocolTypes : [{ id: "mqtt", displayName: "MQTT" }, { id: "ble", displayName: "BLE" }];
+  return types;
+}
+
+function renderTypeOptions() {
+  for (const id of ["protocolSourceTransport", "protocolTransport"]) {
+    const select = byId(id);
+    const selected = select.value;
+    select.replaceChildren(new Option("请选择协议类型", ""));
+    for (const type of protocolTypes()) select.add(new Option(type.displayName, type.id));
+    if (protocolTypes().some((type) => type.id === selected)) select.value = selected;
+  }
+}
+
+function entryTransport(kind, item) {
+  return String(kind === "draft" ? item.fields?.transport : item.transport || item.fields?.transport || "").toLowerCase();
+}
+
+function entryName(kind, item) {
+  const title = kind === "draft" ? item.fields?.displayName : kind === "published" ? item.metadata?.displayName : item.displayName;
+  const transport = entryTransport(kind, item);
+  let name = String(title || item.adapterId || item.protocolId || "未命名协议").trim();
+  const typedSuffix = `${transport} 协议`;
+  if (transport && name.toLowerCase().endsWith(typedSuffix)) name = name.slice(0, -typedSuffix.length).trim();
+  return name.replace(/\s*协议\s*$/, "").trim();
+}
+
+function renderTree() {
+  const root = byId("protocolTreeBranches");
+  root.replaceChildren();
+  const entries = [
+    ...state.builtins.map((item) => ({ kind: "builtin", item })),
+    ...state.catalog.drafts.map((item) => ({ kind: "draft", item })),
+    ...state.catalog.published.map((item) => ({ kind: "published", item })),
+  ];
+  for (const type of protocolTypes()) {
+    const branch = document.createElement("div"); branch.className = "case-tree-branch";
+    const parent = document.createElement("button"); parent.type = "button"; parent.className = "case-tree-parent protocol-tree-parent";
+    parent.textContent = type.displayName; parent.addEventListener("click", () => setProtocolFilter(type.id, "all"));
+    const children = document.createElement("div"); children.className = "case-tree-children";
+    const names = [...new Set(entries.filter(({ kind, item }) => entryTransport(kind, item) === type.id)
+      .map(({ kind, item }) => entryName(kind, item)))].sort((a, b) => a.localeCompare(b, "zh-CN"));
+    for (const name of names) {
+      const button = document.createElement("button"); button.type = "button"; button.className = "protocol-tree-filter";
+      button.dataset.protocolTransport = type.id; button.dataset.protocolName = name; button.textContent = name;
+      button.addEventListener("click", () => setProtocolFilter(type.id, name)); children.append(button);
+    }
+    branch.append(parent, children); root.append(branch);
+  }
+  syncTreeSelection();
+}
+
+function syncTreeSelection() {
+  document.querySelectorAll(".protocol-tree-filter").forEach((button) => {
+    const active = button.dataset.protocolTransport === state.filterTransport && button.dataset.protocolName === state.filterName;
+    button.classList.toggle("active", active); button.setAttribute("aria-pressed", String(active));
+  });
+  document.querySelectorAll(".protocol-tree-parent").forEach((button) => {
+    button.classList.toggle("active", button.textContent === protocolTypes().find((type) => type.id === state.filterTransport)?.displayName && state.filterName === "all");
+  });
 }
 
 async function loadCatalog() {
@@ -50,6 +133,7 @@ async function loadCatalog() {
   setStatus(byId("protocolCatalogMessage"), "正在读取协议目录…");
   try {
     acceptCatalog(await request("/api/protocol-catalog"));
+    await loadModels();
     setStatus(byId("protocolCatalogMessage"), `目录已加载 · 修订 ${state.revision}`);
   } catch (error) {
     setStatus(byId("protocolCatalogMessage"), error.status === 404
@@ -67,9 +151,9 @@ function renderLists() {
     ...state.catalog.published.map((item) => ({ kind: "published", item })),
   ];
   const entries = allEntries.filter(({ kind, item }) => {
-    const transport = String(kind === "draft" ? item.fields?.transport : item.transport || item.fields?.transport || "").toLowerCase();
+    const transport = entryTransport(kind, item);
     return (state.filterTransport === "all" || transport === state.filterTransport)
-      && (state.filterKind === "all" || kind === state.filterKind);
+      && (state.filterName === "all" || entryName(kind, item) === state.filterName);
   });
   if (!entries.length) {
     const empty = document.createElement("li");
@@ -104,7 +188,7 @@ function renderLists() {
     } else if (kind === "draft") {
       const fields = item.fields || {};
       title.textContent = fields.displayName || "未命名协议";
-      detail.textContent = `来源：${item.sourceReference || "未填写"} · 草稿`;
+      detail.textContent = `型号：${item.targetModelId || "待选择"} · 来源：${item.sourceReference || "未填写"} · 草稿`;
       transport.textContent = fields.transport || "传输未定";
       status.textContent = "待审核草稿";
       button.textContent = "打开草稿";
@@ -115,7 +199,9 @@ function renderLists() {
       });
     } else {
       title.textContent = item.metadata?.displayName || item.adapterId;
-      detail.textContent = `${item.adapterId} · v${item.version}（不可变）`;
+      const linkedModels = state.catalog.bindings.filter((binding) => binding.reference?.transport === item.transport
+        && binding.reference?.adapterId === item.adapterId && binding.reference?.version === item.version).map((binding) => binding.modelId);
+      detail.textContent = `${item.adapterId} · v${item.version} · 型号：${linkedModels.join("、") || "未绑定"}（不可变）`;
       transport.textContent = String(item.transport || "未知").toUpperCase();
       status.textContent = "已发布版本";
       button.textContent = "查看证据";
@@ -141,22 +227,15 @@ function renderLists() {
   }
 }
 
-function setProtocolFilter(transport, kind) {
+function setProtocolFilter(transport, name) {
   state.filterTransport = transport;
-  state.filterKind = kind;
-  document.querySelectorAll(".protocol-tree-filter").forEach((button) => {
-    const active = button.dataset.protocolTransport === transport && button.dataset.protocolKind === kind;
-    button.classList.toggle("active", active);
-    button.setAttribute("aria-pressed", String(active));
-  });
+  state.filterName = name;
+  syncTreeSelection();
   renderLists();
 }
 
 document.querySelectorAll(".protocol-tree-filter").forEach((button) => {
-  button.addEventListener("click", () => setProtocolFilter(button.dataset.protocolTransport, button.dataset.protocolKind));
-});
-document.querySelectorAll(".protocol-tree-parent").forEach((button) => {
-  button.addEventListener("click", () => setProtocolFilter(button.dataset.protocolTransport, "all"));
+  button.addEventListener("click", () => setProtocolFilter(button.dataset.protocolTransport, button.dataset.protocolName));
 });
 
 function makeEvidenceRows() {
@@ -297,6 +376,7 @@ function selectDraft(draftId) {
   state.confirmationId = draft.confirmationId || "";
   state.hasValidation = false;
   byId("protocolEditorHint").textContent = `来源：${draft.sourceReference} · 草稿 ID：${draftId}`;
+  byId("protocolTargetModel").value = draft.targetModelId || "";
   byId("protocolAdapterId").value = draft.fields.adapterId || "";
   byId("protocolTransport").value = draft.fields.transport || "";
   byId("protocolDisplayName").value = draft.fields.displayName || "";
@@ -381,7 +461,9 @@ function editorValue() {
       conflictDetails: byId("protocolEvidenceFields").querySelector(`[data-evidence-conflict="${key}"]`).value.trim(),
     };
   }
-  return { fields, fieldEvidence: { ...additionalEvidence, ...fieldEvidence }, examples };
+  const targetModelId = byId("protocolTargetModel").value;
+  if (!targetModelId) throw new Error("请选择所属型号；如尚无型号，请先在型号管理中新增并发布。");
+  return { targetModelId, fields, fieldEvidence: { ...additionalEvidence, ...fieldEvidence }, examples };
 }
 
 function syncActionButtons() {
@@ -428,9 +510,13 @@ async function mutate(action, body) {
 async function createDraft(sourceReference) {
   const reference = String(sourceReference || "").trim();
   if (!reference) throw new Error("请填写来源引用");
-  const fields = { adapterId: "", transport: "", displayName: "", version: "", requestSchema: {}, responseSchema: {} };
+  const targetModelId = byId("protocolSourceModel").value;
+  const transport = byId("protocolSourceTransport").value;
+  if (!targetModelId) throw new Error("请先选择已发布型号；没有型号时，请先到型号管理新增并发布。");
+  if (!transport) throw new Error("请选择协议类型");
+  const fields = { adapterId: "", transport, displayName: "", version: "", requestSchema: {}, responseSchema: {} };
   const fieldEvidence = Object.fromEntries(FIELD_KEYS.map((key) => [key, { status: "unknown", source: "" }]));
-  const result = await mutate("import", { sourceReference: reference, fields, fieldEvidence, examples: [] });
+  const result = await mutate("import", { targetModelId, sourceReference: reference, fields, fieldEvidence, examples: [] });
   state.selectedDraftId = result.draftId;
   renderLists(); selectDraft(result.draftId);
   if (byId("protocolSourceDialog").open) byId("protocolSourceDialog").close();
@@ -442,6 +528,19 @@ function importErrorMessage(error) {
   return error.status === 404
     ? "协议导入接口不存在（HTTP 404）。前后端版本可能不匹配，请部署匹配版本并重启服务后重试。"
     : error.message;
+}
+
+async function addProtocolType(event) {
+  event.preventDefault();
+  const id = byId("protocolTypeId").value.trim().toLowerCase();
+  const displayName = byId("protocolTypeName").value.trim();
+  try {
+    const result = await request("/api/protocol-catalog/add-type", { revision: state.revision, id, displayName });
+    acceptCatalog(result);
+    byId("protocolSourceTransport").value = id;
+    byId("protocolTypeDialog").close();
+    setStatus(byId("protocolCatalogMessage"), `已新增协议类型：${displayName}`, "ok");
+  } catch (error) { setStatus(byId("protocolTypeMessage"), error.message, "error"); }
 }
 
 async function saveDraft(event) {
@@ -534,6 +633,10 @@ async function readSourceFile(file) {
   }
   try {
     if (globalThis.SMARTLOCK_CLOUD) throw new Error("云端暂不接收协议文档；请在本机服务导入并审核。");
+    const targetModelId = byId("protocolSourceModel").value;
+    const transport = byId("protocolSourceTransport").value;
+    if (!targetModelId) throw new Error("请先选择已发布型号；没有型号时，请先到型号管理新增并发布。");
+    if (!transport) throw new Error("请选择协议类型");
     const body = { sourceReference: file.name };
     if (extension === "docx") {
       const bytes = new Uint8Array(await file.arrayBuffer());
@@ -549,8 +652,11 @@ async function readSourceFile(file) {
     const preview = await request("/api/protocol-catalog/preview-document", body);
     const extracted = preview.extraction;
     if (!extracted?.fields || !extracted?.fieldEvidence || !Array.isArray(extracted?.examples)) throw new Error("文档提取响应无效");
+    const detectedTransport = String(extracted.fields.transport || "").toLowerCase();
+    if (detectedTransport && detectedTransport !== transport) throw new Error(`文档识别为 ${detectedTransport.toUpperCase()}，当前选择 ${transport.toUpperCase()}。请核对类型后重新导入。`);
     const { documentPreview, ...importPayload } = extracted;
-    const result = await mutate("import", importPayload);
+    importPayload.fields = { ...importPayload.fields, transport };
+    const result = await mutate("import", { ...importPayload, targetModelId });
     byId("protocolLocalPreview").value = extension === "docx" ? documentPreview || "" : body.documentText;
     byId("protocolLocalPreviewPanel").hidden = false;
     byId("protocolSourceReference").value = file.name;
@@ -575,9 +681,24 @@ byId("protocolImportButton").disabled = true;
 byId("protocolCreateDraft").disabled = true;
 byId("protocolSourceFile").disabled = true;
 byId("protocolSourceReference").disabled = readOnly;
+byId("protocolAddType").disabled = readOnly;
+byId("protocolTypeForm").addEventListener("submit", addProtocolType);
+byId("protocolTypeClose").addEventListener("click", () => byId("protocolTypeDialog").close());
+byId("protocolTypeCancel").addEventListener("click", () => byId("protocolTypeDialog").close());
+byId("protocolAddType").addEventListener("click", () => {
+  byId("protocolTypeForm").reset();
+  setStatus(byId("protocolTypeMessage"), "");
+  byId("protocolTypeDialog").showModal();
+  byId("protocolTypeId").focus();
+});
+byId("protocolGoToModels").addEventListener("click", () => {
+  byId("protocolSourceDialog").close();
+  window.DEVICE_TEST_SET_WORKSPACE?.("model-management");
+});
 if (readOnly || globalThis.SMARTLOCK_CLOUD) byId("protocolSourceStatus").textContent = globalThis.SMARTLOCK_CLOUD
   ? "协议文件只允许在本机服务离线导入。" : "当前账号仅可查看协议目录；导入、编辑和发布需要管理员权限。";
 byId("protocolImportButton").addEventListener("click", () => {
+  byId("protocolSourceFile").value = "";
   byId("protocolSourceTitle").textContent = "导入协议文档";
   byId("protocolSourceFileLabel").hidden = false;
   byId("protocolManualSourceFields").hidden = true;
@@ -590,6 +711,12 @@ byId("protocolCreateDraft").addEventListener("click", () => {
   byId("protocolManualSourceFields").hidden = false;
   byId("protocolSourceDialog").showModal();
   byId("protocolSourceReference").focus();
+});
+window.addEventListener("protocol-create-for-model", async (event) => {
+  window.DEVICE_TEST_SET_WORKSPACE?.("protocol-management");
+  await loadCatalog();
+  byId("protocolSourceModel").value = event.detail?.modelId || "";
+  byId("protocolCreateDraft").click();
 });
 byId("protocolCreateDraftSubmit").addEventListener("click", async () => {
   try { await createDraft(byId("protocolSourceReference").value || "手工创建"); }
@@ -613,5 +740,5 @@ byId("protocolConfirmCheckbox").addEventListener("change", syncActionButtons);
 byId("protocolConfirmPublish").addEventListener("click", confirmDraft);
 byId("protocolPublishDraft").addEventListener("click", publishDraft);
 window.addEventListener("platform-workspace-change", (event) => {
-  if (event.detail?.workspace === "protocol-management" && !state.loaded) loadCatalog();
+  if (event.detail?.workspace === "protocol-management") void loadCatalog();
 });

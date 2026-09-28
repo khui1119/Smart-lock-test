@@ -2903,12 +2903,32 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
 #caseManagementList { max-height: min(62vh, 720px); overflow-y: auto; }
 .case-management-list-head, .case-management-row { grid-template-columns: minmax(220px, 1.7fr) 120px minmax(150px, .8fr) auto; }
 .case-management-row button { min-height: 38px; }
+.case-management-generate { display: grid; grid-template-columns: minmax(220px, 1fr) auto; align-items: end; gap: 8px 12px; margin: 0 28px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: #f8fafc; }
+.case-management-generate label { display: grid; min-width: 0; gap: 5px; font-size: 13px; }
+.case-management-generate select { min-width: 0; }
+.case-management-generate button { min-height: 38px; }
+.case-management-generate p { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 12px; }
+#caseManagementWorkspace .case-management-tree .case-model-button,
+#caseManagementWorkspace .case-management-tree .case-tree-unassigned { width: 100%; min-height: 34px; padding: 7px 10px; overflow-wrap: anywhere; font-size: 13px; font-weight: 400; }
+#caseManagementWorkspace .case-management-tree .case-tree-empty { padding: 6px 10px; color: var(--muted); font-size: 12px; }
+#caseManagementWorkspace .case-management-tree .case-tree-unassigned { margin-top: 6px; border-top: 1px solid var(--line); border-radius: 0 0 8px 8px; }
+.builtin-case-dialog { width: min(920px, calc(100vw - 32px)); }
+.builtin-case-dialog .mqtt-custom-case-form { height: min(82vh, 900px); }
+.builtin-case-dialog .mqtt-case-dialog-head { position: relative; flex: 0 0 auto; padding-right: 60px; }
+.builtin-case-dialog .mqtt-case-dialog-head .dialog-close { position: absolute; top: 12px; right: 14px; }
+.builtin-case-dialog .case-dialog-scroll { display: grid; gap: 12px; padding: 16px; }
+.builtin-case-source { border: 1px solid var(--line); border-radius: 8px; background: #f8fafc; }
+.builtin-case-source summary { padding: 8px 12px; cursor: pointer; font-size: 13px; }
+.builtin-case-source pre { max-height: 220px; margin: 0; padding: 10px 12px; overflow: auto; border-top: 1px solid var(--line); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.builtin-case-dialog .mqtt-case-dialog-foot { flex: 0 0 auto; justify-content: flex-end; background: var(--panel); }
 @media (max-width: 760px) {
   .case-management-layout { grid-template-columns: 1fr; }
   .case-management-tree { position: static; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .case-management-tree h2 { grid-column: 1 / -1; }
   .case-management-pagination { padding: 12px 20px; flex-wrap: wrap; }
   .case-management-filters { padding: 0 20px 16px; }
+  .case-management-generate { grid-template-columns: 1fr; margin: 0 20px; }
+  .case-management-generate p { grid-column: auto; }
   .case-management-filters label { flex: 1 1 180px; }
   .case-management-row { grid-template-columns: minmax(0, 1fr) auto; }
   .case-management-row button { grid-column: 2; grid-row: 1 / span 3; }

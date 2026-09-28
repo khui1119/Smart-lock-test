@@ -22,15 +22,15 @@ def _bound_document(transport):
         }
     evidence = {key: {"status": "confirmed", "source": "sample.md section 1"} for key in fields}
     document, imported = protocol_catalog_service.operate(document, "import", {
-        "revision": 0, "sourceReference": "sample.md", "fields": fields,
+        "revision": 0, "sourceReference": "sample.md", "targetModelId": "001", "fields": fields,
         "fieldEvidence": evidence, "examples": [{"request": {}, "expectedResponse": {}}],
-    })
+    }, model_ids={"001"})
     document, confirmed = protocol_catalog_service.operate(document, "confirm", {
         "revision": 1, "draftId": imported["draftId"], "confirmed": True,
     })
     document, published = protocol_catalog_service.operate(document, "publish", {
         "revision": 2, "draftId": imported["draftId"], "confirmationId": confirmed["confirmationId"],
-    })
+    }, model_ids={"001"})
     document, _ = protocol_catalog_service.operate(document, "bind", {
         "revision": 3, "modelId": "001", "reference": published["reference"],
     }, model_ids={"001"})

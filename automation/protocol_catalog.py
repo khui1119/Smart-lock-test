@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from dataclasses import dataclass, replace
 from typing import Any, Iterable
@@ -17,6 +18,7 @@ _EVIDENCE_STATES = {"confirmed", "unknown", "conflict"}
 _SCHEMA_KEYS = {"type", "properties", "required", "additionalProperties", "items", "enum"}
 _SCHEMA_TYPES = {"object", "array", "string", "number", "integer", "boolean", "null"}
 _PLACEHOLDERS = {"unknown", "tbd", "todo", "n/a", "not provided", "unspecified"}
+_BUILTIN_TYPES = ({"id": "mqtt", "displayName": "MQTT"}, {"id": "ble", "displayName": "BLE"})
 
 
 def _json(value: Any) -> str:
@@ -40,6 +42,13 @@ def _id(value: str, label: str) -> str:
     return value
 
 
+def _type_id(value: str) -> str:
+    value = str(value or "").strip().lower()
+    if not re.fullmatch(r"[a-z][a-z0-9_-]{0,39}", value):
+        raise CatalogError("协议类型 ID 必须以英文字母开头，只能包含小写字母、数字、下划线或短横线，最长 40 位")
+    return value
+
+
 @dataclass(frozen=True)
 class ProtocolDraft:
     draft_id: str
@@ -48,6 +57,7 @@ class ProtocolDraft:
     evidence_json: str
     examples_json: str
     confirmation_id: str = ""
+    target_model_id: str = ""
 
     @property
     def fields(self) -> dict[str, Any]:
@@ -67,13 +77,14 @@ class ProtocolDraft:
     def to_dict(self) -> dict[str, Any]:
         return {"draftId": self.draft_id, "sourceReference": self.source_reference,
                 "fields": self.fields, "fieldEvidence": self.evidence, "examples": self.examples,
-                "confirmationId": self.confirmation_id}
+                "confirmationId": self.confirmation_id, "targetModelId": self.target_model_id}
 
     @classmethod
     def from_dict(cls, value: dict[str, Any]) -> ProtocolDraft:
         return cls(_id(value.get("draftId"), "draftId"), _id(value.get("sourceReference"), "sourceReference"),
                    _json(value.get("fields")), _json(value.get("fieldEvidence")),
-                   _json(value.get("examples", [])), str(value.get("confirmationId") or ""))
+                   _json(value.get("examples", [])), str(value.get("confirmationId") or ""),
+                   str(value.get("targetModelId") or "").strip())
 
 
 @dataclass(frozen=True)
@@ -158,11 +169,13 @@ class ProtocolCatalog:
     drafts: tuple[ProtocolDraft, ...] = ()
     published: tuple[PublishedProtocol, ...] = ()
     bindings: tuple[ProtocolBinding, ...] = ()
+    protocol_types: tuple[dict[str, str], ...] = _BUILTIN_TYPES
 
     def to_dict(self) -> dict[str, Any]:
         return {"drafts": [draft.to_dict() for draft in self.drafts],
                 "published": [item.to_dict() for item in self.published],
-                "bindings": [item.to_dict() for item in self.bindings]}
+                "bindings": [item.to_dict() for item in self.bindings],
+                "protocolTypes": [dict(item) for item in self.protocol_types]}
 
     @classmethod
     def from_dict(cls, value: dict[str, Any]) -> ProtocolCatalog:
@@ -172,20 +185,39 @@ class ProtocolCatalog:
             drafts = tuple(ProtocolDraft.from_dict(item) for item in value.get("drafts", []))
             published = tuple(PublishedProtocol.from_dict(item) for item in value.get("published", []))
             bindings = tuple(ProtocolBinding.from_dict(item) for item in value.get("bindings", []))
+            raw_types = value.get("protocolTypes", _BUILTIN_TYPES)
+            if not isinstance(raw_types, (list, tuple)):
+                raise CatalogError("protocolTypes 必须是数组")
+            protocol_types = tuple({"id": _type_id(item.get("id")),
+                                    "displayName": _id(item.get("displayName"), "protocolType.displayName")}
+                                   for item in raw_types if isinstance(item, dict))
+            if len(protocol_types) != len(raw_types):
+                raise CatalogError("protocol type 格式无效")
         except (TypeError, AttributeError) as exc:
             raise CatalogError("protocol catalog record 格式无效") from exc
         draft_ids = [item.draft_id for item in drafts]
         published_ids = [(item.transport, item.adapter_id, item.version) for item in published]
         binding_ids = [(item.model_id, item.reference.transport) for item in bindings]
+        type_ids = [item["id"] for item in protocol_types]
         if len(draft_ids) != len(set(draft_ids)) or len(published_ids) != len(set(published_ids)) or len(binding_ids) != len(set(binding_ids)):
             raise CatalogError("协议目录包含重复标识")
+        if len(type_ids) != len(set(type_ids)) or not set(item["id"] for item in _BUILTIN_TYPES).issubset(type_ids):
+            raise CatalogError("协议类型重复或缺少内置类型")
+        if any(item.transport not in type_ids for item in published) or any(item.reference.transport not in type_ids for item in bindings):
+            raise CatalogError("协议或绑定引用未注册类型")
         if any((item.metadata.get("transport"), item.metadata.get("adapterId"), item.metadata.get("version"))
                != (item.transport, item.adapter_id, item.version) for item in published):
             raise CatalogError("已发布协议元数据与版本标识不一致")
         if any((binding.reference.transport, binding.reference.adapter_id, binding.reference.version) not in published_ids
                or binding.reference.kind != "published" for binding in bindings):
             raise CatalogError("型号绑定指向未发布协议")
-        return cls(drafts, published, bindings)
+        return cls(drafts, published, bindings, protocol_types)
+
+    def add_type(self, type_id: str, display_name: str) -> ProtocolCatalog:
+        item = {"id": _type_id(type_id), "displayName": _id(display_name, "protocolType.displayName")}
+        if any(value["id"] == item["id"] for value in self.protocol_types):
+            raise CatalogError("协议类型 ID 已存在")
+        return replace(self, protocol_types=self.protocol_types + (item,))
 
 
 def builtin_reference(transport: str, adapter_id: str, version: str) -> ProtocolReference:
@@ -200,6 +232,7 @@ def import_draft(
     fields: dict[str, Any],
     field_evidence: dict[str, dict[str, Any]],
     examples: Iterable[dict[str, Any]] = (),
+    target_model_id: str = "",
 ) -> tuple[ProtocolCatalog, str]:
     if not isinstance(fields, dict) or not isinstance(field_evidence, dict):
         raise CatalogError("fields 和 fieldEvidence 必须是对象")
@@ -213,7 +246,8 @@ def import_draft(
     example_list = list(examples)
     if any(not isinstance(item, dict) for item in example_list):
         raise CatalogError("examples 中每项必须是对象")
-    draft = ProtocolDraft(uuid.uuid4().hex, source_reference, _json(fields), _json(evidence), _json(example_list))
+    draft = ProtocolDraft(uuid.uuid4().hex, source_reference, _json(fields), _json(evidence), _json(example_list),
+                          target_model_id=_id(target_model_id, "targetModelId") if target_model_id else "")
     return replace(catalog, drafts=catalog.drafts + (draft,)), draft.draft_id
 
 
@@ -232,7 +266,7 @@ def _normalize_evidence(field_evidence: dict[str, dict[str, Any]]) -> dict[str, 
     return result
 
 
-def edit_draft(catalog: ProtocolCatalog, draft_id: str, *, fields: dict[str, Any], field_evidence: dict[str, dict[str, Any]], examples: Iterable[dict[str, Any]] | None = None) -> ProtocolCatalog:
+def edit_draft(catalog: ProtocolCatalog, draft_id: str, *, fields: dict[str, Any], field_evidence: dict[str, dict[str, Any]], examples: Iterable[dict[str, Any]] | None = None, target_model_id: str | None = None) -> ProtocolCatalog:
     old = _draft(catalog, draft_id)
     if not isinstance(fields, dict) or not isinstance(field_evidence, dict):
         raise CatalogError("fields 和 fieldEvidence 必须是对象")
@@ -241,6 +275,8 @@ def edit_draft(catalog: ProtocolCatalog, draft_id: str, *, fields: dict[str, Any
         raise CatalogError("examples 中每项必须是对象")
     updated = replace(old, fields_json=_json(fields), evidence_json=_json(_normalize_evidence(field_evidence)),
                       examples_json=_json(example_list), confirmation_id="")
+    if target_model_id is not None:
+        updated = replace(updated, target_model_id=_id(target_model_id, "targetModelId") if target_model_id else "")
     return replace(catalog, drafts=tuple(updated if item.draft_id == draft_id else item for item in catalog.drafts))
 
 
@@ -381,8 +417,8 @@ def validate_draft(catalog: ProtocolCatalog, draft_id: str) -> tuple[str, ...]:
                 _id(str(fields[name]), name)
             except CatalogError as exc:
                 errors.append(str(exc))
-    if fields.get("transport") not in {"mqtt", "ble"}:
-        errors.append("transport 仅支持 mqtt 或 ble")
+    if fields.get("transport") not in {item["id"] for item in catalog.protocol_types}:
+        errors.append("transport 必须是已注册协议类型")
     if fields.get("transport") == "mqtt":
         errors.extend(_mqtt_detail_errors(fields.get("mqttDetails")))
         if "mqttDetails" not in evidence:
@@ -448,6 +484,8 @@ def confirm_for_publication(catalog: ProtocolCatalog, draft_id: str, *, confirme
     if errors:
         raise CatalogError("草稿未通过验证: " + "; ".join(errors))
     draft = _draft(catalog, draft_id)
+    if not draft.target_model_id:
+        raise CatalogError("发布前必须选择已发布型号")
     token = uuid.uuid4().hex
     updated = replace(draft, confirmation_id=token)
     return replace(catalog, drafts=tuple(updated if item.draft_id == draft_id else item for item in catalog.drafts)), token
@@ -464,9 +502,14 @@ def publish_draft(catalog: ProtocolCatalog, draft_id: str, *, confirmation_id: s
     identity = (fields["adapterId"], fields["transport"], fields["version"])
     if any((item.adapter_id, item.transport, item.version) == identity for item in catalog.published):
         raise CatalogError("相同传输、适配器和版本已存在")
+    current = next((item for item in catalog.bindings if item.model_id == draft.target_model_id and item.reference.transport == fields["transport"]), None)
+    if current:
+        raise CatalogError("目标型号已绑定该协议类型的其他版本，请先显式解绑或改绑")
     item = PublishedProtocol(*identity, uuid.uuid4().hex, draft.source_reference, _json(fields), draft.examples_json, draft.evidence_json)
     ref = ProtocolReference(item.adapter_id, item.transport, item.version)
-    return replace(catalog, drafts=tuple(d for d in catalog.drafts if d.draft_id != draft_id), published=catalog.published + (item,)), ref
+    binding = ProtocolBinding(draft.target_model_id, ref, _json({}))
+    return replace(catalog, drafts=tuple(d for d in catalog.drafts if d.draft_id != draft_id),
+                   published=catalog.published + (item,), bindings=catalog.bindings + (binding,)), ref
 
 
 def bind_version(catalog: ProtocolCatalog, model_id: str, reference: ProtocolReference,
@@ -496,8 +539,8 @@ def rollback_binding(catalog: ProtocolCatalog, model_id: str, transport: str, ad
 def unbind_version(catalog: ProtocolCatalog, model_id: str, transport: str) -> ProtocolCatalog:
     """Remove an explicit binding to restore the legacy compatibility path."""
     model_id = _id(model_id, "modelId")
-    if transport not in {"mqtt", "ble"}:
-        raise CatalogError("transport 仅支持 mqtt 或 ble")
+    if transport not in {item["id"] for item in catalog.protocol_types}:
+        raise CatalogError("transport 必须是已注册协议类型")
     return replace(catalog, bindings=tuple(
         item for item in catalog.bindings if (item.model_id, item.reference.transport) != (model_id, transport)
     ))

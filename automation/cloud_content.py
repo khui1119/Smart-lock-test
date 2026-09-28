@@ -143,7 +143,7 @@ class CloudContent:
 
         document = self.get(0, "protocol-catalog", empty_document())
         model_ids = None
-        if action in {"bind", "unbind"}:
+        if action in {"bind", "unbind", "import", "edit", "publish"}:
             from automation.device_profiles import DeviceProfileCatalog
             model_ids = {profile.model_id for profile in DeviceProfileCatalog.from_document(self.profiles(), strict=True).list_published()}
         updated, response = operate(document, action, body, model_ids=model_ids)

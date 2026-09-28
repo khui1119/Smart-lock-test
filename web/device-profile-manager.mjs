@@ -88,6 +88,9 @@ export function createDeviceProfileManager({
       updateExecutionUi();
     });
     fields.openDialog.addEventListener("click", () => window.DEVICE_TEST_SET_WORKSPACE?.("model-management"));
+    window.addEventListener("platform-workspace-change", (event) => {
+      if (event.detail?.workspace === "model-management") void load();
+    });
     fields.closeDialog.addEventListener("click", closeManager);
     fields.cancelDialog.addEventListener("click", closeManager);
     fields.dialog.addEventListener("click", (event) => {
@@ -259,11 +262,11 @@ export function createDeviceProfileManager({
       name.append(title, id);
       const protocols = document.createElement("span");
       const bindings = (protocolCatalog.catalog?.bindings || []).filter((item) => item.modelId === profile.modelId);
-      protocols.textContent = ["ble", "mqtt"].map((transport) => {
+      protocols.textContent = protocolTypes().map(({ id: transport, displayName }) => {
         const binding = bindings.find((item) => item.reference?.transport === transport)?.reference;
-        if (binding) return `${transport.toUpperCase()} ${binding.adapterId} v${binding.version}`;
+        if (binding) return `${displayName} ${binding.adapterId} v${binding.version}`;
         if (transport === "mqtt" && !["001", "002"].includes(profile.modelId)) return "MQTT 未配置";
-        return `${transport.toUpperCase()} 内置兼容`;
+        return ["ble", "mqtt"].includes(transport) ? `${displayName} 内置兼容` : `${displayName} 未配置`;
       }).join(" · ");
       const status = document.createElement("span");
       status.className = "management-status";
@@ -277,9 +280,22 @@ export function createDeviceProfileManager({
       edit.textContent = globalThis.SMARTLOCK_CLOUD?.role === "user" ? "查看" : "查看 / 编辑";
       edit.addEventListener("click", () => openManager(profile.modelId));
       actions.append(edit);
+      if (entry.published && globalThis.SMARTLOCK_CLOUD?.role !== "user") {
+        const createProtocol = document.createElement("button");
+        createProtocol.type = "button";
+        createProtocol.textContent = "新增协议";
+        createProtocol.addEventListener("click", () => window.dispatchEvent(new CustomEvent("protocol-create-for-model", { detail: { modelId: profile.modelId } })));
+        actions.append(createProtocol);
+      }
       row.append(name, protocols, status, actions);
       fields.pageList.append(row);
     }
+  }
+
+  function protocolTypes() {
+    return protocolCatalog.catalog?.protocolTypes?.length
+      ? protocolCatalog.catalog.protocolTypes
+      : [{ id: "ble", displayName: "BLE" }, { id: "mqtt", displayName: "MQTT" }];
   }
 
   async function loadProtocolCatalog() {
@@ -293,6 +309,7 @@ export function createDeviceProfileManager({
     }
     renderCases();
     updateExecutionUi();
+    renderManagementList();
   }
 
   function renderProtocolBindings() {
@@ -302,21 +319,21 @@ export function createDeviceProfileManager({
     const profile = publishedProfiles().find((item) => item.modelId === fields.modelId.value);
     if (!profile) {
       const note = document.createElement("p");
-      note.textContent = "保存并发布型号后，可在此绑定 BLE 或 MQTT 协议版本。";
+      note.textContent = "保存并发布型号后，可在此创建或绑定协议版本。";
       fields.protocolBindings.append(note);
       return;
     }
     const published = protocolCatalog.catalog?.published || [];
     const bindings = protocolCatalog.catalog?.bindings || [];
-    for (const transport of ["ble", "mqtt"]) {
+    for (const { id: transport, displayName } of protocolTypes()) {
       const currentBinding = bindings.find((item) => item.modelId === profile.modelId && item.reference?.transport === transport);
       const current = currentBinding?.reference;
       const row = document.createElement("div");
       row.className = "profile-field-grid";
       const label = document.createElement("label");
-      label.textContent = `${transport.toUpperCase()} 协议版本`;
+      label.textContent = `${displayName} 协议版本`;
       const select = document.createElement("select");
-      select.setAttribute("aria-label", `${transport.toUpperCase()} 协议版本`);
+      select.setAttribute("aria-label", `${displayName} 协议版本`);
       const compatible = published.filter((item) => item.transport === transport);
       const empty = document.createElement("option");
       empty.value = "";

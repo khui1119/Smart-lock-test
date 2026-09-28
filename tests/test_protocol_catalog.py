@@ -44,12 +44,12 @@ def _definition(version="1", transport="mqtt", evidence_status="confirmed"):
     return fields, evidence
 
 
-def _draft(catalog, version="1", transport="mqtt", evidence_status="confirmed", examples=None):
+def _draft(catalog, version="1", transport="mqtt", evidence_status="confirmed", examples=None, target_model_id="model-A"):
     fields, evidence = _definition(version, transport, evidence_status)
     if examples is None:
         examples = [{"request": {"cmd": "read"}, "expectedResponse": {"ok": True}}]
     return import_draft(catalog, source_reference="manual://protocol-v1", fields=fields,
-                        field_evidence=evidence, examples=examples)
+                        field_evidence=evidence, examples=examples, target_model_id=target_model_id)
 
 
 def _publish(catalog, draft_id):
@@ -239,7 +239,7 @@ def test_duplicate_transport_adapter_version_rejected_but_other_transport_is_dis
 def test_model_specific_rollback_preserves_other_model_binding_and_revision():
     catalog, old_id = _draft(ProtocolCatalog(), version="1")
     catalog, old_ref = _publish(catalog, old_id)
-    catalog, new_id = _draft(catalog, version="2")
+    catalog, new_id = _draft(catalog, version="2", target_model_id="model-B")
     catalog, new_ref = _publish(catalog, new_id)
     catalog = bind_version(catalog, "model-A", new_ref)
     catalog = bind_version(catalog, "model-B", new_ref)

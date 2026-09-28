@@ -41,7 +41,7 @@ def _draft(value: Any) -> dict[str, Any]:
     draft = _copy(value)
     if any(not isinstance(draft.get(key), str) or not draft[key].strip() for key in _REQUIRED_IDENTITY):
         raise CatalogError("用例草稿缺少协议版本或用例标识")
-    if draft["transport"] not in {"ble", "mqtt"} or draft["caseType"] not in {"single", "workflow"}:
+    if not draft["transport"].strip() or draft["caseType"] not in {"single", "workflow"}:
         raise CatalogError("用例草稿传输或类型无效")
     draft["modelId"] = str(draft.get("modelId") or "").strip()
     if draft.get("status") != "draft" or draft.get("executable") is not False:

@@ -1,0 +1,110 @@
+"""Static contract checks for the case-management tree and preset editor."""
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_case_management_tree_is_model_scoped_and_keeps_legacy_entry():
+    html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+    script = (ROOT / "web" / "case-management.mjs").read_text(encoding="utf-8")
+    section = html.split('id="caseManagementWorkspace"', 1)[1].split('id="protocolManagementWorkspace"', 1)[0]
+
+    assert "<h2>用例</h2>" in section
+    assert 'id="caseManagementProtocolTree"' in section
+    assert 'id="caseManagementUnassigned"' in section
+    assert 'id="caseManagementModel"' not in section
+    assert "data-case-kind" not in section
+    assert 'lifecycleStatus === "published"' in script
+    assert 'button.textContent = profile.displayName || profile.modelId' in script
+    assert 'localeCompare(b.displayName || b.modelId, "zh-CN", { numeric: true })' in script
+    assert '...(catalogPayload.catalog?.drafts || []).map((item) => [item.fields?.transport, item.fields?.transport])' in script
+    assert '...(catalogPayload.catalog?.published || []).map((item) => [item.transport, item.metadata?.displayName])' in script
+    assert 'add.disabled = !editableProtocol' in script
+    assert 'modelId === "__unassigned__" ? !item.modelId : item.modelId === modelId' in script
+
+
+def test_builtin_editor_shows_sources_and_saves_review_only_overrides():
+    html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+    script = (ROOT / "web" / "case-management.mjs").read_text(encoding="utf-8")
+
+    assert 'id="builtinCaseRaw"' in html
+    assert 'id="builtinCasePreset"' in html
+    assert 'id="builtinCaseSave"' in html
+    assert "编辑发送参数和预期会保存为当前型号的待审核覆盖草稿" not in html
+    assert 'byId("builtinCaseRaw").textContent = JSON.stringify(item.raw, null, 2)' in script
+    assert 'byId("builtinCasePreset").textContent = JSON.stringify(item.preset, null, 2)' in script
+    assert '缺少原始发送配置或预期，无法编辑。' in script
+    assert 'fetch("/api/builtin-case-overrides/save"' in script
+    assert '待审核覆盖草稿已保存；当前执行仍使用原内置项。' in script
+
+
+def test_generation_uses_only_the_current_models_bound_published_protocol():
+    html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+    script = (ROOT / "web" / "case-management.mjs").read_text(encoding="utf-8")
+
+    assert 'id="caseManagementGenerateProtocol"' in html
+    assert 'id="caseManagementGenerate"' in html
+    assert 'catalogPayload.catalog?.protocolTypes' in script
+    assert 'binding.modelId === modelId && binding.reference?.kind === "published"' in script
+    assert 'left.kind === right.kind && left.transport === right.transport' in script
+    assert 'item.modelId === targetModelId && sameProtocolReference(item.reference, reference)' in script
+    assert 'fetch("/api/generated-case-drafts/generate"' in script
+    assert 'modelId: targetModelId, revision: draftsPayload.revision' in script
+    assert '草稿不可执行' in script
+
+
+def test_custom_protocol_generated_draft_editor_saves_offline_without_changing_identity():
+    import subprocess
+
+    result = subprocess.run(["node", "--input-type=module"], cwd=ROOT, text=True, capture_output=True, input=r'''
+import vm from "node:vm";
+import fs from "node:fs";
+import assert from "node:assert/strict";
+const fullSource = fs.readFileSync("web/case-management.mjs", "utf8");
+let source = fullSource.slice(fullSource.indexOf("function stableJson("), fullSource.indexOf("function render()"));
+const saveStart = fullSource.indexOf('byId("generatedCaseEditorForm").addEventListener');
+source += fullSource.slice(saveStart, fullSource.indexOf("\n});", saveStart) + 4);
+const elements = new Map();
+function element(id) {
+  if (!elements.has(id)) elements.set(id, { value:"", textContent:"", dataset:{}, listeners:{}, disabled:false,
+    showModal(){this.open=true;}, addEventListener(name, fn){this.listeners[name]=fn;},
+  });
+  return elements.get(id);
+}
+const original = {caseId:"draft-1", transport:"custom", adapterId:"demo", protocolVersion:"1.0", protocolRevisionId:"rev-1",
+  sourceReference:{kind:"published", path:"rules.json"}, caseType:"single", modelId:"M1", title:"Original", request:{command:"read"},
+  expectedResponse:{ok:true}, status:"draft", executable:false, passOnReceipt:false,
+  review:{status:"confirmed", reviewer:"reviewer", reviewedAt:"2026-01-01T00:00:00Z"}};
+const calls=[];
+const context={console, JSON, Object, GENERATED_DRAFT_IDENTITY:["caseId","transport","adapterId","protocolVersion","protocolRevisionId","sourceReference","caseType","modelId"], fetch:async (url, options={})=>{calls.push({url,options});return {ok:true,status:200,async json(){if(url==="/api/generated-case-drafts")return {revision:7,drafts:[original]};return {ok:true,revision:8,drafts:[JSON.parse(options.body).draft]};}};}};
+context.document={getElementById:element}; context.window=context;
+context.CustomEvent=class {constructor(type,init){this.type=type;this.detail=init?.detail;}};
+context.selectedGeneratedDraft=null; context.transport="custom"; context.modelId="M1"; context.load=async()=>{};
+context.byId=element; context.jsonResponse=async response=>{const body=await response.json();if(!response.ok||body?.ok===false)throw Error(body?.error||`HTTP ${response.status}`);return body;};
+vm.createContext(context);
+vm.runInContext(source,context);
+context.openEditor({kind:"generated",id:original.caseId,title:original.title,raw:original});
+assert.equal(element("generatedCaseEditorDialog").open,true);
+assert.match(element("generatedCaseEditorIdentity").textContent,/CUSTOM/);
+const changed={...original,review:undefined,request:{command:"read",arg:2},expectedResponse:{ok:true,version:2}};
+delete changed.review;
+element("generatedCaseEditableJson").value=JSON.stringify(changed);
+const form=element("generatedCaseEditorForm"), submit=form.listeners.submit;
+assert.equal(typeof submit,"function");
+await submit({preventDefault(){}});
+assert.deepEqual(calls.map(call=>call.url),["/api/generated-case-drafts","/api/generated-case-drafts/save"]);
+const payload=JSON.parse(calls[1].options.body), saved=payload.draft;
+assert.equal(payload.revision,7);
+for(const key of ["caseId","transport","adapterId","protocolVersion","protocolRevisionId","sourceReference","caseType","modelId"])
+  assert.deepEqual(saved[key],original[key],`identity changed: ${key}`);
+assert.equal(saved.request.arg,2);assert.equal(saved.expectedResponse.version,2);
+assert.equal(saved.review,undefined);assert.equal(saved.executable,false);assert.equal(saved.passOnReceipt,false);assert.equal(saved.status,"draft");
+assert.doesNotMatch(calls.map(call=>call.url).join(" "),/simulate/);
+''')
+    assert result.returncode == 0, result.stdout + result.stderr
+
+    html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+    script = (ROOT / "web" / "case-management.mjs").read_text(encoding="utf-8")
+    assert 'id="generatedCaseEditorDialog"' in html
+    assert 'fetch("/api/generated-case-drafts/save"' in script

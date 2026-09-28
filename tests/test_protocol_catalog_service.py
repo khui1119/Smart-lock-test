@@ -22,7 +22,7 @@ def test_local_protocol_catalog_persists_review_and_rejects_stale_edit(tmp_path)
                               "responseParameters": [{"scope": "common", "name": "code", "type": "string", "source": "sample.md section 1"}],
                               "resultCodes": [{"scope": "common", "code": "000000", "meaning": "成功", "source": "sample.md section 1"}]}}
     evidence = {key: {"status": "confirmed", "source": "sample.md section 1"} for key in fields}
-    imported = local_api("import", {"revision": 0, "sourceReference": "sample.md", "fields": fields,
+    imported = local_api("import", {"revision": 0, "targetModelId": "001", "sourceReference": "sample.md", "fields": fields,
                                     "fieldEvidence": evidence, "examples": [{"request": {"cmd": "read"}, "expectedResponse": {}}]}, path=path)
     draft_id = imported["draftId"]
     assert imported["revision"] == 1
@@ -33,7 +33,7 @@ def test_local_protocol_catalog_persists_review_and_rejects_stale_edit(tmp_path)
     published = local_api("publish", {"revision": 2, "draftId": draft_id,
                                        "confirmationId": confirmed["confirmationId"]}, path=path)
     assert published["catalog"]["published"][0]["version"] == "1"
-    assert not published["catalog"]["bindings"]
+    assert published["catalog"]["bindings"][0]["modelId"] == "001"
     assert local_api("list", path=path)["revision"] == 3
 
 
@@ -50,11 +50,11 @@ def test_bind_is_per_published_model_and_can_restore_legacy_fallback():
     fields = {"adapterId": "sample", "transport": "ble", "displayName": "Sample", "version": "1",
               "requestSchema": {"type": "object"}, "responseSchema": {"type": "object"}}
     evidence = {key: {"status": "confirmed", "source": "sample.md section 1"} for key in fields}
-    document, imported = operate(document, "import", {"revision": 0, "sourceReference": "sample.md", "fields": fields,
-                                                      "fieldEvidence": evidence, "examples": [{"request": {}, "expectedResponse": {}}]})
+    document, imported = operate(document, "import", {"revision": 0, "targetModelId": "001", "sourceReference": "sample.md", "fields": fields,
+                                                      "fieldEvidence": evidence, "examples": [{"request": {}, "expectedResponse": {}}]}, model_ids={"001"})
     document, confirmed = operate(document, "confirm", {"revision": 1, "draftId": imported["draftId"], "confirmed": True})
     document, published = operate(document, "publish", {"revision": 2, "draftId": imported["draftId"],
-                                                        "confirmationId": confirmed["confirmationId"]})
+                                                        "confirmationId": confirmed["confirmationId"]}, model_ids={"001"})
     unchanged, generated = operate(document, "generate-cases", {"reference": published["reference"]})
     assert unchanged["revision"] == document["revision"]
     assert len(generated["drafts"]) == 1

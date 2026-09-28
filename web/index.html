@@ -1147,26 +1147,10 @@
 
       <section id="caseManagementWorkspace" class="cloud-admin-workspace hidden" aria-labelledby="pageTitle">
         <div class="case-management-layout">
-        <aside class="panel case-management-tree" aria-label="用例协议导航">
-          <h2>协议</h2>
-          <div class="case-tree-branch">
-            <button type="button" id="caseManagementMqtt" class="case-tree-parent active" aria-pressed="true" aria-expanded="true">MQTT</button>
-            <div class="case-tree-children">
-              <button type="button" data-case-kind="all" data-case-transport="mqtt" class="active">全部</button>
-              <button type="button" data-case-kind="builtin" data-case-transport="mqtt">内置用例</button>
-              <button type="button" data-case-kind="custom" data-case-transport="mqtt">手动用例</button>
-              <button type="button" data-case-kind="generated" data-case-transport="mqtt">协议生成草稿</button>
-            </div>
-          </div>
-          <div class="case-tree-branch">
-            <button type="button" id="caseManagementBle" class="case-tree-parent" aria-pressed="false" aria-expanded="false">BLE</button>
-            <div class="case-tree-children" hidden>
-              <button type="button" data-case-kind="all" data-case-transport="ble">全部</button>
-              <button type="button" data-case-kind="builtin" data-case-transport="ble">内置用例</button>
-              <button type="button" data-case-kind="custom" data-case-transport="ble">手动用例</button>
-              <button type="button" data-case-kind="generated" data-case-transport="ble">协议生成草稿</button>
-            </div>
-          </div>
+        <aside id="caseManagementTree" class="panel case-management-tree" aria-label="用例型号导航">
+          <h2>用例</h2>
+          <div id="caseManagementProtocolTree"></div>
+          <button type="button" id="caseManagementUnassigned" class="case-tree-unassigned">待分配（旧用例）</button>
         </aside>
         <article class="panel cloud-user-panel case-management-content">
           <header class="cloud-user-header">
@@ -1177,9 +1161,13 @@
             </div>
           </header>
           <div class="case-management-filters">
-            <label>型号<select id="caseManagementModel"></select></label>
             <label>查找用例<input id="caseManagementSearch" type="search" placeholder="名称、分类或指令" autocomplete="off" /></label>
           </div>
+          <section class="case-management-generate" aria-label="生成协议用例草稿">
+            <label>当前型号已绑定协议<select id="caseManagementGenerateProtocol" disabled><option value="">读取协议绑定中…</option></select></label>
+            <button type="button" id="caseManagementGenerate" class="primary" disabled>根据协议生成草稿</button>
+            <p id="caseManagementGenerateStatus" role="status" aria-live="polite">只从当前型号已绑定的已发布协议生成离线草稿。</p>
+          </section>
           <p id="caseManagementStatus" class="cloud-list-message" role="status" aria-live="polite">选择用例管理以加载列表。</p>
           <div class="management-list-head case-management-list-head" aria-hidden="true"><span>用例</span><span>类型</span><span>状态</span><span>操作</span></div>
           <div id="caseManagementList" class="management-list" role="list" aria-label="用例列表"></div>
@@ -1191,45 +1179,44 @@
         </div>
       </section>
 
-      <dialog id="builtinCaseDialog" class="mqtt-case-dialog" aria-labelledby="builtinCaseDialogTitle">
+      <dialog id="builtinCaseDialog" class="mqtt-case-dialog builtin-case-dialog" aria-labelledby="builtinCaseDialogTitle">
         <form id="builtinCaseForm" class="mqtt-custom-case-form">
           <header class="mqtt-case-dialog-head">
             <div><h2 id="builtinCaseDialogTitle">内置用例详情</h2><p id="builtinCaseIdentity"></p></div>
             <button id="builtinCaseClose" type="button" class="dialog-close" aria-label="关闭内置用例详情">×</button>
           </header>
           <div class="case-dialog-scroll">
-            <p>编辑发送参数和预期会保存为当前型号的待审核覆盖草稿。审核前仍使用原内置项；草稿不会执行。</p>
+            <details class="builtin-case-source"><summary>原始 case</summary><pre id="builtinCaseRaw"></pre></details>
+            <details class="builtin-case-source"><summary>原始 preset</summary><pre id="builtinCasePreset"></pre></details>
             <label class="json-field">发送参数（JSON）<textarea id="builtinCaseRequest" rows="10" spellcheck="false" required></textarea></label>
-            <label class="json-field">预期结果（JSON）<textarea id="builtinCaseExpected" rows="8" spellcheck="false" required></textarea></label>
+            <label class="json-field"><span id="builtinCaseExpectedLabel">预期结果（JSON）</span><textarea id="builtinCaseExpected" rows="8" spellcheck="false" required></textarea></label>
             <output id="builtinCaseStatus" class="status" role="status" aria-live="polite"></output>
           </div>
-          <footer class="mqtt-case-dialog-foot"><div class="dialog-actions"><button id="builtinCaseCancel" type="button">取消</button><button type="submit" class="primary">保存待审核覆盖草稿</button></div></footer>
+          <footer class="mqtt-case-dialog-foot"><div class="dialog-actions"><button id="builtinCaseCancel" type="button">取消</button><button id="builtinCaseSave" type="submit" class="primary">保存待审核覆盖草稿</button></div></footer>
+        </form>
+      </dialog>
+
+      <dialog id="generatedCaseEditorDialog" class="mqtt-case-dialog builtin-case-dialog" aria-labelledby="generatedCaseEditorTitle">
+        <form id="generatedCaseEditorForm" class="mqtt-custom-case-form">
+          <header class="mqtt-case-dialog-head">
+            <div><h2 id="generatedCaseEditorTitle">生成草稿</h2><p id="generatedCaseEditorIdentity"></p></div>
+            <button id="generatedCaseEditorClose" type="button" class="dialog-close" aria-label="关闭生成草稿编辑器">×</button>
+          </header>
+          <div class="case-dialog-scroll">
+            <details class="builtin-case-source" open><summary>原始草稿</summary><pre id="generatedCaseRawJson"></pre></details>
+            <label class="json-field">编辑草稿（JSON）<textarea id="generatedCaseEditableJson" rows="18" spellcheck="false" required></textarea></label>
+            <output id="generatedCaseEditorStatus" class="status" role="status" aria-live="polite"></output>
+          </div>
+          <footer class="mqtt-case-dialog-foot"><div class="dialog-actions"><button id="generatedCaseEditorCancel" type="button">取消</button><button id="generatedCaseEditorSave" type="submit" class="primary">保存草稿</button></div></footer>
         </form>
       </dialog>
 
       <section id="protocolManagementWorkspace" class="cloud-admin-workspace hidden" aria-labelledby="pageTitle">
         <div class="case-management-layout protocol-management-layout">
-        <aside class="panel case-management-tree protocol-management-tree" aria-label="协议传输筛选">
-          <h2>传输类型</h2>
-          <button type="button" class="protocol-tree-filter active" data-protocol-transport="all" data-protocol-kind="all" aria-pressed="true">全部协议</button>
-          <div class="case-tree-branch">
-            <button type="button" class="case-tree-parent protocol-tree-parent" data-protocol-transport="mqtt" aria-expanded="true">MQTT</button>
-            <div class="case-tree-children">
-              <button type="button" class="protocol-tree-filter" data-protocol-transport="mqtt" data-protocol-kind="all">全部</button>
-              <button type="button" class="protocol-tree-filter" data-protocol-transport="mqtt" data-protocol-kind="builtin">内置兼容</button>
-              <button type="button" class="protocol-tree-filter" data-protocol-transport="mqtt" data-protocol-kind="draft">草稿</button>
-              <button type="button" class="protocol-tree-filter" data-protocol-transport="mqtt" data-protocol-kind="published">已发布</button>
-            </div>
-          </div>
-          <div class="case-tree-branch">
-            <button type="button" class="case-tree-parent protocol-tree-parent" data-protocol-transport="ble" aria-expanded="true">BLE</button>
-            <div class="case-tree-children">
-              <button type="button" class="protocol-tree-filter" data-protocol-transport="ble" data-protocol-kind="all">全部</button>
-              <button type="button" class="protocol-tree-filter" data-protocol-transport="ble" data-protocol-kind="builtin">内置兼容</button>
-              <button type="button" class="protocol-tree-filter" data-protocol-transport="ble" data-protocol-kind="draft">草稿</button>
-              <button type="button" class="protocol-tree-filter" data-protocol-transport="ble" data-protocol-kind="published">已发布</button>
-            </div>
-          </div>
+        <aside class="panel case-management-tree protocol-management-tree" aria-label="协议筛选">
+          <h2>协议</h2>
+          <button type="button" class="protocol-tree-filter active" data-protocol-transport="all" data-protocol-name="all" aria-pressed="true">全部协议</button>
+          <div id="protocolTreeBranches"></div>
         </aside>
         <article class="panel cloud-user-panel">
           <header class="cloud-user-header">
@@ -1237,6 +1224,7 @@
             <div class="cloud-user-header-actions">
               <button type="button" id="protocolImportButton" aria-describedby="protocolSourceStatus">导入文档</button>
               <button type="button" id="protocolCreateDraft" class="primary">新建草稿</button>
+              <button type="button" id="protocolAddType">新增协议类型</button>
               <button type="button" id="protocolCatalogRefresh">刷新</button>
             </div>
           </header>
@@ -1249,6 +1237,9 @@
         <dialog id="protocolSourceDialog" class="cloud-management-dialog protocol-source-dialog" aria-labelledby="protocolSourceTitle">
           <div class="cloud-dialog-form">
             <header><h2 id="protocolSourceTitle">创建协议草稿</h2><button type="button" id="protocolSourceClose" class="dialog-close" aria-label="关闭创建协议草稿">×</button></header>
+            <label>所属型号<select id="protocolSourceModel" required></select></label>
+            <label>协议类型<select id="protocolSourceTransport" required></select></label>
+            <button type="button" id="protocolGoToModels">还没有型号？先去型号管理</button>
             <label id="protocolSourceFileLabel">选择协议文档（.md、.txt 或 .docx）<input id="protocolSourceFile" type="file" accept=".md,.txt,.docx,text/markdown,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" aria-describedby="protocolSourceStatus" /></label>
             <div id="protocolManualSourceFields"><label>来源引用<input id="protocolSourceReference" maxlength="160" autocomplete="off" placeholder="如：文档名或章节" /></label><button type="button" id="protocolCreateDraftSubmit" class="primary">创建空白草稿</button></div>
             <p id="protocolSourcePrivacy">本地服务离线提取文档；正文只传至本机服务用于本次解析，不保存原文。云端页面不提供文件导入。</p>
@@ -1259,6 +1250,16 @@
             </details>
           </div>
         </dialog>
+        <dialog id="protocolTypeDialog" class="cloud-management-dialog" aria-labelledby="protocolTypeTitle">
+          <form id="protocolTypeForm" class="cloud-dialog-form">
+            <header><h2 id="protocolTypeTitle">新增协议类型</h2><button type="button" id="protocolTypeClose" class="dialog-close" aria-label="关闭新增协议类型">×</button></header>
+            <label>类型 ID（英文、数字、下划线或短横线）<input id="protocolTypeId" pattern="[A-Za-z][A-Za-z0-9_-]*" maxlength="40" required autocomplete="off" /></label>
+            <label>类型名称<input id="protocolTypeName" maxlength="80" required autocomplete="off" /></label>
+            <p>新增类型可管理协议和用例草稿；没有执行适配器时不会发送到设备。</p>
+            <output id="protocolTypeMessage" class="status" role="status" aria-live="polite"></output>
+            <footer><button type="button" id="protocolTypeCancel">取消</button><button type="submit" class="primary">保存类型</button></footer>
+          </form>
+        </dialog>
         <dialog id="protocolEditorDialog" class="cloud-management-dialog protocol-editor-dialog" aria-labelledby="protocolEditorTitle">
           <div class="protocol-editor-content">
             <header class="cloud-section-head protocol-editor-header">
@@ -1268,8 +1269,9 @@
             <form id="protocolEditorForm" class="cloud-dialog-form">
               <fieldset id="protocolFields" disabled>
                 <legend>协议标识</legend>
+                <label>所属型号<select id="protocolTargetModel" required></select></label>
                 <label>适配器 ID<input id="protocolAdapterId" autocomplete="off" required /></label>
-                <label>传输类型<input id="protocolTransport" autocomplete="off" required /></label>
+                <label>协议类型<select id="protocolTransport" required></select></label>
                 <label>显示名称<input id="protocolDisplayName" autocomplete="off" required /></label>
                 <label>协议版本<input id="protocolVersion" autocomplete="off" required /></label>
                 <section id="protocolMqttDetailsPreview" class="protocol-mqtt-preview" hidden aria-label="MQTT 协议内容">
@@ -1282,9 +1284,9 @@
                   <details><summary>编辑 MQTT 协议明细</summary><p>命令请求与应答 Topic 必填。事件 Topic 必须核对原文，或选择“无此 Topic / 不适用”并填写人工依据。</p><label>结构化明细 JSON（Topic、发送参数、响应参数、结果码）<textarea id="protocolMqttDetails" rows="10" spellcheck="false"></textarea></label></details>
                 </section>
                 <section id="protocolCandidatePreview" class="protocol-candidate-preview" hidden><h3>提取的测试项</h3><ul id="protocolCandidateList"></ul></section>
-                <details>
-                  <summary>字段来源与证据状态</summary>
-                  <p>每个字段都需要选择状态并填写可核对的来源；未确认或冲突字段不能发布。</p>
+                <details class="protocol-advanced-evidence">
+                  <summary>原文依据与冲突（审核时核对）</summary>
+                  <p>导入提取的原文依据会随草稿保存；存在冲突或待确认内容时需人工核对后才能发布。</p>
                   <div id="protocolEvidenceFields"></div>
                 </details>
                 <details><summary>高级协议数据</summary>

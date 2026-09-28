@@ -91,34 +91,51 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, mode
         elif not isinstance(content, str) or len(content.encode("utf-8")) > 2 * 1024 * 1024:
             raise CatalogError("协议文档必须是 2 MiB 以内的 UTF-8 文本")
         return document, {"ok": True, "extraction": extract_protocol_document(source, content)}
-    if action not in {"import", "edit", "confirm", "publish", "bind", "unbind"}:
+    if action not in {"import", "edit", "confirm", "publish", "bind", "unbind", "add-type"}:
         raise CatalogError("协议目录操作无效")
     if type(body.get("revision")) is not int or body["revision"] != document["revision"]:
         raise CatalogError("协议目录已被其他页面修改，请重新加载")
     result: dict[str, Any] = {}
-    if action == "import":
+    if action == "add-type":
+        catalog = catalog.add_type(body.get("id"), body.get("displayName"))
+    elif action == "import":
         if len(catalog.drafts) >= _MAX_DRAFTS:
             raise CatalogError("协议草稿数量已达上限")
+        target_model_id = str(body.get("targetModelId") or "").strip()
+        if not target_model_id or model_ids is None or target_model_id not in model_ids:
+            raise CatalogError("新协议草稿必须选择已发布型号")
         catalog, draft_id = import_draft(
             catalog,
             source_reference=body.get("sourceReference"),
             fields=body.get("fields"),
             field_evidence=body.get("fieldEvidence"),
             examples=body.get("examples") or (),
+            target_model_id=target_model_id,
         )
         result["draftId"] = draft_id
     elif action == "edit":
+        target_model_id = body.get("targetModelId")
+        if target_model_id is not None and str(target_model_id).strip() and (
+            model_ids is None or str(target_model_id).strip() not in model_ids
+        ):
+            raise CatalogError("协议草稿目标必须是已发布型号")
         catalog = edit_draft(
             catalog,
             str(body.get("draftId") or ""),
             fields=body.get("fields"),
             field_evidence=body.get("fieldEvidence"),
             examples=body.get("examples"),
+            target_model_id=body.get("targetModelId"),
         )
     elif action == "confirm":
         catalog, token = confirm_for_publication(catalog, str(body.get("draftId") or ""), confirmed=body.get("confirmed"))
         result["confirmationId"] = token
     elif action == "publish":
+        draft = next((item for item in catalog.drafts if item.draft_id == str(body.get("draftId") or "")), None)
+        if draft is None:
+            raise CatalogError("协议草稿不存在")
+        if model_ids is None or draft.target_model_id not in model_ids:
+            raise CatalogError("发布前必须选择已发布型号")
         catalog, reference = publish_draft(catalog, str(body.get("draftId") or ""), confirmation_id=str(body.get("confirmationId") or ""))
         result["reference"] = reference.to_dict()
     else:
@@ -147,7 +164,7 @@ def local_api(action: str, body: dict[str, Any] | None = None, *, path: Path = C
         except (OSError, ValueError) as exc:
             raise CatalogError(f"协议目录读取失败：{exc}") from exc
         model_ids = None
-        if action in {"bind", "unbind"}:
+        if action in {"bind", "unbind", "import", "publish", "edit"}:
             from automation.device_profiles import load_device_profile_catalog
             model_ids = {profile.model_id for profile in load_device_profile_catalog(strict=True).list_published()}
         updated, response = operate(document, action, body or {}, model_ids=model_ids)
