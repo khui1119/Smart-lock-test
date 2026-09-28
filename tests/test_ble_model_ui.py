@@ -17,7 +17,7 @@ const fields={bleDeviceSelect:{value:'OLD'},caseList:{},reportCaseList:{}};
 let commands=[],events=[],profile=null;
 const context=vm.createContext({state,fields,window:{},
   deviceProfileManager:{setConnectedBleProfile:p=>profile=p,clearConnectedBleProfile:()=>profile=null,evaluateCase:item=>({status:item.status})},
-  upsertBleDevice:d=>state.bleDevices.push(d),renderCases:noop,updateAutomationModeUi:noop,updateBleConnectionUi:noop,updateBleUpgradeUi:noop,
+  upsertBleDevice:d=>state.bleDevices.push(d),loadCases:async()=>false,renderCases:noop,updateAutomationModeUi:noop,updateBleConnectionUi:noop,updateBleUpgradeUi:noop,
   renderCommandCaseGroups:(_,items)=>commands=items,renderCaseGroups:(_,items)=>events=items,
   updateBleAdvertiseUi:noop,isMonitorCase:item=>item.monitor,caseSupportsActiveSuite:item=>item.suite!==false,
 });

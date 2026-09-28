@@ -31,8 +31,9 @@ function renderDraft(panel, draft) {
   const card = document.createElement("article");
   card.className = "generated-case-draft-card";
   card.dataset.caseId = draft.caseId;
+  card.dataset.modelId = draft.modelId || "";
   addText(card, "h4", draft.title || draft.caseId);
-  addText(card, "p", `${draft.status || "draft"} · 不可执行 · ${draft.adapterId} ${draft.transport.toUpperCase()} v${draft.protocolVersion}`);
+  addText(card, "p", `${draft.status || "draft"} · 不可执行 · 型号 ${draft.modelId || "待分配"} · ${draft.adapterId} ${draft.transport.toUpperCase()} v${draft.protocolVersion}`);
   addText(card, "p", `协议修订：${draft.protocolRevisionId || "未提供"} · 原文引用：${draft.sourceReference || "未提供"}`);
   if (draft.review?.status === "confirmed") {
     addText(card, "p", `已审核 · ${draft.review.reviewer} · ${draft.review.reviewedAt}`, "generated-case-review-status");
@@ -102,6 +103,8 @@ export function createGeneratedCaseDraftManager({ getTransport }) {
   const panels = [...document.querySelectorAll("[data-generated-case-draft-panel]")];
   let revision = 0;
   let drafts = [];
+  let availableProfiles = [];
+  let availableBindings = [];
 
   async function request(path, body) {
     const response = await fetch(path, body ? {
@@ -139,7 +142,7 @@ export function createGeneratedCaseDraftManager({ getTransport }) {
     byData(panel, "generated-case-create").disabled = !options.length;
   }
 
-  function renderModels(panel, profiles, bindings) {
+  function renderModels(panel) {
     const select = byData(panel, "generated-model-select");
     const previous = select.value;
     select.replaceChildren();
@@ -148,9 +151,12 @@ export function createGeneratedCaseDraftManager({ getTransport }) {
     empty.textContent = "选择已绑定此类协议的型号";
     select.append(empty);
     const transport = panel.dataset.generatedCaseDraftPanel;
-    for (const profile of profiles) {
-      if (profile.lifecycleStatus !== "published" || !bindings.some((item) => item.modelId === profile.modelId
-        && item.reference?.transport === transport)) continue;
+    const selectedProtocol = byData(panel, "generated-protocol-select").value;
+    const reference = selectedProtocol ? JSON.parse(selectedProtocol) : null;
+    for (const profile of availableProfiles) {
+      if (profile.lifecycleStatus !== "published" || !reference || !availableBindings.some((item) => item.modelId === profile.modelId
+        && item.reference?.transport === transport && item.reference?.adapterId === reference.adapterId
+        && item.reference?.version === reference.version)) continue;
       const option = document.createElement("option");
       option.value = profile.modelId;
       option.textContent = `${profile.displayName || profile.modelId} · ${profile.modelId}`;
@@ -189,8 +195,10 @@ export function createGeneratedCaseDraftManager({ getTransport }) {
         }),
         request("/api/generated-case-drafts"),
       ]);
+      availableProfiles = profiles.profiles || [];
+      availableBindings = catalog.catalog?.bindings || [];
       renderProtocols(panel, catalog.catalog?.published || []);
-      renderModels(panel, profiles.profiles || [], catalog.catalog?.bindings || []);
+      renderModels(panel);
       setStatus(panel, "请选择已绑定型号；模拟只判定回复，不发送设备命令。");
       window.dispatchEvent(new CustomEvent("platform-generated-case-drafts-loaded", { detail: { transport } }));
       return result;
@@ -215,10 +223,13 @@ export function createGeneratedCaseDraftManager({ getTransport }) {
     });
     panels.forEach((panel) => {
       const transport = panel.dataset.generatedCaseDraftPanel;
+      byData(panel, "generated-protocol-select").addEventListener("change", () => renderModels(panel));
       panel.querySelector("[data-generated-case-create]").addEventListener("click", () => {
         const value = panel.querySelector("[data-generated-protocol-select]").value;
         if (!value) return setStatus(panel, "请选择已发布协议版本。");
-        mutate(panel, "/api/generated-case-drafts/generate", { reference: JSON.parse(value) }, "已生成待审核草稿。");
+        const modelId = byData(panel, "generated-model-select").value;
+        if (!modelId) return setStatus(panel, "请选择已绑定此协议的型号。");
+        mutate(panel, "/api/generated-case-drafts/generate", { reference: JSON.parse(value), modelId }, "已生成该型号的待审核草稿。");
       });
       byData(panel, "generated-case-draft-list").addEventListener("click", (event) => {
         const card = event.target.closest("[data-case-id]");
@@ -227,28 +238,29 @@ export function createGeneratedCaseDraftManager({ getTransport }) {
           try {
             const draft = draftForSave(JSON.parse(card.querySelector("textarea").value));
             if (draft.caseId !== card.dataset.caseId) throw new Error("caseId 不能在编辑时更改");
-            mutate(panel, "/api/generated-case-drafts/save", { draft }, "草稿已保存，仍不可执行。");
+            mutate(panel, "/api/generated-case-drafts/save", { modelId: card.dataset.modelId, draft }, "草稿已保存，仍不可执行。");
           } catch (error) {
             setStatus(panel, `JSON 无效：${error.message || error}`);
           }
         } else if (event.target.closest("[data-generated-case-review]")) {
           try {
             const edited = draftForSave(JSON.parse(card.querySelector("textarea").value));
-            if (JSON.stringify(edited) !== JSON.stringify(draftForSave(drafts.find((item) => item.caseId === card.dataset.caseId)))) {
+            if (JSON.stringify(edited) !== JSON.stringify(draftForSave(drafts.find((item) => item.caseId === card.dataset.caseId && (item.modelId || "") === card.dataset.modelId)))) {
               return setStatus(panel, "请先保存当前编辑，再审核草稿。");
             }
-            if (window.confirm(`审核通过“${drafts.find((item) => item.caseId === card.dataset.caseId)?.title || card.dataset.caseId}”？审核只记录人工确认，草稿仍不可执行。`)) {
-              mutate(panel, "/api/generated-case-drafts/review", { caseId: card.dataset.caseId }, "审核已记录；草稿仍不可执行。");
+            if (window.confirm(`审核通过“${drafts.find((item) => item.caseId === card.dataset.caseId && (item.modelId || "") === card.dataset.modelId)?.title || card.dataset.caseId}”？审核只记录人工确认，草稿仍不可执行。`)) {
+              mutate(panel, "/api/generated-case-drafts/review", { modelId: card.dataset.modelId, caseId: card.dataset.caseId }, "审核已记录；草稿仍不可执行。");
             }
           } catch (error) {
             setStatus(panel, `JSON 无效：${error.message || error}`);
           }
         } else if (event.target.closest("[data-generated-case-delete]")) {
-          mutate(panel, "/api/generated-case-drafts/delete", { caseId: card.dataset.caseId }, "草稿已删除。");
+          mutate(panel, "/api/generated-case-drafts/delete", { modelId: card.dataset.modelId, caseId: card.dataset.caseId }, "草稿已删除。");
         } else if (event.target.closest("[data-generated-case-simulate]")) {
           try {
             const modelId = byData(panel, "generated-model-select").value;
             if (!modelId) throw new Error("请先选择已绑定的型号");
+            if (modelId !== card.dataset.modelId) throw new Error("模拟型号与用例所属型号不同");
             const mockReply = JSON.parse(card.querySelector("[data-generated-mock-reply]").value);
             fetch("/api/generated-case-drafts/simulate", {
               method: "POST", headers: { "Content-Type": "application/json" },

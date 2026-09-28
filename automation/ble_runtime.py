@@ -13,7 +13,7 @@ from automation.ble_case_data import materialize_ble_test_passwords
 from automation.cases import BLE_PRESETS, BLE_RESOURCE_FILE_TYPES, SUPPORTED_BLE_CASE_IDS, ble_case_ids_for_model
 from automation.ble_profiles import BLE_MANUFACTURER_MODELS, ble_firmware_target, normalize_ble_device_id
 from automation.device_profiles import ProfileError, load_device_profile_catalog
-from automation.custom_case_catalog import load_custom_case_catalog
+from automation.custom_case_catalog import matching_custom_case
 
 
 BLE_SESSIONS: dict[str, "BleConnectionSession"] = {}
@@ -33,9 +33,15 @@ def custom_ble_preset_for_request(case_id: str, request: dict[str, Any]) -> dict
     raw = request.get("customBlePreset")
     if not str(case_id or "").startswith("custom.ble.") or not isinstance(raw, dict):
         return None
-    catalog = load_custom_case_catalog({"protocol": "ble"})["catalog"]
-    saved = next((item for item in catalog["cases"] if item["id"] == case_id), None)
-    if saved is None or case_id in catalog["hiddenCaseIds"]:
+    requested_model = str(request.get("modelId") or "").strip()
+    cloud_catalog = request.get("_cloudCustomCaseCatalog") if request.get("_trustedCloudCatalog") is True else None
+    if isinstance(cloud_catalog, dict):
+        saved = next((item for item in cloud_catalog.get("cases", [])
+                      if item.get("id") == case_id and item.get("modelId") == requested_model
+                      and requested_model and case_id not in (cloud_catalog.get("hiddenCaseIds") or [])), None)
+    else:
+        saved = matching_custom_case("ble", case_id, requested_model) if requested_model else None
+    if saved is None:
         return None
     command_value = raw.get("command")
     if command_value is None:
@@ -79,6 +85,7 @@ def custom_ble_preset_for_request(case_id: str, request: dict[str, Any]) -> dict
         "expectedDataHex": expected_data_hex,
         "requiredCapabilities": list(dict.fromkeys(capabilities)),
         "customCommand": True,
+        "modelId": saved["modelId"],
     }
 
 
@@ -1434,6 +1441,14 @@ def ble_case_eligibility(request: dict[str, Any]) -> dict[str, Any]:
             "requiredCapabilities": required,
             "capabilityDecisions": [],
             "reasons": [resolution.reason or "广播未识别到有效的已发布型号"],
+            "profileEvidence": resolution.to_dict(),
+        }
+    if str(case_id).startswith("custom.ble.") and preset.get("modelId") != resolution.profile.model_id:
+        return {
+            "status": "blocked", "sendAllowed": False, "modelId": resolution.profile.model_id,
+            "profileVersion": resolution.profile.version, "source": "manual-case-model",
+            "requiredCapabilities": required, "capabilityDecisions": [],
+            "reasons": ["BLE 手动用例型号未分配或与当前设备型号不匹配；未发送设备命令"],
             "profileEvidence": resolution.to_dict(),
         }
     from automation.protocol_catalog_service import explicit_binding_for_model

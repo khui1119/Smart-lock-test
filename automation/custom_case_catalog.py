@@ -115,6 +115,8 @@ def _normalize_case(protocol_name: str, item: Any) -> dict[str, Any]:
         "dangerous": bool(item.get("dangerous")),
         "allowInvalid": bool(item.get("allowInvalid")),
         "runOrder": int(item.get("runOrder") or 90000),
+        # Missing IDs on pre-model catalogs are deliberately kept unassigned.
+        "modelId": str(item.get("modelId") or "").strip(),
     }
     normalized["suites"] = ["protocol"]
     if protocol_name == "mqtt":
@@ -194,3 +196,13 @@ def save_custom_case_catalog(body: dict[str, Any]) -> dict[str, Any]:
         temporary.write_text(json.dumps(catalog, ensure_ascii=False, indent=2), encoding="utf-8")
         temporary.replace(CATALOG_PATH)
     return {"ok": True, "protocol": protocol_name, "catalog": section, "path": str(CATALOG_PATH)}
+
+
+def matching_custom_case(protocol_name: str, case_id: str, model_id: str) -> dict[str, Any] | None:
+    """Return a custom case only when its saved model assignment matches."""
+    catalog = load_custom_case_catalog({"protocol": protocol_name})["catalog"]
+    if case_id in catalog["hiddenCaseIds"]:
+        return None
+    return next((item for item in catalog["cases"]
+                 if item["id"] == case_id and item.get("modelId") == str(model_id or "").strip()
+                 and bool(item.get("modelId"))), None)

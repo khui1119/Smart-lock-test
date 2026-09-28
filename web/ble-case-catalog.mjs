@@ -117,6 +117,7 @@ export function customBleCaseMetadata(record) {
   const workflow = record.caseType === "workflow";
   return {
     id: record.id,
+    modelId: String(record.modelId || ""),
     title: record.title,
     category: record.category,
     dangerous: Boolean(record.dangerous),

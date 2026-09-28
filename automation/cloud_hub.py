@@ -281,7 +281,11 @@ class Hub:
                 raise HubError("等待中的请求过多，请稍后再试", 429)
             _, agent, boot = binding.split(":")
             job = Job(user, agent, boot, method, path, body)
-            self.content.put(user, "request-" + job.id, {"id": job.id, "path": path, "created": job.created, "request": body, "profiles": self.content.profiles()})
+            request_context = {"profiles": self.content.profiles()}
+            if path == "/api/ble/run":
+                request_context["bleCases"] = self.content.catalog(user, "ble")["catalog"]
+            self.content.put(user, "request-" + job.id, {"id": job.id, "path": path, "created": job.created,
+                                                          "request": body, **request_context})
             self._history(job)
             self.jobs[job.id] = job
             self.cv.notify_all()
@@ -317,8 +321,12 @@ class Hub:
                     if capacity and job.agent == agent["id"] and job.boot == boot and job.state == "queued":
                         job.state = "delivered"
                         self._history(job)
+                        stored_request = self.content.get(job.user, "request-" + job.id, {})
+                        cloud_context = {"profiles": stored_request.get("profiles", self.content.profiles())}
+                        if "bleCases" in stored_request:
+                            cloud_context["bleCases"] = stored_request["bleCases"]
                         result = {"id": job.id, "method": job.method, "path": job.path, "body": job.body,
-                                  "cloudContext": {"profiles": self.content.get(job.user, "request-" + job.id, {}).get("profiles", self.content.profiles())}}
+                                  "cloudContext": cloud_context}
                         job.body = {}
                         return {"ok": True, "job": result}
                 if time.monotonic() >= deadline:
@@ -713,6 +721,13 @@ class HubHandler(BaseHTTPRequestHandler):
                 return content.catalog(user, body.get("protocol"))
             if path == "/api/custom-cases/save" and method == "POST":
                 return content.save_catalog(user, body)
+            if path == "/api/builtin-case-overrides" and method == "GET":
+                return content.builtin_case_override_api(user, None)
+            if path == "/api/builtin-case-overrides/save" and method == "POST":
+                try:
+                    return content.builtin_case_override_api(user, body)
+                except ValueError as exc:
+                    raise HubError(str(exc), 400) from exc
             if path == "/api/device-profiles" and method == "GET":
                 return content.profile_api(path, body, self.hub.account(user)["name"])
             if path == "/api/protocol-catalog" and method == "GET":
@@ -746,10 +761,20 @@ class HubHandler(BaseHTTPRequestHandler):
                     cases = list_cases()
                     return {"presets": COMMAND_PRESETS, "safeBatch": [case["id"] for case in cases if case["defaultSelected"]], "cases": cases}
                 from automation.ble_profiles import ble_firmware_profiles_payload
-                cases = list_ble_cases("002")
+                model_id = parse_qs(urlsplit(self.path).query).get("modelId", ["002"])[0]
+                cases = list_ble_cases(model_id)
                 return {"presets": BLE_PRESETS, "safeBatch": [case["id"] for case in cases if case["defaultSelected"] and case["direction"] != "event"],
                         "cases": cases, "firmwareProfiles": ble_firmware_profiles_payload()}
         if path in {"/api/ble/run", "/api/consistency/start", "/api/advanced/run-case"}:
+            if path == "/api/ble/run" and str(body.get("caseId") or "").startswith("custom.ble."):
+                catalog = self.hub.content.catalog(user, "ble")["catalog"]
+                model_id = str(body.get("modelId") or "").strip()
+                case_id = str(body.get("caseId") or "")
+                saved = next((item for item in catalog.get("cases", [])
+                              if item.get("id") == case_id and item.get("modelId") == model_id
+                              and model_id and case_id not in (catalog.get("hiddenCaseIds") or [])), None)
+                if saved is None:
+                    raise HubError("BLE 手动用例型号未分配、型号不匹配或用例未保存；未发送设备命令", 409)
             from automation.protocol_catalog_service import empty_document, normalize_document
             with self.hub.cv:
                 protocol_document = normalize_document(self.hub.content.get(0, "protocol-catalog", empty_document()))
@@ -777,7 +802,10 @@ class HubHandler(BaseHTTPRequestHandler):
                             raise HubError("MQTT 会话不存在或不属于当前账号", 404)
                 from automation.protocol_catalog_service import empty_document
                 protocol_document = self.hub.content.get(0, "protocol-catalog", empty_document())
-                return (mqtt_service.run_mqtt_case_with_profile(body, protocol_catalog_document=protocol_document)
+                custom_catalog = self.hub.content.catalog(user, "mqtt")["catalog"]
+                return (mqtt_service.run_mqtt_case_with_profile(
+                            body, protocol_catalog_document=protocol_document,
+                            custom_case_catalog=custom_catalog)
                         if path == "/api/run" else mqtt_service.run_mqtt_concurrent_query(body, protocol_catalog_document=protocol_document))
             if path == "/api/mqtt/session/stop":
                 session_id = str(body.get("sessionId") or "")

@@ -64,6 +64,20 @@ def test_ble_presets_endpoint_returns_model_scoped_complete_catalog():
         assert item["supportedModels"] == ([] if item["id"] in SUPPORTED_BLE_CASE_IDS else ["002"] if item["id"] == "calibrate.autoLock" else ["001", "002"])
 
 
+def test_ble_presets_endpoint_filters_requested_model_and_keeps_legacy_default():
+    def get_cases(path):
+        payload = {}
+        handler = object.__new__(visual_runner.Handler)
+        handler.path = path
+        handler.write_json = lambda value: payload.update(value)
+        handler.do_GET()
+        return {item["id"] for item in payload["cases"]}
+
+    assert "calibrate.autoLock" in get_cases("/api/ble/presets")
+    assert "calibrate.autoLock" in get_cases("/api/ble/presets?modelId=002")
+    assert "calibrate.autoLock" not in get_cases("/api/ble/presets?modelId=001")
+
+
 def test_advanced_mqtt_request_does_not_reuse_robot_event_timeout():
     app = (Path(__file__).resolve().parents[1] / "web" / "app.js").read_text(encoding="utf-8")
 

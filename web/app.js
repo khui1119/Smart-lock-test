@@ -53,6 +53,7 @@ import { createGeneratedCaseDraftManager } from "./generated-case-drafts.mjs";
 import { saveParameterGroup } from "./parameter-groups.mjs";
 import { createDeviceProfileManager } from "./device-profile-manager.mjs";
 import { mqttFirmwareTarget } from "./device-profile-domain.mjs";
+import { hiddenCaseKey, isCaseHidden } from "./case-ownership.mjs";
 import { readMqttConnection, setConnectionParameterSchema } from "./shared-connection-parameters.mjs";
 import * as automationJudgement from "./automation-judgement.mjs";
 import { blePlainText, bleTagName, formatBleStructuredPlain, hexToBytes } from "./ble-plain-format.mjs";
@@ -134,6 +135,7 @@ const fields = {
   mqttCloseCustomCaseDialog: el("mqttCloseCustomCaseDialog"),
   mqttCancelCustomCaseDialog: el("mqttCancelCustomCaseDialog"),
   mqttCustomCaseForm: el("mqttCustomCaseForm"),
+  mqttCustomModelId: el("mqttCustomModelId"),
   mqttCustomTitle: el("mqttCustomTitle"),
   mqttCustomCategory: el("mqttCustomCategory"),
   mqttCustomCaseType: el("mqttCustomCaseType"),
@@ -243,6 +245,7 @@ async function init() {
   bindActions();
   bleCaseManager = createBleCaseManager({
     isBusy: () => state.running || Boolean(state.liveListenSessionId),
+    getModelId: () => connectedBleDevice()?.modelId || "",
     notify: setStatus,
     onChanged: async () => {
       applyBleCaseCatalog();
@@ -305,6 +308,9 @@ function bindActions() {
   window.addEventListener("shared-ble-connection-change", syncSharedBleConnection);
   fields.bleDeviceSelect.addEventListener("change", () => {
     deviceProfileManager.clearConnectedBleProfile();
+    if (state.protocol === "ble") void loadCases(connectedBleDevice()?.modelId || "").then((loaded) => {
+      if (loaded) { renderCases(); updateAutomationModeUi(); }
+    }).catch((error) => setStatus(`BLE 型号用例加载失败：${error.message || error}`, "bad"));
     renderCases();
     updateAutomationModeUi();
     updateBleUpgradeUi();
@@ -332,6 +338,7 @@ function bindActions() {
     try { await loadMqttCaseCatalog(); }
     catch (error) { return setStatus(`MQTT 用例目录加载失败：${error.message || error}`, "bad"); }
     resetCustomMqttCaseForm();
+    fields.mqttCustomModelId.value = event.detail.modelId || "";
     fields.mqttCustomCaseDialog.querySelector("[data-generated-case-draft-panel]").open = false;
     fields.mqttCustomCaseDialog.showModal();
     window.dispatchEvent(new CustomEvent("platform-generated-case-drafts-load", { detail: { transport: "mqtt" } }));
@@ -446,11 +453,14 @@ async function restoreBleResources() {
 
 let caseLoadVersion = 0;
 
-async function loadCases() {
+async function loadCases(selectedBleModelId = state.bleConnectedDevice?.modelId || "") {
   const version = ++caseLoadVersion;
   const protocol = state.protocol;
   const isCurrent = () => version === caseLoadVersion && protocol === state.protocol;
-  const response = await fetch(protocol === "ble" ? "/api/ble/presets" : "/api/presets");
+  const bleModelId = selectedBleModelId;
+  const response = await fetch(protocol === "ble"
+    ? bleModelId ? `/api/ble/presets?modelId=${encodeURIComponent(bleModelId)}` : "/api/ble/presets"
+    : "/api/presets");
   const data = await response.json();
   if (!isCurrent()) return false;
   if (protocol === "mqtt") {
@@ -473,12 +483,12 @@ async function loadCases() {
 
 function applyBleCaseCatalog() {
   const catalog = readBleCaseCatalog();
-  const hidden = new Set(catalog.hiddenCaseIds);
+  const modelId = state.bleConnectedDevice?.modelId || "";
   const customCases = catalog.cases.map(customBleCaseMetadata);
   const customPresets = Object.fromEntries(catalog.cases.map((record) => [record.id, customBlePreset(record)]));
   state.presets = { ...state.bleSourcePresets, ...customPresets };
   state.cases = [...state.bleSourceCases, ...customCases]
-    .filter((item) => !hidden.has(item.id))
+    .filter((item) => !isCaseHidden(catalog.hiddenCaseIds, modelId, item.id))
     .map((item) => ({ ...item }));
   bleCaseManager?.setSourceCases(state.bleSourceCases);
 }
@@ -527,6 +537,7 @@ async function editCustomMqttCase(caseId) {
   fields.mqttCustomCaseForm.querySelector('[type="submit"]').textContent = "保存修改";
   fields.mqttCustomCaseDialog.querySelector(".case-management-heading").textContent = "编辑手动用例";
   fields.mqttCustomTitle.value = record.title || "";
+  fields.mqttCustomModelId.value = record.modelId || "";
   fields.mqttCustomCategory.value = record.category || "自定义协议";
   fields.mqttCustomDangerous.checked = Boolean(record.dangerous);
   fields.mqttCustomAllowInvalid.checked = Boolean(record.allowInvalid);
@@ -635,12 +646,12 @@ function readCustomMqttWorkflowSteps() {
 
 function applyMqttCaseCatalog() {
   const catalog = readMqttCaseCatalog();
-  const hidden = new Set(catalog.hiddenCaseIds);
+  const modelId = deviceProfileManager.selectedMqttProfile()?.modelId || "";
   const customCases = catalog.cases.map(customMqttCaseMetadata);
   const customPresets = Object.fromEntries(catalog.cases.map((record) => [record.id, customMqttPreset(record)]));
   state.presets = { ...state.mqttSourcePresets, ...customPresets };
   state.cases = [...state.mqttSourceCases, ...customCases]
-    .filter((item) => !hidden.has(item.id))
+    .filter((item) => !isCaseHidden(catalog.hiddenCaseIds, modelId, item.id))
     .map((item) => ({ ...item }));
   renderMqttCaseManager();
 }
@@ -648,19 +659,19 @@ function applyMqttCaseCatalog() {
 function renderMqttCaseManager() {
   if (!fields.mqttDeleteCaseSelect || !fields.mqttRestoreCaseSelect) return;
   const catalog = readMqttCaseCatalog();
-  const hidden = new Set(catalog.hiddenCaseIds);
+  const modelId = fields.mqttCustomModelId.value || deviceProfileManager.selectedMqttProfile()?.modelId || "";
   const allCases = [
     ...state.mqttSourceCases,
-    ...catalog.cases.map(customMqttCaseMetadata),
+    ...catalog.cases.filter((item) => item.modelId === modelId).map(customMqttCaseMetadata),
   ].map((item) => ({ ...item }));
   fillMqttCaseManagerSelect(
     fields.mqttDeleteCaseSelect,
-    allCases.filter((item) => !hidden.has(item.id)),
+    allCases.filter((item) => !isCaseHidden(catalog.hiddenCaseIds, modelId, item.id)),
     "没有可删除的用例",
   );
   fillMqttCaseManagerSelect(
     fields.mqttRestoreCaseSelect,
-    allCases.filter((item) => hidden.has(item.id)),
+    allCases.filter((item) => isCaseHidden(catalog.hiddenCaseIds, modelId, item.id)),
     "没有已删除的用例",
   );
   fields.mqttDeleteCase.disabled = !fields.mqttDeleteCaseSelect.value;
@@ -698,6 +709,7 @@ async function addCustomMqttCase(event) {
     const title = fields.mqttCustomTitle.value.trim();
     const category = fields.mqttCustomCategory.value.trim() || "自定义协议";
     if (!title) throw new Error("请填写用例名称");
+    if (!fields.mqttCustomModelId.value) throw new Error("请先选择用例所属型号");
     const suites = ["protocol"];
     if (!suites.length) throw new Error("请至少选择一套 MQTT 自动化方案");
     const caseType = fields.mqttCustomCaseType.value === "workflow" ? "workflow" : "single";
@@ -728,6 +740,7 @@ async function addCustomMqttCase(event) {
         baseCase: {
           title,
           category,
+          modelId: fields.mqttCustomModelId.value,
           cmd,
           dangerous: fields.mqttCustomDangerous.checked,
           allowInvalid: fields.mqttCustomAllowInvalid.checked,
@@ -761,6 +774,7 @@ async function addCustomMqttCase(event) {
       id: original?.id || `custom.mqtt.${Date.now().toString(36)}.${Math.random().toString(36).slice(2, 8)}`,
       title,
       category,
+      modelId: fields.mqttCustomModelId.value,
       caseType,
       ...commandFields,
       dangerous: fields.mqttCustomDangerous.checked || commandFields.dangerous,
@@ -794,11 +808,12 @@ async function deleteSelectedMqttCase() {
   if (!caseId) return;
   const catalog = readMqttCaseCatalog();
   const customCase = catalog.cases.find((item) => item.id === caseId);
+  const modelId = fields.mqttCustomModelId.value || deviceProfileManager.selectedMqttProfile()?.modelId || "";
   if (customCase) {
     catalog.cases = catalog.cases.filter((item) => item.id !== caseId);
     catalog.hiddenCaseIds = catalog.hiddenCaseIds.filter((id) => id !== caseId);
-  } else if (!catalog.hiddenCaseIds.includes(caseId)) {
-    catalog.hiddenCaseIds.push(caseId);
+  } else if (modelId && !isCaseHidden(catalog.hiddenCaseIds, modelId, caseId)) {
+    catalog.hiddenCaseIds.push(hiddenCaseKey(modelId, caseId));
   }
   try {
     await saveMqttCaseCatalog(catalog);
@@ -825,7 +840,8 @@ async function restoreSelectedMqttCase() {
   const caseId = fields.mqttRestoreCaseSelect.value;
   if (!caseId) return;
   const catalog = readMqttCaseCatalog();
-  catalog.hiddenCaseIds = catalog.hiddenCaseIds.filter((id) => id !== caseId);
+  const modelId = fields.mqttCustomModelId.value || deviceProfileManager.selectedMqttProfile()?.modelId || "";
+  catalog.hiddenCaseIds = catalog.hiddenCaseIds.filter((id) => id !== caseId && id !== hiddenCaseKey(modelId, caseId));
   try {
     await saveMqttCaseCatalog(catalog);
   } catch (error) {
@@ -953,6 +969,9 @@ function syncSharedBleConnection(event) {
   }
   if (detail.connected && detail.profile) deviceProfileManager.setConnectedBleProfile(detail.profile);
   else deviceProfileManager.clearConnectedBleProfile();
+  if (state.protocol === "ble") void loadCases().then((loaded) => {
+    if (loaded) { renderCases(); updateAutomationModeUi(); }
+  }).catch((error) => setStatus(`BLE 型号用例加载失败：${error.message || error}`, "bad"));
   renderCases();
   updateAutomationModeUi();
   updateBleConnectionUi();

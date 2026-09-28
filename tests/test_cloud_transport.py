@@ -99,7 +99,7 @@ def test_cloud_generated_case_drafts_are_account_scoped_and_never_forwarded(clou
     login(bob, url, "bob")
     reference = protocol["catalog"]["published"][0]
     selected = {key: reference[key] for key in ("adapterId", "transport", "version")}
-    status, payload, _ = call(alice, url + "/api/generated-case-drafts/generate", {"revision": 0, "reference": selected})
+    status, payload, _ = call(alice, url + "/api/generated-case-drafts/generate", {"revision": 0, "reference": selected, "modelId": "001"})
     assert status == 200
     generated = json.loads(payload)
     assert len(generated["drafts"]) == 1 and generated["drafts"][0]["executable"] is False
@@ -331,7 +331,7 @@ def test_relay_allowlist_matches_existing_protocol_routes():
             for node in ast.walk(method):
                 if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.startswith("/api/"):
                     # Reviewed protocols and generated drafts are cloud-owned.
-                    if node.value.startswith(("/api/protocol-catalog", "/api/generated-case-drafts")):
+                    if node.value.startswith(("/api/protocol-catalog", "/api/generated-case-drafts", "/api/builtin-case-overrides")):
                         continue
                     assert allowed_request(method.name[3:], node.value), node.value
     assert allowed_request("POST", "/api/device-profiles/001/publish")

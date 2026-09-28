@@ -13,8 +13,11 @@ from automation.mqtt_runtime import run_mqtt_case as execute_mqtt_case, run_mqtt
 LISTEN_SESSIONS: dict[str, "ListenSession"] = {}
 LISTEN_SESSIONS_LOCK = threading.Lock()
 
-def run_mqtt_case_with_profile(request: dict[str, Any], *, protocol_catalog_document: dict[str, Any] | None = None) -> dict[str, Any]:
-    return execute_mqtt_case_with_profile(request, run_mqtt_case, protocol_catalog_document=protocol_catalog_document)
+def run_mqtt_case_with_profile(request: dict[str, Any], *, protocol_catalog_document: dict[str, Any] | None = None,
+                               custom_case_catalog: dict[str, Any] | None = None) -> dict[str, Any]:
+    return execute_mqtt_case_with_profile(request, run_mqtt_case,
+                                          protocol_catalog_document=protocol_catalog_document,
+                                          custom_case_catalog=custom_case_catalog)
 
 def build_message(request: dict[str, Any]) -> protocol.MqttMessage:
     direction = request.get("direction", "command")

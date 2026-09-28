@@ -9,7 +9,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 import mqtt_protocol as protocol
 from automation.ble_runtime import (
@@ -166,6 +166,10 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as exc:
                 self.write_json({"ok": False, "error": str(exc)}, status=400)
             return
+        if parsed.path == "/api/builtin-case-overrides":
+            from automation.builtin_case_overrides import list_drafts
+            self.write_json(list_drafts())
+            return
         if parsed.path == "/api/presets":
             cases = list_cases()
             safe_batch = [item["id"] for item in cases if item["defaultSelected"]]
@@ -173,7 +177,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if parsed.path == "/api/ble/presets":
             presets = BLE_PRESETS
-            cases = list_ble_cases("002")
+            model_id = parse_qs(parsed.query).get("modelId", ["002"])[0]
+            cases = list_ble_cases(model_id)
             safe_batch = [item["id"] for item in cases if item["defaultSelected"] and item["direction"] != "event"]
             self.write_json({
                 "presets": presets,
@@ -232,6 +237,10 @@ class Handler(BaseHTTPRequestHandler):
                 from automation.generated_case_draft_service import local_api
                 self.write_json(local_api(self.path.removeprefix("/api/generated-case-drafts/"), body))
                 return
+            if self.path == "/api/builtin-case-overrides/save":
+                from automation.builtin_case_overrides import save_draft
+                self.write_json(save_draft(body))
+                return
             publish_match = DEVICE_PROFILE_PUBLISH_PATH.fullmatch(
                 urlparse(self.path).path
             )
@@ -274,6 +283,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.write_json(stop_mqtt_batch_session(body))
                 return
             if self.path == "/api/ble/run":
+                body["_trustedCloudCatalog"] = bool(
+                    getattr(self.server, "executor_token", None)
+                    and isinstance(body.get("_cloudCustomCaseCatalog"), dict)
+                )
                 self.write_json(run_ble_visual_case_with_profile(body))
                 return
             if self.path == "/api/listen":

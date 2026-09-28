@@ -6,6 +6,7 @@ import {
   saveBleCaseCatalog,
 } from "./ble-case-catalog.mjs";
 import { saveParameterGroup } from "./parameter-groups.mjs";
+import { hiddenCaseKey, isCaseHidden } from "./case-ownership.mjs";
 
 const byId = (id) => document.getElementById(id);
 
@@ -62,7 +63,7 @@ function readStep(card, index) {
   };
 }
 
-export function createBleCaseManager({ isBusy, notify, onChanged }) {
+export function createBleCaseManager({ isBusy, notify, onChanged, getModelId = () => "" }) {
   const button = byId("bleOpenCustomCaseDialog");
   const dialog = byId("bleCustomCaseDialog");
   const form = byId("bleCustomCaseForm");
@@ -82,6 +83,7 @@ export function createBleCaseManager({ isBusy, notify, onChanged }) {
     byId("bleAddCustomCase").textContent = "保存修改";
     dialog.querySelector(".case-management-heading").textContent = "编辑手动用例";
     byId("bleCustomTitle").value = record.title || "";
+    byId("bleCustomModelId").value = record.modelId || "";
     byId("bleCustomCategory").value = record.category || "自定义协议";
     byId("bleCustomCapabilities").value = (record.requiredCapabilities || []).join(", ");
     byId("bleCustomDangerous").checked = Boolean(record.dangerous);
@@ -135,10 +137,10 @@ export function createBleCaseManager({ isBusy, notify, onChanged }) {
 
   function renderManager() {
     const catalog = readBleCaseCatalog();
-    const hidden = new Set(catalog.hiddenCaseIds);
-    const all = [...sourceCases, ...catalog.cases.map(customBleCaseMetadata)].map((item) => ({ ...item }));
-    fillSelect(byId("bleDeleteCaseSelect"), all.filter((item) => !hidden.has(item.id)), "没有可删除的用例");
-    fillSelect(byId("bleRestoreCaseSelect"), all.filter((item) => hidden.has(item.id)), "没有已删除的用例");
+    const modelId = byId("bleCustomModelId").value || getModelId();
+    const all = [...sourceCases, ...catalog.cases.filter((item) => item.modelId === modelId).map(customBleCaseMetadata)].map((item) => ({ ...item }));
+    fillSelect(byId("bleDeleteCaseSelect"), all.filter((item) => !isCaseHidden(catalog.hiddenCaseIds, modelId, item.id)), "没有可删除的用例");
+    fillSelect(byId("bleRestoreCaseSelect"), all.filter((item) => isCaseHidden(catalog.hiddenCaseIds, modelId, item.id)), "没有已删除的用例");
     byId("bleDeleteCase").disabled = !byId("bleDeleteCaseSelect").value;
     byId("bleRestoreCase").disabled = !byId("bleRestoreCaseSelect").value;
   }
@@ -151,6 +153,8 @@ export function createBleCaseManager({ isBusy, notify, onChanged }) {
     try {
       const title = byId("bleCustomTitle").value.trim();
       if (!title) throw new Error("请填写用例名称");
+      const modelId = byId("bleCustomModelId").value;
+      if (!modelId) throw new Error("请先选择用例所属型号");
       const suites = ["protocol"];
       if (!suites.length) throw new Error("请至少选择一套 BLE 自动化方案");
       const capabilities = byId("bleCustomCapabilities").value.split(/[,，\n]/).map((value) => value.trim()).filter(Boolean);
@@ -173,6 +177,7 @@ export function createBleCaseManager({ isBusy, notify, onChanged }) {
           runOrder: 90000 + catalog.cases.length,
           baseCase: {
             title,
+            modelId,
             category: byId("bleCustomCategory").value.trim() || "自定义协议",
             command,
             requiredCapabilities: capabilities,
@@ -200,6 +205,7 @@ export function createBleCaseManager({ isBusy, notify, onChanged }) {
         ...(original || {}),
         id: original?.id || `custom.ble.${Date.now().toString(36)}.${Math.random().toString(36).slice(2, 8)}`,
         title,
+        modelId,
         category: byId("bleCustomCategory").value.trim() || "自定义协议",
         caseType,
         ...commandFields,
@@ -232,8 +238,9 @@ export function createBleCaseManager({ isBusy, notify, onChanged }) {
     if (!caseId) return;
     const catalog = readBleCaseCatalog();
     const custom = catalog.cases.some((item) => item.id === caseId);
+    const modelId = byId("bleCustomModelId").value || getModelId();
     if (custom) catalog.cases = catalog.cases.filter((item) => item.id !== caseId);
-    else if (!catalog.hiddenCaseIds.includes(caseId)) catalog.hiddenCaseIds.push(caseId);
+    else if (modelId && !isCaseHidden(catalog.hiddenCaseIds, modelId, caseId)) catalog.hiddenCaseIds.push(hiddenCaseKey(modelId, caseId));
     try {
       await saveBleCaseCatalog(catalog);
       await onChanged();
@@ -246,7 +253,8 @@ export function createBleCaseManager({ isBusy, notify, onChanged }) {
     const caseId = byId("bleRestoreCaseSelect").value;
     if (!caseId) return;
     const catalog = readBleCaseCatalog();
-    catalog.hiddenCaseIds = catalog.hiddenCaseIds.filter((id) => id !== caseId);
+    const modelId = byId("bleCustomModelId").value || getModelId();
+    catalog.hiddenCaseIds = catalog.hiddenCaseIds.filter((id) => id !== caseId && id !== hiddenCaseKey(modelId, caseId));
     try {
       await saveBleCaseCatalog(catalog);
       await onChanged();
@@ -266,7 +274,7 @@ export function createBleCaseManager({ isBusy, notify, onChanged }) {
     if (isBusy()) return notify("请先停止当前任务再新增用例", "warn");
     try { await loadBleCaseCatalog(); }
     catch (error) { return notify(`BLE 用例目录加载失败：${error.message || error}`, "bad"); }
-    reset(); renderManager(); dialog.querySelector("[data-generated-case-draft-panel]").open = false; dialog.showModal(); byId("bleCustomTitle").focus();
+    reset(); byId("bleCustomModelId").value = event.detail.modelId || ""; renderManager(); dialog.querySelector("[data-generated-case-draft-panel]").open = false; dialog.showModal(); byId("bleCustomTitle").focus();
     window.dispatchEvent(new CustomEvent("platform-generated-case-drafts-load", { detail: { transport: "ble" } }));
   });
   byId("bleCloseCustomCaseDialog").addEventListener("click", () => dialog.close());

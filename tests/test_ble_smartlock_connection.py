@@ -1352,6 +1352,7 @@ def test_custom_ble_case_builds_and_runs_only_from_validated_request_preset(monk
     monkeypatch.setattr(custom_case_catalog, "CATALOG_PATH", tmp_path / "custom_cases.json")
     request = {
         "caseId": "custom.ble.nfc",
+        "modelId": "001",
         "sessionId": "custom-session",
         "timeout": 1,
         "ble": {"headerMode": "none"},
@@ -1364,7 +1365,7 @@ def test_custom_ble_case_builds_and_runs_only_from_validated_request_preset(monk
         },
     }
     custom_case_catalog.save_custom_case_catalog({"protocol": "ble", "catalog": {"cases": [
-        {"id": request["caseId"], "title": "离线构帧", **request["customBlePreset"]},
+        {"id": request["caseId"], "title": "离线构帧", "modelId": "001", **request["customBlePreset"]},
     ]}})
     built = ble_runtime.build_ble_message(request)
     assert built["payload"]["command"] == "0x10"
@@ -1398,11 +1399,12 @@ def test_custom_ble_case_rejects_invalid_hex_before_device_write(monkeypatch, tm
     from automation import custom_case_catalog
     monkeypatch.setattr(custom_case_catalog, "CATALOG_PATH", tmp_path / "custom_cases.json")
     custom_case_catalog.save_custom_case_catalog({"protocol": "ble", "catalog": {"cases": [
-        {"id": "custom.ble.bad", "title": "离线 HEX 校验", "command": "10"},
+        {"id": "custom.ble.bad", "modelId": "001", "title": "离线 HEX 校验", "command": "10"},
     ]}})
     with pytest.raises(ble_protocol.ProtocolError, match="偶数位 HEX"):
         ble_runtime.build_ble_message({
             "caseId": "custom.ble.bad",
+            "modelId": "001",
             "ble": {"headerMode": "none"},
             "customBlePreset": {"command": "10", "dataHex": "ABC"},
         })

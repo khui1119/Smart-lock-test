@@ -195,6 +195,14 @@ export function evaluateCaseCapabilities(item, profile, source = "") {
       reasons: ["未选择或未识别有效的已发布型号"],
     };
   }
+  if (item?.custom && (!item.modelId || item.modelId !== normalizedProfile.modelId)) {
+    return {
+      status: "not-supported", sendAllowed: false, modelId: normalizedProfile.modelId,
+      profileVersion: normalizedProfile.profileVersion, source: text(source), requiredCapabilities,
+      resultStatuses: ["not-supported"], capabilityDecisions: [], decisions: [],
+      reasons: [item.modelId ? "此手动用例属于其他型号" : "旧手动用例尚未分配型号"],
+    };
+  }
   const decisions = requiredCapabilities.map((capability) => ({
     capability,
     status: normalizedProfile.capabilities[capability] || "unknown",

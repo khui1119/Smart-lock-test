@@ -79,6 +79,7 @@ export function customMqttCaseMetadata(record) {
   const workflow = record.caseType === "workflow";
   return {
     id: String(record.id),
+    modelId: String(record.modelId || ""),
     title: String(record.title),
     category: String(record.category || "自定义协议"),
     dangerous: Boolean(record.dangerous),

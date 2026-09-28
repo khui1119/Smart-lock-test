@@ -6,14 +6,14 @@ def _documents(*, command="getConfig", expected_code="000000", review=True,
     request = {"cmd": command, "data": "sysInfo"}
     if case_type == "single":
         draft = {
-            "caseId": "case.read", "caseType": "single", "transport": "mqtt",
+            "caseId": "case.read", "modelId": "001", "caseType": "single", "transport": "mqtt",
             "adapterId": "sample", "protocolVersion": "2",
             "protocolRevisionId": "rev-2", "request": request,
             "expectedStatus": "OK", "expectedCode": expected_code,
         }
     else:
         draft = {
-            "caseId": "case.read", "caseType": "workflow", "transport": "mqtt",
+            "caseId": "case.read", "modelId": "001", "caseType": "workflow", "transport": "mqtt",
             "adapterId": "sample", "protocolVersion": "2",
             "protocolRevisionId": "rev-2", "failurePolicy": "stop",
             "timeoutPolicy": {"seconds": 2},

@@ -10,7 +10,7 @@ def test_generate_edit_and_delete_drafts_without_making_them_executable():
     protocol = _bound_document("mqtt")
     reference = protocol["catalog"]["published"][0]
     selected = {key: reference[key] for key in ("adapterId", "transport", "version")}
-    document, generated = operate(empty_document(), "generate", {"revision": 0, "reference": selected}, protocol_document=protocol)
+    document, generated = operate(empty_document(), "generate", {"revision": 0, "reference": selected, "modelId": "001"}, protocol_document=protocol)
     assert generated["generatedCount"] == 1
     draft = generated["drafts"][0]
     assert draft["executable"] is False and draft["status"] == "draft"
@@ -26,10 +26,10 @@ def test_generate_edit_and_delete_drafts_without_making_them_executable():
     edited = {**draft, "title": "读取配置 · 参数 1", "request": {"slot": 1}, "expectedResponse": None, "expectedStatus": "OK"}
     document, saved = operate(document, "save", {"revision": 1, "draft": edited})
     assert saved["drafts"][0]["expectedStatus"] == "unknown"
-    document, repeated = operate(document, "generate", {"revision": 2, "reference": selected}, protocol_document=protocol)
+    document, repeated = operate(document, "generate", {"revision": 2, "reference": selected, "modelId": "001"}, protocol_document=protocol)
     assert repeated["generatedCount"] == 0
     assert repeated["drafts"][0]["title"] == "读取配置 · 参数 1"
-    document, deleted = operate(document, "delete", {"revision": 3, "caseId": draft["caseId"]})
+    document, deleted = operate(document, "delete", {"revision": 3, "caseId": draft["caseId"], "modelId": "001"})
     assert deleted["drafts"] == []
 
 
@@ -38,7 +38,7 @@ def test_local_generated_drafts_persist_separately_from_protocol_catalog(tmp_pat
     protocol = _bound_document("ble")
     reference = protocol["catalog"]["published"][0]
     selected = {key: reference[key] for key in ("adapterId", "transport", "version")}
-    generated = local_api("generate", {"revision": 0, "reference": selected}, path=path, protocol_document=protocol)
+    generated = local_api("generate", {"revision": 0, "reference": selected, "modelId": "001"}, path=path, protocol_document=protocol)
     assert generated["revision"] == 1
     assert local_api("list", path=path)["drafts"] == generated["drafts"]
 
@@ -48,11 +48,11 @@ def test_local_review_uses_server_actor_and_persists_without_execution_flag(tmp_
     protocol = _bound_document("mqtt")
     reference = protocol["catalog"]["published"][0]
     selected = {key: reference[key] for key in ("adapterId", "transport", "version")}
-    generated = local_api("generate", {"revision": 0, "reference": selected}, path=path, protocol_document=protocol)
+    generated = local_api("generate", {"revision": 0, "reference": selected, "modelId": "001"}, path=path, protocol_document=protocol)
     draft = {**generated["drafts"][0], "expectedResponse": {"value": 1}, "expectedStatus": "OK"}
     saved = local_api("save", {"revision": 1, "draft": draft}, path=path, protocol_document=protocol)
     result = local_api("review", {
-        "revision": 2, "caseId": saved["drafts"][0]["caseId"], "reviewer": "forged",
+        "revision": 2, "caseId": saved["drafts"][0]["caseId"], "modelId": "001", "reviewer": "forged",
     }, path=path, protocol_document=protocol)
     assert result["drafts"][0]["review"]["reviewer"] == "local"
     assert result["drafts"][0]["executable"] is False
@@ -62,10 +62,10 @@ def test_review_requires_known_expected_reply_and_exact_published_revision():
     protocol = _bound_document("mqtt")
     reference = protocol["catalog"]["published"][0]
     selected = {key: reference[key] for key in ("adapterId", "transport", "version")}
-    document, generated = operate(empty_document(), "generate", {"revision": 0, "reference": selected}, protocol_document=protocol)
+    document, generated = operate(empty_document(), "generate", {"revision": 0, "reference": selected, "modelId": "001"}, protocol_document=protocol)
     draft = generated["drafts"][0]
     with pytest.raises(CatalogError, match="可判定的预期"):
-        operate(document, "review", {"revision": 1, "caseId": draft["caseId"]}, protocol_document=protocol, reviewer="local")
+        operate(document, "review", {"revision": 1, "caseId": draft["caseId"], "modelId": "001"}, protocol_document=protocol, reviewer="local")
 
     complete = {**draft, "expectedResponse": {"value": 1}, "expectedStatus": "OK"}
     document, _ = operate(document, "save", {"revision": 1, "draft": complete})
@@ -73,10 +73,10 @@ def test_review_requires_known_expected_reply_and_exact_published_revision():
         {**reference, "revisionId": "new-revision"},
     ]}}
     with pytest.raises(CatalogError, match="修订不存在"):
-        operate(document, "review", {"revision": 2, "caseId": draft["caseId"]}, protocol_document=changed_protocol, reviewer="local")
+        operate(document, "review", {"revision": 2, "caseId": draft["caseId"], "modelId": "001"}, protocol_document=changed_protocol, reviewer="local")
 
     document, result = operate(document, "review", {
-        "revision": 2, "caseId": draft["caseId"], "reviewer": "forged", "review": {"status": "confirmed"},
+        "revision": 2, "caseId": draft["caseId"], "modelId": "001", "reviewer": "forged", "review": {"status": "confirmed"},
     }, protocol_document=protocol, reviewer="local")
     reviewed = result["drafts"][0]
     assert reviewed["review"]["status"] == "confirmed"
@@ -106,10 +106,10 @@ def test_workflow_review_requires_known_expectations_for_every_main_step_and_pol
         "timeoutPolicy": {"seconds": 4, "onTimeout": "unknown"},
     }]
     reference = {key: published[key] for key in ("adapterId", "transport", "version")}
-    document, generated = operate(empty_document(), "generate", {"revision": 0, "reference": reference}, protocol_document=protocol)
+    document, generated = operate(empty_document(), "generate", {"revision": 0, "reference": reference, "modelId": "001"}, protocol_document=protocol)
     draft = generated["drafts"][0]
     with pytest.raises(CatalogError, match="可判定的预期"):
-        operate(document, "review", {"revision": 1, "caseId": draft["caseId"]}, protocol_document=protocol, reviewer="local")
+        operate(document, "review", {"revision": 1, "caseId": draft["caseId"], "modelId": "001"}, protocol_document=protocol, reviewer="local")
 
     draft["workflowSteps"][1].update(expectedResponse={"ok": True}, expectedStatus="OK")
     draft.pop("failurePolicy")
@@ -121,7 +121,7 @@ def test_workflow_review_requires_known_expectations_for_every_main_step_and_pol
     draft["failurePolicy"] = "stop-main-run-cleanup"
     document, saved = operate(document, "save", {"revision": 1, "draft": draft})
     document, result = operate(document, "review", {
-        "revision": 2, "caseId": saved["drafts"][0]["caseId"],
+        "revision": 2, "caseId": saved["drafts"][0]["caseId"], "modelId": "001",
     }, protocol_document=protocol, reviewer="local")
     assert result["drafts"][0]["review"]["status"] == "confirmed"
 
@@ -134,12 +134,12 @@ def test_cloud_review_uses_authenticated_user_id_and_keeps_private_drafts_separa
         hub.content.put(0, "protocol-catalog", protocol)
         reference = protocol["catalog"]["published"][0]
         selected = {key: reference[key] for key in ("adapterId", "transport", "version")}
-        generated = hub.content.generated_case_draft_api(1, "generate", {"revision": 0, "reference": selected})
+        generated = hub.content.generated_case_draft_api(1, "generate", {"revision": 0, "reference": selected, "modelId": "001"})
         draft = generated["drafts"][0]
         draft.update(expectedResponse={"value": 1}, expectedStatus="OK")
         saved = hub.content.generated_case_draft_api(1, "save", {"revision": 1, "draft": draft})
         result = hub.content.generated_case_draft_api(1, "review", {
-            "revision": 2, "caseId": saved["drafts"][0]["caseId"], "reviewer": "forged",
+            "revision": 2, "caseId": saved["drafts"][0]["caseId"], "modelId": "001", "reviewer": "forged",
         })
         assert result["drafts"][0]["review"]["reviewer"] == "user:1"
         assert hub.content.generated_case_draft_api(2, "list", {})["drafts"] == []

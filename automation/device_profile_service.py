@@ -273,7 +273,8 @@ def publish_device_profile(
         }
 
 
-def mqtt_case_eligibility(request: dict[str, Any], *, protocol_catalog_document: dict[str, Any] | None = None) -> dict[str, Any]:
+def mqtt_case_eligibility(request: dict[str, Any], *, protocol_catalog_document: dict[str, Any] | None = None,
+                          custom_case_catalog: dict[str, Any] | None = None) -> dict[str, Any]:
     case_id = str(request.get("caseId") or "").strip()
     model_id = str(request.get("modelId") or "").strip()
     if not case_id:
@@ -327,6 +328,34 @@ def mqtt_case_eligibility(request: dict[str, Any], *, protocol_catalog_document:
                 resolution.reason or "未选择有效的已发布型号"
             ],
         }
+    custom_case = None
+    if case_id.startswith("custom.mqtt."):
+        try:
+            if custom_case_catalog is None:
+                from automation.custom_case_catalog import matching_custom_case
+                custom_case = matching_custom_case("mqtt", case_id, model_id)
+            else:
+                if case_id not in (custom_case_catalog.get("hiddenCaseIds") or []):
+                    custom_case = next((item for item in custom_case_catalog.get("cases", [])
+                                        if item.get("id") == case_id and item.get("modelId") == model_id
+                                        and bool(item.get("modelId"))), None)
+        except (OSError, ValueError) as exc:
+            custom_case = None
+        if custom_case is None:
+            return {
+                "status": "blocked", "sendAllowed": False, "modelId": model_id,
+                "profileVersion": "", "source": "manual-case-model", "requiredCapabilities": [],
+                "capabilityDecisions": [],
+                "reasons": ["MQTT 手动用例型号未分配、型号不匹配或用例未保存；未发送设备命令"],
+            }
+        allowed_steps = custom_case.get("workflowSteps", []) if custom_case.get("caseType") == "workflow" else [custom_case]
+        if not any(step.get("cmd") == request.get("cmd") and step.get("data") == request.get("data")
+                   for step in allowed_steps):
+            return {
+                "status": "blocked", "sendAllowed": False, "modelId": model_id,
+                "profileVersion": "", "source": "manual-case-definition", "requiredCapabilities": [],
+                "capabilityDecisions": [], "reasons": ["MQTT 请求与已保存的型号用例不一致；未发送设备命令"],
+            }
     from automation.protocol_catalog_service import explicit_binding_for_model
     try:
         binding = explicit_binding_for_model(resolution.profile.model_id, "mqtt", protocol_catalog_document)
@@ -391,8 +420,10 @@ def run_mqtt_case_with_profile(
     execute_case: Callable[[dict[str, Any]], dict[str, Any]],
     *,
     protocol_catalog_document: dict[str, Any] | None = None,
+    custom_case_catalog: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    eligibility = mqtt_case_eligibility(request, protocol_catalog_document=protocol_catalog_document)
+    eligibility = mqtt_case_eligibility(request, protocol_catalog_document=protocol_catalog_document,
+                                        custom_case_catalog=custom_case_catalog)
     if not eligibility["sendAllowed"]:
         return profile_blocked_result(eligibility)
     result = execute_case(request)

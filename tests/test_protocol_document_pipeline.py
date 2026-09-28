@@ -43,20 +43,20 @@ def test_import_review_bind_and_simulate_without_device_io():
     protocol, published = protocol_operation(protocol, "publish", {
         "revision": 2, "draftId": draft_id, "confirmationId": confirmed["confirmationId"],
     })
-    cases, generated = case_operation(empty_cases(), "generate", {
-        "revision": 0, "reference": published["reference"],
-    }, protocol_document=protocol)
-    case_id = generated["drafts"][0]["caseId"]
-    assert len(generated["drafts"]) == 1  # explicit example covers this command
     protocol, _ = protocol_operation(protocol, "bind", {
         "revision": 3, "modelId": "002", "reference": published["reference"],
         "supportedFeatures": {"getConfig": "supported"},
     }, model_ids={"002"})
+    cases, generated = case_operation(empty_cases(), "generate", {
+        "revision": 0, "reference": published["reference"], "modelId": "002",
+    }, protocol_document=protocol)
+    case_id = generated["drafts"][0]["caseId"]
+    assert len(generated["drafts"]) == 1  # explicit example covers this command
     mock = {"code": "000000"}
     assert case_operation(cases, "simulate", {
         "modelId": "002", "caseId": case_id, "mockReply": mock,
     }, protocol_document=protocol)[1]["status"] == "blocked"
-    cases, _ = case_operation(cases, "review", {"revision": 1, "caseId": case_id},
+    cases, _ = case_operation(cases, "review", {"revision": 1, "caseId": case_id, "modelId": "002"},
                               protocol_document=protocol, reviewer="offline-test")
     result = case_operation(cases, "simulate", {
         "modelId": "002", "caseId": case_id, "mockReply": mock,

@@ -19,6 +19,7 @@ def catalog_store(monkeypatch, tmp_path):
 
 
 def save_cases(cases, hidden=()):
+    cases = [{"modelId": "002", **case} for case in cases]
     return custom_case_catalog.save_custom_case_catalog({
         "protocol": "ble", "catalog": {"cases": cases, "hiddenCaseIds": list(hidden)},
     })["catalog"]
@@ -35,6 +36,7 @@ def test_backend_preserves_all_byte_commands_after_save_and_reload(catalog_store
 def test_browser_catalog_preserves_commands_in_single_and_workflow_round_trips():
     script = """
       import * as catalog from './web/ble-case-catalog.mjs';
+      import * as ownership from './web/case-ownership.mjs';
       import fs from 'node:fs';
       import vm from 'node:vm';
       let stored = {cases:[],hiddenCaseIds:[]};
@@ -51,7 +53,7 @@ def test_browser_catalog_preserves_commands_in_single_and_workflow_round_trips()
       const source=fs.readFileSync('web/app.js','utf8');
       const start=source.indexOf('function applyBleCaseCatalog(');
       const end=source.indexOf('\\nfunction ',start+1);
-      const context=vm.createContext({...catalog,state:{bleSourceCases:[{id:'builtin.hidden'},{id:'builtin.visible'}],bleSourcePresets:{}},bleCaseManager:{setSourceCases:()=>{}}});
+      const context=vm.createContext({...catalog,...ownership,state:{bleSourceCases:[{id:'builtin.hidden'},{id:'builtin.visible'}],bleSourcePresets:{}},bleCaseManager:{setSourceCases:()=>{}}});
       vm.runInContext(source.slice(start,end)+';applyBleCaseCatalog();',context);
       console.log(JSON.stringify({stored,visible:context.state.cases.map(item=>item.id),preset:context.state.presets['custom.ble.164']}));
     """
@@ -71,17 +73,17 @@ def test_saved_workflow_steps_build_with_their_own_commands(catalog_store):
         {"command": "13", "dataHex": "00000300", "phase": "cleanup"},
     ]}])["cases"][0]
     for step in case["workflowSteps"]:
-        result = ble_runtime.build_ble_message({"caseId": case["id"], "ble": {"headerMode": "none"}, "customBlePreset": step})
+        result = ble_runtime.build_ble_message({"caseId": case["id"], "modelId": "002", "ble": {"headerMode": "none"}, "customBlePreset": step})
         assert result["payload"]["command"] == f"0x{step['command']:02X}"
         assert result["payload"]["dataHex"].replace(" ", "") == step["dataHex"]
 
 
 def test_custom_execution_uses_saved_capabilities_and_actual_device(catalog_store, monkeypatch):
-    case = save_cases([{"id": "custom.ble.nfc", "title": "能力检查", "command": "10", "requiredCapabilities": ["credential.nfc"]}])["cases"][0]
+    case = save_cases([{"id": "custom.ble.nfc", "title": "能力检查", "modelId": "001", "command": "10", "requiredCapabilities": ["credential.nfc"]}])["cases"][0]
     monkeypatch.setitem(ble_runtime.BLE_SESSIONS, "offline", SimpleNamespace(manufacturer_id=0x0002))
     monkeypatch.setattr(ble_runtime, "run_ble_visual_case", lambda request: pytest.fail("unsupported capability reached device transport"))
     result = ble_runtime.run_ble_visual_case_with_profile({
-        "caseId": case["id"], "sessionId": "offline", "modelId": "002",
+        "caseId": case["id"], "sessionId": "offline", "modelId": "001",
         "customBlePreset": {**case, "requiredCapabilities": []},
     })
     assert result["sent"] is False
@@ -96,7 +98,7 @@ def test_unregistered_or_changed_custom_case_never_reaches_transport(catalog_sto
         case = save_cases([case], [case["id"]] if mode == "hidden" else [])["cases"][0]
     if mode == "deleted":
         save_cases([])
-    request = {"caseId": case["id"], "customBlePreset": {**case, "dataHex": "010101" if mode == "changed" else "1600"}}
+    request = {"caseId": case["id"], "modelId": "002", "customBlePreset": {**case, "dataHex": "010101" if mode == "changed" else "1600"}}
     monkeypatch.setattr(ble_runtime, "run_ble_visual_case", lambda request: pytest.fail("blocked request reached transport"))
     assert ble_runtime.run_ble_visual_case_with_profile(request)["sent"] is False
     with pytest.raises(ble_protocol.ProtocolError):

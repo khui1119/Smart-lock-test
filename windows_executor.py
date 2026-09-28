@@ -55,6 +55,7 @@ def execute_job(job: dict, local_url: str, local_token: str, report_root: Path, 
         raise ValueError("不允许的执行请求")
     try:
         context = job.get("cloudContext")
+        request_body = dict(job["body"])
         if context is not None:
             if profile_path is None or not isinstance(context, dict):
                 raise ValueError("缺少云端型号缓存目录")
@@ -63,7 +64,9 @@ def execute_job(job: dict, local_url: str, local_token: str, report_root: Path, 
             # This is an execution cache, refreshed from the cloud snapshot, never uploaded as authority.
             with _PROFILE_CACHE_LOCK:
                 snapshot.save(profile_path)
-        status, body = request_json(local_url + job["path"], job["body"] if job["method"] == "POST" else None,
+            if job.get("path") == "/api/ble/run" and isinstance(context.get("bleCases"), dict):
+                request_body["_cloudCustomCaseCatalog"] = context["bleCases"]
+        status, body = request_json(local_url + job["path"], request_body if job["method"] == "POST" else None,
                                     executor_token=local_token, timeout=3600)
         files = []
         if job["path"] in REPORT_ROUTES and status < 400 and body.get("ok", True):

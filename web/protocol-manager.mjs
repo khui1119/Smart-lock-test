@@ -4,7 +4,7 @@ const FIELD_LABELS = {
   adapterId: "适配器 ID", transport: "传输类型", displayName: "显示名称", version: "协议版本",
   requestSchema: "请求 Schema", responseSchema: "响应 Schema",
 };
-const state = { revision: 0, catalog: { drafts: [], published: [], bindings: [] }, builtins: [], selectedDraftId: "", issues: [], confirmationId: "", hasValidation: false, loaded: false, busy: false };
+const state = { revision: 0, catalog: { drafts: [], published: [], bindings: [] }, builtins: [], selectedDraftId: "", issues: [], confirmationId: "", hasValidation: false, loaded: false, busy: false, filterTransport: "all", filterKind: "all" };
 const readOnly = globalThis.SMARTLOCK_CLOUD?.role === "user";
 
 function setStatus(target, message, kind = "") {
@@ -61,11 +61,16 @@ async function loadCatalog() {
 function renderLists() {
   const list = byId("protocolCatalogList");
   list.replaceChildren();
-  const entries = [
+  const allEntries = [
     ...state.builtins.map((item) => ({ kind: "builtin", item })),
     ...state.catalog.drafts.map((item) => ({ kind: "draft", item })),
     ...state.catalog.published.map((item) => ({ kind: "published", item })),
   ];
+  const entries = allEntries.filter(({ kind, item }) => {
+    const transport = String(kind === "draft" ? item.fields?.transport : item.transport || item.fields?.transport || "").toLowerCase();
+    return (state.filterTransport === "all" || transport === state.filterTransport)
+      && (state.filterKind === "all" || kind === state.filterKind);
+  });
   if (!entries.length) {
     const empty = document.createElement("li");
     empty.className = "management-empty";
@@ -135,6 +140,24 @@ function renderLists() {
     byId("protocolSourceFile").disabled = true;
   }
 }
+
+function setProtocolFilter(transport, kind) {
+  state.filterTransport = transport;
+  state.filterKind = kind;
+  document.querySelectorAll(".protocol-tree-filter").forEach((button) => {
+    const active = button.dataset.protocolTransport === transport && button.dataset.protocolKind === kind;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", String(active));
+  });
+  renderLists();
+}
+
+document.querySelectorAll(".protocol-tree-filter").forEach((button) => {
+  button.addEventListener("click", () => setProtocolFilter(button.dataset.protocolTransport, button.dataset.protocolKind));
+});
+document.querySelectorAll(".protocol-tree-parent").forEach((button) => {
+  button.addEventListener("click", () => setProtocolFilter(button.dataset.protocolTransport, "all"));
+});
 
 function makeEvidenceRows() {
   const root = byId("protocolEvidenceFields");

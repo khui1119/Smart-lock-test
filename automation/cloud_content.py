@@ -156,6 +156,13 @@ class CloudContent:
         from automation.protocol_catalog_service import empty_document as empty_protocol_document
 
         document = self.get(user, "generated-case-drafts", empty_document())
+        model_id = str((body or {}).get("modelId") or "").strip()
+        if action in {"generate", "simulate", "review"} or (action == "save" and isinstance((body or {}).get("draft"), dict)):
+            from automation.device_profiles import DeviceProfileCatalog
+            profiles = DeviceProfileCatalog.from_document(self.profiles(), strict=True)
+            resolution = profiles.resolve_model(model_id or ((body or {}).get("draft") or {}).get("modelId", ""))
+            if resolution.blocked or resolution.profile is None:
+                raise ValueError("型号必须是已发布型号")
         protocol_document = (self.get(0, "protocol-catalog", empty_protocol_document())
                              if action in {"generate", "review", "simulate"} else None)
         updated, response = operate(
@@ -164,6 +171,17 @@ class CloudContent:
         )
         if updated["revision"] != document["revision"]:
             self.put(user, "generated-case-drafts", updated)
+        return response
+
+    def builtin_case_override_api(self, user, body):
+        from automation.builtin_case_overrides import list_drafts, save_draft
+        document = self.get(user, "builtin-case-overrides", {"version": 1, "drafts": []})
+        if body is None:
+            return list_drafts(store=document)
+        from automation.device_profiles import DeviceProfileCatalog
+        model_ids = {profile.model_id for profile in DeviceProfileCatalog.from_document(self.profiles(), strict=True).list_published()}
+        response = save_draft(body, store=document, allowed_model_ids=model_ids)
+        self.put(user, "builtin-case-overrides", document)
         return response
 
     def profile_api(self, path, body, actor):

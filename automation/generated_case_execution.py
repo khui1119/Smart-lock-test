@@ -51,6 +51,8 @@ def simulate_generated_case(
 ) -> dict[str, Any]:
     """Compare explicit expected codes with mock replies; never contacts devices."""
     snapshot = {"modelId": model_id, "caseId": case_id}
+    if not model_id:
+        return _blocked("旧用例草稿待分配型号，不能模拟执行", snapshot)
     if not isinstance(protocol_document, dict) or not isinstance(draft_document, dict):
         return _blocked("协议目录或用例草稿目录无效", snapshot)
 
@@ -61,7 +63,8 @@ def simulate_generated_case(
     drafts = draft_document.get("drafts")
     if not isinstance(drafts, list):
         return _blocked("用例草稿目录无效", snapshot)
-    draft = next((item for item in drafts if isinstance(item, dict) and item.get("caseId") == case_id), None)
+    draft = next((item for item in drafts if isinstance(item, dict)
+                  and item.get("caseId") == case_id and item.get("modelId", "") == model_id), None)
     if draft is None:
         return _blocked("找不到指定用例草稿", snapshot)
     snapshot.update({"draftRevision": draft_document.get("revision"),

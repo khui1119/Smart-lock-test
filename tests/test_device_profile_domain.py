@@ -50,6 +50,16 @@ def test_missing_profile_and_missing_capability_fail_closed():
     assert result[1]["decisions"] == [{"capability": "feature.x", "status": "unknown"}]
 
 
+def test_custom_cases_require_matching_assigned_model():
+    result = run_domain(
+        "['002','001',''].map(modelId=>domain.evaluateCaseCapabilities("
+        "{custom:true,modelId,requiredCapabilities:[]},"
+        "{modelId:'002',profileVersion:'1',capabilities:{}}))"
+    )
+    assert [item["sendAllowed"] for item in result] == [True, False, False]
+    assert "尚未分配型号" in result[2]["reasons"][0]
+
+
 def test_template_snapshot_preview_applies_only_explicit_differences():
     result = run_domain(
         "domain.effectiveCapabilities("
