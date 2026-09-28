@@ -2,6 +2,9 @@ const byId = (id) => document.getElementById(id);
 let transport = "mqtt";
 let rows = [];
 let loadVersion = 0;
+let activeKind = "all";
+let page = 1;
+const PAGE_SIZE = 20;
 
 async function jsonResponse(response) {
   const body = await response.json();
@@ -11,24 +14,19 @@ async function jsonResponse(response) {
 
 function openEditor(item) {
   const selectedTransport = transport;
-  const tab = byId(selectedTransport === "ble" ? "bleTab" : "mqttTab");
-  tab.click();
-  if (byId("protocolWorkspace").classList.contains("hidden")) {
-    byId("caseManagementStatus").textContent = "请先停止当前测试任务，再切换协议管理用例。";
+  if (item.kind === "builtin") {
+    byId("caseManagementStatus").textContent = `内置用例（只读）：${item.title}；${item.detail}；状态：${item.status}。当前支持查看、隐藏或恢复，不支持直接修改。`;
     return;
   }
   const dialog = byId(selectedTransport === "ble" ? "bleCustomCaseDialog" : "mqttCustomCaseDialog");
-  const openButton = byId(selectedTransport === "ble" ? "bleOpenCustomCaseDialog" : "mqttOpenCustomCaseDialog");
-  if (openButton.disabled) {
-    byId("caseManagementStatus").textContent = "前往管理：请先停止当前任务，再打开对应协议的用例管理。";
-    return;
-  }
   if (item.kind === "generated") {
+    dialog.querySelector("[data-generated-case-draft-panel]").open = true;
+    dialog.showModal();
     const onDraftsLoaded = (event) => {
       if (event.detail?.transport !== selectedTransport) return;
       window.removeEventListener("platform-generated-case-drafts-loaded", onDraftsLoaded);
       if (event.detail.error) {
-        byId("caseManagementStatus").textContent = `前往管理：协议草稿加载失败（${event.detail.error}），已打开对应管理弹窗。`;
+        byId("caseManagementStatus").textContent = `协议草稿加载失败：${event.detail.error}`;
         return;
       }
       const panel = dialog.querySelector(`[data-generated-case-draft-panel="${selectedTransport}"]`);
@@ -37,15 +35,14 @@ function openEditor(item) {
       if (card) {
         card.scrollIntoView?.({ block: "center" });
         card.querySelector("button, textarea, input, select")?.focus();
-        byId("caseManagementStatus").textContent = `已定位到${selectedTransport.toUpperCase()}协议草稿：${item.title}`;
+        byId("caseManagementStatus").textContent = `已定位到${selectedTransport.toUpperCase()}协议草稿：${item.title}；草稿仍须审核且不可执行。`;
       } else {
-        byId("caseManagementStatus").textContent = `前往管理：已打开${selectedTransport.toUpperCase()}用例管理，但当前列表未找到草稿 ${item.id}。`;
+        byId("caseManagementStatus").textContent = `未找到协议草稿 ${item.id}。`;
       }
     };
     window.addEventListener("platform-generated-case-drafts-loaded", onDraftsLoaded);
+    window.dispatchEvent(new CustomEvent("platform-generated-case-drafts-load", { detail: { transport: selectedTransport } }));
   }
-  openButton.click();
-  if (!item.id) return;
   if (item.kind === "custom") {
     window.dispatchEvent(new CustomEvent("platform-case-management-edit", {
       detail: { transport: selectedTransport, caseId: item.id },
@@ -54,30 +51,19 @@ function openEditor(item) {
     return;
   }
   if (item.kind === "generated") {
-    byId("caseManagementStatus").textContent = `前往管理：正在加载${selectedTransport.toUpperCase()}协议草稿并定位 ${item.title}。`;
+    byId("caseManagementStatus").textContent = `正在定位${selectedTransport.toUpperCase()}协议草稿：${item.title}。`;
     return;
-  }
-
-  const hidden = item.status === "已隐藏";
-  const select = byId(`${selectedTransport}${hidden ? "Restore" : "Delete"}CaseSelect`);
-  const details = [...dialog.querySelectorAll("details")].find((entry) =>
-    entry.querySelector("summary")?.textContent.includes("删除或恢复"));
-  if (details) details.open = true;
-  if ([...select.options].some((option) => option.value === item.id)) {
-    select.value = item.id;
-    byId(`${selectedTransport}${hidden ? "Restore" : "Delete"}Case`).focus();
-    byId("caseManagementStatus").textContent = `已在${selectedTransport.toUpperCase()}用例管理中选中：${item.title}；请核对后执行${hidden ? "恢复" : "删除"}。`;
-  } else {
-    byId("caseManagementStatus").textContent = `前往管理：已打开${selectedTransport.toUpperCase()}用例管理，但当前选择列表未找到 ${item.id}。`;
   }
 }
 
 function render() {
   const root = byId("caseManagementList");
-  const kind = byId("caseManagementKind").value;
   const query = byId("caseManagementSearch").value.trim().toLocaleLowerCase();
-  const visible = rows.filter((row) => (kind === "all" || row.kind === kind)
+  const filtered = rows.filter((row) => (activeKind === "all" || row.kind === activeKind)
     && (!query || `${row.title} ${row.detail} ${row.id}`.toLocaleLowerCase().includes(query)));
+  const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  page = Math.min(page, pageCount);
+  const visible = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   root.replaceChildren();
   for (const item of visible) {
     const row = document.createElement("div");
@@ -97,8 +83,8 @@ function render() {
     status.textContent = item.status;
     const action = document.createElement("button");
     action.type = "button";
-    action.textContent = "管理";
-    action.setAttribute("aria-label", `管理 ${item.title}`);
+    action.textContent = item.kind === "builtin" ? "查看" : "管理";
+    action.setAttribute("aria-label", `${item.kind === "builtin" ? "查看" : "管理"} ${item.title}`);
     action.addEventListener("click", () => openEditor(item));
     row.append(info, kindCell, status, action);
     root.append(row);
@@ -109,6 +95,10 @@ function render() {
     empty.textContent = rows.length ? "没有符合筛选条件的用例。" : "暂无用例。";
     root.append(empty);
   }
+  byId("caseManagementPageSummary").textContent = `共 ${filtered.length} 条`;
+  byId("caseManagementPageNumber").textContent = `第 ${page} / ${pageCount} 页`;
+  byId("caseManagementPrevious").disabled = page <= 1;
+  byId("caseManagementNext").disabled = page >= pageCount;
 }
 
 function manualCommand(item, selected) {
@@ -159,23 +149,35 @@ function setTransport(value) {
     const button = byId(name === "mqtt" ? "caseManagementMqtt" : "caseManagementBle");
     button.classList.toggle("active", value === name);
     button.setAttribute("aria-pressed", String(value === name));
+    button.setAttribute("aria-expanded", String(value === name));
+    button.nextElementSibling.hidden = value !== name;
   }
+  document.querySelectorAll("[data-case-kind][data-case-transport]").forEach((button) => button.classList.toggle("active", button.dataset.caseTransport === value && button.dataset.caseKind === activeKind));
+  byId("caseManagementAdd").textContent = `新增 ${value.toUpperCase()} 用例`;
+  page = 1;
   load();
 }
 
-byId("caseManagementMqtt").addEventListener("click", () => setTransport("mqtt"));
-byId("caseManagementBle").addEventListener("click", () => setTransport("ble"));
-byId("caseManagementOpenMqtt").addEventListener("click", () => {
-  setTransport("mqtt");
-  openEditor({ kind: "custom", status: "", title: "MQTT 用例" });
-});
-byId("caseManagementOpenBle").addEventListener("click", () => {
-  setTransport("ble");
-  openEditor({ kind: "custom", status: "", title: "BLE 用例" });
-});
+byId("caseManagementMqtt").addEventListener("click", () => { activeKind = "all"; page = 1; setTransport("mqtt"); });
+byId("caseManagementBle").addEventListener("click", () => { activeKind = "all"; page = 1; setTransport("ble"); });
+document.querySelectorAll("[data-case-kind][data-case-transport]").forEach((button) => button.addEventListener("click", () => {
+  const nextTransport = button.dataset.caseTransport;
+  activeKind = button.dataset.caseKind;
+  page = 1;
+  setTransport(nextTransport);
+  document.querySelectorAll("[data-case-kind][data-case-transport]").forEach((candidate) => candidate.classList.toggle("active", candidate === button));
+}));
+byId("caseManagementAdd").addEventListener("click", () => window.dispatchEvent(new CustomEvent("platform-case-management-create", { detail: { transport } })));
 byId("caseManagementRefresh").addEventListener("click", load);
-byId("caseManagementKind").addEventListener("change", render);
-byId("caseManagementSearch").addEventListener("input", render);
+byId("caseManagementSearch").addEventListener("input", () => { page = 1; render(); });
+byId("caseManagementPrevious").addEventListener("click", () => { page = Math.max(1, page - 1); render(); });
+byId("caseManagementNext").addEventListener("click", () => { page += 1; render(); });
+["mqttCustomCaseDialog", "bleCustomCaseDialog"].forEach((id) => byId(id).addEventListener("close", () => {
+  if (!byId("caseManagementWorkspace").classList.contains("hidden")) load();
+}));
+window.addEventListener("platform-case-management-select-transport", (event) => {
+  if (["mqtt", "ble"].includes(event.detail?.transport)) setTransport(event.detail.transport);
+});
 window.addEventListener("platform-workspace-change", (event) => {
   if (event.detail?.workspace === "case-management") load();
 });

@@ -87,7 +87,7 @@ export function createDeviceProfileManager({
       updateAutomationModeUi();
       updateExecutionUi();
     });
-    fields.openDialog.addEventListener("click", () => openManager());
+    fields.openDialog.addEventListener("click", () => window.DEVICE_TEST_SET_WORKSPACE?.("model-management"));
     fields.closeDialog.addEventListener("click", closeManager);
     fields.cancelDialog.addEventListener("click", closeManager);
     fields.dialog.addEventListener("click", (event) => {

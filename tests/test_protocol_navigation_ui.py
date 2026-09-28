@@ -36,7 +36,7 @@ vm.runInContext(app.slice(app.indexOf('async function switchProtocol'),app.index
  await vm.runInContext("switchProtocol('mqtt')",context);assert.equal(state.protocol,'ble');
  state.running=false;state.liveListenSessionId='ble-listen';
  // Run the protocol guard and the early shell navigation in capture/bubble order.
- const button=(workspace)=>({dataset:{workspace},listeners:[],classList:{toggle:noop},addEventListener(_,fn,options){this.listeners.push({fn,capture:!!options?.capture})}});
+ const button=(workspace)=>({dataset:{workspace},listeners:[],classList:{toggle:noop},setAttribute:noop,removeAttribute:noop,addEventListener(_,fn,options){this.listeners.push({fn,capture:!!options?.capture})}});
  const mqttButton=button('mqtt'),bleButton=button('ble');
  context.fields={mqttTab:mqttButton,bleTab:bleButton};
   vm.runInContext(app.slice(app.indexOf('  [fields.mqttTab, fields.bleTab]'),app.indexOf('  fields.protocolSuite.addEventListener')),context);

@@ -18,8 +18,13 @@
           <button type="button" id="bleTab" data-workspace="ble">BLE 协议自动化</button>
           <button type="button" id="consistencyTab" data-workspace="consistency">BLE/MQTT 一致性</button>
           <button type="button" id="modelManagementTab" data-workspace="model-management">型号管理</button>
-          <button type="button" id="protocolManagementTab" data-workspace="protocol-management">协议管理</button>
-          <button type="button" id="caseManagementTab" data-workspace="case-management">用例管理</button>
+          <details class="application-nav-group" id="protocolCaseNavigation" open>
+            <summary>协议与用例管理</summary>
+            <div class="application-nav-submenu">
+              <button type="button" id="protocolManagementTab" data-workspace="protocol-management">协议管理</button>
+              <button type="button" id="caseManagementTab" data-workspace="case-management">用例管理</button>
+            </div>
+          </details>
           <button type="button" id="wifiPerformanceTab" data-workspace="wifi-performance">WiFi 性能</button>
           <button type="button" id="blePerformanceTab" data-workspace="ble-performance">蓝牙性能</button>
           <button type="button" id="reportAggregateTab" data-workspace="report-aggregate">报告汇总</button>
@@ -52,8 +57,8 @@
         </div>
         <p id="suiteDescription">执行 MQTT 协议测试，校验指令回复与业务数据。</p>
         <div class="automation-suite-actions" aria-label="用例与型号管理">
-          <button type="button" id="mqttOpenCustomCaseDialog" class="primary mqtt-case-entry" aria-haspopup="dialog" aria-controls="mqttCustomCaseDialog">MQTT 用例管理</button>
-          <button type="button" id="bleOpenCustomCaseDialog" class="primary mqtt-case-entry hidden" aria-haspopup="dialog" aria-controls="bleCustomCaseDialog">BLE 用例管理</button>
+          <button type="button" id="mqttOpenCustomCaseDialog" class="primary mqtt-case-entry">MQTT 用例管理</button>
+          <button type="button" id="bleOpenCustomCaseDialog" class="primary mqtt-case-entry hidden">BLE 用例管理</button>
           <button type="button" id="openDeviceProfileDialog">型号管理</button>
         </div>
       </section>
@@ -1139,24 +1144,48 @@
       </section>
 
       <section id="caseManagementWorkspace" class="cloud-admin-workspace hidden" aria-labelledby="pageTitle">
-        <article class="panel cloud-user-panel">
+        <div class="case-management-layout">
+        <aside class="panel case-management-tree" aria-label="用例协议导航">
+          <h2>协议</h2>
+          <div class="case-tree-branch">
+            <button type="button" id="caseManagementMqtt" class="case-tree-parent active" aria-pressed="true" aria-expanded="true">MQTT</button>
+            <div class="case-tree-children">
+              <button type="button" data-case-kind="all" data-case-transport="mqtt" class="active">全部</button>
+              <button type="button" data-case-kind="builtin" data-case-transport="mqtt">内置用例</button>
+              <button type="button" data-case-kind="custom" data-case-transport="mqtt">手动用例</button>
+              <button type="button" data-case-kind="generated" data-case-transport="mqtt">协议生成草稿</button>
+            </div>
+          </div>
+          <div class="case-tree-branch">
+            <button type="button" id="caseManagementBle" class="case-tree-parent" aria-pressed="false" aria-expanded="false">BLE</button>
+            <div class="case-tree-children" hidden>
+              <button type="button" data-case-kind="all" data-case-transport="ble">全部</button>
+              <button type="button" data-case-kind="builtin" data-case-transport="ble">内置用例</button>
+              <button type="button" data-case-kind="custom" data-case-transport="ble">手动用例</button>
+              <button type="button" data-case-kind="generated" data-case-transport="ble">协议生成草稿</button>
+            </div>
+          </div>
+        </aside>
+        <article class="panel cloud-user-panel case-management-content">
           <header class="cloud-user-header">
-            <div><span class="section-kicker">CASE MANAGEMENT</span><h2>用例管理</h2><p>按协议查看内置、手动和协议生成的用例；编辑与生成在对应自动化页面完成。</p></div>
+            <div><span class="section-kicker">CASE MANAGEMENT</span><h2>用例管理</h2><p>按协议查看内置、手动和协议生成的用例；内置用例可隐藏或恢复，手动用例可编辑。</p></div>
             <div class="cloud-user-header-actions">
-              <button type="button" id="caseManagementOpenMqtt" class="primary">管理 MQTT 用例</button>
-              <button type="button" id="caseManagementOpenBle">管理 BLE 用例</button>
+              <button type="button" id="caseManagementAdd" class="primary">新增 MQTT 用例</button>
               <button type="button" id="caseManagementRefresh">刷新</button>
             </div>
           </header>
           <div class="case-management-filters">
-            <div role="group" aria-label="用例协议"><button type="button" id="caseManagementMqtt" class="active" aria-pressed="true">MQTT</button><button type="button" id="caseManagementBle" aria-pressed="false">BLE</button></div>
-            <label>类型<select id="caseManagementKind"><option value="all">全部</option><option value="generated">协议生成草稿</option><option value="custom">手动用例</option><option value="builtin">内置用例</option></select></label>
             <label>查找用例<input id="caseManagementSearch" type="search" placeholder="名称、分类或指令" autocomplete="off" /></label>
           </div>
           <p id="caseManagementStatus" class="cloud-list-message" role="status" aria-live="polite">选择用例管理以加载列表。</p>
           <div class="management-list-head case-management-list-head" aria-hidden="true"><span>用例</span><span>类型</span><span>状态</span><span>操作</span></div>
           <div id="caseManagementList" class="management-list" role="list" aria-label="用例列表"></div>
+          <nav class="case-management-pagination" aria-label="用例列表分页">
+            <span id="caseManagementPageSummary" aria-live="polite">共 0 条</span>
+            <div><button type="button" id="caseManagementPrevious" disabled>上一页</button><span id="caseManagementPageNumber">第 1 / 1 页</span><button type="button" id="caseManagementNext" disabled>下一页</button></div>
+          </nav>
         </article>
+        </div>
       </section>
 
       <section id="protocolManagementWorkspace" class="cloud-admin-workspace hidden" aria-labelledby="pageTitle">

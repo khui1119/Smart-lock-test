@@ -48,5 +48,4 @@ def test_generated_drafts_have_separate_mqtt_and_ble_managers():
     assert '"/api/generated-case-drafts/simulate"' in module
     assert "createGeneratedCaseDraftManager" in app
     assert "state.cases" not in module
-    assert 'getElementById("mqttOpenCustomCaseDialog")?.addEventListener("click", () => loadForTransport(getTransport()))' in module
-    assert 'getElementById("bleOpenCustomCaseDialog")?.addEventListener("click", () => loadForTransport(getTransport()))' in module
+    assert 'window.addEventListener("platform-generated-case-drafts-load"' in module

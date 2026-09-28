@@ -210,6 +210,9 @@ export function createGeneratedCaseDraftManager({ getTransport }) {
   }
 
   function bindActions() {
+    window.addEventListener("platform-generated-case-drafts-load", (event) => {
+      if (["mqtt", "ble"].includes(event.detail?.transport)) loadForTransport(event.detail.transport);
+    });
     panels.forEach((panel) => {
       const transport = panel.dataset.generatedCaseDraftPanel;
       panel.querySelector("[data-generated-case-create]").addEventListener("click", () => {

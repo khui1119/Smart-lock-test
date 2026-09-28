@@ -28,11 +28,22 @@
   };
   const buttons = [...document.querySelectorAll("[data-workspace]")];
 
+  ["mqttCustomCaseDialog", "bleCustomCaseDialog"].forEach((id) => {
+    const dialog = byId(id);
+    if (dialog?.parentElement !== document.body) document.body.append(dialog);
+  });
+
   function setWorkspace(workspace, announce = true) {
     if (!workspaces[workspace]) return;
     const visibleId = workspaces[workspace];
     new Set(Object.values(workspaces)).forEach((id) => byId(id)?.classList.toggle("hidden", id !== visibleId));
     buttons.forEach((button) => button.classList.toggle("active", button.dataset.workspace === workspace));
+    buttons.forEach((button) => {
+      if (button.dataset.workspace === workspace) button.setAttribute("aria-current", "page");
+      else button.removeAttribute("aria-current");
+    });
+    const managementMenu = byId("protocolCaseNavigation");
+    if (managementMenu && (workspace === "protocol-management" || workspace === "case-management")) managementMenu.open = true;
     const heading = headings[workspace];
     if (heading) {
       byId("pageTitle").textContent = heading[0];

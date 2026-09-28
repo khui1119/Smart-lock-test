@@ -1,6 +1,7 @@
 import {
   bleCaseInput,
   customBleCaseMetadata,
+  loadBleCaseCatalog,
   readBleCaseCatalog,
   saveBleCaseCatalog,
 } from "./ble-case-catalog.mjs";
@@ -71,7 +72,9 @@ export function createBleCaseManager({ isBusy, notify, onChanged }) {
   const steps = byId("bleWorkflowSteps");
   let sourceCases = [];
 
-  function editCase(caseId) {
+  async function editCase(caseId) {
+    try { await loadBleCaseCatalog(); }
+    catch (error) { return notify(`BLE 用例目录加载失败：${error.message || error}`, "bad"); }
     const record = readBleCaseCatalog().cases.find((item) => item.id === caseId);
     if (!record) return notify(`未找到 BLE 手动用例：${caseId}`, "bad");
     reset();
@@ -95,6 +98,9 @@ export function createBleCaseManager({ isBusy, notify, onChanged }) {
       byId("bleParameterGroupJson").value = "";
     }
     setTypeUi();
+    dialog.querySelector("[data-generated-case-draft-panel]").open = false;
+    dialog.showModal();
+    byId("bleCustomTitle").focus();
   }
 
   function setTypeUi() {
@@ -249,11 +255,19 @@ export function createBleCaseManager({ isBusy, notify, onChanged }) {
   }
 
   button.addEventListener("click", () => {
-    if (isBusy()) return notify("请先停止当前任务再新增用例", "warn");
-    reset(); renderManager(); dialog.showModal(); dialog.querySelector("[data-generated-case-draft-panel] summary")?.focus();
+    window.DEVICE_TEST_SET_WORKSPACE?.("case-management");
+    window.dispatchEvent(new CustomEvent("platform-case-management-select-transport", { detail: { transport: "ble" } }));
   });
   window.addEventListener("platform-case-management-edit", (event) => {
-    if (event.detail?.transport === "ble") editCase(event.detail.caseId);
+    if (event.detail?.transport === "ble") void editCase(event.detail.caseId);
+  });
+  window.addEventListener("platform-case-management-create", async (event) => {
+    if (event.detail?.transport !== "ble") return;
+    if (isBusy()) return notify("请先停止当前任务再新增用例", "warn");
+    try { await loadBleCaseCatalog(); }
+    catch (error) { return notify(`BLE 用例目录加载失败：${error.message || error}`, "bad"); }
+    reset(); renderManager(); dialog.querySelector("[data-generated-case-draft-panel]").open = false; dialog.showModal(); byId("bleCustomTitle").focus();
+    window.dispatchEvent(new CustomEvent("platform-generated-case-drafts-load", { detail: { transport: "ble" } }));
   });
   byId("bleCloseCustomCaseDialog").addEventListener("click", () => dialog.close());
   byId("bleCancelCustomCaseDialog").addEventListener("click", () => dialog.close());

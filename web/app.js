@@ -312,7 +312,10 @@ function bindActions() {
   });
   deviceProfileManager.bindActions();
   deviceProfileManager.mqttProfileField.addEventListener("change", updateMqttUpgradeUi);
-  fields.mqttOpenCustomCaseDialog.addEventListener("click", openCustomMqttCaseDialog);
+  fields.mqttOpenCustomCaseDialog.addEventListener("click", () => {
+    window.DEVICE_TEST_SET_WORKSPACE?.("case-management");
+    window.dispatchEvent(new CustomEvent("platform-case-management-select-transport", { detail: { transport: "mqtt" } }));
+  });
   fields.mqttCloseCustomCaseDialog.addEventListener("click", closeCustomMqttCaseDialog);
   fields.mqttCancelCustomCaseDialog.addEventListener("click", closeCustomMqttCaseDialog);
   fields.mqttCustomCaseType.addEventListener("change", updateCustomMqttCaseTypeUi);
@@ -321,7 +324,17 @@ function bindActions() {
   fields.mqttCustomCaseDialog.addEventListener("click", closeCustomMqttDialogFromBackdrop);
   fields.mqttCustomCaseForm.addEventListener("submit", addCustomMqttCase);
   window.addEventListener("platform-case-management-edit", (event) => {
-    if (event.detail?.transport === "mqtt") editCustomMqttCase(event.detail.caseId);
+    if (event.detail?.transport === "mqtt") void editCustomMqttCase(event.detail.caseId);
+  });
+  window.addEventListener("platform-case-management-create", async (event) => {
+    if (event.detail?.transport !== "mqtt") return;
+    if (state.running || state.liveListenSessionId) return setStatus("请先停止当前任务再新增用例", "warn");
+    try { await loadMqttCaseCatalog(); }
+    catch (error) { return setStatus(`MQTT 用例目录加载失败：${error.message || error}`, "bad"); }
+    resetCustomMqttCaseForm();
+    fields.mqttCustomCaseDialog.querySelector("[data-generated-case-draft-panel]").open = false;
+    fields.mqttCustomCaseDialog.showModal();
+    window.dispatchEvent(new CustomEvent("platform-generated-case-drafts-load", { detail: { transport: "mqtt" } }));
   });
   fields.mqttDeleteCase.addEventListener("click", deleteSelectedMqttCase);
   fields.mqttRestoreCase.addEventListener("click", restoreSelectedMqttCase);
@@ -504,7 +517,9 @@ function resetCustomMqttCaseForm() {
   updateCustomMqttCaseTypeUi();
 }
 
-function editCustomMqttCase(caseId) {
+async function editCustomMqttCase(caseId) {
+  try { await loadMqttCaseCatalog(); }
+  catch (error) { return setStatus(`MQTT 用例目录加载失败：${error.message || error}`, "bad"); }
   const record = readMqttCaseCatalog().cases.find((item) => item.id === caseId);
   if (!record) { setStatus(`未找到 MQTT 手动用例：${caseId}`, "bad"); return; }
   resetCustomMqttCaseForm();
@@ -528,6 +543,9 @@ function editCustomMqttCase(caseId) {
     fields.mqttParameterGroupJson.value = "";
   }
   updateCustomMqttCaseTypeUi();
+  fields.mqttCustomCaseDialog.querySelector("[data-generated-case-draft-panel]").open = false;
+  fields.mqttCustomCaseDialog.showModal();
+  fields.mqttCustomTitle.focus();
 }
 
 function updateCustomMqttCaseTypeUi() {
@@ -4211,8 +4229,7 @@ function setBusy(busy) {
     button.disabled = busy;
   });
   fields.protocolSuite.disabled = busy;
-  fields.mqttOpenCustomCaseDialog.disabled = busy || state.protocol !== "mqtt";
-  fields.bleOpenCustomCaseDialog.disabled = busy || state.protocol !== "ble";
+  fields.mqttOpenCustomCaseDialog.disabled = fields.bleOpenCustomCaseDialog.disabled = busy;
   fields.mqttDeleteCase.disabled = busy || !fields.mqttDeleteCaseSelect.value;
   fields.mqttRestoreCase.disabled = busy || !fields.mqttRestoreCaseSelect.value;
   fields.startLiveListen.disabled = busy || Boolean(state.liveListenSessionId);

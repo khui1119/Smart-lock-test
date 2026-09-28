@@ -175,7 +175,6 @@ window.addEventListener("shared-ble-connection-change", () => {
 });
 byId("consistencyTab").addEventListener("click", syncConnectionDefaults);
 byId("consistencyModelManager").addEventListener("click", () => {
-  document.body.append(byId("deviceProfileDialog"));
   byId("openDeviceProfileDialog").click();
 });
 renderRecords();
