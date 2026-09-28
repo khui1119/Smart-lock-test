@@ -36,7 +36,7 @@
       <header class="topbar">
         <div>
           <h1 id="pageTitle">MQTT 协议测试面板</h1>
-          <p id="subtitle">选择测试项，一次执行，简洁看结果</p>
+          <p id="subtitle"></p>
         </div>
         <div class="cloud-topbar-actions">
           <button type="button" id="deviceBridgeButton" class="cloud-account-button hidden" aria-haspopup="dialog" aria-controls="deviceBridgeDialog">
@@ -55,7 +55,7 @@
         <div class="automation-suite-buttons">
           <button type="button" id="protocolSuite" class="active">MQTT 纯协议自动化</button>
         </div>
-        <p id="suiteDescription">执行 MQTT 协议测试，校验指令回复与业务数据。</p>
+        <p id="suiteDescription" hidden></p>
         <div class="automation-suite-actions" aria-label="用例与型号管理">
           <button type="button" id="mqttOpenCustomCaseDialog" class="primary mqtt-case-entry">MQTT 用例管理</button>
           <button type="button" id="bleOpenCustomCaseDialog" class="primary mqtt-case-entry hidden">BLE 用例管理</button>
@@ -568,7 +568,7 @@
             <div class="side-head">
               <div>
                 <h2 id="commandPanelTitle">MQTT 纯协议自动化</h2>
-                <p id="commandPanelDescription">执行 MQTT 协议测试，校验指令回复与业务数据。</p>
+                <p id="commandPanelDescription" hidden></p>
               </div>
               <div class="side-actions">
                 <button type="button" id="selectAll">全选</button>
@@ -635,7 +635,7 @@
       <section id="embeddedBrokerWorkspace" class="embedded-broker-workspace hidden" aria-labelledby="embeddedBrokerTitle">
         <section class="panel embedded-broker-control">
           <header class="embedded-broker-head">
-            <div><span class="section-kicker">LOCAL MOSQUITTO + NATIVE TRACE</span><h2 id="embeddedBrokerTitle">MQTT Broker</h2><p>平台内置 Mosquitto。原生插件直接记录 Broker 收包与转发时刻，不增加代理链路。</p></div>
+            <div><span class="section-kicker">LOCAL MOSQUITTO + NATIVE TRACE</span><h2 id="embeddedBrokerTitle">MQTT Broker</h2></div>
             <output id="embeddedBrokerState" class="performance-state">已停止</output>
           </header>
           <div class="performance-form-grid">
@@ -684,9 +684,9 @@
       </section>
 
       <section id="consistencyWorkspace" class="consistency-workspace hidden" aria-labelledby="consistencyTitle">
-        <section class="automation-suite-switch panel"><div class="automation-suite-buttons"><button type="button" class="active">BLE/MQTT 一致性</button></div><p>配置与权限跨协议回查</p><div class="automation-suite-actions"><button type="button" id="consistencyModelManager">型号管理</button></div></section>
+        <section class="automation-suite-switch panel"><div class="automation-suite-buttons"><button type="button" class="active">BLE/MQTT 一致性</button></div><div class="automation-suite-actions"><button type="button" id="consistencyModelManager">型号管理</button></div></section>
         <section class="panel consistency-connection">
-          <header class="consistency-panel-head"><div><span class="section-kicker">BLE + MQTT CONSISTENCY</span><h2 id="consistencyTitle">设备与 BLE/MQTT 连接</h2><p>连接同一台设备，按步骤验证 BLE 与 MQTT 的配置和权限是否一致。</p></div><output id="consistencyState" class="performance-state">未运行</output></header>
+          <header class="consistency-panel-head"><div><span class="section-kicker">BLE + MQTT CONSISTENCY</span><h2 id="consistencyTitle">设备与 BLE/MQTT 连接</h2></div><output id="consistencyState" class="performance-state">未运行</output></header>
           <div class="mqtt-connection-card">
             <div class="subsection-title"><div><h3>Broker 连接</h3><p>用户名和密码按 Broker 实际认证配置填写。</p></div></div>
           <div class="performance-form-grid consistency-form-grid" aria-label="MQTT 连接参数">
@@ -1096,7 +1096,7 @@
 
       <section id="reportAggregateWorkspace" class="report-aggregate-workspace hidden" aria-labelledby="pageTitle">
         <article id="cloudReportsPanel" class="panel cloud-reports-panel" hidden>
-          <header class="cloud-section-head cloud-reports-head"><div><h2>云端报告</h2><p>预览、下载或管理当前账号保存的测试报告</p></div><button id="refreshCloudReports" type="button">刷新列表</button></header>
+          <header class="cloud-section-head cloud-reports-head"><div><h2>云端报告</h2></div><button id="refreshCloudReports" type="button">刷新列表</button></header>
           <p id="cloudReportsStatus" class="performance-hint" role="status" aria-live="polite">打开报告汇总后加载</p>
           <ul id="cloudReportsList" class="cloud-report-list"></ul>
         </article>
@@ -1136,7 +1136,7 @@
       <section id="modelManagementWorkspace" class="cloud-admin-workspace hidden" aria-labelledby="pageTitle">
         <article class="panel cloud-user-panel">
           <header class="cloud-user-header">
-            <div><span class="section-kicker">MODEL MANAGEMENT</span><h2>型号管理</h2><p>查看型号、识别规则和协议版本。选择一项后编辑。</p></div>
+            <div><span class="section-kicker">MODEL MANAGEMENT</span><h2>型号管理</h2></div>
             <div class="cloud-user-header-actions"><button id="refreshDeviceProfilePageList" type="button">刷新</button><button id="openDeviceProfilePageDialog" type="button" class="primary">新增型号</button></div>
           </header>
           <div class="management-list-head" aria-hidden="true"><span>型号与识别</span><span>协议版本</span><span>状态</span><span>操作</span></div>
@@ -1154,7 +1154,7 @@
         </aside>
         <article class="panel cloud-user-panel case-management-content">
           <header class="cloud-user-header">
-            <div><span class="section-kicker">CASE MANAGEMENT</span><h2>用例管理</h2><p>按协议和型号查看用例；内置项的发送与预期修改保存为待审核草稿。</p></div>
+            <div><span class="section-kicker">CASE MANAGEMENT</span><h2>用例管理</h2></div>
             <div class="cloud-user-header-actions">
               <button type="button" id="caseManagementAdd" class="primary">新增 MQTT 用例</button>
               <button type="button" id="caseManagementRefresh">刷新</button>
@@ -1168,10 +1168,11 @@
             <button type="button" id="caseManagementGenerate" class="primary" disabled>根据协议生成草稿</button>
             <p id="caseManagementGenerateStatus" role="status" aria-live="polite">只从当前型号已绑定的已发布协议生成离线草稿。</p>
           </section>
-          <p id="caseManagementStatus" class="cloud-list-message" role="status" aria-live="polite">选择用例管理以加载列表。</p>
+          <p id="caseManagementStatus" class="cloud-list-message" role="status" aria-live="polite"></p>
           <div class="management-list-head case-management-list-head" aria-hidden="true"><span>用例</span><span>类型</span><span>状态</span><span>操作</span></div>
           <div id="caseManagementList" class="management-list" role="list" aria-label="用例列表"></div>
           <nav class="case-management-pagination" aria-label="用例列表分页">
+            <label class="case-management-page-size"><select id="caseManagementPageSize" aria-label="每页显示条数"><option value="5">5条/页</option><option value="10">10条/页</option><option value="20" selected>20条/页</option><option value="100">100条/页</option></select></label>
             <span id="caseManagementPageSummary" aria-live="polite">共 0 条</span>
             <div><button type="button" id="caseManagementPrevious" disabled>上一页</button><span id="caseManagementPageNumber">第 1 / 1 页</span><button type="button" id="caseManagementNext" disabled>下一页</button></div>
           </nav>
@@ -1220,7 +1221,7 @@
         </aside>
         <article class="panel cloud-user-panel">
           <header class="cloud-user-header">
-            <div><span class="section-kicker">PROTOCOL MANAGEMENT</span><h2>协议管理</h2><p>查看内置兼容协议、草稿和已发布版本。</p></div>
+            <div><span class="section-kicker">PROTOCOL MANAGEMENT</span><h2>协议管理</h2></div>
             <div class="cloud-user-header-actions">
               <button type="button" id="protocolImportButton" aria-describedby="protocolSourceStatus">导入文档</button>
               <button type="button" id="protocolCreateDraft" class="primary">新建草稿</button>
@@ -1271,7 +1272,7 @@
                 <legend>协议标识</legend>
                 <label>所属型号<select id="protocolTargetModel" required></select></label>
                 <label>适配器 ID<input id="protocolAdapterId" autocomplete="off" required /></label>
-                <label>协议类型<select id="protocolTransport" required></select></label>
+                <label>传输类型（下拉选择）<select id="protocolTransport" aria-label="传输类型（下拉选择）" required></select></label>
                 <label>显示名称<input id="protocolDisplayName" autocomplete="off" required /></label>
                 <label>协议版本<input id="protocolVersion" autocomplete="off" required /></label>
                 <section id="protocolMqttDetailsPreview" class="protocol-mqtt-preview" hidden aria-label="MQTT 协议内容">
@@ -1322,7 +1323,7 @@
       <section id="userManagementWorkspace" class="cloud-admin-workspace hidden" aria-labelledby="pageTitle">
         <article class="panel cloud-user-panel" aria-labelledby="cloudUserPanelTitle">
           <header class="cloud-user-header">
-            <div><span class="section-kicker">ACCOUNT MANAGEMENT</span><h2 id="cloudUserPanelTitle">用户管理</h2><p>创建测试账号、分配角色并维护登录密码。</p></div>
+            <div><span class="section-kicker">ACCOUNT MANAGEMENT</span><h2 id="cloudUserPanelTitle">用户管理</h2></div>
             <div class="cloud-user-header-actions"><button id="refreshCloudUsers" type="button">刷新列表</button><button id="openCreateCloudUser" type="button" class="primary">新增用户</button></div>
           </header>
           <div class="cloud-user-list-head" aria-hidden="true"><span>用户</span><span>角色</span><span>操作</span></div>

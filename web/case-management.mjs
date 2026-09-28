@@ -12,6 +12,7 @@ let protocolCatalog = null;
 let overrides = [];
 let selectedGeneratedDraft = null;
 const PAGE_SIZE = 20;
+let pageSize = PAGE_SIZE;
 const GENERATED_DRAFT_IDENTITY = ["caseId", "transport", "adapterId", "protocolVersion", "protocolRevisionId", "sourceReference", "caseType", "modelId"];
 
 function stableJson(value) {
@@ -123,9 +124,9 @@ function render() {
   const root = byId("caseManagementList");
   const query = byId("caseManagementSearch").value.trim().toLocaleLowerCase();
   const filtered = rows.filter((row) => !query || `${row.title} ${row.detail} ${row.id}`.toLocaleLowerCase().includes(query));
-  const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   page = Math.min(page, pageCount);
-  const visible = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const visible = filtered.slice((page - 1) * pageSize, page * pageSize);
   root.replaceChildren();
   for (const item of visible) {
     const row = document.createElement("div");
@@ -329,7 +330,7 @@ async function load() {
       kind: "generated", raw: item, status: item.review?.status === "confirmed" ? "已审核 · 不可执行" : "待审核 · 不可执行",
     }));
     rows = [...drafts, ...manual, ...builtin];
-    status.textContent = `${selected.toUpperCase()} · ${modelId === "__unassigned__" ? "待分配" : `型号 ${modelId}`}：内置 ${builtin.length}、手动 ${manual.length}、协议草稿 ${drafts.length}。`;
+    status.textContent = "";
     render();
   } catch (error) {
     if (version === loadVersion) status.textContent = `用例目录加载失败：${error.message || error}`;
@@ -387,6 +388,12 @@ byId("caseManagementGenerate").addEventListener("click", async () => {
   }
 });
 byId("caseManagementSearch").addEventListener("input", () => { page = 1; render(); });
+byId("caseManagementPageSize").addEventListener("change", (event) => {
+  const value = Number(event.target.value);
+  pageSize = [5, 10, 20, 100].includes(value) ? value : PAGE_SIZE;
+  page = 1;
+  render();
+});
 byId("caseManagementPrevious").addEventListener("click", () => { page = Math.max(1, page - 1); render(); });
 byId("caseManagementNext").addEventListener("click", () => { page += 1; render(); });
 ["mqttCustomCaseDialog", "bleCustomCaseDialog"].forEach((id) => byId(id).addEventListener("close", () => {

@@ -57,7 +57,7 @@ def test_generation_uses_only_the_current_models_bound_published_protocol():
 def test_custom_protocol_generated_draft_editor_saves_offline_without_changing_identity():
     import subprocess
 
-    result = subprocess.run(["node", "--input-type=module"], cwd=ROOT, text=True, capture_output=True, input=r'''
+    result = subprocess.run(["node", "--input-type=module"], cwd=ROOT, text=True, encoding="utf-8", capture_output=True, input=r'''
 import vm from "node:vm";
 import fs from "node:fs";
 import assert from "node:assert/strict";
@@ -108,3 +108,64 @@ assert.doesNotMatch(calls.map(call=>call.url).join(" "),/simulate/);
     script = (ROOT / "web" / "case-management.mjs").read_text(encoding="utf-8")
     assert 'id="generatedCaseEditorDialog"' in html
     assert 'fetch("/api/generated-case-drafts/save"' in script
+
+
+def test_case_page_size_choices_reset_page_and_keep_search_filter():
+    import subprocess
+
+    result = subprocess.run(["node", "--input-type=module"], cwd=ROOT, text=True, encoding="utf-8", capture_output=True, input=r'''
+import vm from "node:vm";
+import fs from "node:fs";
+import assert from "node:assert/strict";
+const source=fs.readFileSync("web/case-management.mjs","utf8");
+let code=source.slice(source.indexOf("function render()"),source.indexOf("function manualCommand("));
+const start=source.indexOf('byId("caseManagementPageSize").addEventListener');
+code+=source.slice(start,source.indexOf("\n});",start)+4);
+const ids=["caseManagementList","caseManagementSearch","caseManagementPageSummary","caseManagementPageNumber","caseManagementPrevious","caseManagementNext","caseManagementPageSize"];
+const elements=new Map(ids.map(id=>[id,{value:id==="caseManagementSearch"?"item 2":"",textContent:"",disabled:false,listeners:{},replaceChildren(){this.children=[];},append(node){(this.children ||= []).push(node);},addEventListener(name,fn){this.listeners[name]=fn;}}]));
+const context={PAGE_SIZE:20,pageSize:20,page:3,rows:Array.from({length:30},(_,i)=>({id:String(i),title:`item ${i}`,detail:"",category:"custom",status:"draft",kind:"generated"})),byId:id=>elements.get(id),document:{createElement:()=>({setAttribute(){},append(){},addEventListener(){}})}};
+vm.createContext(context);vm.runInContext(code,context);
+elements.get("caseManagementPageSize").listeners.change({target:{value:"5"}});
+assert.equal(context.pageSize,5);assert.equal(context.page,1);
+assert.equal(elements.get("caseManagementSearch").value,"item 2");
+assert.match(elements.get("caseManagementPageSummary").textContent,/11/);
+assert.match(elements.get("caseManagementPageNumber").textContent,/1 \/ 3/);
+assert.equal(elements.get("caseManagementList").children.length,5);
+''')
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_protocol_transport_remains_a_select_and_keeps_unknown_legacy_draft_values():
+    import subprocess
+
+    result = subprocess.run(["node", "--input-type=module"], cwd=ROOT, text=True, encoding="utf-8", capture_output=True, input=r'''
+import vm from "node:vm";import fs from "node:fs";import assert from "node:assert/strict";
+const source=fs.readFileSync("web/protocol-manager.mjs","utf8");
+const code=source.slice(source.indexOf("function protocolTypes()"),source.indexOf("function entryTransport("));
+class Select {constructor(value=""){this.value=value;this.options=[];}replaceChildren(...items){this.options=[...items];}add(item){this.options.push(item);}}
+const selects={protocolSourceTransport:new Select(),protocolTransport:new Select("legacybus")};
+const context={state:{catalog:{protocolTypes:[],drafts:[{fields:{transport:"legacybus"}}]}},byId:id=>selects[id],Option:class{constructor(text,value){this.text=text;this.value=value;}}};
+vm.createContext(context);vm.runInContext(code,context);context.renderTypeOptions();
+assert.equal(selects.protocolTransport.value,"legacybus");
+assert.ok(selects.protocolTransport.options.some(option=>option.value==="legacybus"&&option.text.includes("\u65e7\u8349\u7a3f\u503c")));
+assert.equal(selects.protocolSourceTransport.options.some(option=>option.value==="legacybus"),false);
+''')
+    assert result.returncode == 0, result.stdout + result.stderr
+
+    html=(ROOT/"web"/"index.html").read_text(encoding="utf-8")
+    assert 'id="protocolTransport" aria-label="传输类型（下拉选择）"' in html
+    assert '<option value="5">5条/页</option><option value="10">10条/页</option><option value="20" selected>20条/页</option><option value="100">100条/页</option>' in html
+
+
+def test_workspace_description_copy_is_removed_and_management_columns_share_tracks():
+    html=(ROOT/"web"/"index.html").read_text(encoding="utf-8")
+    app=(ROOT/"web"/"app.js").read_text(encoding="utf-8")
+    styles=(ROOT/"web"/"styles.css").read_text(encoding="utf-8")
+    for text in ["查看型号、识别规则和协议版本", "按协议和型号查看用例", "查看内置兼容协议、草稿和已发布版本", "创建测试账号、分配角色并维护登录密码"]:
+        assert text not in html
+    assert 'fields.subtitle.textContent = "";' in app
+    assert 'fields.subtitle.textContent = description;' not in app
+    assert 'status.textContent = "";' in (ROOT/"web"/"case-management.mjs").read_text(encoding="utf-8")
+    assert ".management-list-head, .management-row { display: grid; grid-template-columns:" in styles
+    assert "#protocolManagementWorkspace .protocol-list-head," not in styles
+    assert ".case-management-list-head, .case-management-row { grid-template-columns:" not in styles

@@ -72,8 +72,19 @@ function renderTypeOptions() {
     const select = byId(id);
     const selected = select.value;
     select.replaceChildren(new Option("请选择协议类型", ""));
-    for (const type of protocolTypes()) select.add(new Option(type.displayName, type.id));
-    if (protocolTypes().some((type) => type.id === selected)) select.value = selected;
+    const types = [...protocolTypes()];
+    if (id === "protocolTransport") {
+      const known = new Set(types.map((type) => type.id));
+      for (const draft of state.catalog.drafts) {
+        const legacy = String(draft.fields?.transport || "").trim().toLowerCase();
+        if (legacy && !known.has(legacy)) {
+          types.push({ id: legacy, displayName: `${legacy}（旧草稿值）` });
+          known.add(legacy);
+        }
+      }
+    }
+    for (const type of types) select.add(new Option(type.displayName, type.id));
+    if (types.some((type) => type.id === selected)) select.value = selected;
   }
 }
 

@@ -38,7 +38,7 @@ vm.runInContext(app.slice(app.indexOf('async function switchProtocol'),app.index
  // Run the protocol guard and the early shell navigation in capture/bubble order.
  const button=(workspace)=>({dataset:{workspace},listeners:[],classList:{toggle:noop},setAttribute:noop,removeAttribute:noop,addEventListener(_,fn,options){this.listeners.push({fn,capture:!!options?.capture})}});
  const mqttButton=button('mqtt'),bleButton=button('ble');
- context.fields={mqttTab:mqttButton,bleTab:bleButton};
+ context.fields={mqttTab:mqttButton,bleTab:bleButton,subtitle:{textContent:''}};
   vm.runInContext(app.slice(app.indexOf('  [fields.mqttTab, fields.bleTab]'),app.indexOf('  fields.protocolSuite.addEventListener')),context);
   vm.runInContext(app.slice(app.indexOf('  window.addEventListener("platform-workspace-change"'),app.indexOf('  [fields.mqttTab, fields.bleTab]')),context);
  const elements=new Map();
@@ -56,6 +56,7 @@ vm.runInContext(app.slice(app.indexOf('async function switchProtocol'),app.index
  assert.equal(same.defaultPrevented,false);assert.equal(elements.get('pageTitle').textContent,'BLE 协议测试面板');
   workspaceChange({detail:{workspace:'ble'}});
   assert.equal(fields.pageTitle.textContent,'BLE 纯协议自动化');
+  assert.equal(context.fields.subtitle.textContent,'');
 })().catch(error=>{console.error(error);process.exitCode=1});
 '''
     result = subprocess.run(['node', '-e', script], cwd=ROOT, capture_output=True, text=True, encoding='utf-8')

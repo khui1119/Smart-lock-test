@@ -272,7 +272,7 @@ export function createDeviceProfileManager({
       status.className = "management-status";
       status.textContent = entry.draft
         ? (entry.published ? "有未发布修改" : "草稿")
-        : `已发布 · v${profile.profileVersion || 1}`;
+        : "已发布";
       const actions = document.createElement("div");
       actions.className = "management-actions";
       const edit = document.createElement("button");

@@ -239,6 +239,7 @@ const fields = {
 const deviceProfileManager = createDeviceProfileManager({ state, appendResultRecord, connectedBleDevice, maskBroker, renderCases, setStatus, updateAutomationModeUi });
 const generatedCaseDraftManager = createGeneratedCaseDraftManager({ getTransport: () => state.protocol });
 let bleCaseManager = null;
+fields.subtitle.textContent = "";
 init();
 
 async function init() {
@@ -275,6 +276,7 @@ function bindActions() {
   window.addEventListener("platform-workspace-change", (event) => {
     const workspace = event.detail?.workspace;
     if (workspace === "mqtt" || workspace === "ble") updateAutomationModeUi();
+    fields.subtitle.textContent = "";
   });
   [fields.mqttTab, fields.bleTab].forEach((button) => {
     button.addEventListener("click", (event) => {
@@ -922,10 +924,6 @@ function suiteLabel(protocol = state.protocol) {
   return `${protocol.toUpperCase()} 协议自动化`;
 }
 
-function suiteDescription(protocol = state.protocol) {
-  return `执行 ${protocol.toUpperCase()} 协议测试，校验指令回复与业务数据。`;
-}
-
 function updateAutomationModeUi() {
   const mqttMode = state.protocol === "mqtt";
   const suite = activeSuite();
@@ -936,17 +934,13 @@ function updateAutomationModeUi() {
   fields.bleOpenCustomCaseDialog.classList.toggle("hidden", mqttMode);
   fields.mqttOpenCustomCaseDialog.disabled = fields.bleOpenCustomCaseDialog.disabled = state.running || Boolean(state.liveListenSessionId);
   const label = suiteLabel();
-  const description = suiteDescription();
   const visibleCases = state.cases.filter(
     (item) => !isMonitorCase(item)
       && caseSupportsActiveSuite(item)
       && deviceProfileManager.evaluateCase(item).status !== "not-supported",
   );
   const executableCount = visibleCases.filter((item) => deviceProfileManager.evaluateCase(item).sendAllowed).length;
-  if (!document.getElementById("protocolWorkspace").classList.contains("hidden")) {
-    fields.pageTitle.textContent = label;
-    fields.subtitle.textContent = description;
-  }
+  if (!document.getElementById("protocolWorkspace").classList.contains("hidden")) fields.pageTitle.textContent = label;
   fields.commandPanelTitle.textContent = label;
   fields.commandPanelDescription.textContent = `共 ${visibleCases.length} 项，当前型号可执行 ${executableCount} 项，全部为纯协议测试。`;
   fields.suiteDescription.textContent = fields.commandPanelDescription.textContent;

@@ -849,6 +849,7 @@ body {
   max-width: none;
   margin: 0 auto 14px;
 }
+#subtitle:empty { display: none; }
 
 h1,
 h2,
@@ -2789,8 +2790,6 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
 #protocolSourceDialog #protocolSourceStatus { color: var(--muted); }
 #protocolManagementWorkspace .protocol-list { margin: 0; padding: 0; list-style: none; }
 #protocolSourceDialog .protocol-local-preview label { display: grid; gap: 6px; margin-top: 12px; }
-#protocolManagementWorkspace .protocol-list-head,
-#protocolManagementWorkspace .protocol-row { grid-template-columns: minmax(0, 1.7fr) minmax(100px, .7fr) minmax(130px, .9fr) minmax(112px, auto); }
 #protocolManagementWorkspace .protocol-row > span:first-of-type { color: var(--text); }
 #protocolManagementWorkspace .protocol-row.builtin .management-status { color: var(--muted) !important; }
 #protocolManagementWorkspace .protocol-row button { min-height: 40px; }
@@ -2867,8 +2866,8 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
 .cloud-user-list-head { padding: 10px 28px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: #f8fafc; color: var(--muted); font-size: 12px; font-weight: 700; }
 .cloud-user-list { display: grid; }
 .management-list { display: grid; }
-.management-list-head, .management-row { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(100px, .7fr) minmax(130px, .9fr) minmax(112px, auto); gap: 12px; align-items: center; }
-.management-list-head { margin: 0 12px; padding: 10px 16px; border: 1px solid var(--line); border-radius: 10px; background: #f8fafc; color: var(--muted); font-size: 12px; font-weight: 700; }
+.management-list-head, .management-row { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(128px, .8fr) minmax(150px, .9fr) minmax(190px, 1.1fr); gap: 12px; align-items: center; }
+.management-list-head { margin: 0 12px; padding: 10px 16px; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--line); background: #f8fafc; color: var(--muted); font-size: 12px; font-weight: 700; }
 .management-row { min-height: 64px; margin: 0 12px; padding: 11px 16px; border-bottom: 1px solid var(--line); font-size: 13px; }
 .management-row:last-child { border-bottom: 0; }
 .management-row:hover { background: #fbfcfe; }
@@ -2896,12 +2895,13 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
 .case-management-content { min-width: 0; }
 .case-management-pagination { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 28px; color: var(--muted); font-size: 13px; }
 .case-management-pagination > div { display: flex; align-items: center; gap: 10px; }
+.case-management-page-size { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.case-management-page-size select { width: 112px; min-height: 36px; padding: 6px 32px 6px 9px; }
 .case-management-filters label { display: grid; gap: 5px; min-width: 170px; }
 .case-management-filters input { min-width: min(260px, 100%); }
 .case-management-filters [role="group"] { display: flex; gap: 6px; }
 .case-management-filters [aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-dark); }
 #caseManagementList { max-height: min(62vh, 720px); overflow-y: auto; }
-.case-management-list-head, .case-management-row { grid-template-columns: minmax(220px, 1.7fr) 120px minmax(150px, .8fr) auto; }
 .case-management-row button { min-height: 38px; }
 .case-management-generate { display: grid; grid-template-columns: minmax(220px, 1fr) auto; align-items: end; gap: 8px 12px; margin: 0 28px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: #f8fafc; }
 .case-management-generate label { display: grid; min-width: 0; gap: 5px; font-size: 13px; }
@@ -2912,6 +2912,7 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
 #caseManagementWorkspace .case-management-tree .case-tree-unassigned { width: 100%; min-height: 34px; padding: 7px 10px; overflow-wrap: anywhere; font-size: 13px; font-weight: 400; }
 #caseManagementWorkspace .case-management-tree .case-tree-empty { padding: 6px 10px; color: var(--muted); font-size: 12px; }
 #caseManagementWorkspace .case-management-tree .case-tree-unassigned { margin-top: 6px; border-top: 1px solid var(--line); border-radius: 0 0 8px 8px; }
+#protocolTransport { appearance: none; padding-right: 42px; background-image: var(--control-chevron); background-repeat: no-repeat; background-position: right 16px center; background-size: 14px 10px; }
 .builtin-case-dialog { width: min(920px, calc(100vw - 32px)); }
 .builtin-case-dialog .mqtt-custom-case-form { height: min(82vh, 900px); }
 .builtin-case-dialog .mqtt-case-dialog-head { position: relative; flex: 0 0 auto; padding-right: 60px; }
@@ -2933,6 +2934,7 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
   .case-management-row { grid-template-columns: minmax(0, 1fr) auto; }
   .case-management-row button { grid-column: 2; grid-row: 1 / span 3; }
 }
+#caseManagementWorkspace .case-management-page-size select { flex: none; }
 .cloud-user-row { min-height: 76px; padding: 13px 28px; border-bottom: 1px solid var(--line); }
 .cloud-user-row:hover { background: #fbfcfe; }
 .cloud-user-identity { display: flex; align-items: center; min-width: 0; gap: 12px; }
@@ -2953,6 +2955,7 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
 .cloud-inline-message:empty, #cloudUsersMessage:empty { display: none; }
 .cloud-inline-message[data-state="error"], #cloudUsersMessage[data-state="error"] { color: var(--bad); }
 .cloud-list-message { margin: -8px 28px 20px; color: var(--muted); }
+#caseManagementStatus:empty { display: none; }
 .cloud-reports-panel { margin-bottom: 16px; padding: 0; overflow: hidden; }
 .cloud-reports-head { align-items: center; padding: 22px 24px 18px; }
 .cloud-reports-head button { min-height: 40px; padding: 7px 13px; }
