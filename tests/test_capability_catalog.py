@@ -92,17 +92,17 @@ def test_multifunction_cases_declare_every_dependency():
 def test_baseline_and_existing_profiles_cover_the_complete_catalog():
     payload = device_profile_catalog_payload()
     templates = {template["modelId"]: template for template in payload["templates"]}
-    assert set(templates) == {"LOCK_BASELINE", "BLANK_PROFILE"}
+    assert set(templates) == {
+        "001", "002", "004_FP", "K004", "BLANK_PROFILE"
+    }
     blank = templates["BLANK_PROFILE"]
     assert blank["capabilities"] == {}
-    template = templates["LOCK_BASELINE"]
-
-    assert template["modelId"] == "LOCK_BASELINE"
-    assert template["version"] == "4"
-    assert set(template["capabilities"]) == set(CAPABILITIES)
-    assert template["capabilities"]["credential.nfc"] == "unknown"
-    assert set(template["capabilities"].values()) == {"supported", "unknown"}
     for profile in payload["profiles"]:
+        if profile["lifecycleStatus"] != "published":
+            continue
+        template = templates[profile["modelId"]]
+        assert template["profileVersion"] == profile["profileVersion"]
+        assert template["capabilities"] == profile["capabilities"]
         assert profile["profileVersion"] == "5"
         assert profile["actor"] == ("migration:no_tamper_001_002_v5" if profile["modelId"] in {"001", "002"} else "migration:auto_calibration_v4")
         assert set(profile["capabilities"]) == set(CAPABILITIES)
@@ -146,8 +146,8 @@ def test_no_clock_profile_keeps_plain_and_count_passwords_independent():
             "draft": {
                 "modelId": "NO_CLOCK",
                 "displayName": "NO_CLOCK",
-                "templateId": "LOCK_BASELINE",
-                "templateVersion": "4",
+                "templateId": "001",
+                "templateVersion": "5",
                 "manufacturerIds": [],
                 "capabilityOverrides": unsupported,
             }

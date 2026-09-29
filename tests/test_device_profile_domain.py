@@ -101,6 +101,37 @@ def test_editor_prefers_draft_and_keeps_published_baseline():
     assert result[0]["published"]["profileVersion"] == "1"
 
 
+def test_profile_template_selection_keeps_legacy_lock_baseline_snapshot():
+    result = run_domain(
+        "domain.profileTemplateSelection({templateSnapshot:{"
+        "templateId:'LOCK_BASELINE',templateVersion:'4',"
+        "capabilities:{feature:'unknown'}}},["
+        "{modelId:'001',profileVersion:'6',capabilities:{feature:'supported'}},"
+        "{modelId:'BLANK_PROFILE',profileVersion:'1',capabilities:{}}])"
+    )
+
+    assert result["selected"]["historical"] is True
+    assert result["selected"]["modelId"] == "LOCK_BASELINE"
+    assert result["selected"]["profileVersion"] == "4"
+    assert result["selected"]["capabilities"] == {"feature": "unknown"}
+
+
+def test_profile_template_selection_keeps_old_source_version_when_newer_is_available():
+    result = run_domain(
+        "domain.profileTemplateSelection({templateSnapshot:{"
+        "templateId:'001',templateVersion:'5',capabilities:{feature:'unknown'}}},["
+        "{modelId:'001',profileVersion:'6',capabilities:{feature:'supported'}},"
+        "{modelId:'BLANK_PROFILE',profileVersion:'1',capabilities:{}}])"
+    )
+
+    assert result["selected"]["historical"] is True
+    assert result["selected"]["profileVersion"] == "5"
+    assert result["selected"]["capabilities"] == {"feature": "unknown"}
+    assert next(item for item in result["choices"] if item["profileVersion"] == "6")["capabilities"] == {
+        "feature": "supported"
+    }
+
+
 def test_model_management_stages_identification_after_published_ble_binding():
     result = run_domain(
       "["

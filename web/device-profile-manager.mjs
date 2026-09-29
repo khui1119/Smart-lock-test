@@ -11,6 +11,7 @@ import {
   profileEditorEntries,
   profileForBleDevice,
   profileManagementStepIds,
+  profileTemplateSelection,
   sortPublishedProfiles,
 } from "./device-profile-domain.mjs";
 import { readMqttConnection } from "./shared-connection-parameters.mjs";
@@ -74,6 +75,7 @@ export function createDeviceProfileManager({
   };
   let profiles = [];
   let templates = [];
+  let templateChoices = [];
   let capabilityCatalog = { groups: [], capabilities: [] };
   let capabilityFilter = "differences";
   let editorCapabilityOverrides = {};
@@ -101,6 +103,7 @@ export function createDeviceProfileManager({
       if (event.target === fields.dialog) closeManager();
     });
     fields.editorSelect.addEventListener("change", () => {
+      renderSelectors();
       loadIntoEditor();
       invalidatePublishReview();
     });
@@ -205,7 +208,10 @@ export function createDeviceProfileManager({
 
   function renderSelectors() {
     const selectedModelId = fields.mqttProfile.value;
-    const selectedTemplateId = fields.template.value;
+    const selectedEditorId = fields.editorSelect.value;
+    const previousTemplate = selectedTemplate();
+    const editingProfile = profileEditorEntries(profiles)
+      .find((entry) => entry.modelId === fields.editorSelect.value)?.editable;
     fields.mqttProfile.innerHTML = `<option value="">${loadError ? "型号加载失败，请重启服务" : "请选择型号"}</option>`;
     mqttPublishedProfiles().forEach((profile) => {
       const option = document.createElement("option");
@@ -229,19 +235,33 @@ export function createDeviceProfileManager({
         }）`;
       fields.editorSelect.appendChild(option);
     });
+    if ([...fields.editorSelect.options].some((option) => option.value === selectedEditorId)) {
+      fields.editorSelect.value = selectedEditorId;
+    }
 
-    fields.template.innerHTML = '<option value="">请选择型号基础</option>';
-    templates.forEach((template) => {
+    const templateSelection = profileTemplateSelection(editingProfile, templates);
+    templateChoices = templateSelection.choices;
+    fields.template.innerHTML = '<option value="">请选择空白型号或已有型号</option>';
+    templateChoices.forEach((template) => {
       const option = document.createElement("option");
-      option.value = template.modelId;
-      option.textContent = `${templateDisplayName(template)}${
-        template.profileVersion ? `（版本 ${template.profileVersion}）` : ""
-      }`;
+      option.value = template.historical ? "__historical_template__" : template.modelId;
+      option.disabled = template.modelId === fields.modelId.value && template.modelId !== BLANK_TEMPLATE_ID;
+      option.textContent = template.modelId === BLANK_TEMPLATE_ID
+        ? "空白型号"
+        : template.historical
+          ? "当前型号原有基础"
+          : `已有型号：${templateDisplayName(template)}`;
       fields.template.appendChild(option);
     });
-    if ([...fields.template.options].some((option) => option.value === selectedTemplateId)) {
-      fields.template.value = selectedTemplateId;
-    } else if (templates.some((template) => template.modelId === BLANK_TEMPLATE_ID)) {
+    const selected = editingProfile
+      ? templateSelection.selected
+      : templateChoices.find((template) => (
+        template.modelId === previousTemplate?.modelId
+        && template.profileVersion === previousTemplate?.profileVersion
+      ));
+    if (selected) {
+      fields.template.value = selected.historical ? "__historical_template__" : selected.modelId;
+    } else if (!editingProfile && !previousTemplate && templates.some((template) => template.modelId === BLANK_TEMPLATE_ID)) {
       fields.template.value = BLANK_TEMPLATE_ID;
     }
   }
@@ -461,9 +481,10 @@ export function createDeviceProfileManager({
   }
 
   function templateDisplayName(template) {
-    return template?.modelId === "LOCK_BASELINE"
-      ? "默认功能配置"
-      : template?.displayName || template?.modelId || "参考配置";
+    if (template?.historical) return "当前型号原有基础";
+    const name = template?.displayName || template?.modelId || "型号";
+    return template?.modelId && name !== template.modelId
+      ? `${name}（ID ${template.modelId}）` : name;
   }
 
   function capabilityDisplayName(capability) {
@@ -612,6 +633,8 @@ export function createDeviceProfileManager({
     fields.capabilities.innerHTML = "";
     editorCapabilityOverrides = {};
     capabilityFilter = "differences";
+    fields.editorSelect.value = "";
+    renderSelectors();
     fields.template.value = templates.some((template) => template.modelId === BLANK_TEMPLATE_ID)
       ? BLANK_TEMPLATE_ID : "";
     renderCapabilityEditor();
@@ -631,12 +654,7 @@ export function createDeviceProfileManager({
     fields.modelId.value = profile.modelId;
     fields.modelId.disabled = true;
     fields.displayName.value = profile.displayName || "";
-    fields.template.value = String(
-      profile.templateId
-      || profile.baseTemplateId
-      || profile.templateSnapshot?.templateId
-      || "",
-    );
+    renderSelectors();
     fields.manufacturerIds.value = (profile.manufacturerIds || []).join(", ");
     editorCapabilityOverrides = compactCapabilityOverrides(
       selectedTemplate(),
@@ -656,16 +674,18 @@ export function createDeviceProfileManager({
   }
 
   function selectedTemplate() {
-    return templates.find((template) => template.modelId === fields.template.value) || null;
+    return templateChoices.find((template) => (
+      (template.historical ? "__historical_template__" : template.modelId) === fields.template.value
+    )) || null;
   }
 
   function renderCapabilityEditor() {
     const template = selectedTemplate();
     fields.capabilities.innerHTML = "";
     if (!template) {
-      fields.capabilitySummary.textContent = "选择参考配置后可查看功能。";
+      fields.capabilitySummary.textContent = "选择已有型号后可查看功能。";
       updateCapabilityFilterUi({ all: 0, differences: 0, pending: 0 });
-      fields.capabilities.innerHTML = "<p>请先选择参考配置。</p>";
+      fields.capabilities.innerHTML = "<p>请先选择空白型号或已有型号。</p>";
       return;
     }
     if (template.modelId === BLANK_TEMPLATE_ID) {
@@ -688,7 +708,7 @@ export function createDeviceProfileManager({
     );
     fields.capabilitySummary.textContent = editor.counts.all
       ? `共 ${editor.counts.all} 项功能；当前 ${editor.counts.differences} 项差异，${editor.counts.pending} 项支持状态待确认。支持声明不代表已通过当前固件实测。`
-      : "服务端暂未提供功能目录，当前参考配置也没有可调整功能。";
+      : "服务端暂未提供功能目录，当前基础型号也没有可调整功能。";
     updateCapabilityFilterUi(editor.counts);
     if (!editor.counts.all) {
       fields.capabilities.innerHTML = '<p class="profile-capability-empty">暂无可调整功能。</p>';
@@ -703,7 +723,7 @@ export function createDeviceProfileManager({
       showAll.type = "button";
       showAll.dataset.profileCapabilityShowAll = "true";
       if (capabilityFilter === "differences") {
-        title.textContent = "全部功能都跟随参考配置";
+        title.textContent = "全部功能都跟随基础型号";
         message.textContent = "当前没有型号差异，无需逐项设置。";
         showAll.textContent = "查看全部功能";
       } else {
@@ -760,7 +780,7 @@ export function createDeviceProfileManager({
         scope.textContent = CAPABILITY_SCOPE_LABELS[capability.scope] || capability.scope;
         headingLine.append(title, scope);
         const baselineText = document.createElement("small");
-        baselineText.textContent = `${capability.id} · 参考配置：${capabilityStatusLabel(capability.baselineStatus)}`;
+        baselineText.textContent = `${capability.id} · 基础型号：${capabilityStatusLabel(capability.baselineStatus)}`;
         description.append(headingLine, baselineText);
         const select = document.createElement("select");
         select.dataset.profileCapability = capability.id;
@@ -805,7 +825,7 @@ export function createDeviceProfileManager({
 
   function validateDraft(draft) {
     if (!draft.modelId) throw new Error("请填写型号编号");
-    if (!draft.templateId || !draft.templateVersion) throw new Error("请选择空白型号或有效的参考配置");
+    if (!draft.templateId || !draft.templateVersion) throw new Error("请选择空白型号或已有型号");
   }
 
   function renderPreview(preview, draft) {
@@ -833,7 +853,7 @@ export function createDeviceProfileManager({
     );
     const lines = [
       `型号：${draft.displayName}（编号 ${draft.modelId}）`,
-      `型号基础：${templateDisplayName(selectedTemplate())}（版本 ${draft.templateVersion}）`,
+      `型号基础：${templateDisplayName(selectedTemplate())}`,
       "",
       "功能摘要：",
       `  继承功能：${summary.inheritedCount} 项`,

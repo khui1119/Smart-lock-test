@@ -337,6 +337,146 @@ def test_blank_profile_template_is_server_generated_editable_and_publishable(tmp
     assert catalog.get_profile("INDEPENDENT", "draft") is None
 
 
+def test_published_model_template_uses_effective_capabilities_and_is_pinned(tmp_path):
+    source_catalog = load_device_profile_catalog()
+    catalog_path = tmp_path / "device_profiles.json"
+    catalog_path.write_text(json.dumps(source_catalog.to_dict()), encoding="utf-8")
+    catalog = load_device_profile_catalog(catalog_path)
+    source = catalog.get_profile("001", "published")
+    templates = device_profile_service.device_profile_catalog_payload(catalog)["templates"]
+    template = next(item for item in templates if item["modelId"] == "001")
+    draft = {"draft": {
+        "modelId": "COPY_OF_001",
+        "displayName": "Copy of 001",
+        "templateId": "001",
+        "templateVersion": source.version,
+        "capabilityOverrides": {},
+    }}
+
+    preview = device_profile_service.preview_device_profile(draft, catalog=catalog)["preview"]
+    saved = device_profile_service.save_device_profile_draft(draft, catalog=catalog)["profile"]
+
+    assert template["capabilities"] == {
+        capability: status.value for capability, status in source.capabilities.items()
+    }
+    assert preview["templateSnapshot"]["templateId"] == "001"
+    assert preview["templateSnapshot"]["templateVersion"] == source.version
+    assert preview["templateSnapshot"]["capabilities"] == template["capabilities"]
+    assert saved["templateSnapshot"] == preview["templateSnapshot"]
+
+
+def test_editing_existing_profile_keeps_its_historical_template_snapshot():
+    catalog = load_device_profile_catalog()
+    existing = catalog.get_profile("001", "published")
+    draft = {"draft": {
+        "modelId": "001",
+        "displayName": existing.display_name,
+        "templateId": existing.template_snapshot.template_id,
+        "templateVersion": existing.template_snapshot.template_version,
+        "capabilityOverrides": {
+            key: status.value for key, status in existing.capability_overrides.items()
+        },
+    }}
+
+    normalized = device_profile_service.normalize_device_profile_draft(catalog, draft)[1]
+
+    assert normalized["templateSnapshot"] == existing.template_snapshot.to_dict()
+
+
+def test_legacy_baseline_draft_api_remains_compatible():
+    catalog = load_device_profile_catalog()
+    _, definition, _ = device_profile_service.normalize_device_profile_draft(catalog, {"draft": {
+        "modelId": "LEGACY_CLIENT",
+        "templateId": "LOCK_BASELINE",
+        "templateVersion": "4",
+        "capabilityOverrides": {},
+    }})
+
+    assert definition["templateSnapshot"] == catalog.get_profile("001", "published").template_snapshot.to_dict()
+
+
+def test_editing_target_after_source_upgrade_keeps_pinned_snapshot(tmp_path):
+    source_catalog = load_device_profile_catalog()
+    catalog_path = tmp_path / "device_profiles.json"
+    catalog_path.write_text(json.dumps(source_catalog.to_dict()), encoding="utf-8")
+    catalog = load_device_profile_catalog(catalog_path)
+    source = catalog.get_profile("001", "published")
+    target_draft = {"draft": {
+        "modelId": "PINNED_TARGET",
+        "displayName": "Pinned target",
+        "templateId": source.model_id,
+        "templateVersion": source.version,
+        "capabilityOverrides": {},
+    }}
+    original = device_profile_service.save_device_profile_draft(
+        target_draft, catalog=catalog
+    )["profile"]["templateSnapshot"]
+    changed_source_overrides = {
+        key: status.value for key, status in source.capability_overrides.items()
+    }
+    changed_source_overrides["credential.nfc"] = "supported"
+    source_update = {"draft": {
+        "modelId": source.model_id,
+        "displayName": source.display_name,
+        "templateId": source.template_snapshot.template_id,
+        "templateVersion": source.template_snapshot.template_version,
+        "capabilityOverrides": changed_source_overrides,
+    }}
+    _, source_definition, _ = device_profile_service.normalize_device_profile_draft(
+        catalog, source_update, path_model_id=source.model_id
+    )
+    upgraded = catalog.publish(
+        source.model_id, actor="test", definition=source_definition
+    )
+    target = catalog.get_profile("PINNED_TARGET", "draft")
+    reopened = {"draft": {
+        "modelId": target.model_id,
+        "displayName": target.display_name,
+        "templateId": target.template_snapshot.template_id,
+        "templateVersion": target.template_snapshot.template_version,
+        "capabilityOverrides": {
+            key: status.value for key, status in target.capability_overrides.items()
+        },
+    }}
+
+    _, edited_definition, _ = device_profile_service.normalize_device_profile_draft(
+        catalog, reopened
+    )
+
+    assert upgraded.version != source.version
+    assert edited_definition["templateSnapshot"] == original
+    assert edited_definition["templateSnapshot"]["templateVersion"] == source.version
+    assert edited_definition["templateSnapshot"]["capabilities"]["credential.nfc"] == "unsupported"
+
+
+@pytest.mark.parametrize(("model_id", "template_id", "version", "message"), [
+    ("001", "001", "5", "型号不能以自身作为基础"),
+    ("COPY_BAD_VERSION", "001", "4", "基础型号未发布或版本不匹配"),
+    ("COPY_UNPUBLISHED", "DRAFT_ONLY", "1", "基础型号未发布或版本不匹配"),
+])
+def test_model_template_rejects_self_unpublished_and_wrong_version(
+    model_id, template_id, version, message, tmp_path
+):
+    source_catalog = load_device_profile_catalog()
+    catalog_path = tmp_path / "device_profiles.json"
+    catalog_path.write_text(json.dumps(source_catalog.to_dict()), encoding="utf-8")
+    catalog = load_device_profile_catalog(catalog_path)
+    if template_id == "DRAFT_ONLY":
+        device_profile_service.save_device_profile_draft({"draft": {
+            "modelId": template_id,
+            "templateId": device_profile_service.BLANK_TEMPLATE_ID,
+            "templateVersion": device_profile_service.BLANK_TEMPLATE_VERSION,
+            "capabilityOverrides": {},
+        }}, catalog=catalog)
+    with pytest.raises(ProfileError, match=message):
+        device_profile_service.normalize_device_profile_draft(catalog, {"draft": {
+            "modelId": model_id,
+            "templateId": template_id,
+            "templateVersion": version,
+            "capabilityOverrides": {},
+        }})
+
+
 def test_blank_profile_http_api_supports_preview_save_reopen_and_publish(tmp_path, monkeypatch):
     import mqtt_visual_runner
 
@@ -491,7 +631,7 @@ def test_profile_service_rejects_client_version():
                 "draft": {
                     "modelId": "007",
                     "displayName": "007",
-                    "templateId": "LOCK_BASELINE",
+                    "templateId": "001",
                     "templateVersion": "1",
                     "version": "99",
                     "capabilityOverrides": {},
@@ -538,8 +678,8 @@ def test_profile_service_serializes_concurrent_store_updates(
                 "draft": {
                     "modelId": model_id,
                     "displayName": model_id,
-                    "templateId": "LOCK_BASELINE",
-                    "templateVersion": "4",
+                    "templateId": "001",
+                    "templateVersion": "5",
                     "manufacturerIds": [manufacturer_id],
                     "capabilityOverrides": {},
                 }
@@ -564,8 +704,8 @@ def test_profile_preview_lists_capability_case_impacts():
             "draft": {
                 "modelId": "007",
                 "displayName": "007",
-                "templateId": "LOCK_BASELINE",
-                "templateVersion": "4",
+                "templateId": "001",
+                "templateVersion": "5",
                 "manufacturerIds": [0x0777],
                 "capabilityOverrides": {
                     "resource.type2": "unsupported",
@@ -624,7 +764,7 @@ def test_device_profile_manager_uses_guided_labels_and_publish_confirmation():
     assert "整组设为" in manager
     assert "CAPABILITY_LABELS" not in manager
     assert 'fields.publish.textContent = "确认发布"' in manager
-    assert "profile.templateSnapshot?.templateId" in manager
+    assert "profileTemplateSelection(editingProfile, templates)" in manager
     assert "const bleProfile = selectedBleProfile();" in manager
     assert "fields.bleDetectedProfile.textContent = bleProfile" in manager
     assert "fields.bleDetectedProfile.textContent = profile" not in manager

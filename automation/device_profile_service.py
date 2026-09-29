@@ -48,36 +48,33 @@ def device_profile_catalog_payload(
 ) -> dict[str, Any]:
     selected = catalog or load_device_profile_catalog()
     profiles = [device_profile_payload(profile) for profile in selected.list_all()]
-    templates: dict[tuple[str, str], dict[str, Any]] = {}
+    templates = [{
+            "profileId": BLANK_TEMPLATE_ID,
+            "modelId": BLANK_TEMPLATE_ID,
+            "displayName": "空白型号",
+            "version": BLANK_TEMPLATE_VERSION,
+            "profileVersion": BLANK_TEMPLATE_VERSION,
+            "status": "published",
+            "lifecycleStatus": "published",
+            "capabilities": {},
+            "effectiveCapabilities": {},
+        }]
     for profile in selected.list_published():
-        snapshot = profile.template_snapshot
-        key = (snapshot.template_id, snapshot.template_version)
         capabilities = {
             capability: status.value
-            for capability, status in sorted(snapshot.capabilities.items())
+            for capability, status in sorted(profile.capabilities.items())
         }
-        templates[key] = {
-            "profileId": snapshot.template_id,
-            "modelId": snapshot.template_id,
-            "displayName": snapshot.template_id,
-            "version": snapshot.template_version,
-            "profileVersion": snapshot.template_version,
+        templates.append({
+            "profileId": profile.profile_id,
+            "modelId": profile.model_id,
+            "displayName": profile.display_name,
+            "version": profile.version,
+            "profileVersion": profile.version,
             "status": "published",
             "lifecycleStatus": "published",
             "capabilities": capabilities,
             "effectiveCapabilities": capabilities,
-        }
-    templates[(BLANK_TEMPLATE_ID, BLANK_TEMPLATE_VERSION)] = {
-        "profileId": BLANK_TEMPLATE_ID,
-        "modelId": BLANK_TEMPLATE_ID,
-        "displayName": "空白型号（不继承功能）",
-        "version": BLANK_TEMPLATE_VERSION,
-        "profileVersion": BLANK_TEMPLATE_VERSION,
-        "status": "published",
-        "lifecycleStatus": "published",
-        "capabilities": {},
-        "effectiveCapabilities": {},
-    }
+        })
     case_counts: dict[str, dict[str, int]] = {}
     for protocol, presets in (
         ("mqtt", COMMAND_PRESETS),
@@ -89,7 +86,7 @@ def device_profile_catalog_payload(
                 protocol_counts[protocol] = protocol_counts.get(protocol, 0) + 1
     return {
         "profiles": profiles,
-        "templates": [templates[key] for key in sorted(templates)],
+        "templates": templates,
         "capabilityCatalog": build_capability_catalog_payload(case_counts),
     }
 
@@ -128,23 +125,45 @@ def _template_snapshot(
     catalog: DeviceProfileCatalog,
     template_id: str,
     template_version: str,
+    *,
+    model_id: str,
+    existing: DeviceProfile | None,
 ) -> dict[str, Any]:
-    matches = [
-        profile.template_snapshot
-        for profile in catalog.list_published()
-        if profile.template_snapshot.template_id == template_id
-        and (
-            not template_version
-            or profile.template_snapshot.template_version == template_version
-        )
-    ]
-    unique = {
+    if template_id == model_id:
+        raise ProfileError("型号不能以自身作为基础")
+    if existing and (
+        existing.template_snapshot.template_id == template_id
+        and existing.template_snapshot.template_version == template_version
+    ):
+        return existing.template_snapshot.to_dict()
+    if template_id == BLANK_TEMPLATE_ID:
+        return {
+            "templateId": BLANK_TEMPLATE_ID,
+            "templateVersion": BLANK_TEMPLATE_VERSION,
+            "capabilities": {},
+        }
+    source = catalog.get_profile(template_id, "published")
+    if source:
+        if source.version != template_version:
+            raise ProfileError("基础型号未发布或版本不匹配")
+        return {
+            "templateId": source.model_id,
+            "templateVersion": source.version,
+            "capabilities": {
+                capability: status.value
+                for capability, status in sorted(source.capabilities.items())
+            },
+        }
+    legacy = {
         (snapshot.template_id, snapshot.template_version): snapshot
-        for snapshot in matches
+        for profile in catalog.list_published()
+        for snapshot in [profile.template_snapshot]
+        if snapshot.template_id == template_id
+        and (not template_version or snapshot.template_version == template_version)
     }
-    if len(unique) != 1:
-        raise ProfileError("必须选择唯一的已确认基础模板版本")
-    return next(iter(unique.values())).to_dict()
+    if len(legacy) != 1:
+        raise ProfileError("基础型号未发布或版本不匹配")
+    return next(iter(legacy.values())).to_dict()
 
 
 def normalize_device_profile_draft(
@@ -181,16 +200,15 @@ def normalize_device_profile_draft(
         raise ProfileError("Profile 版本只能由服务端递增生成")
     template_id = str(raw.get("templateId") or "").strip()
     template_version = str(raw.get("templateVersion") or "").strip()
-    if template_id == BLANK_TEMPLATE_ID:
-        if raw.get("capabilityOverrides"):
-            raise ProfileError("空白型号不能声明或继承 Capability")
-        template_snapshot = {
-            "templateId": BLANK_TEMPLATE_ID,
-            "templateVersion": BLANK_TEMPLATE_VERSION,
-            "capabilities": {},
-        }
-    else:
-        template_snapshot = _template_snapshot(catalog, template_id, template_version)
+    if template_id == BLANK_TEMPLATE_ID and raw.get("capabilityOverrides"):
+        raise ProfileError("空白型号不能声明或继承 Capability")
+    template_snapshot = _template_snapshot(
+        catalog,
+        template_id,
+        template_version,
+        model_id=model_id,
+        existing=existing,
+    )
     definition = {
         "modelId": model_id,
         "displayName": str(raw.get("displayName") or model_id).strip(),

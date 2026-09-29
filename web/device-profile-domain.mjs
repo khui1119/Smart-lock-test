@@ -159,6 +159,28 @@ export function profileEditorEntries(profiles = []) {
     .sort((left, right) => left.modelId.localeCompare(right.modelId));
 }
 
+export function profileTemplateSelection(profile, templates = []) {
+  const choices = [...templates];
+  const snapshot = profile?.templateSnapshot;
+  if (snapshot?.templateId && snapshot.templateVersion && !choices.some((template) => (
+    template.modelId === snapshot.templateId
+    && template.profileVersion === snapshot.templateVersion
+  ))) {
+    choices.push({
+      modelId: snapshot.templateId,
+      profileVersion: snapshot.templateVersion,
+      displayName: snapshot.templateId,
+      capabilities: snapshot.capabilities || {},
+      historical: true,
+    });
+  }
+  const selected = choices.find((template) => (
+    template.modelId === snapshot?.templateId
+    && template.profileVersion === snapshot?.templateVersion
+  )) || null;
+  return { choices, selected };
+}
+
 export function profileManagementStepIds({
   isPublished = false,
   hasExistingProfile = false,
