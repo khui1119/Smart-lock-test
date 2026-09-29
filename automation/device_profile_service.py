@@ -22,6 +22,8 @@ DEVICE_PROFILE_PUBLISH_PATH = re.compile(
 )
 _PROFILE_WRITE_LOCK = threading.RLock()
 MQTT_PROTOCOL_MODEL_IDS = frozenset({"001", "002"})
+BLANK_TEMPLATE_ID = "BLANK_PROFILE"
+BLANK_TEMPLATE_VERSION = "1"
 
 
 def device_profile_payload(profile: DeviceProfile) -> dict[str, Any]:
@@ -65,6 +67,17 @@ def device_profile_catalog_payload(
             "capabilities": capabilities,
             "effectiveCapabilities": capabilities,
         }
+    templates[(BLANK_TEMPLATE_ID, BLANK_TEMPLATE_VERSION)] = {
+        "profileId": BLANK_TEMPLATE_ID,
+        "modelId": BLANK_TEMPLATE_ID,
+        "displayName": "空白型号（不继承功能）",
+        "version": BLANK_TEMPLATE_VERSION,
+        "profileVersion": BLANK_TEMPLATE_VERSION,
+        "status": "published",
+        "lifecycleStatus": "published",
+        "capabilities": {},
+        "effectiveCapabilities": {},
+    }
     case_counts: dict[str, dict[str, int]] = {}
     for protocol, presets in (
         ("mqtt", COMMAND_PRESETS),
@@ -166,11 +179,18 @@ def normalize_device_profile_draft(
         raise ProfileError("templateSnapshot 只能由服务端已发布模板生成")
     if "version" in raw:
         raise ProfileError("Profile 版本只能由服务端递增生成")
-    template_snapshot = _template_snapshot(
-        catalog,
-        str(raw.get("templateId") or "").strip(),
-        str(raw.get("templateVersion") or "").strip(),
-    )
+    template_id = str(raw.get("templateId") or "").strip()
+    template_version = str(raw.get("templateVersion") or "").strip()
+    if template_id == BLANK_TEMPLATE_ID:
+        if raw.get("capabilityOverrides"):
+            raise ProfileError("空白型号不能声明或继承 Capability")
+        template_snapshot = {
+            "templateId": BLANK_TEMPLATE_ID,
+            "templateVersion": BLANK_TEMPLATE_VERSION,
+            "capabilities": {},
+        }
+    else:
+        template_snapshot = _template_snapshot(catalog, template_id, template_version)
     definition = {
         "modelId": model_id,
         "displayName": str(raw.get("displayName") or model_id).strip(),

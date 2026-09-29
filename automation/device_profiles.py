@@ -660,6 +660,16 @@ def evaluate_required_capabilities(
             "published profile is missing",
         )
 
+    if not profile.capabilities and not required:
+        return CapabilityDecision(
+            "blocked",
+            profile.profile_id,
+            profile.model_id,
+            profile.version,
+            (),
+            "已发布型号尚未声明任何可执行能力",
+        )
+
     evidence = tuple(
         CapabilityEvidence(
             capability,

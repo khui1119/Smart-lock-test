@@ -219,7 +219,7 @@
           <header class="mqtt-case-dialog-head">
             <div>
               <h2 id="deviceProfileDialogTitle">型号管理</h2>
-              <p>按下面 4 步填写。发布后，MQTT 可手动选择型号，BLE 可按广播编号自动识别。</p>
+              <p>按下面 4 步填写。型号发布后可关联协议；设备测试还需能力映射和执行适配器。</p>
             </div>
             <button type="button" id="closeDeviceProfileDialog" class="dialog-close" aria-label="关闭型号管理">×</button>
           </header>
@@ -255,14 +255,14 @@
                 <span class="profile-step-number">2</span>
                 <div>
                   <h3>设置功能差异</h3>
-                  <p>先继承一套已确认配置，只修改这个型号不同的功能。</p>
+                  <p>可从空白型号开始，或继承一套已确认配置后只修改差异。</p>
                 </div>
               </div>
-              <label>参考配置
+              <label>型号基础
                 <select id="deviceProfileTemplate">
                   <option value="">请选择参考配置</option>
                 </select>
-                <small>只有一个参考配置时会自动选中。</small>
+                <small>空白型号不继承功能，发布后没有可执行能力；也可选择现有参考配置。</small>
               </label>
               <div class="profile-capability-toolbar">
                 <div>
@@ -283,14 +283,14 @@
                 <span class="profile-step-number">3</span>
                 <div>
                   <h3>设置识别方式</h3>
-                  <p>MQTT 发布后手动选择；BLE 可通过广播中的型号编号自动识别。</p>
+                  <p>MQTT 通过页面选择已适配型号；BLE 通过已确认的广播编号识别型号。</p>
                 </div>
               </div>
               <label>BLE 广播型号编号（可选）
-                <input id="deviceProfileManufacturerIds" placeholder="例如：7；多个编号用逗号分隔" autocomplete="off" />
-                <small>这是广播中的型号编号，不是设备 SN。不使用 BLE 时可以留空。</small>
+                <input id="deviceProfileManufacturerIds" placeholder="例如：7" autocomplete="off" />
+                <small>这是广播中的型号编号，不是设备 SN。V1 每个型号只支持一个编号；不使用 BLE 时可以留空。</small>
               </label>
-              <p class="profile-info-note">MQTT：发布成功后，会自动出现在 MQTT 页面的“已发布型号”列表中。</p>
+              <p class="profile-info-note">新型号发布后先关联协议；未接入执行适配器前不会开放设备测试。</p>
             </section>
 
             <section class="profile-step" id="deviceProtocolBindings">

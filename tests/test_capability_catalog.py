@@ -91,8 +91,11 @@ def test_multifunction_cases_declare_every_dependency():
 
 def test_baseline_and_existing_profiles_cover_the_complete_catalog():
     payload = device_profile_catalog_payload()
-    assert len(payload["templates"]) == 1
-    template = payload["templates"][0]
+    templates = {template["modelId"]: template for template in payload["templates"]}
+    assert set(templates) == {"LOCK_BASELINE", "BLANK_PROFILE"}
+    blank = templates["BLANK_PROFILE"]
+    assert blank["capabilities"] == {}
+    template = templates["LOCK_BASELINE"]
 
     assert template["modelId"] == "LOCK_BASELINE"
     assert template["version"] == "4"

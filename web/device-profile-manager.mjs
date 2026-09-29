@@ -25,6 +25,7 @@ const CAPABILITY_SCOPE_LABELS = {
   mqtt: "MQTT",
   ble: "BLE",
 };
+const BLANK_TEMPLATE_ID = "BLANK_PROFILE";
 
 export function createDeviceProfileManager({
   state,
@@ -226,7 +227,7 @@ export function createDeviceProfileManager({
       fields.editorSelect.appendChild(option);
     });
 
-    fields.template.innerHTML = '<option value="">请选择参考配置</option>';
+    fields.template.innerHTML = '<option value="">请选择型号基础</option>';
     templates.forEach((template) => {
       const option = document.createElement("option");
       option.value = template.modelId;
@@ -237,8 +238,8 @@ export function createDeviceProfileManager({
     });
     if ([...fields.template.options].some((option) => option.value === selectedTemplateId)) {
       fields.template.value = selectedTemplateId;
-    } else if (templates.length === 1) {
-      fields.template.value = templates[0].modelId;
+    } else if (templates.some((template) => template.modelId === BLANK_TEMPLATE_ID)) {
+      fields.template.value = BLANK_TEMPLATE_ID;
     }
   }
 
@@ -583,7 +584,8 @@ export function createDeviceProfileManager({
     fields.capabilities.innerHTML = "";
     editorCapabilityOverrides = {};
     capabilityFilter = "differences";
-    fields.template.value = templates.length === 1 ? templates[0].modelId : "";
+    fields.template.value = templates.some((template) => template.modelId === BLANK_TEMPLATE_ID)
+      ? BLANK_TEMPLATE_ID : "";
     renderCapabilityEditor();
     invalidatePublishReview();
     fields.preview.textContent = "填写完成后点击“检查并发布”。";
@@ -636,6 +638,13 @@ export function createDeviceProfileManager({
       fields.capabilitySummary.textContent = "选择参考配置后可查看功能。";
       updateCapabilityFilterUi({ all: 0, differences: 0, pending: 0 });
       fields.capabilities.innerHTML = "<p>请先选择参考配置。</p>";
+      return;
+    }
+    if (template.modelId === BLANK_TEMPLATE_ID) {
+      fields.capabilitySummary.textContent = "空白型号不继承任何 Capability；发布后仍不能执行设备用例。后续需定义、确认并发布该型号的能力映射，同时接入对应适配器。";
+      updateCapabilityFilterUi({ all: 0, differences: 0, pending: 0 });
+      fields.capabilities.innerHTML = '<p class="profile-capability-empty">空白型号没有功能声明。</p>';
+      editorCapabilityOverrides = {};
       return;
     }
     const editor = capabilityEditorGroups(
@@ -768,7 +777,7 @@ export function createDeviceProfileManager({
 
   function validateDraft(draft) {
     if (!draft.modelId) throw new Error("请填写型号编号");
-    if (!draft.templateId || !draft.templateVersion) throw new Error("请选择有效的参考配置");
+    if (!draft.templateId || !draft.templateVersion) throw new Error("请选择空白型号或有效的参考配置");
   }
 
   function renderPreview(preview, draft) {
@@ -796,10 +805,10 @@ export function createDeviceProfileManager({
     );
     const lines = [
       `型号：${draft.displayName}（编号 ${draft.modelId}）`,
-      `参考配置：${templateDisplayName(selectedTemplate())}（版本 ${draft.templateVersion}）`,
+      `型号基础：${templateDisplayName(selectedTemplate())}（版本 ${draft.templateVersion}）`,
       "",
       "功能摘要：",
-      `  继承模板：${summary.inheritedCount} 项`,
+      `  继承功能：${summary.inheritedCount} 项`,
       `  型号差异：${summary.differenceCount} 项`,
       `  待确认：${summary.pendingCount} 项`,
       `  受影响用例：${summary.affectedCaseCount === null ? "后端暂未提供统计" : `${summary.affectedCaseCount} 条`}`,
@@ -807,12 +816,15 @@ export function createDeviceProfileManager({
         `    ${capability.label}：${capabilityStatusLabel(capability.effectiveStatus)}`
       )),
       `BLE 自动识别：${draft.manufacturerIds.length ? draft.manufacturerIds.join("、") : "未配置，仅可在 MQTT 页面手动选择"}`,
-      "MQTT：发布后可在“已发布型号”中手动选择",
+      "MQTT：完成协议和执行适配后才会进入测试页型号选择",
       "",
       "安全规则：",
       "  不支持的功能不会发送指令。",
       "  待确认的功能会保持 blocked，不会发送指令。",
     ];
+    if (draft.templateId === BLANK_TEMPLATE_ID) {
+      lines.push("空白型号没有任何 Capability，发布后不可执行设备用例。后续需定义、确认并发布该型号的能力映射，同时接入对应适配器；发布协议本身不会启用执行。", "");
+    }
     const unknownCapabilities = Object.entries(effective)
       .filter(([, status]) => status === "unknown")
       .map(([capability]) => capabilityDisplayName(capability));

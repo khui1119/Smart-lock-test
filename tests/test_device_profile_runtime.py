@@ -3,9 +3,11 @@ from __future__ import annotations
 import json
 import threading
 import time
+from http.server import ThreadingHTTPServer
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.request import Request, urlopen
 
 import mqtt_visual_runner as visual_runner
 import pytest
@@ -290,6 +292,192 @@ def test_profile_service_rejects_client_template_snapshot():
         )
 
 
+def test_blank_profile_template_is_server_generated_editable_and_publishable(tmp_path):
+    source = load_device_profile_catalog()
+    catalog_path = tmp_path / "device_profiles.json"
+    catalog_path.write_text(json.dumps(source.to_dict()), encoding="utf-8")
+    catalog = load_device_profile_catalog(catalog_path, strict=True)
+    draft = {
+        "draft": {
+            "modelId": "INDEPENDENT",
+            "displayName": "Independent",
+            "templateId": device_profile_service.BLANK_TEMPLATE_ID,
+            "templateVersion": "client-value-is-ignored",
+            "manufacturerIds": [0x0777],
+            "capabilityOverrides": {},
+        }
+    }
+
+    template = next(
+        item for item in device_profile_service.device_profile_catalog_payload(catalog)["templates"]
+        if item["modelId"] == device_profile_service.BLANK_TEMPLATE_ID
+    )
+    preview = device_profile_service.preview_device_profile(draft, catalog=catalog)["preview"]
+    saved = device_profile_service.save_device_profile_draft(draft, catalog=catalog)["profile"]
+    reopened = catalog.get_profile("INDEPENDENT", "draft")
+    edited = device_profile_service.save_device_profile_draft(
+        {"draft": {**draft["draft"], "displayName": "Independent v2"}},
+        catalog=catalog,
+    )["profile"]
+    published = device_profile_service.publish_device_profile(
+        "INDEPENDENT", {"draft": {**draft["draft"], "displayName": "Independent v2"}}, catalog=catalog
+    )["profile"]
+
+    assert template["capabilities"] == {}
+    assert preview["templateSnapshot"] == {
+        "templateId": device_profile_service.BLANK_TEMPLATE_ID,
+        "templateVersion": device_profile_service.BLANK_TEMPLATE_VERSION,
+        "capabilities": {},
+    }
+    assert preview["capabilities"] == saved["capabilities"] == {}
+    assert reopened.template_snapshot.capabilities == {}
+    assert edited["displayName"] == "Independent v2"
+    assert published["lifecycleStatus"] == "published"
+    assert published["capabilities"] == {}
+    assert catalog.get_profile("INDEPENDENT", "draft") is None
+
+
+def test_blank_profile_http_api_supports_preview_save_reopen_and_publish(tmp_path, monkeypatch):
+    import mqtt_visual_runner
+
+    source = load_device_profile_catalog()
+    catalog_path = tmp_path / "device_profiles.json"
+    catalog_path.write_text(json.dumps(source.to_dict()), encoding="utf-8")
+    monkeypatch.setattr(
+        device_profile_service,
+        "load_device_profile_catalog",
+        lambda strict=True: load_device_profile_catalog(catalog_path, strict=strict),
+    )
+    server = ThreadingHTTPServer(("127.0.0.1", 0), mqtt_visual_runner.Handler)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    base_url = f"http://127.0.0.1:{server.server_port}"
+
+    def call(path, payload=None):
+        request = Request(
+            base_url + path,
+            data=None if payload is None else json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json"},
+            method="GET" if payload is None else "POST",
+        )
+        with urlopen(request) as response:
+            return json.loads(response.read())
+
+    try:
+        blank_template = next(
+            item for item in call("/api/device-profiles")["templates"]
+            if item["modelId"] == device_profile_service.BLANK_TEMPLATE_ID
+        )
+        draft = {"draft": {
+            "modelId": "API_BLANK",
+            "displayName": "API blank",
+            "templateId": device_profile_service.BLANK_TEMPLATE_ID,
+            "templateVersion": device_profile_service.BLANK_TEMPLATE_VERSION,
+            "capabilityOverrides": {},
+        }}
+        preview = call("/api/device-profiles/preview", draft)["preview"]
+        saved = call("/api/device-profiles/drafts", draft)["profile"]
+        reopened = next(
+            item for item in call("/api/device-profiles")["profiles"]
+            if item["modelId"] == "API_BLANK"
+        )
+        published = call("/api/device-profiles/API_BLANK/publish", draft)["profile"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=2)
+
+    assert blank_template["capabilities"] == {}
+    assert preview["capabilities"] == saved["capabilities"] == {}
+    assert reopened["lifecycleStatus"] == "draft"
+    assert reopened["templateSnapshot"]["templateId"] == device_profile_service.BLANK_TEMPLATE_ID
+    assert published["lifecycleStatus"] == "published"
+    assert published["capabilities"] == {}
+
+
+def test_blank_profile_rejects_client_capabilities():
+    with pytest.raises(ProfileError, match="空白型号不能声明或继承 Capability"):
+        device_profile_service.normalize_device_profile_draft(
+            load_device_profile_catalog(),
+            {"draft": {
+                "modelId": "FORGED_BLANK",
+                "templateId": device_profile_service.BLANK_TEMPLATE_ID,
+                "capabilityOverrides": {"lock.remote": "supported"},
+            }},
+        )
+
+
+def test_blank_profile_blocks_empty_requirement_execution_gate(monkeypatch):
+    source = load_device_profile_catalog()
+    catalog = source
+    definition = {
+        "modelId": "EMPTY_GATE",
+        "displayName": "Empty gate",
+        "aliases": [],
+        "manufacturerId": None,
+        "version": "1",
+        "templateSnapshot": {
+            "templateId": device_profile_service.BLANK_TEMPLATE_ID,
+            "templateVersion": device_profile_service.BLANK_TEMPLATE_VERSION,
+            "capabilities": {},
+        },
+        "capabilityOverrides": {},
+    }
+    profile = catalog.preview_draft("EMPTY_GATE", definition, actor="test")
+    decision = catalog.evaluate_required_capabilities(profile, [])
+
+    assert decision.outcome == "blocked"
+    assert decision.allows_execution is False
+    assert decision.reason == "已发布型号尚未声明任何可执行能力"
+
+
+def test_blank_profile_blocks_manual_mqtt_and_ble_cases_without_requirements(monkeypatch, tmp_path):
+    source = load_device_profile_catalog()
+    catalog_path = tmp_path / "device_profiles.json"
+    catalog_path.write_text(json.dumps(source.to_dict()), encoding="utf-8")
+    catalog = load_device_profile_catalog(catalog_path, strict=True)
+    definition = {
+        "modelId": "EMPTY_GATE",
+        "displayName": "Empty gate",
+        "aliases": [],
+        "manufacturerId": 0x0777,
+        "version": "1",
+        "templateSnapshot": {
+            "templateId": device_profile_service.BLANK_TEMPLATE_ID,
+            "templateVersion": device_profile_service.BLANK_TEMPLATE_VERSION,
+            "capabilities": {},
+        },
+        "capabilityOverrides": {},
+    }
+    catalog.save_draft("EMPTY_GATE", definition, actor="test")
+    catalog.publish("EMPTY_GATE", actor="test")
+    monkeypatch.setattr(device_profile_service, "load_device_profile_catalog", lambda strict=True: catalog)
+    monkeypatch.setattr(ble_runtime, "load_device_profile_catalog", lambda strict=True: catalog)
+
+    monkeypatch.setattr(device_profile_service, "MQTT_PROTOCOL_MODEL_IDS", frozenset({"001", "002", "EMPTY_GATE"}))
+    monkeypatch.setitem(device_profile_service.COMMAND_PRESETS, "manual.empty-requirements", {"requiredCapabilities": []})
+    mqtt_result = device_profile_service.mqtt_case_eligibility({
+        "modelId": "EMPTY_GATE", "caseId": "manual.empty-requirements"
+    })
+
+    monkeypatch.setattr(ble_runtime, "ble_request_case_ids", lambda _request: frozenset({"manual.empty-requirements"}))
+    monkeypatch.setitem(ble_runtime.BLE_PRESETS, "manual.empty-requirements", {"requiredCapabilities": []})
+    with ble_runtime.BLE_SESSIONS_LOCK:
+        ble_runtime.BLE_SESSIONS["blank-gate"] = SimpleNamespace(manufacturer_id=0x0777)
+    try:
+        ble_result = ble_runtime.ble_case_eligibility({
+            "sessionId": "blank-gate", "caseId": "manual.empty-requirements"
+        })
+    finally:
+        with ble_runtime.BLE_SESSIONS_LOCK:
+            ble_runtime.BLE_SESSIONS.pop("blank-gate", None)
+
+    assert mqtt_result["sendAllowed"] is False
+    assert mqtt_result["status"] == "blocked"
+    assert ble_result["sendAllowed"] is False
+    assert ble_result["status"] == "blocked"
+
+
 def test_profile_service_rejects_client_version():
     catalog = load_device_profile_catalog()
 
@@ -414,6 +602,8 @@ def test_device_profile_manager_uses_guided_labels_and_publish_confirmation():
     assert "设置功能差异" in html
     assert "设置识别方式" in html
     assert "BLE 广播型号编号（可选）" in html
+    assert "空白型号不继承功能" in html
+    assert "V1 每个型号只支持一个编号" in html
     assert 'data-profile-capability-filter="differences"' in html
     assert 'data-profile-capability-filter="all"' in html
     assert 'data-profile-capability-filter="pending"' in html
@@ -422,6 +612,7 @@ def test_device_profile_manager_uses_guided_labels_and_publish_confirmation():
     assert "Device Profile 型号管理" not in html
     assert "Capability 差异" not in html
     assert "pendingPublishSignature" in manager
+    assert 'const BLANK_TEMPLATE_ID = "BLANK_PROFILE"' in manager
     assert "capabilityCatalog" in manager
     assert "查看全部功能" in manager
     assert "整组设为" in manager
