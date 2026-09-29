@@ -101,6 +101,26 @@ def test_editor_prefers_draft_and_keeps_published_baseline():
     assert result[0]["published"]["profileVersion"] == "1"
 
 
+def test_model_management_stages_identification_after_published_ble_binding():
+    result = run_domain(
+      "["
+        "domain.profileManagementStepIds(),"
+        "domain.profileManagementStepIds({isPublished:true}),"
+        "domain.profileManagementStepIds({isPublished:true,hasBleBinding:true}),"
+        "domain.profileManagementStepIds({hasExistingProfile:true,hasManufacturerId:true}),"
+        "domain.profileManagementStepIds({isPublished:true,hasExistingProfile:true,hasManufacturerId:true})"
+        "]"
+    )
+
+    assert result == [
+        ["identity", "capabilities"],
+        ["identity", "capabilities", "protocolBindings"],
+        ["identity", "capabilities", "protocolBindings", "recognition"],
+        ["identity", "capabilities", "recognition"],
+        ["identity", "capabilities", "protocolBindings", "recognition"],
+    ]
+
+
 def test_frontend_evidence_uses_canonical_report_fields():
     result = run_domain(
         "domain.evaluateCaseCapabilities("

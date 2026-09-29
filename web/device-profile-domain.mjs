@@ -159,6 +159,18 @@ export function profileEditorEntries(profiles = []) {
     .sort((left, right) => left.modelId.localeCompare(right.modelId));
 }
 
+export function profileManagementStepIds({
+  isPublished = false,
+  hasExistingProfile = false,
+  hasBleBinding = false,
+  hasManufacturerId = false,
+} = {}) {
+  const steps = ["identity", "capabilities"];
+  if (isPublished) steps.push("protocolBindings");
+  if (hasBleBinding || (hasExistingProfile && hasManufacturerId)) steps.push("recognition");
+  return steps;
+}
+
 export function profileForBleDevice(device, profiles = []) {
   if (!device) return null;
   const direct = device.profile && typeof device.profile === "object"

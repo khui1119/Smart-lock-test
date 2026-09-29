@@ -597,13 +597,16 @@ def test_device_profile_manager_uses_guided_labels_and_publish_confirmation():
         encoding="utf-8"
     )
 
-    assert "按下面 4 步填写" in html
+    assert "新型号先发布，再按已发布协议配置绑定和识别值" in html
     assert "填写型号信息" in html
     assert "设置功能差异" in html
-    assert "设置识别方式" in html
-    assert "BLE 广播型号编号（可选）" in html
+    assert 'id="deviceProfileRecognition"' in html
+    assert 'class="profile-step hidden" id="deviceProfileRecognition"' in html
+    assert 'class="profile-step hidden" id="deviceProtocolBindings"' in html
+    assert html.index('id="deviceProtocolBindings"') < html.index('id="deviceProfileRecognition"')
+    assert "BLE Manufacturer ID" in html
     assert "空白型号不继承功能" in html
-    assert "V1 每个型号只支持一个编号" in html
+    assert "单 Manufacturer ID 规则" in html
     assert 'data-profile-capability-filter="differences"' in html
     assert 'data-profile-capability-filter="all"' in html
     assert 'data-profile-capability-filter="pending"' in html
@@ -613,6 +616,9 @@ def test_device_profile_manager_uses_guided_labels_and_publish_confirmation():
     assert "Capability 差异" not in html
     assert "pendingPublishSignature" in manager
     assert 'const BLANK_TEMPLATE_ID = "BLANK_PROFILE"' in manager
+    assert "profileManagementStepIds" in manager
+    assert 'item.reference?.transport === "ble"' in manager
+    assert "renumberProfileSteps()" in manager
     assert "capabilityCatalog" in manager
     assert "查看全部功能" in manager
     assert "整组设为" in manager

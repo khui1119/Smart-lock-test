@@ -10,6 +10,7 @@ import {
   publishedProfileOptionLabel,
   profileEditorEntries,
   profileForBleDevice,
+  profileManagementStepIds,
   sortPublishedProfiles,
 } from "./device-profile-domain.mjs";
 import { readMqttConnection } from "./shared-connection-parameters.mjs";
@@ -53,6 +54,8 @@ export function createDeviceProfileManager({
     capabilitySummary: el("deviceProfileCapabilitySummary"),
     capabilityFilters: [...document.querySelectorAll("[data-profile-capability-filter]")],
     protocolBindings: el("deviceProtocolBindingControls"),
+    protocolSection: el("deviceProtocolBindings"),
+    recognitionSection: el("deviceProfileRecognition"),
     protocolBindingNotice: el("deviceProtocolBindingNotice"),
     protocolBindingStatus: el("deviceProtocolBindingStatus"),
     preview: el("deviceProfilePreview"),
@@ -259,7 +262,7 @@ export function createDeviceProfileManager({
       title.textContent = profile.displayName || profile.modelId;
       const id = document.createElement("small");
       id.textContent = `型号 ${profile.modelId} · ${profile.manufacturerIds?.length
-        ? `BLE 广播 ${profile.manufacturerIds.join("、")}` : "手动选择"}`;
+        ? `BLE 广播 ${profile.manufacturerIds.join("、")}` : "BLE 识别未配置"}`;
       name.append(title, id);
       const protocols = document.createElement("span");
       const bindings = (protocolCatalog.catalog?.bindings || []).filter((item) => item.modelId === profile.modelId);
@@ -318,10 +321,24 @@ export function createDeviceProfileManager({
     fields.protocolBindings.replaceChildren();
     fields.protocolBindingNotice.textContent = "协议版本与功能状态保存在平台目录；未接入适配器的版本会阻止设备测试。";
     const profile = publishedProfiles().find((item) => item.modelId === fields.modelId.value);
+    const entry = profileEditorEntries(profiles)
+      .find((item) => item.modelId === fields.modelId.value);
+    const hasBleBinding = (protocolCatalog.catalog?.bindings || []).some((item) => (
+      item.modelId === fields.modelId.value && item.reference?.transport === "ble"
+    ));
+    const visibleSteps = profileManagementStepIds({
+      isPublished: Boolean(profile),
+      hasExistingProfile: Boolean(entry),
+      hasBleBinding,
+      hasManufacturerId: Boolean(fields.manufacturerIds.value.trim()),
+    });
+    fields.protocolSection.classList.toggle("hidden", !visibleSteps.includes("protocolBindings"));
+    fields.recognitionSection.classList.toggle(
+      "hidden",
+      !visibleSteps.includes("recognition"),
+    );
+    renumberProfileSteps();
     if (!profile) {
-      const note = document.createElement("p");
-      note.textContent = "保存并发布型号后，可在此创建或绑定协议版本。";
-      fields.protocolBindings.append(note);
       return;
     }
     const published = protocolCatalog.catalog?.published || [];
@@ -404,6 +421,17 @@ export function createDeviceProfileManager({
       unbind.addEventListener("click", () => changeProtocolBinding("unbind", profile.modelId, transport));
       row.append(label, featureControls, bind, unbind);
       fields.protocolBindings.append(row);
+    }
+  }
+
+  function renumberProfileSteps() {
+    let number = 0;
+    for (const section of fields.dialog.querySelectorAll(".profile-manager-scroll > .profile-step")) {
+      if (section.classList.contains("hidden")) continue;
+      number += 1;
+      const label = section.querySelector("[data-profile-step-number]");
+      if (label) label.textContent = String(number);
+      else section.querySelector(".profile-step-number")?.replaceChildren(String(number));
     }
   }
 
@@ -815,7 +843,7 @@ export function createDeviceProfileManager({
       ...differences.map((capability) => (
         `    ${capability.label}：${capabilityStatusLabel(capability.effectiveStatus)}`
       )),
-      `BLE 自动识别：${draft.manufacturerIds.length ? draft.manufacturerIds.join("、") : "未配置，仅可在 MQTT 页面手动选择"}`,
+      `BLE 识别：${draft.manufacturerIds.length ? draft.manufacturerIds.join("、") : "待 BLE 协议和适配器确认后配置"}`,
       "MQTT：完成协议和执行适配后才会进入测试页型号选择",
       "",
       "安全规则：",
