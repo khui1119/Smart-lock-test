@@ -155,7 +155,8 @@ function render() {
   if (!visible.length) {
     const empty = document.createElement("p");
     empty.className = "management-empty";
-    empty.textContent = rows.length ? "没有符合筛选条件的用例。" : "暂无用例。";
+    empty.textContent = rows.length ? "没有符合筛选条件的用例。"
+      : modelId === "__unassigned__" ? "没有待分配的旧用例或协议草稿。请选择型号查看对应用例。" : "暂无用例。";
     root.append(empty);
   }
   byId("caseManagementPageSummary").textContent = `共 ${filtered.length} 条`;
@@ -182,11 +183,10 @@ function renderModelTree() {
     parent.textContent = protocolLabels[name] || name.toUpperCase();
     parent.classList.toggle("active", transport === name);
     parent.setAttribute("aria-pressed", String(transport === name));
-    parent.setAttribute("aria-expanded", String(transport === name));
+    parent.setAttribute("aria-expanded", "true");
     parent.addEventListener("click", () => setTransport(name));
     const models = document.createElement("div");
     models.className = "case-tree-children";
-    models.hidden = transport !== name;
     if (!profiles.length) {
       const empty = document.createElement("span");
       empty.className = "case-tree-empty";
@@ -339,7 +339,7 @@ async function load() {
 
 function setTransport(value) {
   transport = value;
-  if (modelId && !profiles.some((profile) => profile.modelId === modelId)) modelId = profiles[0]?.modelId || "__unassigned__";
+  if (!profiles.some((profile) => profile.modelId === modelId)) modelId = profiles[0]?.modelId || "__unassigned__";
   updateModelTreeState();
   page = 1;
   load();

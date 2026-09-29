@@ -135,6 +135,41 @@ assert.equal(elements.get("caseManagementList").children.length,5);
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def test_protocol_parent_keeps_published_model_without_catalog_probing():
+    import json
+    import subprocess
+
+    from automation.case_definitions import list_ble_cases
+
+    root = Path(__file__).resolve().parents[1]
+    for model in ("001", "002", "004", "004_FP"):
+        assert list_ble_cases(model)
+    profiles = [{"modelId": model} for model in ("001", "002", "004", "004_FP")]
+    script = r'''
+import fs from "node:fs";import vm from "node:vm";import assert from "node:assert/strict";
+const source=fs.readFileSync("web/case-management.mjs","utf8");
+const selectStart=source.indexOf("function selectModel("),selectEnd=source.indexOf("\n}",selectStart)+2;
+const transportStart=source.indexOf("function setTransport("),transportEnd=source.indexOf("\n}",transportStart)+2;
+const context={profiles:JSON.parse(fs.readFileSync(0,"utf8")),transport:"mqtt",modelId:"__unassigned__",page:1,calls:[],updateModelTreeState(){},load(){context.calls.push([context.transport,context.modelId]);}};
+vm.createContext(context);vm.runInContext(source.slice(selectStart,selectEnd)+source.slice(transportStart,transportEnd),context);
+context.setTransport("ble");assert.equal(context.modelId,"001");
+context.selectModel("ble","004");context.setTransport("mqtt");assert.equal(context.modelId,"004");
+context.modelId="retired";context.setTransport("ble");assert.equal(context.modelId,"001");
+assert.deepEqual(context.calls.map(([transport,model])=>[transport,model]),[["ble","001"],["ble","004"],["mqtt","004"],["ble","001"]]);
+    '''
+    result = subprocess.run(["node", "--input-type=module", "--eval", script], cwd=root, text=True, encoding="utf-8", capture_output=True,
+        input=json.dumps(profiles))
+    assert result.returncode == 0, result.stdout + result.stderr
+
+    management = (root / "web" / "case-management.mjs").read_text(encoding="utf-8")
+    styles = (root / "web" / "styles.css").read_text(encoding="utf-8")
+    assert 'parent.setAttribute("aria-expanded", "true")' in management
+    assert "models.hidden =" not in management
+    assert 'modelId === "__unassigned__" ? "没有待分配的旧用例或协议草稿。' in management
+    assert 'modelId === "__unassigned__" ? !item.modelId : item.modelId === modelId' in management
+    assert "#caseManagementList .management-empty { display: grid; min-height: 220px; place-items: center;" in styles
+
+
 def test_protocol_transport_remains_a_select_and_keeps_unknown_legacy_draft_values():
     import subprocess
 

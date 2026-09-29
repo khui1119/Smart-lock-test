@@ -2901,7 +2901,8 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
 .case-management-filters input { min-width: min(260px, 100%); }
 .case-management-filters [role="group"] { display: flex; gap: 6px; }
 .case-management-filters [aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-dark); }
-#caseManagementList { max-height: min(62vh, 720px); overflow-y: auto; }
+#caseManagementList { min-height: 220px; max-height: min(62vh, 720px); overflow-y: auto; }
+#caseManagementList .management-empty { display: grid; min-height: 220px; place-items: center; margin: 0; padding: 24px; color: var(--muted); text-align: center; }
 .case-management-row button { min-height: 38px; }
 .case-management-generate { display: grid; grid-template-columns: minmax(220px, 1fr) auto; align-items: end; gap: 8px 12px; margin: 0 28px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: #f8fafc; }
 .case-management-generate label { display: grid; min-width: 0; gap: 5px; font-size: 13px; }
@@ -2926,6 +2927,7 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
   .case-management-layout { grid-template-columns: 1fr; }
   .case-management-tree { position: static; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .case-management-tree h2 { grid-column: 1 / -1; }
+  #caseManagementUnassigned { grid-column: 1 / -1; }
   .case-management-pagination { padding: 12px 20px; flex-wrap: wrap; }
   .case-management-filters { padding: 0 20px 16px; }
   .case-management-generate { grid-template-columns: 1fr; margin: 0 20px; }
