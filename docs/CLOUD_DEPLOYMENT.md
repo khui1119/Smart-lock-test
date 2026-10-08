@@ -61,6 +61,8 @@ data_dir = "../data"
 
 `data` 会自动创建，用于主密钥、报告和加密资源。账号、角色和平台配置保存在 MySQL。MySQL 与 `data/master.key` 必须一起备份。
 
+后端通过 ZIP 读取接口加载 pyz 内的默认配置与型号种子。云端型号首次使用时写入数据库，此后以数据库中已发布的型号和能力配置执行 MQTT 测试。程序更新不会用包内默认型号覆盖数据库中的修改。本地文件模式的默认配置只在缺失时初始化到外部 `data/config/`、`data/profiles/`，已有内容保留。
+
 检查配置、创建唯一的系统管理员 `admin` 并启动：
 
 ```bash
@@ -120,6 +122,7 @@ mysqldump --single-transaction --skip-lock-tables --protocol=TCP -h 127.0.0.1 -P
 
 update_dir="$(mktemp -d)"
 python3 -m zipfile -e ~/devicetest-daily-update.zip "$update_dir"
+bash start_server.sh stop
 sudo cp -a "$update_dir"/. /www/websites/DeviceTest/
 sudo chown -R "$(id -un):$(id -gn)" /www/websites/DeviceTest
 rm -rf "$update_dir"
@@ -131,6 +134,12 @@ curl --fail http://127.0.0.1:8766/health
 ```
 
 日常更新包只含后端 pyz、前端 ZIP、启动脚本和依赖清单，不含 `config/server.toml`、`data/`、`master.key`、MySQL 数据或 `DeviceTestBridge.exe`。覆盖解压不会删除这些持久内容。更新后浏览器按 `Ctrl+F5`。
+
+### MQTT 提示 pyz 内型号配置无法读取
+
+若测试提示 `profile store cannot be read: ...devicetest-server.pyz/profiles/device_profiles.json` 或 `Not a directory`，说明旧版后端把 ZIP 包内部路径当成普通目录读取。上传修复后的日常更新包，按上面的步骤停服务、覆盖程序文件并重新启动，沿用现有 Python 环境和数据库。
+
+更新后登录页面，检查型号列表和默认连接参数可以加载，再执行测试。数据库中的已发布型号继续用于执行校验；已有账号、型号、报告和 `data/master.key` 保留。
 
 ## 设备桥更新
 

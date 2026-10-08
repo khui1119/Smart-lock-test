@@ -33,6 +33,25 @@ def test_frozen_app_stores_data_next_to_its_executable(monkeypatch, tmp_path):
     assert runtime_paths.data_root() == tmp_path
 
 
+def test_frozen_seeded_defaults_preserve_existing_edits(monkeypatch, tmp_path):
+    bundle = tmp_path / "bundle"
+    (bundle / "config").mkdir(parents=True)
+    (bundle / "config" / "default.json").write_text('{"mqtt": {"timeout": 15}}', encoding="utf-8")
+    executable = tmp_path / "install" / "SmartLockTestPlatform.exe"
+    monkeypatch.setattr(runtime_paths.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(runtime_paths.sys, "_MEIPASS", str(bundle), raising=False)
+    monkeypatch.setattr(runtime_paths.sys, "executable", str(executable))
+    monkeypatch.delenv("SMARTLOCK_AUTOMATION_DATA_DIR", raising=False)
+
+    seeded = runtime_paths.seed_data_file("config", "default.json")
+    assert seeded == executable.parent / "config" / "default.json"
+    assert seeded.read_text(encoding="utf-8") == '{"mqtt": {"timeout": 15}}'
+
+    seeded.write_text('{"mqtt": {"timeout": 21}}', encoding="utf-8")
+    assert runtime_paths.seed_data_file("config", "default.json") == seeded
+    assert seeded.read_text(encoding="utf-8") == '{"mqtt": {"timeout": 21}}'
+
+
 def test_frozen_runner_uses_embedded_desktop_webview_not_system_browser():
     runner = Path(__file__).resolve().parents[1] / "mqtt_visual_runner.py"
     text = runner.read_text(encoding="utf-8")

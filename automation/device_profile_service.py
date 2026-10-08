@@ -312,7 +312,8 @@ def publish_device_profile(
 
 
 def mqtt_case_eligibility(request: dict[str, Any], *, protocol_catalog_document: dict[str, Any] | None = None,
-                          custom_case_catalog: dict[str, Any] | None = None) -> dict[str, Any]:
+                          custom_case_catalog: dict[str, Any] | None = None,
+                          profile_catalog: DeviceProfileCatalog | None = None) -> dict[str, Any]:
     case_id = str(request.get("caseId") or "").strip()
     model_id = str(request.get("modelId") or "").strip()
     if not case_id:
@@ -340,7 +341,7 @@ def mqtt_case_eligibility(request: dict[str, Any], *, protocol_catalog_document:
     preset = COMMAND_PRESETS.get(case_id) or {}
     required = list(preset.get("requiredCapabilities") or [])
     try:
-        catalog = load_device_profile_catalog(strict=True)
+        catalog = profile_catalog if profile_catalog is not None else load_device_profile_catalog(strict=True)
         resolution = catalog.resolve_model(model_id)
     except ProfileError as exc:
         return {
@@ -459,9 +460,10 @@ def run_mqtt_case_with_profile(
     *,
     protocol_catalog_document: dict[str, Any] | None = None,
     custom_case_catalog: dict[str, Any] | None = None,
+    profile_catalog: DeviceProfileCatalog | None = None,
 ) -> dict[str, Any]:
     eligibility = mqtt_case_eligibility(request, protocol_catalog_document=protocol_catalog_document,
-                                        custom_case_catalog=custom_case_catalog)
+                                        custom_case_catalog=custom_case_catalog, profile_catalog=profile_catalog)
     if not eligibility["sendAllowed"]:
         return profile_blocked_result(eligibility)
     result = execute_case(request)

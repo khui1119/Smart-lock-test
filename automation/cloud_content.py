@@ -11,6 +11,7 @@ from pathlib import Path
 from Crypto.Cipher import AES
 
 from automation.cloud_protocol import json_bytes, MAX_REPORT_BYTES
+from automation.runtime_paths import read_resource_bytes
 
 
 class DocumentCipher:
@@ -133,8 +134,7 @@ class CloudContent:
     def profiles(self):
         document = self.get(0, "profiles")
         if document is None:
-            source = Path(__file__).resolve().parents[1] / "profiles" / "device_profiles.json"
-            document = json.loads(source.read_text(encoding="utf-8"))
+            document = json.loads(read_resource_bytes("profiles", "device_profiles.json"))
             self.put(0, "profiles", document)
         return document
 

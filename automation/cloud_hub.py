@@ -21,6 +21,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from automation.cloud_database import connect_database
 from automation.cloud_content import CloudContent
+from automation.runtime_paths import read_resource_bytes
 
 from automation.cloud_protocol import MAX_BODY, MAX_REPORT_BYTES, VERSION, allowed_request, json_bytes, safe_report_path
 
@@ -753,8 +754,7 @@ class HubHandler(BaseHTTPRequestHandler):
                 return content.profile_api(path, body, self.hub.account(user)["name"])
             if path == "/api/config" and method == "GET":
                 from automation.configuration import browser_configuration
-                source = Path(__file__).resolve().parents[1] / "config" / "default.json"
-                return browser_configuration({"values": json.loads(source.read_text(encoding="utf-8")), "environment": "cloud"})
+                return browser_configuration({"values": json.loads(read_resource_bytes("config", "default.json")), "environment": "cloud"})
             if method == "GET" and path in {"/api/presets", "/api/ble/presets"}:
                 from automation.cases import COMMAND_PRESETS, BLE_PRESETS, list_cases, list_ble_cases
                 if path == "/api/presets":
@@ -801,12 +801,15 @@ class HubHandler(BaseHTTPRequestHandler):
                         if self.hub.mqtt_sessions.get(session_id) != user:
                             raise HubError("MQTT 会话不存在或不属于当前账号", 404)
                 from automation.protocol_catalog_service import empty_document
+                from automation.device_profiles import DeviceProfileCatalog
                 protocol_document = self.hub.content.get(0, "protocol-catalog", empty_document())
                 custom_catalog = self.hub.content.catalog(user, "mqtt")["catalog"]
+                profile_catalog = DeviceProfileCatalog.from_document(self.hub.content.profiles(), strict=True)
                 return (mqtt_service.run_mqtt_case_with_profile(
                             body, protocol_catalog_document=protocol_document,
-                            custom_case_catalog=custom_catalog)
-                        if path == "/api/run" else mqtt_service.run_mqtt_concurrent_query(body, protocol_catalog_document=protocol_document))
+                            custom_case_catalog=custom_catalog, profile_catalog=profile_catalog)
+                        if path == "/api/run" else mqtt_service.run_mqtt_concurrent_query(
+                            body, protocol_catalog_document=protocol_document, profile_catalog=profile_catalog))
             if path == "/api/mqtt/session/stop":
                 session_id = str(body.get("sessionId") or "")
                 with self.hub.cv:

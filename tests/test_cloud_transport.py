@@ -126,6 +126,52 @@ def test_cloud_mqtt_execution_blocks_an_existing_protocol_binding(cloud):
     assert result["eligibility"]["source"] == "protocol-binding"
 
 
+@pytest.mark.parametrize("path", ["/api/run", "/api/mqtt/concurrent-query"])
+def test_cloud_mqtt_uses_persisted_profiles_before_transport(cloud, monkeypatch, path):
+    from copy import deepcopy
+    from automation import device_profile_service, mqtt_service
+
+    hub, url = cloud
+    document = deepcopy(hub.content.profiles())
+    published = next(item["published"] for item in document["profiles"] if item["profileId"] == "001")
+    published["version"] = "987"
+    supported = deepcopy(document)
+    capability = "configuration.system.read"
+    published["capabilityOverrides"][capability] = "unsupported"
+    published["finalCapabilities"][capability] = "unsupported"
+    hub.content.put(0, "profiles", document)
+    sent = []
+
+    def execute(*args):
+        sent.append(args)
+        return {"ok": True, "received": []}
+
+    monkeypatch.setattr(device_profile_service, "load_device_profile_catalog",
+                        lambda **kwargs: pytest.fail("cloud must not load filesystem profiles"))
+    monkeypatch.setattr(mqtt_service, "run_mqtt_case", execute)
+    monkeypatch.setattr(mqtt_service, "run_mqtt_concurrent_queries", execute)
+    monkeypatch.setattr(mqtt_service, "import_paho", lambda: object())
+    client = browser()
+    login(client, url)
+    body = {"caseId": "getConfig.sysInfo", "modelId": "001", "uuid": "offline-id",
+            "cmd": "getConfig", "data": "sysInfo", "requiredCapabilities": [],
+            "queries": [{"caseId": "getConfig.sysInfo", "cmd": "getConfig", "data": "sysInfo"}]}
+    status, payload, _ = call(client, url + path, body)
+    blocked = json.loads(payload)
+    assert status == 200 and blocked["ok"] is False
+    assert blocked["eligibility"]["status"] == "not-supported"
+    assert blocked["eligibility"]["profileVersion"] == "987"
+    assert sent == []
+
+    hub.content.put(0, "profiles", supported)
+    status, payload, _ = call(client, url + path, body)
+    allowed = json.loads(payload)
+    assert status == 200 and allowed["ok"] is True and len(sent) == 1
+    if path == "/api/run":
+        assert allowed["profileEvidence"]["profile"]["version"] == "987"
+    assert hub.content.profiles() == supported
+
+
 def test_http_auth_csrf_and_cookie_flags(cloud):
     hub, url = cloud
     client = browser()

@@ -8,16 +8,18 @@ from typing import Any
 
 import mqtt_protocol as protocol
 from automation.device_profile_service import mqtt_case_eligibility, run_mqtt_case_with_profile as execute_mqtt_case_with_profile
+from automation.device_profiles import DeviceProfileCatalog
 from automation.mqtt_runtime import run_mqtt_case as execute_mqtt_case, run_mqtt_concurrent_queries, start_mqtt_batch_session, stop_mqtt_batch_session
 
 LISTEN_SESSIONS: dict[str, "ListenSession"] = {}
 LISTEN_SESSIONS_LOCK = threading.Lock()
 
 def run_mqtt_case_with_profile(request: dict[str, Any], *, protocol_catalog_document: dict[str, Any] | None = None,
-                               custom_case_catalog: dict[str, Any] | None = None) -> dict[str, Any]:
+                               custom_case_catalog: dict[str, Any] | None = None,
+                               profile_catalog: DeviceProfileCatalog | None = None) -> dict[str, Any]:
     return execute_mqtt_case_with_profile(request, run_mqtt_case,
                                           protocol_catalog_document=protocol_catalog_document,
-                                          custom_case_catalog=custom_case_catalog)
+                                          custom_case_catalog=custom_case_catalog, profile_catalog=profile_catalog)
 
 def build_message(request: dict[str, Any]) -> protocol.MqttMessage:
     direction = request.get("direction", "command")
@@ -49,7 +51,8 @@ def run_mqtt_case(request: dict[str, Any]) -> dict[str, Any]:
     return execute_mqtt_case(request, message, import_paho())
 
 
-def run_mqtt_concurrent_query(request: dict[str, Any], *, protocol_catalog_document: dict[str, Any] | None = None) -> dict[str, Any]:
+def run_mqtt_concurrent_query(request: dict[str, Any], *, protocol_catalog_document: dict[str, Any] | None = None,
+                              profile_catalog: DeviceProfileCatalog | None = None) -> dict[str, Any]:
     """Run safe read requests together; no state-changing MQTT command allowed."""
     raw_queries = request.get("queries") or [
         {"caseId": "getConfig.doorInfo", "cmd": "getConfig", "data": "doorInfo"},
@@ -62,7 +65,8 @@ def run_mqtt_concurrent_query(request: dict[str, Any], *, protocol_catalog_docum
         if not isinstance(query, dict):
             raise protocol.ProtocolError("并发查询项必须是对象")
         case_id = str(query.get("caseId") or "").strip()
-        eligibility = mqtt_case_eligibility({**request, "caseId": case_id}, protocol_catalog_document=protocol_catalog_document)
+        eligibility = mqtt_case_eligibility({**request, "caseId": case_id}, protocol_catalog_document=protocol_catalog_document,
+                                            profile_catalog=profile_catalog)
         if not eligibility.get("sendAllowed"):
             return {"ok": False, "error": "；".join(eligibility.get("reasons") or []), "eligibility": eligibility}
         cmd = str(query.get("cmd") or "")
