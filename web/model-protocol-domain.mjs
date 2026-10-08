@@ -47,7 +47,6 @@ export function modelProtocolRows(catalog = {}, builtins = [], profile = null, s
       `${item.reference?.adapterId || ""}\0${item.reference?.transport || ""}\0${item.reference?.version || ""}`
     )));
     return [
-      ...builtins.map((item) => ({ kind: "builtin", item })),
       ...drafts.filter((item) => !item.targetModelId || !(catalog.modelIds || []).includes(item.targetModelId)).map((item) => ({ kind: "draft", item })),
       ...published.filter((item) => !bound.has(`${item.adapterId}\0${item.transport}\0${item.version}`))
         .map((item) => ({ kind: "published", item })),

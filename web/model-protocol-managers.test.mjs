@@ -23,10 +23,11 @@ class Element {
   scrollIntoView() {}
 }
 const nodes = new Map();
+const tabs = ["protocols", "features"].map((tab) => { const item = new Element("button"); item.dataset.modelProtocolTab = tab; return item; });
 const document = {
   body: new Element("body"),
   getElementById(id) { if (!nodes.has(id)) nodes.set(id, new Element()); return nodes.get(id); },
-  querySelectorAll() { return []; },
+  querySelectorAll(selector) { return selector === "[data-model-protocol-tab]" ? tabs : []; },
   createElement(tag) { return new Element(tag); },
 };
 const listeners = new Map();
@@ -41,14 +42,21 @@ globalThis.HTMLSelectElement = Element; globalThis.Option = class extends Elemen
 
 const catalogPayload = {
   revision: 1, drafts: [
-    { draftId: "a-draft", targetModelId: "A", fields: { transport: "mqtt", displayName: "A draft" } },
-    { draftId: "b-draft", targetModelId: "B", fields: { transport: "mqtt", displayName: "B draft" } },
-  ], published: [], bindings: [], protocolTypes: [{ id: "mqtt", displayName: "MQTT" }], builtins: [],
+    { draftId: "a-draft", targetModelId: "001", sourceReference: "a.md", fields: { transport: "mqtt", displayName: "A draft" } },
+    { draftId: "a-other", targetModelId: "001", fields: { transport: "mqtt", displayName: "A other" } },
+    { draftId: "a-legacy", targetModelId: "001", fields: { transport: "legacy-x", displayName: "Legacy type" } },
+    { draftId: "b-draft", targetModelId: "K004", fields: { transport: "mqtt", displayName: "B draft" } },
+    { draftId: "unassigned", fields: { transport: "mqtt", displayName: "Shared draft" } },
+  ], published: [], bindings: [], protocolTypes: [{ id: "mqtt", displayName: "MQTT" }],
+  builtins: [{ protocolId: "builtin-id", transport: "mqtt", displayName: "Built-in MQTT" }],
 };
+const manyCapabilities = Object.fromEntries(Array.from({ length: 21 }, (_, index) => [`feature-${index}`, index % 2 ? "unknown" : "supported"]));
 const profilePayload = { profiles: [
-  { modelId: "A", displayName: "Alpha", lifecycleStatus: "published", profileVersion: "1", capabilities: { lock: "supported" } },
-  { modelId: "B", displayName: "Beta", lifecycleStatus: "published", profileVersion: "1", capabilities: { lock: "unknown" } },
-], templates: [], capabilityCatalog: { groups: [], capabilities: [{ id: "lock", label: "锁" }] } };
+  { modelId: "001", displayName: "Alpha", lifecycleStatus: "published", profileVersion: "1", capabilities: manyCapabilities },
+  { modelId: "K004", displayName: "Beta", lifecycleStatus: "published", profileVersion: "1", capabilities: { lock: "unknown" } },
+], templates: [], capabilityCatalog: { groups: [], capabilities: [
+  ...Object.keys(manyCapabilities).map((id) => ({ id, label: id })), { id: "lock", label: "锁" },
+] } };
 const counts = { profiles: 0, protocols: 0 };
 globalThis.fetch = async (url) => {
   if (String(url).includes("device-profiles")) { counts.profiles += 1; return { ok: true, json: async () => profilePayload }; }
@@ -67,11 +75,37 @@ await new Promise((resolve) => setTimeout(resolve, 0));
 assert.equal(nodes.get("modelManagementList").children.length, 2);
 assert.equal(nodes.get("modelProtocolHeading").textContent, "Alpha");
 await new Promise((resolve) => setTimeout(resolve, 0));
-assert.equal(nodes.get("protocolCatalogList").children[0].children[0].children[0].textContent, "A draft");
+const rowTitle = (row) => row.children[0].children[0].textContent;
+assert.ok(nodes.get("protocolCatalogList").children.some((row) => rowTitle(row) === "A draft"));
+assert.equal(nodes.get("protocolNameFilterLabel").hidden, false);
+nodes.get("protocolTypeFilter").value = "legacy-x";
+nodes.get("protocolTypeFilter").listeners.change({ target: nodes.get("protocolTypeFilter") });
+assert.equal(rowTitle(nodes.get("protocolCatalogList").children[0]), "Legacy type");
+assert.equal(nodes.get("protocolNameFilterLabel").hidden, true);
+assert.ok(nodes.get("protocolTypeFilter").options.some((option) => option.value === "legacy-x"));
+nodes.get("protocolTypeFilter").value = "mqtt";
+nodes.get("protocolTypeFilter").listeners.change({ target: nodes.get("protocolTypeFilter") });
+nodes.get("protocolNameFilter").value = "A draft";
+nodes.get("protocolNameFilter").listeners.change({ target: nodes.get("protocolNameFilter") });
+assert.equal(nodes.get("protocolCatalogList").children.length, 1);
+assert.equal(rowTitle(nodes.get("protocolCatalogList").children[0]), "A draft");
+
+tabs[1].listeners.click();
+assert.equal(nodes.get("modelProtocolFeatureList").children.length, 20);
+nodes.get("modelFeatureNext").listeners.click();
+assert.equal(nodes.get("modelProtocolFeatureList").children.length, 1);
+nodes.get("modelFeaturePageSize").value = "5";
+nodes.get("modelFeaturePageSize").listeners.change({ target: nodes.get("modelFeaturePageSize") });
+assert.equal(nodes.get("modelProtocolFeatureList").children.length, 5);
+profilePayload.profiles[0].capabilities = Object.fromEntries(Object.entries(manyCapabilities).slice(0, 3));
+profilePayload.capabilityCatalog.capabilities = profilePayload.capabilityCatalog.capabilities.slice(0, 3);
+await manager.load();
+assert.equal(nodes.get("modelFeaturePageNumber").textContent, "第 1 / 1 页");
+assert.equal(nodes.get("modelProtocolFeatureList").children.length, 3);
 
 nodes.get("modelManagementList").children[1].listeners.click();
 assert.equal(nodes.get("modelProtocolHeading").textContent, "Beta");
-assert.equal(nodes.get("protocolCatalogList").children[0].children[0].children[0].textContent, "B draft");
+assert.equal(rowTitle(nodes.get("protocolCatalogList").children[0]), "B draft");
 
 const beforeProtocolRefresh = counts.protocols;
 window.dispatchEvent(new CustomEvent("protocol-catalog-changed"));
@@ -88,14 +122,22 @@ document.getElementById("protocolTypeName").value = "Custom";
 await nodes.get("protocolTypeForm").listeners.submit({ preventDefault() {} });
 nodes.get("modelProtocolShared").listeners.click();
 assert.equal(nodes.get("protocolCatalogList").children.length, 1);
-assert.equal(nodes.get("protocolCatalogList").children[0].textContent, "暂无协议记录");
+assert.equal(rowTitle(nodes.get("protocolCatalogList").children[0]), "Shared draft");
+
+nodes.get("modelManagementList").children[0].listeners.click();
+const builtinRow = nodes.get("protocolCatalogList").children.find((row) => rowTitle(row) === "Built-in MQTT");
+builtinRow.children[3].children[0].listeners.click();
+assert.equal(nodes.get("protocolDetailDialog").open, true);
+assert.match(nodes.get("protocolDetailBody").children[0].textContent, /现有内置兼容实现/);
+nodes.get("protocolDetailX").listeners.click();
+assert.equal(nodes.get("protocolDetailDialog").open, false);
 
 catalogPayload.published = [
   { adapterId: "mqtt-a", transport: "mqtt", version: "1", metadata: { features: [{ id: "same", label: "MQTT feature" }] } },
   { adapterId: "ble-a", transport: "ble", version: "1", metadata: { features: [{ id: "same", label: "BLE feature" }] } },
 ];
 catalogPayload.bindings = catalogPayload.published.map((item) => ({
-  modelId: "A", reference: { adapterId: item.adapterId, transport: item.transport, version: item.version },
+  modelId: "001", reference: { adapterId: item.adapterId, transport: item.transport, version: item.version },
   supportedFeatures: { same: item.transport === "mqtt" ? "supported" : "unsupported" },
 }));
 await manager.load();

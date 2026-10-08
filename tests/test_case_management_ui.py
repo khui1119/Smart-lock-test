@@ -202,5 +202,5 @@ def test_workspace_description_copy_is_removed_and_management_columns_share_trac
     assert 'fields.subtitle.textContent = description;' not in app
     assert 'status.textContent = "";' in (ROOT/"web"/"case-management.mjs").read_text(encoding="utf-8")
     assert ".management-list-head, .management-row { display: grid; grid-template-columns:" in styles
-    assert "#protocolManagementWorkspace .protocol-list-head," not in styles
+    assert "#protocolManagementWorkspace .protocol-list-head, #protocolManagementWorkspace .protocol-row { grid-template-columns:" in styles
     assert ".case-management-list-head, .case-management-row { grid-template-columns:" not in styles

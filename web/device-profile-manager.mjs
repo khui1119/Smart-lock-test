@@ -89,11 +89,14 @@ export function createDeviceProfileManager({
   let profileLoadRequestId = 0;
   let protocolLoadRequestId = 0;
   let lastSelectionEvent = "";
+  let modelFeaturePage = 1;
+  let boundFeaturePage = 1;
+  let modelFeaturePageSize = 20;
+  let boundFeaturePageSize = 20;
 
   function bindActions() {
     document.body.append(fields.dialog);
     el("openDeviceProfilePageDialog")?.addEventListener("click", () => openManager());
-    el("refreshDeviceProfilePageList")?.addEventListener("click", () => window.dispatchEvent(new CustomEvent("model-protocol-refresh")));
     fields.mqttProfile.addEventListener("change", () => {
       renderCases();
       updateAutomationModeUi();
@@ -103,6 +106,15 @@ export function createDeviceProfileManager({
     el("openDeviceProfilePageDialogHeader")?.addEventListener("click", () => openManager(selectedManagementModelId));
     el("modelProtocolEditFeatures")?.addEventListener("click", () => openManager(selectedManagementModelId));
     el("modelProtocolShared")?.addEventListener("click", () => selectManagementModel(""));
+    for (const kind of ["modelFeature", "boundFeature"]) {
+      el(`${kind}PageSize`)?.addEventListener("change", (event) => {
+        if (kind === "modelFeature") { modelFeaturePageSize = Number(event.target.value) || 20; modelFeaturePage = 1; }
+        else { boundFeaturePageSize = Number(event.target.value) || 20; boundFeaturePage = 1; }
+        renderManagementDetails();
+      });
+      el(`${kind}Previous`)?.addEventListener("click", () => { if (kind === "modelFeature") modelFeaturePage -= 1; else boundFeaturePage -= 1; renderManagementDetails(); });
+      el(`${kind}Next`)?.addEventListener("click", () => { if (kind === "modelFeature") modelFeaturePage += 1; else boundFeaturePage += 1; renderManagementDetails(); });
+    }
     document.querySelectorAll("[data-model-protocol-tab]").forEach((button) => button.addEventListener("click", () => {
       const features = button.dataset.modelProtocolTab === "features";
       el("modelProtocolProtocols").hidden = features;
@@ -294,7 +306,7 @@ export function createDeviceProfileManager({
     selectedManagementModelId = nav.selectedModelId;
     sharedManagementMode = nav.sharedMode;
     const entries = nav.entries;
-    fields.pageMessage.textContent = loadError || (entries.length ? `${entries.length} 个型号` : "暂无型号");
+    fields.pageMessage.textContent = loadError || (!entries.length ? "暂无型号" : "");
     for (const entry of entries) {
       const profile = entry.editable;
       const row = document.createElement("button");
@@ -305,10 +317,14 @@ export function createDeviceProfileManager({
       name.className = "management-name";
       const title = document.createElement("strong");
       title.textContent = profile.displayName || profile.modelId;
-      const id = document.createElement("small");
-      id.textContent = `型号 ${profile.modelId} · ${profile.manufacturerIds?.length
-        ? `BLE 广播 ${profile.manufacturerIds.join("、")}` : "BLE 识别未配置"}`;
-      name.append(title, id);
+      if (profile.displayName && profile.displayName !== profile.modelId) {
+        const id = document.createElement("small");
+        id.textContent = profile.modelId;
+        name.append(title, id);
+      } else name.append(title);
+      const status = document.createElement("small");
+      status.textContent = entry.draft && entry.published ? "有未发布修改" : isPublishedProfile(profile) ? "已发布" : "草稿";
+      name.append(status);
       row.append(name);
       row.addEventListener("click", () => selectManagementModel(profile.modelId));
       fields.pageList.append(row);
@@ -329,6 +345,7 @@ export function createDeviceProfileManager({
   }
 
   function selectManagementModel(modelId) {
+    if (modelId !== selectedManagementModelId) { modelFeaturePage = 1; boundFeaturePage = 1; }
     selectedManagementModelId = modelId;
     sharedManagementMode = !modelId;
     if (sharedManagementMode) {
@@ -347,13 +364,17 @@ export function createDeviceProfileManager({
   function renderManagementDetails() {
     const entry = profileEditorEntries(profiles).find((item) => item.modelId === selectedManagementModelId);
     const profile = entry?.published || entry?.editable;
-    if (el("modelProtocolHeading")) el("modelProtocolHeading").textContent = sharedManagementMode ? "未分配 / 共享协议" : profile?.displayName || profile?.modelId || "型号与协议管理";
-    const status = sharedManagementMode ? "展示无所属型号的草稿、孤儿草稿和未绑定版本。" : !profile ? "暂无型号，请新增型号。" : `${profile.modelId} · ${entry?.draft && entry?.published ? "有未发布修改" : isPublishedProfile(profile) ? "已发布" : "草稿"}${!isPublishedProfile(profile) ? " · 请先发布型号后再创建或导入协议" : ""}`;
+    if (el("modelProtocolContext")) el("modelProtocolContext").textContent = sharedManagementMode ? "协议目录" : "当前型号";
+    if (el("modelProtocolHeading")) el("modelProtocolHeading").textContent = sharedManagementMode ? "未关联型号的协议" : profile?.displayName || profile?.modelId || "型号与协议管理";
+    const status = sharedManagementMode ? "" : !profile ? "暂无型号，请新增型号。" : `${entry?.draft && entry?.published ? "有未发布修改" : isPublishedProfile(profile) ? "已发布" : "草稿"}${!isPublishedProfile(profile) ? " · 请先发布型号后再创建或导入协议" : ""}`;
     if (el("modelProtocolStatus")) el("modelProtocolStatus").textContent = status;
     document.querySelectorAll("[data-model-protocol-tab]").forEach((tab) => {
       if (tab.dataset.modelProtocolTab === "features") tab.disabled = sharedManagementMode;
     });
-    if (el("openDeviceProfilePageDialogHeader")) el("openDeviceProfilePageDialogHeader").hidden = !profile;
+    if (el("openDeviceProfilePageDialogHeader")) {
+      el("openDeviceProfilePageDialogHeader").hidden = !profile;
+      el("openDeviceProfilePageDialogHeader").textContent = globalThis.SMARTLOCK_CLOUD?.role === "user" ? "查看型号" : "查看 / 编辑型号";
+    }
     const root = el("modelProtocolFeatureList");
     if (!root) return;
     root.replaceChildren();
@@ -373,25 +394,49 @@ export function createDeviceProfileManager({
     }
     const byId = new Map((capabilityCatalog.capabilities || []).map((item) => [item.id, item]));
     const capabilities = [...ids].map((id) => byId.get(id) || { id, label: id });
-    el("modelProtocolFeatureSummary").textContent = !profile ? "请选择一个型号查看功能。" : !isPublishedProfile(profile) ? "此型号尚未发布，型号能力未生效。" : !capabilities.length ? "暂无有效型号能力记录。" : `${capabilities.length} 项有效型号能力记录`;
-    for (const item of capabilities) {
+    el("modelProtocolFeatureSummary").textContent = !profile ? "暂无型号，请新增型号。" : !isPublishedProfile(profile) ? "此型号尚未发布，型号能力未生效。" : !capabilities.length ? blank ? "空白型号暂无型号功能。" : "暂无有效型号能力记录。" : `${capabilities.length} 项有效型号能力记录`;
+    renderPagedFeatures(root, capabilities, "modelFeature", modelFeaturePageSize, (item) => {
       const row = document.createElement("div"); row.className = "management-row"; row.setAttribute("role", "listitem");
       const title = document.createElement("strong"); title.textContent = item.label || item.id;
       const status = document.createElement("span"); status.textContent = ({ supported: "型号能力：支持", unsupported: "型号能力：不支持", unknown: "型号能力：待确认" })[effective[item.id]] || "型号能力：待确认";
-      row.append(title, status); root.append(row);
-    }
+      row.append(title, status); return row;
+    });
     const boundRoot = el("modelProtocolBoundFeatures");
     boundRoot.replaceChildren();
-    el("modelProtocolBoundFeatureSummary").textContent = boundFeatureRows.length ? `${boundFeatureRows.length} 项绑定协议功能状态` : "暂无绑定协议功能。";
-    for (const feature of boundFeatureRows) {
+    el("modelProtocolBoundFeatureSummary").textContent = boundFeatureRows.length
+      ? `${boundFeatureRows.length} 项协议功能支持状态`
+      : bindings.length ? "已关联协议尚无功能记录。" : "此型号尚未关联已发布协议。";
+    renderPagedFeatures(boundRoot, boundFeatureRows, "boundFeature", boundFeaturePageSize, (feature) => {
       const row = document.createElement("div"); row.className = "management-row"; row.setAttribute("role", "listitem");
       const title = document.createElement("strong"); title.textContent = feature.label;
       const source = document.createElement("span"); source.textContent = `协议功能 · ${feature.transport.toUpperCase()}`;
       const status = document.createElement("span"); status.textContent = ({ supported: "支持", unsupported: "不支持", unknown: "待确认" })[feature.status] || "待确认";
-      row.append(title, source, status); boundRoot.append(row);
-    }
+      row.append(title, source, status); return row;
+    });
     el("modelProtocolEditFeatures").hidden = !profile || globalThis.SMARTLOCK_CLOUD?.role === "user";
     el("modelProtocolEditFeatures").disabled = !profile || globalThis.SMARTLOCK_CLOUD?.role === "user";
+  }
+
+  function renderPagedFeatures(root, rows, prefix, pageSize, makeRow) {
+    const pageKey = prefix === "modelFeature" ? "model" : "bound";
+    const maxPage = Math.max(1, Math.ceil(rows.length / pageSize));
+    if (pageKey === "model") modelFeaturePage = Math.min(modelFeaturePage, maxPage);
+    else boundFeaturePage = Math.min(boundFeaturePage, maxPage);
+    const page = pageKey === "model" ? modelFeaturePage : boundFeaturePage;
+    const start = (page - 1) * pageSize;
+    rows.slice(start, start + pageSize).forEach((item) => root.append(makeRow(item)));
+    const total = el(`${prefix}PageSummary`);
+    const number = el(`${prefix}PageNumber`);
+    const previous = el(`${prefix}Previous`);
+    const next = el(`${prefix}Next`);
+    const size = el(`${prefix}PageSize`);
+    const nav = el(prefix === "modelFeature" ? "modelFeaturePagination" : "boundFeaturePagination");
+    if (total) total.textContent = `共 ${rows.length} 项`;
+    if (number) number.textContent = `第 ${page} / ${maxPage} 页`;
+    if (previous) previous.disabled = page <= 1;
+    if (next) next.disabled = page >= maxPage;
+    if (size) size.value = String(pageSize);
+    if (nav) nav.hidden = rows.length === 0;
   }
 
   function protocolTypes() {

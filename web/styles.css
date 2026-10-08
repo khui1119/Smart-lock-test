@@ -2859,6 +2859,7 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
   #protocolSourceDialog .cloud-dialog-form > header { margin: -20px -20px 0; padding: 28px 20px 12px; }
 }
 .cloud-user-panel { display: grid; gap: 20px; padding: 0; overflow: hidden; }
+#protocolManagementWorkspace .cloud-user-panel { grid-template-columns: minmax(0, 1fr); }
 .cloud-user-header { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 26px 28px 4px; }
 .cloud-user-header h2 { margin: 4px 0 0; font-size: 24px; }.cloud-user-header p { margin: 6px 0 0; color: var(--muted); }
 .cloud-user-header-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -2892,14 +2893,46 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
 .model-protocol-nav-list { display: grid; gap: 5px; margin: 10px 0; }
 .model-protocol-nav-item, .model-protocol-nav { display: block; width: 100%; min-height: 44px; padding: 9px 11px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: inherit; text-align: left; cursor: pointer; }
 .model-protocol-nav-item.active, .model-protocol-nav.active { border-color: #b7d8e5; background: var(--accent-soft); color: var(--accent-dark); }
-.model-protocol-nav-item strong, .model-protocol-nav-item small { display: block; font-weight: 400; }
-.model-protocol-nav-item small { margin-top: 3px; color: var(--muted); font-size: 12px; }
-.model-protocol-nav-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.model-protocol-nav-actions button.primary { background: var(--accent); color: #fff; }
-.model-protocol-nav-actions button.primary:hover { background: var(--accent-dark); }
+#protocolManagementWorkspace .protocol-management-tree > #openDeviceProfilePageDialog { width: 100%; min-height: 40px; border-color: var(--accent); background: var(--accent); color: #fff; text-align: center; }
+#protocolManagementWorkspace .protocol-management-tree > #openDeviceProfilePageDialog:hover { background: var(--accent-dark); }
+.model-protocol-nav-item .management-name { display: grid; gap: 3px; font-size: 14px; font-weight: 400; }
+.model-protocol-nav-item strong { overflow-wrap: anywhere; font-size: 14px; font-weight: 400; }
+.model-protocol-nav-item small { color: var(--muted); font-size: 12px; font-weight: 400; }
+.model-protocol-nav { margin-top: 10px; border-top: 1px solid var(--line); border-radius: 0 0 8px 8px; }
+.model-protocol-current > span { color: var(--muted); font-size: 12px; }
+.model-protocol-current h2 { margin: 4px 0; font-size: 20px; font-weight: 600; }
+.model-protocol-current p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+.model-protocol-current p:empty { display: none; }
 .model-protocol-tabs { display: flex; gap: 8px; margin: 0 0 14px; border-bottom: 1px solid var(--line); }
 .model-protocol-tabs button { min-height: 42px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; }
 .model-protocol-tabs button[aria-selected="true"] { border-bottom-color: var(--accent); color: var(--accent-dark); }
+.model-protocol-tabs button:disabled { display: none; }
+.protocol-list-toolbar { display: flex; justify-content: space-between; align-items: end; gap: 14px; margin: 6px 28px 14px; }
+.protocol-list-toolbar h3 { margin: 0 0 8px; font-size: 16px; }
+.protocol-catalog-controls { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: end; gap: 8px; }
+.protocol-catalog-controls label { display: grid; gap: 4px; font-size: 12px; }
+#protocolNameFilterLabel[hidden], #modelFeaturePagination[hidden], #boundFeaturePagination[hidden] { display: none !important; }
+.protocol-catalog-controls select { min-width: 130px; min-height: 38px; font-size: 13px; }
+.protocol-catalog-controls > button { min-height: 38px; white-space: nowrap; font-size: 13px; }
+.protocol-more { position: relative; }
+.protocol-more summary { min-height: 38px; padding: 9px 13px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.protocol-more[open] { z-index: 2; }
+.protocol-more button { position: absolute; right: 0; top: 42px; min-width: 130px; background: #fff; box-shadow: 0 8px 24px #17212b22; }
+#protocolManagementWorkspace .protocol-list-head, #protocolManagementWorkspace .protocol-row { grid-template-columns: minmax(0, 1.5fr) minmax(100px, .7fr) minmax(100px, .7fr) minmax(110px, .6fr); }
+.protocol-row { font-size: 14px; }
+.protocol-row .management-name strong { font-size: 14px; font-weight: 400; }
+.protocol-detail-dialog { width: min(780px, calc(100vw - 32px)); max-width: none; max-height: min(85vh, 900px); padding: 0; overflow: hidden; }
+.protocol-detail-content { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto auto; max-height: min(85vh, 900px); }
+.protocol-detail-content > header { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; align-items: center; padding: 16px 22px; border-bottom: 1px solid var(--line); background: #fff; }
+.protocol-detail-content h2 { margin: 0; font-size: 18px; }
+.protocol-detail-content > p { margin: 0; padding: 10px 22px; color: var(--muted); }
+#protocolDetailBody { min-height: 0; overflow-y: auto; padding: 8px 22px 18px; }
+#protocolDetailBody section { margin: 12px 0; }
+#protocolDetailBody h3 { margin: 0 0 6px; font-size: 14px; }
+#protocolDetailBody pre, #protocolDetailRaw { max-height: 280px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.protocol-detail-content > details { margin: 0 22px 12px; }
+.protocol-detail-content > footer { display: flex; justify-content: flex-end; padding: 12px 22px; border-top: 1px solid var(--line); }
+#modelProtocolFeatures .case-management-pagination { padding: 8px 12px; }
 #modelProtocolFeatures .management-row { grid-template-columns: minmax(0, 1.5fr) minmax(140px, 1fr); min-height: 44px; padding: 10px 14px; }
 #modelProtocolFeatures .management-row strong { font-size: 13px; font-weight: 400; }
 #modelProtocolBoundFeatures .management-row { grid-template-columns: minmax(0, 1.5fr) minmax(90px, .8fr) minmax(90px, .7fr); }
@@ -2910,6 +2943,15 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
 @media (max-width: 760px) {
   #protocolManagementWorkspace .protocol-management-layout { grid-template-columns: minmax(0, 1fr); }
   #protocolManagementWorkspace .protocol-management-tree { display: block; position: static; }
+  #protocolManagementWorkspace .cloud-user-header { align-items: flex-start; gap: 10px; }
+  #protocolManagementWorkspace .cloud-user-header-actions { width: auto; }
+  .protocol-list-toolbar { display: grid; align-items: start; margin: 6px 16px 12px; }
+  .protocol-catalog-controls { justify-content: start; }
+  .protocol-catalog-controls label { flex: 1 1 120px; }
+  .protocol-catalog-controls > button { flex: 1 1 140px; }
+  #protocolManagementWorkspace .protocol-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .protocol-row > span { grid-column: 1; }
+  .protocol-row .management-actions { grid-column: 2; grid-row: 1 / span 4; }
 }
 .protocol-management-tree > .protocol-tree-filter { text-align: left; border-color: transparent; background: transparent; }
 .protocol-management-tree > .protocol-tree-filter.active { border-color: #b7d8e5; background: var(--accent-soft); color: var(--accent-dark); }
