@@ -4,8 +4,9 @@
     mqtt: "protocolWorkspace",
     ble: "protocolWorkspace",
     consistency: "consistencyWorkspace",
-    "model-management": "modelManagementWorkspace",
+    "model-management": "protocolManagementWorkspace",
     "protocol-management": "protocolManagementWorkspace",
+    "model-protocol-management": "protocolManagementWorkspace",
     "case-management": "caseManagementWorkspace",
     "wifi-performance": "wifiPerformanceWorkspace",
     "ble-performance": "blePerformanceWorkspace",
@@ -17,8 +18,7 @@
     mqtt: ["MQTT 协议测试面板", "选择测试项，一次执行，简洁看结果"],
     ble: ["BLE 协议测试面板", "选择测试项，一次执行，简洁看结果"],
     consistency: ["BLE/MQTT 一致性验证", "配置与权限跨协议验证，逐步查看发送、回复和校验结果"],
-    "model-management": ["型号管理", "管理设备识别规则与功能支持"],
-    "protocol-management": ["协议管理", "导入文档、审核协议草稿与管理版本"],
+    "model-protocol-management": ["型号与协议管理", ""],
     "case-management": ["用例管理", "查看内置、手动和协议生成的 MQTT/BLE 用例"],
     "wifi-performance": ["WiFi 性能测试", "Ping、iperf2 TCP/UDP、WiFi压测、MQTT消息堵塞和业务并发"],
     "ble-performance": ["蓝牙性能测试", "ESP32执行连接计时、稳定性、循环连接和压测"],
@@ -35,6 +35,7 @@
 
   function setWorkspace(workspace, announce = true) {
     if (!workspaces[workspace]) return;
+    if (["model-management", "protocol-management"].includes(workspace)) workspace = "model-protocol-management";
     const visibleId = workspaces[workspace];
     new Set(Object.values(workspaces)).forEach((id) => byId(id)?.classList.toggle("hidden", id !== visibleId));
     buttons.forEach((button) => button.classList.toggle("active", button.dataset.workspace === workspace));

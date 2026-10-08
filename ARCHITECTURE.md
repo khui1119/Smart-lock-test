@@ -35,7 +35,7 @@
 ## 前端
 
 - `web/cloud.html` / `cloud-ui.mjs`：独立登录入口，已有会话或登录成功后直接进入测试平台。
-- `web/workspace-shell.js`：首屏即绑定左侧工作区导航，避免等待测试模块初始化后才能切换菜单。
+- `web/workspace-shell.js`：首屏即绑定左侧工作区导航，避免等待测试模块初始化后才能切换菜单；型号与协议共用工作区，旧型号/协议工作区名称保留为导航别名。
 - `web/platform-cloud.mjs`：测试平台内的账号、设备桥下载/一键连接和管理员用户维护；云端报告按需加载到报告汇总页。
 - `web/cloud-session.js`：测试页面请求绑定与云端配置保存；`storage-scope.mjs` 隔离不同账号和执行端的浏览器数据。
 
@@ -43,7 +43,8 @@
 - `web/domain.mjs`：固件版本提取、配置取值、升级/重启配置比较、权限结果和序列号匹配等纯业务规则。
 - `web/ble-domain.mjs`：BLE 设备 ID 归一化、服务端 Capability 解析和用例适用性判断。
 - `web/device-profile-domain.mjs`：Profile 目录归一化、模板差异预览和 MQTT/BLE 共用的 Capability 适用性纯规则。
-- `web/device-profile-manager.mjs`：型号管理弹窗、MQTT 型号选择、BLE 自动识别展示和用例适用性页面状态。
+- `web/device-profile-manager.mjs`：合并管理页的型号导航、功能展示与型号编辑弹窗，及 MQTT 型号选择、BLE 自动识别展示和用例适用性页面状态。
+- `web/protocol-manager.mjs`：合并管理页的当前型号协议列表、共享协议入口与文档导入、草稿审核、确认发布；复用既有目录 API，不更改存储结构。
 - `web/ble-workflows.mjs`：BLE 用例的准备、预期状态、验证和恢复请求映射；通过注入的请求构造器生成流程，不读取 DOM 或全局页面状态。
 - `web/crypto.mjs`：BLE 资源文件 MD5 计算。
 - `web/persistence.mjs`：页面参数和 BLE 资源文件持久化；页面参数按配置环境隔离，浏览器保存值覆盖该环境的文件默认值。

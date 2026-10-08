@@ -17,14 +17,8 @@
           <button type="button" id="mqttTab" class="active" data-workspace="mqtt">MQTT 协议自动化</button>
           <button type="button" id="bleTab" data-workspace="ble">BLE 协议自动化</button>
           <button type="button" id="consistencyTab" data-workspace="consistency">BLE/MQTT 一致性</button>
-          <button type="button" id="modelManagementTab" data-workspace="model-management">型号管理</button>
-          <details class="application-nav-group" id="protocolCaseNavigation" open>
-            <summary>协议与用例管理</summary>
-            <div class="application-nav-submenu">
-              <button type="button" id="protocolManagementTab" data-workspace="protocol-management">协议管理</button>
-              <button type="button" id="caseManagementTab" data-workspace="case-management">用例管理</button>
-            </div>
-          </details>
+          <button type="button" id="modelProtocolManagementTab" data-workspace="model-protocol-management">型号与协议管理</button>
+          <button type="button" id="caseManagementTab" data-workspace="case-management">用例管理</button>
           <button type="button" id="wifiPerformanceTab" data-workspace="wifi-performance">WiFi 性能</button>
           <button type="button" id="blePerformanceTab" data-workspace="ble-performance">蓝牙性能</button>
           <button type="button" id="reportAggregateTab" data-workspace="report-aggregate">报告汇总</button>
@@ -59,7 +53,7 @@
         <div class="automation-suite-actions" aria-label="用例与型号管理">
           <button type="button" id="mqttOpenCustomCaseDialog" class="primary mqtt-case-entry">MQTT 用例管理</button>
           <button type="button" id="bleOpenCustomCaseDialog" class="primary mqtt-case-entry hidden">BLE 用例管理</button>
-          <button type="button" id="openDeviceProfileDialog">型号管理</button>
+          <button type="button" id="openDeviceProfileDialog">型号与协议管理</button>
         </div>
       </section>
 
@@ -1133,15 +1127,6 @@
       </section>
 
       <section id="modelManagementWorkspace" class="cloud-admin-workspace hidden" aria-labelledby="pageTitle">
-        <article class="panel cloud-user-panel">
-          <header class="cloud-user-header">
-            <div><span class="section-kicker">MODEL MANAGEMENT</span><h2>型号管理</h2></div>
-            <div class="cloud-user-header-actions"><button id="refreshDeviceProfilePageList" type="button">刷新</button><button id="openDeviceProfilePageDialog" type="button" class="primary">新增型号</button></div>
-          </header>
-          <div class="management-list-head" aria-hidden="true"><span>型号与识别</span><span>协议版本</span><span>状态</span><span>操作</span></div>
-          <div id="modelManagementList" class="management-list" role="list" aria-label="型号列表"></div>
-          <p id="modelManagementMessage" class="cloud-list-message" role="status" aria-live="polite"></p>
-        </article>
       </section>
 
       <section id="caseManagementWorkspace" class="cloud-admin-workspace hidden" aria-labelledby="pageTitle">
@@ -1213,25 +1198,34 @@
 
       <section id="protocolManagementWorkspace" class="cloud-admin-workspace hidden" aria-labelledby="pageTitle">
         <div class="case-management-layout protocol-management-layout">
-        <aside class="panel case-management-tree protocol-management-tree" aria-label="协议筛选">
-          <h2>协议</h2>
-          <button type="button" class="protocol-tree-filter active" data-protocol-transport="all" data-protocol-name="all" aria-pressed="true">全部协议</button>
-          <div id="protocolTreeBranches"></div>
+        <aside class="panel case-management-tree protocol-management-tree" aria-label="型号导航">
+          <h2>型号</h2>
+          <div id="modelManagementList" class="model-protocol-nav-list" role="list" aria-label="型号列表"></div>
+          <p id="modelManagementMessage" class="cloud-list-message" role="status" aria-live="polite"></p>
+          <button type="button" id="modelProtocolShared" class="model-protocol-nav" aria-pressed="false">未分配 / 共享协议</button>
+          <div class="model-protocol-nav-actions"><button id="refreshDeviceProfilePageList" type="button">刷新</button><button id="openDeviceProfilePageDialog" type="button" class="primary">新增型号</button></div>
         </aside>
         <article class="panel cloud-user-panel">
           <header class="cloud-user-header">
-            <div><span class="section-kicker">PROTOCOL MANAGEMENT</span><h2>协议管理</h2></div>
+            <div><span class="section-kicker">MODEL &amp; PROTOCOL MANAGEMENT</span><h2 id="modelProtocolHeading">型号与协议管理</h2><p id="modelProtocolStatus"></p></div>
             <div class="cloud-user-header-actions">
+              <button type="button" id="openDeviceProfilePageDialogHeader" class="model-protocol-edit" hidden>编辑型号</button>
               <button type="button" id="protocolImportButton" aria-describedby="protocolSourceStatus">导入文档</button>
               <button type="button" id="protocolCreateDraft" class="primary">新建草稿</button>
               <button type="button" id="protocolAddType">新增协议类型</button>
               <button type="button" id="protocolCatalogRefresh">刷新</button>
             </div>
           </header>
+          <nav class="model-protocol-tabs" aria-label="管理内容"><button type="button" data-model-protocol-tab="protocols" aria-selected="true">协议</button><button type="button" data-model-protocol-tab="features" aria-selected="false">功能</button></nav>
+          <section id="modelProtocolProtocols">
+          <button type="button" class="protocol-tree-filter active" data-protocol-transport="all" data-protocol-name="all" aria-pressed="true">全部协议</button>
+          <div id="protocolTreeBranches" class="protocol-tree-inline"></div>
           <div class="management-list-head protocol-list-head" aria-hidden="true"><span>协议</span><span>传输</span><span>状态</span><span>操作</span></div>
           <ul id="protocolCatalogList" class="management-list protocol-list" role="list" aria-label="协议目录"></ul>
           <p id="protocolCatalogMessage" class="cloud-list-message" role="status" aria-live="polite" aria-atomic="true"></p>
           <pre id="protocolPublishedEvidence" class="protocol-published-evidence" hidden></pre>
+          </section>
+          <section id="modelProtocolFeatures" hidden><h3>型号能力</h3><p id="modelProtocolFeatureSummary" class="cloud-list-message"></p><div id="modelProtocolFeatureList" class="management-list" role="list" aria-label="型号能力"></div><h3>绑定协议功能</h3><p id="modelProtocolBoundFeatureSummary" class="cloud-list-message"></p><div id="modelProtocolBoundFeatures" class="management-list" role="list" aria-label="绑定协议功能"></div><button type="button" id="modelProtocolEditFeatures" class="primary">编辑功能</button></section>
         </article>
         </div>
         <dialog id="protocolSourceDialog" class="cloud-management-dialog protocol-source-dialog" aria-labelledby="protocolSourceTitle">

@@ -330,6 +330,8 @@ def test_blank_profile_template_is_server_generated_editable_and_publishable(tmp
         "capabilities": {},
     }
     assert preview["capabilities"] == saved["capabilities"] == {}
+    assert preview["caseImpacts"]
+    assert all(impact["status"] == "blocked" for impact in preview["caseImpacts"])
     assert reopened.template_snapshot.capabilities == {}
     assert edited["displayName"] == "Independent v2"
     assert published["lifecycleStatus"] == "published"

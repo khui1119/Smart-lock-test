@@ -1,11 +1,15 @@
+import { modelProtocolRows, isPublishedProfile, protocolTargetForProfile } from "./model-protocol-domain.mjs";
 const byId = (id) => document.getElementById(id);
 const FIELD_KEYS = ["adapterId", "transport", "displayName", "version", "requestSchema", "responseSchema"];
 const FIELD_LABELS = {
   adapterId: "适配器 ID", transport: "传输类型", displayName: "显示名称", version: "协议版本",
   requestSchema: "请求 Schema", responseSchema: "响应 Schema",
 };
-const state = { revision: 0, catalog: { drafts: [], published: [], bindings: [], protocolTypes: [] }, builtins: [], models: [], selectedDraftId: "", issues: [], confirmationId: "", hasValidation: false, loaded: false, busy: false, filterTransport: "all", filterName: "all" };
+const state = { revision: 0, catalog: { drafts: [], published: [], bindings: [], protocolTypes: [] }, builtins: [], models: [], profiles: [], selectedDraftId: "", issues: [], confirmationId: "", hasValidation: false, loaded: false, busy: false, filterTransport: "all", filterName: "all" };
 const readOnly = globalThis.SMARTLOCK_CLOUD?.role === "user";
+let selectedModelId = "";
+let sharedMode = false;
+let catalogRequestId = 0;
 
 function setStatus(target, message, kind = "") {
   target.textContent = message;
@@ -37,6 +41,7 @@ function acceptCatalog(payload) {
     published: payload.published ?? payload.catalog?.published ?? [],
     bindings: payload.bindings ?? payload.catalog?.bindings ?? [],
     protocolTypes: payload.protocolTypes ?? payload.catalog?.protocolTypes ?? [],
+    modelIds: state.profiles.map((item) => item.modelId),
   };
   state.builtins = payload.builtins ?? payload.catalog?.builtins ?? state.builtins;
   state.loaded = true;
@@ -44,12 +49,6 @@ function acceptCatalog(payload) {
   renderTypeOptions();
   renderModelOptions();
   renderLists();
-}
-
-async function loadModels() {
-  const response = await request("/api/device-profiles");
-  state.models = (response.profiles || []).filter((item) => item.lifecycleStatus === "published" || item.lifecycleStatus === "已发布");
-  renderModelOptions();
 }
 
 function renderModelOptions() {
@@ -104,11 +103,8 @@ function entryName(kind, item) {
 function renderTree() {
   const root = byId("protocolTreeBranches");
   root.replaceChildren();
-  const entries = [
-    ...state.builtins.map((item) => ({ kind: "builtin", item })),
-    ...state.catalog.drafts.map((item) => ({ kind: "draft", item })),
-    ...state.catalog.published.map((item) => ({ kind: "published", item })),
-  ];
+  const selectedProfile = selectedModelProfile();
+  const entries = modelProtocolRows(state.catalog, state.builtins, selectedProfile, sharedMode);
   for (const type of protocolTypes()) {
     const branch = document.createElement("div"); branch.className = "case-tree-branch";
     const parent = document.createElement("button"); parent.type = "button"; parent.className = "case-tree-parent protocol-tree-parent";
@@ -126,6 +122,11 @@ function renderTree() {
   syncTreeSelection();
 }
 
+function selectedModelProfile() {
+  return state.profiles.find((item) => item.modelId === selectedModelId && isPublishedProfile(item))
+    || state.profiles.find((item) => item.modelId === selectedModelId);
+}
+
 function syncTreeSelection() {
   document.querySelectorAll(".protocol-tree-filter").forEach((button) => {
     const active = button.dataset.protocolTransport === state.filterTransport && button.dataset.protocolName === state.filterName;
@@ -138,17 +139,23 @@ function syncTreeSelection() {
 
 async function loadCatalog() {
   if (state.busy) return;
+  const requestId = ++catalogRequestId;
   state.loaded = false;
   byId("protocolImportButton").disabled = true;
   byId("protocolCreateDraft").disabled = true;
   setStatus(byId("protocolCatalogMessage"), "正在读取协议目录…");
   try {
-    acceptCatalog(await request("/api/protocol-catalog"));
-    await loadModels();
-    setStatus(byId("protocolCatalogMessage"), `目录已加载 · 修订 ${state.revision}`);
+    const [catalogPayload, modelPayload] = await Promise.all([request("/api/protocol-catalog"), request("/api/device-profiles")]);
+    if (requestId !== catalogRequestId) return;
+    state.profiles = modelPayload.profiles || [];
+    state.models = state.profiles.filter(isPublishedProfile);
+    acceptCatalog(catalogPayload);
+    renderTree();
+    renderLists();
   } catch (error) {
+    if (requestId !== catalogRequestId) return;
     setStatus(byId("protocolCatalogMessage"), error.status === 404
-      ? "协议管理接口不存在（HTTP 404）。请部署匹配的前后端版本并重启服务。"
+      ? "协议管理接口不存在（HTTP 404）。请用当前仓库版本重启本地服务。"
       : error.message, "error");
   }
 }
@@ -156,11 +163,8 @@ async function loadCatalog() {
 function renderLists() {
   const list = byId("protocolCatalogList");
   list.replaceChildren();
-  const allEntries = [
-    ...state.builtins.map((item) => ({ kind: "builtin", item })),
-    ...state.catalog.drafts.map((item) => ({ kind: "draft", item })),
-    ...state.catalog.published.map((item) => ({ kind: "published", item })),
-  ];
+  const selectedProfile = selectedModelProfile();
+  const allEntries = modelProtocolRows(state.catalog, state.builtins, selectedProfile, sharedMode);
   const entries = allEntries.filter(({ kind, item }) => {
     const transport = entryTransport(kind, item);
     return (state.filterTransport === "all" || transport === state.filterTransport)
@@ -230,8 +234,13 @@ function renderLists() {
   }
   byId("protocolCatalogMessage").textContent = readOnly
     ? "当前账号仅可查看协议目录；草稿编辑、导入和发布需要管理员权限。"
-    : `目录已加载 · 修订 ${state.revision}`;
-  for (const id of ["protocolImportButton", "protocolCreateDraft", "protocolSourceFile"]) byId(id).disabled = readOnly || !state.loaded;
+    : !sharedMode && selectedProfile && !isPublishedProfile(selectedProfile)
+      ? `当前型号 ${selectedProfile.modelId} 尚未发布；请先发布型号，再创建或导入协议。`
+      : `目录已加载 · 修订 ${state.revision}`;
+  const canCreate = Boolean(selectedProfile && isPublishedProfile(selectedProfile));
+  for (const id of ["protocolImportButton", "protocolCreateDraft", "protocolSourceFile"]) byId(id).disabled = readOnly || !state.loaded || !canCreate;
+  const createReason = !selectedProfile ? "请先选择已发布型号。" : !isPublishedProfile(selectedProfile) ? "当前型号尚未发布，请先发布型号后再创建或导入协议。" : "";
+  for (const id of ["protocolImportButton", "protocolCreateDraft"]) byId(id).title = createReason;
   if (globalThis.SMARTLOCK_CLOUD) {
     byId("protocolImportButton").disabled = true;
     byId("protocolSourceFile").disabled = true;
@@ -244,6 +253,18 @@ function setProtocolFilter(transport, name) {
   syncTreeSelection();
   renderLists();
 }
+
+window.addEventListener("model-protocol-selection-change", (event) => {
+  selectedModelId = event.detail?.modelId || "";
+  sharedMode = Boolean(event.detail?.sharedMode);
+  state.filterTransport = "all";
+  state.filterName = "all";
+  renderTree();
+  renderLists();
+});
+window.addEventListener("model-protocol-refresh", () => void loadCatalog());
+window.addEventListener("profile-catalog-changed", () => void loadCatalog());
+window.addEventListener("protocol-binding-changed", () => void loadCatalog());
 
 document.querySelectorAll(".protocol-tree-filter").forEach((button) => {
   button.addEventListener("click", () => setProtocolFilter(button.dataset.protocolTransport, button.dataset.protocolName));
@@ -508,6 +529,7 @@ async function mutate(action, body) {
   try {
     const result = await request(`/api/protocol-catalog/${action}`, { ...body, revision: state.revision });
     acceptCatalog(result);
+    window.dispatchEvent(new CustomEvent("protocol-catalog-changed"));
     return result;
   } catch (error) {
     setStatus(byId("protocolEditorMessage"), error.message, "error");
@@ -548,6 +570,7 @@ async function addProtocolType(event) {
   try {
     const result = await request("/api/protocol-catalog/add-type", { revision: state.revision, id, displayName });
     acceptCatalog(result);
+    window.dispatchEvent(new CustomEvent("protocol-catalog-changed"));
     byId("protocolSourceTransport").value = id;
     byId("protocolTypeDialog").close();
     setStatus(byId("protocolCatalogMessage"), `已新增协议类型：${displayName}`, "ok");
@@ -684,7 +707,7 @@ async function readSourceFile(file) {
 }
 
 makeEvidenceRows();
-byId("protocolCatalogRefresh").addEventListener("click", loadCatalog);
+byId("protocolCatalogRefresh").addEventListener("click", () => window.dispatchEvent(new CustomEvent("model-protocol-refresh")));
 byId("protocolEditorClose").addEventListener("click", () => byId("protocolEditorDialog").close());
 byId("protocolEditorCancel").addEventListener("click", () => byId("protocolEditorDialog").close());
 byId("protocolSourceClose").addEventListener("click", () => byId("protocolSourceDialog").close());
@@ -709,22 +732,30 @@ byId("protocolGoToModels").addEventListener("click", () => {
 if (readOnly || globalThis.SMARTLOCK_CLOUD) byId("protocolSourceStatus").textContent = globalThis.SMARTLOCK_CLOUD
   ? "协议文件只允许在本机服务离线导入。" : "当前账号仅可查看协议目录；导入、编辑和发布需要管理员权限。";
 byId("protocolImportButton").addEventListener("click", () => {
+  const selected = state.models.find((item) => item.modelId === selectedModelId);
+  if (!isPublishedProfile(selected)) return;
   byId("protocolSourceFile").value = "";
   byId("protocolSourceTitle").textContent = "导入协议文档";
   byId("protocolSourceFileLabel").hidden = false;
   byId("protocolManualSourceFields").hidden = true;
   byId("protocolSourceDialog").showModal();
+  byId("protocolSourceModel").value = protocolTargetForProfile(selected, sharedMode);
   byId("protocolSourceFile").focus();
 });
 byId("protocolCreateDraft").addEventListener("click", () => {
+  const selected = state.models.find((item) => item.modelId === selectedModelId);
+  if (!isPublishedProfile(selected)) return;
   byId("protocolSourceTitle").textContent = "新建协议草稿";
   byId("protocolSourceFileLabel").hidden = true;
   byId("protocolManualSourceFields").hidden = false;
   byId("protocolSourceDialog").showModal();
+  byId("protocolSourceModel").value = protocolTargetForProfile(selected, sharedMode);
   byId("protocolSourceReference").focus();
 });
 window.addEventListener("protocol-create-for-model", async (event) => {
   window.DEVICE_TEST_SET_WORKSPACE?.("protocol-management");
+  selectedModelId = event.detail?.modelId || "";
+  sharedMode = false;
   await loadCatalog();
   byId("protocolSourceModel").value = event.detail?.modelId || "";
   byId("protocolCreateDraft").click();
@@ -751,5 +782,5 @@ byId("protocolConfirmCheckbox").addEventListener("change", syncActionButtons);
 byId("protocolConfirmPublish").addEventListener("click", confirmDraft);
 byId("protocolPublishDraft").addEventListener("click", publishDraft);
 window.addEventListener("platform-workspace-change", (event) => {
-  if (event.detail?.workspace === "protocol-management") void loadCatalog();
+  if (["protocol-management", "model-management", "model-protocol-management"].includes(event.detail?.workspace)) void loadCatalog();
 });

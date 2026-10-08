@@ -15,6 +15,7 @@ import {
   sortPublishedProfiles,
 } from "./device-profile-domain.mjs";
 import { readMqttConnection } from "./shared-connection-parameters.mjs";
+import { modelNavigationState, isPublishedProfile } from "./model-protocol-domain.mjs";
 
 const el = (id) => document.getElementById(id);
 const CAPABILITY_STATUS_LABELS = {
@@ -83,20 +84,36 @@ export function createDeviceProfileManager({
   let loadError = "";
   let pendingPublishSignature = "";
   let protocolCatalog = { revision: 0, catalog: { published: [], bindings: [] } };
+  let selectedManagementModelId = "";
+  let sharedManagementMode = false;
+  let profileLoadRequestId = 0;
+  let protocolLoadRequestId = 0;
+  let lastSelectionEvent = "";
 
   function bindActions() {
     document.body.append(fields.dialog);
     el("openDeviceProfilePageDialog")?.addEventListener("click", () => openManager());
-    el("refreshDeviceProfilePageList")?.addEventListener("click", () => void load());
+    el("refreshDeviceProfilePageList")?.addEventListener("click", () => window.dispatchEvent(new CustomEvent("model-protocol-refresh")));
     fields.mqttProfile.addEventListener("change", () => {
       renderCases();
       updateAutomationModeUi();
       updateExecutionUi();
     });
     fields.openDialog.addEventListener("click", () => window.DEVICE_TEST_SET_WORKSPACE?.("model-management"));
+    el("openDeviceProfilePageDialogHeader")?.addEventListener("click", () => openManager(selectedManagementModelId));
+    el("modelProtocolEditFeatures")?.addEventListener("click", () => openManager(selectedManagementModelId));
+    el("modelProtocolShared")?.addEventListener("click", () => selectManagementModel(""));
+    document.querySelectorAll("[data-model-protocol-tab]").forEach((button) => button.addEventListener("click", () => {
+      const features = button.dataset.modelProtocolTab === "features";
+      el("modelProtocolProtocols").hidden = features;
+      el("modelProtocolFeatures").hidden = !features;
+      document.querySelectorAll("[data-model-protocol-tab]").forEach((tab) => tab.setAttribute("aria-selected", String(tab === button)));
+    }));
     window.addEventListener("platform-workspace-change", (event) => {
-      if (event.detail?.workspace === "model-management") void load();
+      if (["model-management", "protocol-management", "model-protocol-management"].includes(event.detail?.workspace)) void load();
     });
+    window.addEventListener("model-protocol-refresh", () => void load());
+    window.addEventListener("protocol-catalog-changed", () => void loadProtocolCatalog());
     fields.closeDialog.addEventListener("click", closeManager);
     fields.cancelDialog.addEventListener("click", closeManager);
     fields.dialog.addEventListener("click", (event) => {
@@ -170,15 +187,18 @@ export function createDeviceProfileManager({
   }
 
   async function load() {
+    const requestId = ++profileLoadRequestId;
     try {
       const response = await fetch("/api/device-profiles");
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const catalog = normalizeProfileCatalog(await response.json());
+      if (requestId !== profileLoadRequestId) return;
       profiles = catalog.profiles;
       templates = catalog.templates;
       capabilityCatalog = catalog.capabilityCatalog;
       loadError = "";
     } catch (error) {
+      if (requestId !== profileLoadRequestId) return;
       profiles = [];
       templates = [];
       capabilityCatalog = { groups: [], capabilities: [] };
@@ -188,6 +208,7 @@ export function createDeviceProfileManager({
     }
     renderSelectors();
     await loadProtocolCatalog();
+    if (requestId !== profileLoadRequestId) return;
     renderProtocolBindings();
     renderManagementList();
     updateAutomationModeUi();
@@ -269,13 +290,17 @@ export function createDeviceProfileManager({
   function renderManagementList() {
     if (!fields.pageList) return;
     fields.pageList.replaceChildren();
-    const entries = profileEditorEntries(profiles);
-    fields.pageMessage.textContent = loadError || (entries.length ? `共 ${entries.length} 个型号` : "暂无型号");
+    const nav = modelNavigationState(profiles, selectedManagementModelId, sharedManagementMode);
+    selectedManagementModelId = nav.selectedModelId;
+    sharedManagementMode = nav.sharedMode;
+    const entries = nav.entries;
+    fields.pageMessage.textContent = loadError || (entries.length ? `${entries.length} 个型号` : "暂无型号");
     for (const entry of entries) {
       const profile = entry.editable;
-      const row = document.createElement("div");
-      row.className = "management-row";
-      row.setAttribute("role", "listitem");
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = `model-protocol-nav-item${selectedManagementModelId === profile.modelId ? " active" : ""}`;
+      row.setAttribute("aria-pressed", String(selectedManagementModelId === profile.modelId));
       const name = document.createElement("div");
       name.className = "management-name";
       const title = document.createElement("strong");
@@ -284,36 +309,89 @@ export function createDeviceProfileManager({
       id.textContent = `型号 ${profile.modelId} · ${profile.manufacturerIds?.length
         ? `BLE 广播 ${profile.manufacturerIds.join("、")}` : "BLE 识别未配置"}`;
       name.append(title, id);
-      const protocols = document.createElement("span");
-      const bindings = (protocolCatalog.catalog?.bindings || []).filter((item) => item.modelId === profile.modelId);
-      protocols.textContent = protocolTypes().map(({ id: transport, displayName }) => {
-        const binding = bindings.find((item) => item.reference?.transport === transport)?.reference;
-        if (binding) return `${displayName} ${binding.adapterId} v${binding.version}`;
-        if (transport === "mqtt" && !["001", "002"].includes(profile.modelId)) return "MQTT 未配置";
-        return ["ble", "mqtt"].includes(transport) ? `${displayName} 内置兼容` : `${displayName} 未配置`;
-      }).join(" · ");
-      const status = document.createElement("span");
-      status.className = "management-status";
-      status.textContent = entry.draft
-        ? (entry.published ? "有未发布修改" : "草稿")
-        : "已发布";
-      const actions = document.createElement("div");
-      actions.className = "management-actions";
-      const edit = document.createElement("button");
-      edit.type = "button";
-      edit.textContent = globalThis.SMARTLOCK_CLOUD?.role === "user" ? "查看" : "查看 / 编辑";
-      edit.addEventListener("click", () => openManager(profile.modelId));
-      actions.append(edit);
-      if (entry.published && globalThis.SMARTLOCK_CLOUD?.role !== "user") {
-        const createProtocol = document.createElement("button");
-        createProtocol.type = "button";
-        createProtocol.textContent = "新增协议";
-        createProtocol.addEventListener("click", () => window.dispatchEvent(new CustomEvent("protocol-create-for-model", { detail: { modelId: profile.modelId } })));
-        actions.append(createProtocol);
-      }
-      row.append(name, protocols, status, actions);
+      row.append(name);
+      row.addEventListener("click", () => selectManagementModel(profile.modelId));
       fields.pageList.append(row);
     }
+    el("modelProtocolShared")?.classList.toggle("active", sharedManagementMode);
+    el("modelProtocolShared")?.setAttribute("aria-pressed", String(sharedManagementMode));
+    renderManagementDetails();
+    syncModelProtocolSelection();
+  }
+
+  function syncModelProtocolSelection() {
+    const selection = JSON.stringify({ modelId: selectedManagementModelId, sharedMode: sharedManagementMode });
+    if (selection === lastSelectionEvent) return;
+    lastSelectionEvent = selection;
+    window.dispatchEvent(new CustomEvent("model-protocol-selection-change", {
+      detail: { modelId: selectedManagementModelId, sharedMode: sharedManagementMode },
+    }));
+  }
+
+  function selectManagementModel(modelId) {
+    selectedManagementModelId = modelId;
+    sharedManagementMode = !modelId;
+    if (sharedManagementMode) {
+      el("modelProtocolProtocols").hidden = false;
+      el("modelProtocolFeatures").hidden = true;
+      document.querySelectorAll("[data-model-protocol-tab]").forEach((tab) => {
+        const protocols = tab.dataset.modelProtocolTab === "protocols";
+        tab.setAttribute("aria-selected", String(protocols));
+        if (!protocols) tab.disabled = true;
+        else tab.disabled = false;
+      });
+    }
+    renderManagementList();
+  }
+
+  function renderManagementDetails() {
+    const entry = profileEditorEntries(profiles).find((item) => item.modelId === selectedManagementModelId);
+    const profile = entry?.published || entry?.editable;
+    if (el("modelProtocolHeading")) el("modelProtocolHeading").textContent = sharedManagementMode ? "未分配 / 共享协议" : profile?.displayName || profile?.modelId || "型号与协议管理";
+    const status = sharedManagementMode ? "展示无所属型号的草稿、孤儿草稿和未绑定版本。" : !profile ? "暂无型号，请新增型号。" : `${profile.modelId} · ${entry?.draft && entry?.published ? "有未发布修改" : isPublishedProfile(profile) ? "已发布" : "草稿"}${!isPublishedProfile(profile) ? " · 请先发布型号后再创建或导入协议" : ""}`;
+    if (el("modelProtocolStatus")) el("modelProtocolStatus").textContent = status;
+    document.querySelectorAll("[data-model-protocol-tab]").forEach((tab) => {
+      if (tab.dataset.modelProtocolTab === "features") tab.disabled = sharedManagementMode;
+    });
+    if (el("openDeviceProfilePageDialogHeader")) el("openDeviceProfilePageDialogHeader").hidden = !profile;
+    const root = el("modelProtocolFeatureList");
+    if (!root) return;
+    root.replaceChildren();
+    const blank = profile?.templateSnapshot?.templateId === BLANK_TEMPLATE_ID;
+    const effective = profile?.capabilities || {};
+    const ids = new Set(blank ? [] : Object.keys(effective));
+    const bindings = (protocolCatalog.catalog?.bindings || []).filter((item) => item.modelId === profile?.modelId);
+    const boundFeatureRows = [];
+    for (const binding of bindings) {
+      const protocol = (protocolCatalog.catalog?.published || []).find((item) => item.adapterId === binding.reference?.adapterId
+        && item.transport === binding.reference?.transport && item.version === binding.reference?.version);
+      (protocol?.metadata?.features || []).forEach((feature) => {
+        const id = feature.id || feature.name || feature;
+        const supported = binding.supportedFeatures || {};
+        boundFeatureRows.push({ id, label: feature.label || feature.name || id, transport: binding.reference?.transport || "未知", status: supported[id] || "unknown" });
+      });
+    }
+    const byId = new Map((capabilityCatalog.capabilities || []).map((item) => [item.id, item]));
+    const capabilities = [...ids].map((id) => byId.get(id) || { id, label: id });
+    el("modelProtocolFeatureSummary").textContent = !profile ? "请选择一个型号查看功能。" : !isPublishedProfile(profile) ? "此型号尚未发布，型号能力未生效。" : !capabilities.length ? "暂无有效型号能力记录。" : `${capabilities.length} 项有效型号能力记录`;
+    for (const item of capabilities) {
+      const row = document.createElement("div"); row.className = "management-row"; row.setAttribute("role", "listitem");
+      const title = document.createElement("strong"); title.textContent = item.label || item.id;
+      const status = document.createElement("span"); status.textContent = ({ supported: "型号能力：支持", unsupported: "型号能力：不支持", unknown: "型号能力：待确认" })[effective[item.id]] || "型号能力：待确认";
+      row.append(title, status); root.append(row);
+    }
+    const boundRoot = el("modelProtocolBoundFeatures");
+    boundRoot.replaceChildren();
+    el("modelProtocolBoundFeatureSummary").textContent = boundFeatureRows.length ? `${boundFeatureRows.length} 项绑定协议功能状态` : "暂无绑定协议功能。";
+    for (const feature of boundFeatureRows) {
+      const row = document.createElement("div"); row.className = "management-row"; row.setAttribute("role", "listitem");
+      const title = document.createElement("strong"); title.textContent = feature.label;
+      const source = document.createElement("span"); source.textContent = `协议功能 · ${feature.transport.toUpperCase()}`;
+      const status = document.createElement("span"); status.textContent = ({ supported: "支持", unsupported: "不支持", unknown: "待确认" })[feature.status] || "待确认";
+      row.append(title, source, status); boundRoot.append(row);
+    }
+    el("modelProtocolEditFeatures").hidden = !profile || globalThis.SMARTLOCK_CLOUD?.role === "user";
+    el("modelProtocolEditFeatures").disabled = !profile || globalThis.SMARTLOCK_CLOUD?.role === "user";
   }
 
   function protocolTypes() {
@@ -323,11 +401,15 @@ export function createDeviceProfileManager({
   }
 
   async function loadProtocolCatalog() {
+    const requestId = ++protocolLoadRequestId;
     try {
       const response = await fetch("/api/protocol-catalog");
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      protocolCatalog = await response.json();
+      const payload = await response.json();
+      if (requestId !== protocolLoadRequestId) return;
+      protocolCatalog = payload;
     } catch (error) {
+      if (requestId !== protocolLoadRequestId) return;
       protocolCatalog = { revision: 0, catalog: { published: [], bindings: [] } };
       fields.protocolBindingStatus.textContent = `协议目录加载失败：${error.message || error}`;
     }
@@ -475,6 +557,7 @@ export function createDeviceProfileManager({
       renderCases();
       updateAutomationModeUi();
       updateExecutionUi();
+      window.dispatchEvent(new CustomEvent("protocol-binding-changed"));
     } catch (error) {
       fields.protocolBindingStatus.textContent = `协议版本操作失败：${error.message || error}`;
     }
@@ -926,10 +1009,12 @@ export function createDeviceProfileManager({
       validateDraft(draft);
       await requestApi("/api/device-profiles/drafts", { draft });
       await load();
+      selectManagementModel(draft.modelId);
       fields.editorSelect.value = draft.modelId;
       loadIntoEditor();
       renderProtocolBindings();
       fields.editorStatus.textContent = "草稿已保存，尚未用于自动化执行";
+      window.dispatchEvent(new CustomEvent("profile-catalog-changed"));
     } catch (error) {
       fields.editorStatus.textContent = `保存失败：${error.message || error}`;
     }
@@ -952,11 +1037,13 @@ export function createDeviceProfileManager({
       }
       await requestApi(`/api/device-profiles/${encodeURIComponent(draft.modelId)}/publish`, { draft });
       await load();
+      selectManagementModel(draft.modelId);
       fields.editorSelect.value = draft.modelId;
       loadIntoEditor();
       renderProtocolBindings();
       fields.editorStatus.textContent = `${draft.displayName} 已发布；MQTT 页面现在可以选择此型号`;
       renderCases();
+      window.dispatchEvent(new CustomEvent("profile-catalog-changed"));
     } catch (error) {
       fields.editorStatus.textContent = `发布失败：${error.message || error}`;
     }

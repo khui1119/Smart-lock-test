@@ -7,6 +7,7 @@ export const CAPABILITY_STATES = Object.freeze([
 const CAPABILITY_STATE_SET = new Set(CAPABILITY_STATES);
 const CAPABILITY_OVERRIDE_STATE_SET = new Set(["supported", "unsupported"]);
 const CAPABILITY_FILTER_SET = new Set(["all", "differences", "pending"]);
+const BLANK_TEMPLATE_ID = "BLANK_PROFILE";
 const PUBLISHED_MODEL_ORDER = Object.freeze(["001", "002", "K004", "004_FP"]);
 const DEFAULT_MQTT_FIRMWARE_TARGETS = Object.freeze({
   0: Object.freeze({ label: "主设备", versionKey: "sysInfo.version" }),
@@ -286,7 +287,7 @@ export function compactCapabilityOverrides(template, overrides = {}) {
   return Object.fromEntries(
     Object.entries(normalizeCapabilityMap(overrides))
       .filter(([, status]) => CAPABILITY_OVERRIDE_STATE_SET.has(status))
-      .filter(([capability, status]) => status !== (baseline[capability] || "supported")),
+      .filter(([capability, status]) => status !== (baseline[capability] || "unknown")),
   );
 }
 
@@ -317,7 +318,7 @@ export function capabilityEditorGroups(
   const fallbackGroupId = "other";
   const rows = capabilityIds.map((capabilityId) => {
     const definition = catalogById.get(capabilityId);
-    const baselineStatus = baseline[capabilityId] || "supported";
+    const baselineStatus = baseline[capabilityId] || "unknown";
     const overrideStatus = compactedOverrides[capabilityId] || "";
     const effectiveStatus = overrideStatus || baselineStatus;
     return {
@@ -380,7 +381,7 @@ export function applyCapabilityGroupAction(
       delete next[capability];
       return;
     }
-    if (normalizedAction === (baseline[capability] || "supported")) {
+    if (normalizedAction === (baseline[capability] || "unknown")) {
       delete next[capability];
       return;
     }
@@ -395,7 +396,6 @@ export function capabilityDraftSummary(
   overrides = {},
   preview = null,
 ) {
-  const editor = capabilityEditorGroups(catalog, template, overrides, "all");
   const impactLists = [preview?.caseImpacts, preview?.impacts];
   const providedImpacts = impactLists.find(Array.isArray);
   const directImpactCount = [
@@ -418,9 +418,21 @@ export function capabilityDraftSummary(
         .filter(Boolean),
     ).size
     : directImpactCount === undefined ? null : Number(directImpactCount);
+  if (template?.modelId === BLANK_TEMPLATE_ID) {
+    return {
+      totalCount: 0,
+      inheritedCount: 0,
+      differenceCount: 0,
+      pendingCount: 0,
+      affectedCaseCount,
+    };
+  }
+  const editor = capabilityEditorGroups(catalog, template, overrides, "all");
+  const baseline = normalizeProfile(template).capabilities;
+  const compactedOverrides = compactCapabilityOverrides(template, overrides);
   return {
     totalCount: editor.counts.all,
-    inheritedCount: editor.counts.all - editor.counts.differences,
+    inheritedCount: Object.keys(baseline).filter((id) => !(id in compactedOverrides)).length,
     differenceCount: editor.counts.differences,
     pendingCount: editor.counts.pending,
     affectedCaseCount,

@@ -1,0 +1,109 @@
+import assert from "node:assert/strict";
+
+class Element {
+  constructor(tag = "div") {
+    this.tagName = tag.toUpperCase(); this.children = []; this.listeners = {}; this.attributes = {};
+    this.dataset = {}; this.value = ""; this.textContent = ""; this.hidden = false; this.disabled = false;
+    this.classList = { add() {}, remove() {}, contains: () => false, toggle() {} };
+  }
+  set innerHTML(_value) { this.children = []; this.options = []; }
+  get innerHTML() { return ""; }
+  append(...items) { this.children.push(...items); }
+  appendChild(item) { this.children.push(item); if (item.tagName === "OPTION") this.options.push(item); return item; }
+  add(item) { this.appendChild(item); }
+  replaceChildren(...items) { this.children = items; this.options = items.filter((item) => item.tagName === "OPTION"); }
+  addEventListener(name, callback) { this.listeners[name] = callback; }
+  setAttribute(name, value) { this.attributes[name] = value; }
+  removeAttribute(name) { delete this.attributes[name]; }
+  querySelectorAll() { return []; }
+  closest() { return null; }
+  showModal() { this.open = true; }
+  close() { this.open = false; }
+  focus() {}
+  scrollIntoView() {}
+}
+const nodes = new Map();
+const document = {
+  body: new Element("body"),
+  getElementById(id) { if (!nodes.has(id)) nodes.set(id, new Element()); return nodes.get(id); },
+  querySelectorAll() { return []; },
+  createElement(tag) { return new Element(tag); },
+};
+const listeners = new Map();
+const window = {
+  addEventListener(name, callback) { const list = listeners.get(name) || []; list.push(callback); listeners.set(name, list); },
+  dispatchEvent(event) { for (const callback of listeners.get(event.type) || []) callback(event); return true; },
+  DEVICE_TEST_SET_WORKSPACE() {},
+};
+class CustomEvent { constructor(type, init = {}) { this.type = type; this.detail = init.detail; } }
+globalThis.document = document; globalThis.window = window; globalThis.CustomEvent = CustomEvent;
+globalThis.HTMLSelectElement = Element; globalThis.Option = class extends Element { constructor(text, value) { super("option"); this.textContent = text; this.value = value; } };
+
+const catalogPayload = {
+  revision: 1, drafts: [
+    { draftId: "a-draft", targetModelId: "A", fields: { transport: "mqtt", displayName: "A draft" } },
+    { draftId: "b-draft", targetModelId: "B", fields: { transport: "mqtt", displayName: "B draft" } },
+  ], published: [], bindings: [], protocolTypes: [{ id: "mqtt", displayName: "MQTT" }], builtins: [],
+};
+const profilePayload = { profiles: [
+  { modelId: "A", displayName: "Alpha", lifecycleStatus: "published", profileVersion: "1", capabilities: { lock: "supported" } },
+  { modelId: "B", displayName: "Beta", lifecycleStatus: "published", profileVersion: "1", capabilities: { lock: "unknown" } },
+], templates: [], capabilityCatalog: { groups: [], capabilities: [{ id: "lock", label: "锁" }] } };
+const counts = { profiles: 0, protocols: 0 };
+globalThis.fetch = async (url) => {
+  if (String(url).includes("device-profiles")) { counts.profiles += 1; return { ok: true, json: async () => profilePayload }; }
+  if (String(url).includes("protocol-catalog")) { counts.protocols += 1; return { ok: true, json: async () => ({ revision: catalogPayload.revision, catalog: catalogPayload, builtins: catalogPayload.builtins }) }; }
+  throw new Error(`Unexpected fetch ${url}`);
+};
+
+const { createDeviceProfileManager } = await import("./device-profile-manager.mjs");
+const noop = () => {};
+const manager = createDeviceProfileManager({ state: {}, appendResultRecord: noop, connectedBleDevice: noop, maskBroker: noop, renderCases: noop, setStatus: noop, updateAutomationModeUi: noop });
+manager.bindActions();
+await import("./protocol-manager.mjs");
+await manager.load();
+window.dispatchEvent(new CustomEvent("platform-workspace-change", { detail: { workspace: "model-protocol-management" } }));
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.equal(nodes.get("modelManagementList").children.length, 2);
+assert.equal(nodes.get("modelProtocolHeading").textContent, "Alpha");
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.equal(nodes.get("protocolCatalogList").children[0].children[0].children[0].textContent, "A draft");
+
+nodes.get("modelManagementList").children[1].listeners.click();
+assert.equal(nodes.get("modelProtocolHeading").textContent, "Beta");
+assert.equal(nodes.get("protocolCatalogList").children[0].children[0].children[0].textContent, "B draft");
+
+const beforeProtocolRefresh = counts.protocols;
+window.dispatchEvent(new CustomEvent("protocol-catalog-changed"));
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.ok(counts.protocols > beforeProtocolRefresh, "protocol changes refresh the device-profile manager catalog");
+const beforeProfileRefresh = counts.profiles;
+window.dispatchEvent(new CustomEvent("profile-catalog-changed"));
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.ok(counts.profiles > beforeProfileRefresh, "profile changes refresh the protocol manager model catalog");
+
+// A catalog mutation must preserve the known model IDs used by the shared filter.
+document.getElementById("protocolTypeId").value = "custom";
+document.getElementById("protocolTypeName").value = "Custom";
+await nodes.get("protocolTypeForm").listeners.submit({ preventDefault() {} });
+nodes.get("modelProtocolShared").listeners.click();
+assert.equal(nodes.get("protocolCatalogList").children.length, 1);
+assert.equal(nodes.get("protocolCatalogList").children[0].textContent, "暂无协议记录");
+
+catalogPayload.published = [
+  { adapterId: "mqtt-a", transport: "mqtt", version: "1", metadata: { features: [{ id: "same", label: "MQTT feature" }] } },
+  { adapterId: "ble-a", transport: "ble", version: "1", metadata: { features: [{ id: "same", label: "BLE feature" }] } },
+];
+catalogPayload.bindings = catalogPayload.published.map((item) => ({
+  modelId: "A", reference: { adapterId: item.adapterId, transport: item.transport, version: item.version },
+  supportedFeatures: { same: item.transport === "mqtt" ? "supported" : "unsupported" },
+}));
+await manager.load();
+nodes.get("modelManagementList").children[0].listeners.click();
+const boundRows = nodes.get("modelProtocolBoundFeatures").children;
+assert.equal(boundRows.length, 2);
+assert.deepEqual(boundRows.map((row) => row.children.map((cell) => cell.textContent)), [
+  ["MQTT feature", "协议功能 · MQTT", "支持"],
+  ["BLE feature", "协议功能 · BLE", "不支持"],
+]);
+console.log("Device-profile and protocol manager selection and catalog synchronization checks passed");

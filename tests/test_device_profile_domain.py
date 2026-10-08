@@ -224,7 +224,7 @@ def test_capability_catalog_keeps_backend_groups_labels_and_scopes():
     }
 
 
-def test_capability_editor_defaults_catalog_only_items_to_supported():
+def test_capability_editor_keeps_catalog_only_items_unknown():
     result = run_domain(
         "domain.capabilityEditorGroups("
         "{groups:[{id:'basic',label:'基础'},{id:'ble',label:'蓝牙'}],"
@@ -237,25 +237,26 @@ def test_capability_editor_defaults_catalog_only_items_to_supported():
     )
 
     by_id = {item["id"]: item for item in result["capabilities"]}
-    assert result["counts"] == {"all": 3, "differences": 1, "pending": 1}
+    assert result["counts"] == {"all": 3, "differences": 2, "pending": 1}
     assert by_id["a"]["isDifference"] is True
     assert by_id["b"]["isPending"] is True
-    assert by_id["c"]["baselineStatus"] == "supported"
-    assert by_id["c"]["overrideStatus"] == ""
+    assert by_id["c"]["baselineStatus"] == "unknown"
+    assert by_id["c"]["overrideStatus"] == "supported"
     assert result["groups"][0]["label"] == "基础"
     assert by_id["b"]["scope"] == "ble"
 
 
 def test_default_difference_filter_has_explicit_empty_model():
     result = run_domain(
-        "domain.capabilityEditorGroups("
-        "{groups:[{id:'basic',label:'基础'}],"
-        "capabilities:[{id:'a',group_id:'basic',label:'功能甲'}]},"
-        "{capabilities:{}},{},'differences')"
+        "(() => {const catalog={groups:[{id:'basic',label:'基础'}],"
+        "capabilities:[{id:'a',group_id:'basic',label:'功能甲'}]};"
+        "return [domain.capabilityEditorGroups(catalog,{capabilities:{}},{},'differences'),"
+        "domain.capabilityEditorGroups(catalog,{capabilities:{}},{},'pending')];})()"
     )
 
-    assert result["counts"] == {"all": 1, "differences": 0, "pending": 0}
-    assert result["groups"] == []
+    assert result[0]["counts"] == {"all": 1, "differences": 0, "pending": 1}
+    assert result[0]["groups"] == []
+    assert result[1]["groups"][0]["capabilities"][0]["baselineStatus"] == "unknown"
 
 
 def test_group_actions_and_draft_keep_only_real_template_differences():
@@ -306,3 +307,30 @@ def test_publish_summary_counts_inheritance_pending_and_case_impacts():
         "affectedCaseCount": 2,
     }
     assert result[1]["affectedCaseCount"] is None
+
+
+def test_publish_summary_counts_only_real_baseline_capabilities_as_inherited():
+    result = run_domain(
+        "domain.capabilityDraftSummary({groups:[{id:'g'}],capabilities:["
+        "{id:'baseline',group_id:'g'},{id:'catalog-only',group_id:'g'}]},"
+        "{modelId:'001',capabilities:{baseline:'supported'}},{},null)"
+    )
+    assert result["totalCount"] == 2
+    assert result["inheritedCount"] == 1
+
+
+def test_blank_profile_preview_summary_counts_no_capabilities_but_keeps_affected_cases():
+    result = run_domain(
+        "domain.capabilityDraftSummary({groups:[{id:'g',label:'功能'}],"
+        "capabilities:[{id:'a',group_id:'g',label:'甲'}]},"
+        "{modelId:'BLANK_PROFILE',capabilities:{}},{},"
+        "{caseImpacts:[{caseId:'blocked.case',status:'blocked'}]})"
+    )
+
+    assert result == {
+        "totalCount": 0,
+        "inheritedCount": 0,
+        "differenceCount": 0,
+        "pendingCount": 0,
+        "affectedCaseCount": 1,
+    }
