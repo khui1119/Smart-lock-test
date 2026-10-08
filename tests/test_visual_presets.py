@@ -1130,7 +1130,8 @@ def test_case_list_hides_danger_badge_but_keeps_safety_metadata_controls():
     index_html = (root / "web" / "index.html").read_text(encoding="utf-8")
     assert 'item.dangerous ? \'<em class="danger-tag">危险</em>\'' not in app_js
     assert "item.dangerous" in app_js
-    assert "!item.allowInvalid && !item.dangerous" in app_js
+    assert 'if (mode === "normal") return !item.allowInvalid;' in app_js
+    assert 'if (mode === "safe") return Boolean(item.defaultSelected);' in app_js
     assert 'id="mqttCustomDangerous"' in index_html and 'id="bleCustomDangerous"' in index_html
 
 

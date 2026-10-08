@@ -65,6 +65,7 @@ const state = {
   reportSuite: "",
   presets: {},
   cases: [],
+  caseSelection: { mode: "default", ids: [], protocol: "mqtt", modelId: "" },
   mqttSourcePresets: {},
   mqttSourceCases: [],
   bleSourcePresets: {},
@@ -289,13 +290,16 @@ function bindActions() {
     }, { capture: true });
   });
   fields.protocolSuite.addEventListener("click", () => switchAutomationSuite("protocol"));
-  fields.selectAll.addEventListener("click", () => setCaseSelection(() => true));
-  fields.selectNormal.addEventListener("click", () => setCaseSelection((item) => !item.allowInvalid && !item.dangerous));
-  fields.selectAbnormal.addEventListener("click", () => setCaseSelection((item) => item.allowInvalid && !item.dangerous));
-  fields.selectAllSafe.addEventListener("click", () => setCaseSelection((item) => item.defaultSelected));
-  fields.selectNone.addEventListener("click", () => setCaseSelection(() => false));
+  fields.selectAll.addEventListener("click", () => setCaseSelection("all"));
+  fields.selectNormal.addEventListener("click", () => setCaseSelection("normal"));
+  fields.selectAbnormal.addEventListener("click", () => setCaseSelection("abnormal"));
+  fields.selectAllSafe.addEventListener("click", () => setCaseSelection("safe"));
+  fields.selectNone.addEventListener("click", () => setCaseSelection("none"));
   fields.caseList.addEventListener("change", (event) => {
-    if (event.target?.matches?.("[data-case-id]")) updateBleAdvertiseUi();
+    if (event.target?.matches?.("[data-case-id]")) {
+      state.caseSelection = { mode: "custom", ids: selectedCaseIds(), protocol: state.protocol, modelId: state.bleConnectedDevice?.modelId || "" };
+      updateBleAdvertiseUi();
+    }
   });
   fields.bleBindingTargetSn?.addEventListener("input", updateBleAdvertiseUi);
   fields.selectAllReports.addEventListener("click", () => setReportCaseSelection(() => true));
@@ -949,6 +953,13 @@ function updateAutomationModeUi() {
 
 function syncSharedBleConnection(event) {
   const detail = event.detail || {};
+  const previousModelId = state.bleConnectedDevice?.modelId || "";
+  const nextModelId = detail.connected
+    ? detail.matchedDevice?.modelId || detail.profile?.modelId || ""
+    : "";
+  if (state.protocol === "ble" && previousModelId !== nextModelId) {
+    state.caseSelection = { mode: "default", ids: [], protocol: "ble", modelId: nextModelId };
+  }
   state.bleSessionId = detail.connected ? String(detail.sessionId || "") : "";
   window.sharedBleSessionId = state.bleSessionId;
   state.bleConnectedDevice = detail.connected ? {
@@ -1267,7 +1278,7 @@ function appendCaseGroups(container, cases, kind, variant) {
       ].filter(Boolean).join("");
       const eligibilityText = eligibility.sendAllowed ? "" : ` · ${eligibility.reasons.join("；")}`;
       row.innerHTML = `
-        <input type="checkbox" ${caseIdAttribute(kind)}="${escapeHtml(item.id)}" ${kind === "case" && item.defaultSelected && eligibility.sendAllowed ? "checked" : ""} ${eligibility.sendAllowed ? "" : "disabled"} />
+        <input type="checkbox" ${caseIdAttribute(kind)}="${escapeHtml(item.id)}" ${kind === "case" && caseShouldBeSelected(item, eligibility.sendAllowed) ? "checked" : ""} ${eligibility.sendAllowed ? "" : "disabled"} />
         <span>
           <strong>${escapeHtml(item.title)}</strong>
           <small>${escapeHtml(item.cmd)} · ${item.direction === "command" ? "平台->设备" : "设备->平台"}${dependencyText}${escapeHtml(eligibilityText)}</small>
@@ -1299,12 +1310,32 @@ function dependencyLabel(item) {
   return ` · 依赖：${titles.join("、")}`;
 }
 
-function setCaseSelection(predicate) {
+function setCaseSelection(mode) {
+  state.caseSelection = { mode, ids: [], protocol: state.protocol, modelId: state.bleConnectedDevice?.modelId || "" };
   document.querySelectorAll("[data-case-id]").forEach((checkbox) => {
     const item = state.cases.find((caseItem) => caseItem.id === checkbox.dataset.caseId);
-    checkbox.checked = !checkbox.disabled && Boolean(item && predicate(item));
+    checkbox.checked = !checkbox.disabled && Boolean(item && caseSelectionMatches(mode, item));
   });
   updateBleAdvertiseUi();
+}
+
+function caseSelectionMatches(mode, item) {
+  const selection = state.caseSelection || { mode: "default", ids: [] };
+  if (selection.protocol && selection.protocol !== state.protocol) mode = "default";
+  if (selection.modelId && state.protocol === "ble" && selection.modelId !== state.bleConnectedDevice?.modelId) {
+    mode = "default";
+  }
+  if (mode === "all") return true;
+  if (mode === "normal") return !item.allowInvalid;
+  if (mode === "abnormal") return Boolean(item.allowInvalid);
+  if (mode === "safe") return Boolean(item.defaultSelected);
+  if (mode === "custom") return selection.ids.includes(item.id);
+  if (mode === "default") return Boolean(item.defaultSelected);
+  return false;
+}
+
+function caseShouldBeSelected(item, sendAllowed) {
+  return Boolean(sendAllowed && caseSelectionMatches(state.caseSelection?.mode || "default", item));
 }
 
 function setReportCaseSelection(predicate) {
@@ -1320,10 +1351,13 @@ function setCategorySelection(category, kind, checked, variant = "all") {
     const id = kind === "report" ? checkbox.dataset.reportCaseId : checkbox.dataset.caseId;
     const item = state.cases.find((caseItem) => caseItem.id === id);
     const matchesVariant = variant === "all" || (variant === "abnormal" ? item?.allowInvalid : !item?.allowInvalid);
-    if (item?.category === category && matchesVariant) {
+    if (!checkbox.disabled && item?.category === category && matchesVariant) {
       checkbox.checked = checked;
     }
   });
+  if (kind === "case") {
+    state.caseSelection = { mode: "custom", ids: selectedCaseIds(), protocol: state.protocol, modelId: state.bleConnectedDevice?.modelId || "" };
+  }
   updateBleAdvertiseUi();
 }
 
@@ -4248,7 +4282,13 @@ function setBusy(busy) {
   fields.startLiveListen.disabled = busy || Boolean(state.liveListenSessionId);
   updateBleConnectionUi();
   document.querySelectorAll("[data-select-category], [data-clear-category], [data-case-id], [data-report-case-id]").forEach((element) => {
-    element.disabled = busy;
+    if (element.matches?.("[data-case-id]")) {
+      const item = state.cases.find((caseItem) => caseItem.id === element.dataset.caseId);
+      const sendAllowed = item && deviceProfileManager.evaluateCase(item).sendAllowed;
+      element.disabled = busy || !sendAllowed;
+    } else {
+      element.disabled = busy;
+    }
   });
 }
 

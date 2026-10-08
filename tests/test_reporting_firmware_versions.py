@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 from automation import reporting
 
@@ -127,8 +128,8 @@ def test_ble_report_headers_keep_empty_firmware_version_fields():
     rendered = reporting.render_html_report(report)
 
     for label in ("前锁固件版本", "后锁固件版本", "WiFi 固件版本"):
-        assert f"- {label}：\n" in markdown
-        assert f"<span>{label}：</span>" in rendered
+        assert f"- {label}：未读取" in markdown
+        assert f"<span>{label}：未读取</span>" in rendered
 
 
 def test_extract_l002_firmware_versions_from_ble_version_queries():
@@ -155,6 +156,59 @@ def test_extract_l002_firmware_versions_from_ble_version_queries():
         "version": "Debug_K002_V20_2.0.26",
         "subVersion1": "L002_DB_V20_2.0.38",
         "subVersion2": "lock_wifi_1.1.20",
+    }
+
+
+def test_ble_firmware_summary_and_individual_subdevice_reads_render_in_all_formats(tmp_path):
+    profile_evidence = {"profile": {"modelId": "002"}}
+    record = {
+        "caseId": "devInfo.queryFirmwareSummary",
+        "profileEvidence": profile_evidence,
+        "received": [{
+            "payload": {
+                "command": "0x01",
+                "status": "0x00",
+                "tlv": [
+                    {"tag": "0x02", "valueText": "main-v2"},
+                    {"tag": "0x08", "valueText": "rear-v8"},
+                    {"tag": "0x09", "valueText": "wifi-v9"},
+                ],
+            },
+        }],
+    }
+    expected = {"version": "main-v2", "subVersion1": "rear-v8", "subVersion2": "wifi-v9"}
+    assert reporting.extract_firmware_versions([record]) == expected
+
+    result = reporting.save_report({"protocol": "ble", "records": [record]}, tmp_path)
+    payload = json.loads(Path(result["json"]).read_text(encoding="utf-8"))
+    markdown = Path(result["markdown"]).read_text(encoding="utf-8")
+    rendered = Path(result["html"]).read_text(encoding="utf-8")
+    assert payload["firmwareVersions"] == expected
+    for label, value in (("前锁固件版本", "main-v2"), ("后锁固件版本", "rear-v8"), ("WiFi 固件版本", "wifi-v9")):
+        assert f"- {label}：{value}" in markdown
+        assert f"<span>{label}：{value}</span>" in rendered
+
+
+def test_ble_individual_main_and_subdevice_reads_can_be_mixed():
+    records = [
+        {
+            "caseId": "devInfo.queryVersion",
+            "profileEvidence": {"profile": {"modelId": "002"}},
+            "received": [{"payload": {"command": "0x01", "status": "0x00", "tlv": [{"tag": "0x02", "valueText": "main"}]}}],
+        },
+        {
+            "caseId": "devInfo.querySubVersion",
+            "profileEvidence": {"profile": {"modelId": "002"}},
+            "received": [{"payload": {"command": "0x01", "status": "0x00", "tlv": [{"tag": "0x08", "valueText": "rear"}]}}],
+        },
+        {
+            "caseId": "devInfo.querySubVersion2",
+            "profileEvidence": {"profile": {"modelId": "002"}},
+            "received": [{"payload": {"command": "0x01", "status": "0x00", "tlv": [{"tag": "0x09", "valueText": "wifi"}]}}],
+        },
+    ]
+    assert reporting.extract_firmware_versions(records) == {
+        "version": "main", "subVersion1": "rear", "subVersion2": "wifi",
     }
 
 

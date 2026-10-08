@@ -162,6 +162,10 @@ def report_firmware_versions(report: dict[str, Any]) -> dict[str, str]:
     return versions
 
 
+def displayed_firmware_version(value: str) -> str:
+    return value or "未读取"
+
+
 def save_report(body: dict[str, Any], report_root: Path | None = None) -> dict[str, Any]:
     records = body.get("records") or []
     summary = body.get("summary") or {}
@@ -218,9 +222,9 @@ def render_markdown_report(report: dict[str, Any]) -> str:
         "",
         f"- 生成时间：{report.get('generatedAt', '')}",
         f"- 测试方案：{report_suite or 'MQTT 协议自动化'}",
-        f"- {firmware_labels['version']}：{firmware_versions['version']}",
-        f"- {firmware_labels['subVersion1']}：{firmware_versions['subVersion1']}",
-        f"- {firmware_labels['subVersion2']}：{firmware_versions['subVersion2']}",
+        f"- {firmware_labels['version']}：{displayed_firmware_version(firmware_versions['version'])}",
+        f"- {firmware_labels['subVersion1']}：{displayed_firmware_version(firmware_versions['subVersion1'])}",
+        f"- {firmware_labels['subVersion2']}：{displayed_firmware_version(firmware_versions['subVersion2'])}",
         f"- 总用例数：{summary.get('total', len(records))}",
         f"- 成功：{summary.get('passed', 0)}",
         f"- 失败：{summary.get('failed', 0)}",
@@ -568,9 +572,9 @@ def render_html_report(report: dict[str, Any]) -> str:
     <section class="summary">
       <span>生成时间：{html_text(report.get('generatedAt', ''))}</span>
       <span>测试方案：{html_text(report_suite or 'MQTT 协议自动化')}</span>
-      <span>{html_text(firmware_labels['version'])}：{html_text(firmware_versions['version'])}</span>
-      <span>{html_text(firmware_labels['subVersion1'])}：{html_text(firmware_versions['subVersion1'])}</span>
-      <span>{html_text(firmware_labels['subVersion2'])}：{html_text(firmware_versions['subVersion2'])}</span>
+      <span>{html_text(firmware_labels['version'])}：{html_text(displayed_firmware_version(firmware_versions['version']))}</span>
+      <span>{html_text(firmware_labels['subVersion1'])}：{html_text(displayed_firmware_version(firmware_versions['subVersion1']))}</span>
+      <span>{html_text(firmware_labels['subVersion2'])}：{html_text(displayed_firmware_version(firmware_versions['subVersion2']))}</span>
       <span>总用例数：{html_text(summary.get('total', len(records)))}</span>
       <span>成功：{html_text(summary.get('passed', 0))}</span>
       <span>失败：{html_text(summary.get('failed', 0))}</span>
@@ -666,9 +670,9 @@ def render_ble_html_report(report: dict[str, Any]) -> str:
     <section class="summary">
       <span>生成时间：{html_text(report.get('generatedAt', ''))}</span>
       <span>测试方案：{html_text(report.get('suite', 'BLE 自动化'))}</span>
-      <span>{html_text(firmware_labels['version'])}：{html_text(firmware_versions['version'])}</span>
-      <span>{html_text(firmware_labels['subVersion1'])}：{html_text(firmware_versions['subVersion1'])}</span>
-      <span>{html_text(firmware_labels['subVersion2'])}：{html_text(firmware_versions['subVersion2'])}</span>
+      <span>{html_text(firmware_labels['version'])}：{html_text(displayed_firmware_version(firmware_versions['version']))}</span>
+      <span>{html_text(firmware_labels['subVersion1'])}：{html_text(displayed_firmware_version(firmware_versions['subVersion1']))}</span>
+      <span>{html_text(firmware_labels['subVersion2'])}：{html_text(displayed_firmware_version(firmware_versions['subVersion2']))}</span>
       <span>总用例数：{html_text(summary.get('total', len(records)))}</span>
       <span>成功：{html_text(summary.get('passed', 0))}</span>
       <span>失败：{html_text(summary.get('failed', 0))}</span>
@@ -694,9 +698,9 @@ def render_ble_markdown_report(report: dict[str, Any]) -> str:
         "",
         f"- 生成时间：{report.get('generatedAt', '')}",
         f"- 测试方案：{report.get('suite', 'BLE 自动化')}",
-        f"- {firmware_labels['version']}：{firmware_versions['version']}",
-        f"- {firmware_labels['subVersion1']}：{firmware_versions['subVersion1']}",
-        f"- {firmware_labels['subVersion2']}：{firmware_versions['subVersion2']}",
+        f"- {firmware_labels['version']}：{displayed_firmware_version(firmware_versions['version'])}",
+        f"- {firmware_labels['subVersion1']}：{displayed_firmware_version(firmware_versions['subVersion1'])}",
+        f"- {firmware_labels['subVersion2']}：{displayed_firmware_version(firmware_versions['subVersion2'])}",
         f"- 总用例数：{summary.get('total', len(records))}",
         f"- 成功：{summary.get('passed', 0)}",
         f"- 失败：{summary.get('failed', 0)}",

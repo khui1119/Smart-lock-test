@@ -44,6 +44,86 @@ for(const protocol of ['mqtt','ble']){
     assert result.returncode == 0, result.stderr
 
 
+def test_ble_bulk_selection_survives_async_002_catalog_render_without_opening_gates():
+    script = r"""
+import fs from 'node:fs';
+import vm from 'node:vm';
+import assert from 'node:assert/strict';
+const source=fs.readFileSync('web/app.js','utf8');
+class Checkbox { constructor(id, disabled=false, checked=false) { this.dataset={caseId:id};this.disabled=disabled;this.checked=checked;this.listeners={}; }
+  matches(selector){return selector==='[data-case-id]';} addEventListener(name,fn){this.listeners[name]=fn;} }
+class Button { constructor(){this.listeners={};this.disabled=false;} addEventListener(name,fn){this.listeners[name]=fn;} click(){if(!this.disabled)this.listeners.click?.({});} }
+let checkboxes=[];const buttons={selectAll:new Button(),selectNormal:new Button(),selectAbnormal:new Button(),selectAllSafe:new Button(),selectNone:new Button()};
+const state={protocol:'ble',cases:[],caseSelection:{mode:'default',ids:[]},bleDevices:[]};
+const caseList={listeners:{},addEventListener(name,fn){this.listeners[name]=fn;}};
+const fields={...buttons,caseList,bleDeviceSelect:{value:''}};
+let releaseLoad;
+const context=vm.createContext({state,fields,window:{},document:{querySelectorAll:selector=>selector==='[data-case-id]'?checkboxes:selector==='[data-case-id]:checked'?checkboxes.filter(item=>item.checked):[]},
+ deviceProfileManager:{setConnectedBleProfile(){},clearConnectedBleProfile(){},evaluateCase:item=>({sendAllowed:!item.blocked,status:item.blocked?'blocked':'allowed'})},
+ upsertBleDevice(){},updateAutomationModeUi(){},updateBleConnectionUi(){},updateBleUpgradeUi(){},updateBleAdvertiseUi(){},
+ loadCases:()=>new Promise(resolve=>{releaseLoad=()=>{state.cases=[
+   {id:'old-normal',category:'设备信息',defaultSelected:true},
+   {id:'new-normal',category:'设备信息',defaultSelected:true},
+   {id:'negative',category:'设备信息',allowInvalid:true},
+   {id:'danger',category:'设备信息',dangerous:true},
+   {id:'blocked',category:'设备信息',blocked:true,defaultSelected:true},
+ ];resolve(true);}}),
+ renderCases(){checkboxes=state.cases.map(item=>new Checkbox(item.id,Boolean(item.blocked),context.caseShouldBeSelected(item,!item.blocked)));},
+});
+for(const name of ['caseSelectionMatches','caseShouldBeSelected','selectedCaseIds','setCaseSelection','setCategorySelection','connectedBleDevice','syncSharedBleConnection']){
+ const start=source.indexOf(`function ${name}(`);const end=source.indexOf('\nfunction ',start+1);vm.runInContext(source.slice(start,end),context);
+}
+const bindingStart=source.indexOf('  fields.selectAll.addEventListener');
+const bindingEnd=source.indexOf('  fields.caseList.addEventListener',bindingStart);
+vm.runInContext(source.slice(bindingStart,bindingEnd),context);
+state.cases=[{id:'old-normal',category:'设备信息',defaultSelected:true}];context.renderCases();
+vm.runInContext("syncSharedBleConnection({detail:{connected:true,sessionId:'sim-session',address:'SIM',profile:{modelId:'002'}}})",context);
+buttons.selectNormal.click();
+assert.deepEqual(checkboxes.filter(item=>item.checked).map(item=>item.dataset.caseId),['old-normal']);
+releaseLoad();await new Promise(resolve=>setTimeout(resolve,0));
+assert.deepEqual(checkboxes.filter(item=>item.checked).map(item=>item.dataset.caseId),['old-normal','new-normal','danger']);
+assert.equal(checkboxes.find(item=>item.dataset.caseId==='blocked').disabled,true);
+assert.equal(checkboxes.find(item=>item.dataset.caseId==='blocked').checked,false);
+buttons.selectAbnormal.click();assert.deepEqual(checkboxes.filter(item=>item.checked).map(item=>item.dataset.caseId),['negative']);
+buttons.selectAllSafe.click();assert.deepEqual(checkboxes.filter(item=>item.checked).map(item=>item.dataset.caseId),['old-normal','new-normal']);
+buttons.selectAll.click();assert.deepEqual(checkboxes.filter(item=>item.checked).map(item=>item.dataset.caseId),['old-normal','new-normal','negative','danger']);
+buttons.selectNone.click();assert.equal(checkboxes.some(item=>item.checked),false);
+context.setCategorySelection('设备信息','case',true,'normal');
+assert.deepEqual(checkboxes.filter(item=>item.checked).map(item=>item.dataset.caseId),['old-normal','new-normal','danger']);
+assert.equal(checkboxes.find(item=>item.dataset.caseId==='blocked').checked,false);
+context.setCategorySelection('设备信息','case',false,'all');assert.equal(checkboxes.some(item=>item.checked),false);
+const changeStart=source.indexOf('  fields.caseList.addEventListener');
+const changeEnd=source.indexOf('  fields.bleBindingTargetSn?.addEventListener',changeStart);
+vm.runInContext(source.slice(changeStart,changeEnd),context);
+checkboxes.find(item=>item.dataset.caseId==='old-normal').checked=true;
+caseList.listeners.change({target:checkboxes.find(item=>item.dataset.caseId==='old-normal')});
+context.renderCases();assert.deepEqual(checkboxes.filter(item=>item.checked).map(item=>item.dataset.caseId),['old-normal']);
+vm.runInContext("syncSharedBleConnection({detail:{connected:true,sessionId:'sim-session-2',address:'SIM2',profile:{modelId:'001'}}})",context);
+assert.equal(state.caseSelection.mode,'default');
+state.protocol='mqtt';state.cases=[{id:'mqtt-default',defaultSelected:true}];context.renderCases();
+assert.deepEqual(checkboxes.filter(item=>item.checked).map(item=>item.dataset.caseId),['mqtt-default']);
+""";
+    result = subprocess.run(['node', '--input-type=module', '--eval', script], cwd=ROOT, capture_output=True, text=True, encoding='utf-8')
+    assert result.returncode == 0, result.stderr
+
+
+def test_set_busy_does_not_reenable_capability_blocked_cases():
+    script = r"""
+import fs from 'node:fs';import vm from 'node:vm';import assert from 'node:assert/strict';
+const source=fs.readFileSync('web/app.js','utf8');
+const make=()=>({disabled:false,value:'',classList:{toggle(){}}});
+const fields={};for(const name of ['stopRun','runSelected','exportReport','clearReport','selectAll','selectNormal','selectAbnormal','selectAllSafe','selectNone','protocolSuite','mqttOpenCustomCaseDialog','bleOpenCustomCaseDialog','mqttDeleteCase','mqttDeleteCaseSelect','mqttRestoreCase','mqttRestoreCaseSelect','startLiveListen']) fields[name]=make();
+const boxes=[{dataset:{caseId:'allowed'},disabled:false,matches:()=>true},{dataset:{caseId:'blocked'},disabled:true,matches:()=>true}];
+const state={cases:[{id:'allowed'},{id:'blocked'}],running:false,liveListenSessionId:'',protocol:'ble'};
+const context=vm.createContext({state,fields,document:{querySelectorAll:()=>boxes},deviceProfileManager:{setBusy(){},evaluateCase:item=>({sendAllowed:item.id==='allowed'})},updateBleConnectionUi(){}});
+const start=source.indexOf('function setBusy('),end=source.indexOf('\nfunction ',start+1);vm.runInContext(source.slice(start,end),context);
+context.setBusy(true);context.setBusy(false);
+assert.equal(boxes[0].disabled,false);assert.equal(boxes[1].disabled,true);
+""";
+    result = subprocess.run(['node', '--input-type=module', '--eval', script], cwd=ROOT, capture_output=True, text=True, encoding='utf-8')
+    assert result.returncode == 0, result.stderr
+
+
 def test_shared_connection_replays_current_snapshot_for_late_listeners():
     script = r"""
 import fs from 'node:fs';
