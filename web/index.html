@@ -218,12 +218,6 @@
             <button type="button" id="closeDeviceProfileDialog" class="dialog-close" aria-label="关闭型号管理">×</button>
           </header>
           <div class="profile-manager-scroll">
-            <label class="profile-edit-picker">新增或编辑
-              <select id="deviceProfileEditorSelect">
-                <option value="">新增一个型号</option>
-              </select>
-            </label>
-
             <section class="profile-step">
               <div class="profile-step-head">
                 <span class="profile-step-number">1</span>
@@ -245,6 +239,12 @@
               <fieldset class="profile-protocol-types">
                 <legend>协议归属（至少选择一项）</legend>
                 <div id="deviceProfileProtocolTypes" class="profile-protocol-type-options"></div>
+                <fieldset id="deviceProfileProtocolPlans" class="profile-protocol-plans" hidden>
+                  <legend>型号协议（确认发布后创建或绑定）</legend>
+                  <div id="deviceProfileProtocolPlanRows"></div>
+                  <output id="deviceProfileProtocolPlanStatus" role="status" aria-live="polite"></output>
+                  <button type="button" id="retryDeviceProfileProtocolPlans" hidden>重试失败的协议操作</button>
+                </fieldset>
                 <div class="profile-inline-type">
                   <label>新增类型 ID<input id="deviceProfileNewTypeId" maxlength="40" pattern="[A-Za-z][A-Za-z0-9_-]*" autocomplete="off" /></label>
                   <label>显示名称<input id="deviceProfileNewTypeName" maxlength="80" autocomplete="off" /></label>
@@ -271,7 +271,6 @@
               <div class="profile-capability-toolbar">
                 <div>
                   <strong>功能清单</strong>
-                  <p id="deviceProfileCapabilitySummary">选择参考配置后可查看功能。</p>
                 </div>
                 <div class="profile-capability-filters" role="group" aria-label="功能筛选">
                   <button type="button" class="active" data-profile-capability-filter="differences" aria-pressed="true">差异 0</button>
@@ -1210,7 +1209,6 @@
         <div class="case-management-layout protocol-management-layout">
         <aside class="panel case-management-tree protocol-management-tree" aria-label="协议与型号导航">
           <h2>协议 &amp; 型号列表</h2>
-          <button type="button" id="openDeviceProfilePageDialog" class="primary">新增型号</button>
           <div id="modelManagementList" class="model-protocol-nav-list" aria-label="协议与型号列表"></div>
           <p id="modelManagementMessage" class="cloud-list-message" role="status" aria-live="polite"></p>
           <button type="button" id="modelProtocolShared" class="case-tree-unassigned" aria-pressed="false">未关联型号的协议</button>
@@ -1219,8 +1217,9 @@
           <header class="cloud-user-header">
             <div class="model-protocol-current"><span id="modelProtocolContext">当前型号</span><h2 id="modelProtocolHeading">型号与协议管理</h2><p id="modelProtocolStatus"></p></div>
             <div class="cloud-user-header-actions">
-              <button type="button" id="openDeviceProfilePageDialogHeader" class="model-protocol-edit" hidden>查看 / 编辑型号</button>
               <button type="button" id="protocolCatalogRefresh">刷新</button>
+              <button type="button" id="openDeviceProfilePageDialog" class="primary">新增型号</button>
+              <button type="button" id="openDeviceProfilePageDialogHeader" class="model-protocol-edit" hidden>编辑型号</button>
             </div>
           </header>
           <nav class="model-protocol-tabs" aria-label="管理内容"><button type="button" data-model-protocol-tab="protocols" aria-selected="true">协议列表</button><button type="button" data-model-protocol-tab="features" aria-selected="false">功能支持</button></nav>
@@ -1292,6 +1291,7 @@
                 </details>
               </fieldset>
               <div class="cloud-user-header-actions">
+                <button type="button" id="protocolImportIntoDraft" hidden>导入文档到此草稿</button>
                 <button type="submit" id="protocolSaveDraft" disabled>保存草稿</button>
                 <button type="button" id="protocolValidateDraft" disabled>校验草稿</button>
                 <button type="button" id="protocolReviewDraft" class="primary" disabled>审核并确认发布</button>

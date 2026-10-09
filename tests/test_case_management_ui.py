@@ -150,10 +150,10 @@ import fs from "node:fs";import vm from "node:vm";import assert from "node:asser
 const source=fs.readFileSync("web/case-management.mjs","utf8");
 const selectStart=source.indexOf("function selectModel("),selectEnd=source.indexOf("\n}",selectStart)+2;
 const transportStart=source.indexOf("function setTransport("),transportEnd=source.indexOf("\n}",transportStart)+2;
-const context={profiles:JSON.parse(fs.readFileSync(0,"utf8")),transport:"mqtt",modelId:"__unassigned__",page:1,calls:[],updateModelTreeState(){},load(){context.calls.push([context.transport,context.modelId]);}};
+const context={profiles:JSON.parse(fs.readFileSync(0,"utf8")),transport:"mqtt",modelId:"__unassigned__",page:1,collapsedProtocolBranches:new Set(["mqtt","ble"]),calls:[],updateModelTreeState(){},load(){context.calls.push([context.transport,context.modelId]);}};
 vm.createContext(context);vm.runInContext(source.slice(selectStart,selectEnd)+source.slice(transportStart,transportEnd),context);
 context.setTransport("ble");assert.equal(context.modelId,"001");
-context.selectModel("ble","004");context.setTransport("mqtt");assert.equal(context.modelId,"004");
+context.selectModel("ble","004");assert.equal(context.collapsedProtocolBranches.has("ble"),false);assert.equal(context.collapsedProtocolBranches.has("mqtt"),true);context.setTransport("mqtt");assert.equal(context.modelId,"004");
 context.modelId="retired";context.setTransport("ble");assert.equal(context.modelId,"001");
 assert.deepEqual(context.calls.map(([transport,model])=>[transport,model]),[["ble","001"],["ble","004"],["mqtt","004"],["ble","001"]]);
     '''
@@ -163,8 +163,6 @@ assert.deepEqual(context.calls.map(([transport,model])=>[transport,model]),[["bl
 
     management = (root / "web" / "case-management.mjs").read_text(encoding="utf-8")
     styles = (root / "web" / "styles.css").read_text(encoding="utf-8")
-    assert 'parent.setAttribute("aria-expanded", "true")' in management
-    assert "models.hidden =" not in management
     assert 'modelId === "__unassigned__" ? "没有待分配的旧用例或协议草稿。' in management
     assert 'modelId === "__unassigned__" ? !item.modelId : item.modelId === modelId' in management
     assert "#caseManagementList .management-empty { display: grid; min-height: 220px; place-items: center;" in styles

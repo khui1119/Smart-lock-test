@@ -47,17 +47,19 @@ export function createDeviceProfileManager({
     form: el("deviceProfileForm"),
     closeDialog: el("closeDeviceProfileDialog"),
     cancelDialog: el("cancelDeviceProfileDialog"),
-    editorSelect: el("deviceProfileEditorSelect"),
     modelId: el("deviceProfileModelId"),
     displayName: el("deviceProfileDisplayName"),
     protocolTypes: el("deviceProfileProtocolTypes"),
     newProtocolTypeId: el("deviceProfileNewTypeId"),
     newProtocolTypeName: el("deviceProfileNewTypeName"),
     protocolTypeStatus: el("deviceProfileTypeStatus"),
+    protocolPlans: el("deviceProfileProtocolPlans"),
+    protocolPlanRows: el("deviceProfileProtocolPlanRows"),
+    protocolPlanStatus: el("deviceProfileProtocolPlanStatus"),
+    retryProtocolPlans: el("retryDeviceProfileProtocolPlans"),
     template: el("deviceProfileTemplate"),
     manufacturerIds: el("deviceProfileManufacturerIds"),
     capabilities: el("deviceProfileCapabilities"),
-    capabilitySummary: el("deviceProfileCapabilitySummary"),
     capabilityFilters: [...document.querySelectorAll("[data-profile-capability-filter]")],
     protocolBindings: el("deviceProtocolBindingControls"),
     protocolSection: el("deviceProtocolBindings"),
@@ -91,6 +93,14 @@ export function createDeviceProfileManager({
   let selectedManagementModelId = "";
   let selectedManagementTransport = "";
   let sharedManagementMode = false;
+  let editingProfileId = "";
+  let editorReadOnly = false;
+  let creatingModelFlow = false;
+  let publishedInThisFlow = false;
+  let protocolPlanTargetId = "";
+  let protocolPlansBusy = false;
+  let profileActionBusy = false;
+  const protocolPlans = new Map();
   const collapsedManagementGroups = new Set();
   let lastExpandedManagementSelection = "";
   let profileLoadRequestId = 0;
@@ -113,6 +123,7 @@ export function createDeviceProfileManager({
     el("openDeviceProfilePageDialogHeader")?.addEventListener("click", () => openManager(selectedManagementModelId));
     el("modelProtocolEditFeatures")?.addEventListener("click", () => openManager(selectedManagementModelId));
     el("modelProtocolShared")?.addEventListener("click", () => selectManagementModel(""));
+    fields.retryProtocolPlans.addEventListener("click", () => void processProtocolPlans(protocolPlanTargetId, true));
     for (const kind of ["modelFeature", "boundFeature"]) {
       el(`${kind}PageSize`)?.addEventListener("change", (event) => {
         if (kind === "modelFeature") { modelFeaturePageSize = Number(event.target.value) || 20; modelFeaturePage = 1; }
@@ -137,11 +148,6 @@ export function createDeviceProfileManager({
     fields.cancelDialog.addEventListener("click", closeManager);
     fields.dialog.addEventListener("click", (event) => {
       if (event.target === fields.dialog) closeManager();
-    });
-    fields.editorSelect.addEventListener("change", () => {
-      renderSelectors();
-      loadIntoEditor();
-      invalidatePublishReview();
     });
     fields.template.addEventListener("change", () => {
       editorCapabilityOverrides = compactCapabilityOverrides(
@@ -204,7 +210,6 @@ export function createDeviceProfileManager({
     fields.form.addEventListener("input", invalidatePublishReview);
     fields.saveDraft.addEventListener("click", saveDraft);
     fields.publish.addEventListener("click", publishDraft);
-    fields.editorSelect.addEventListener("change", renderProtocolBindings);
     fields.modelId.addEventListener("input", renderProtocolBindings);
   }
 
@@ -251,10 +256,9 @@ export function createDeviceProfileManager({
 
   function renderSelectors() {
     const selectedModelId = fields.mqttProfile.value;
-    const selectedEditorId = fields.editorSelect.value;
     const previousTemplate = selectedTemplate();
     const editingProfile = profileEditorEntries(profiles)
-      .find((entry) => entry.modelId === fields.editorSelect.value)?.editable;
+      .find((entry) => entry.modelId === editingProfileId)?.editable;
     fields.mqttProfile.innerHTML = `<option value="">${loadError ? "型号加载失败，请重启服务" : "请选择型号"}</option>`;
     mqttPublishedProfiles().forEach((profile) => {
       const option = document.createElement("option");
@@ -266,27 +270,12 @@ export function createDeviceProfileManager({
       fields.mqttProfile.value = selectedModelId;
     }
 
-    fields.editorSelect.innerHTML = '<option value="">新增一个型号</option>';
-    profileEditorEntries(profiles).forEach((entry) => {
-      const profile = entry.editable;
-      const option = document.createElement("option");
-      option.value = profile.modelId;
-      option.textContent = entry.draft && entry.published
-        ? `${profile.displayName || profile.modelId}（有未发布修改）`
-        : `${profile.displayName || profile.modelId}（${profile.lifecycleStatus === "published" ? "已发布" : "草稿"}${
-          profile.profileVersion ? `，版本 ${profile.profileVersion}` : ""
-        }）`;
-      fields.editorSelect.appendChild(option);
-    });
-    if ([...fields.editorSelect.options].some((option) => option.value === selectedEditorId)) {
-      fields.editorSelect.value = selectedEditorId;
-    }
-
     const selectedTypes = [...fields.protocolTypes.querySelectorAll("input:checked")].map((input) => input.value);
     const templateSelection = profileTemplateSelection(editingProfile, templates);
     templateChoices = templateSelection.choices.filter((template) => (
       template.modelId === BLANK_TEMPLATE_ID || template.historical
-      || (selectedTypes.length > 0 && selectedTypes.every((type) => effectiveProtocolTypes(template, protocolCatalog.catalog || {}).includes(type)))
+      || (isPublishedProfile(template) && (!selectedTypes.length
+        || selectedTypes.every((type) => effectiveProtocolTypes(template, protocolCatalog.catalog || {}).includes(type))))
     ));
     fields.template.innerHTML = '<option value="">请选择空白型号或已有型号</option>';
     templateChoices.forEach((template) => {
@@ -310,6 +299,175 @@ export function createDeviceProfileManager({
       fields.template.value = selected.historical ? "__historical_template__" : selected.modelId;
     } else if (!editingProfile && !previousTemplate && templates.some((template) => template.modelId === BLANK_TEMPLATE_ID)) {
       fields.template.value = BLANK_TEMPLATE_ID;
+    }
+    renderProtocolPlans();
+  }
+
+  function renderProtocolPlans() {
+    const selectedTypes = [...fields.protocolTypes.querySelectorAll("input:checked")].map((input) => input.value);
+    fields.protocolPlans.hidden = !creatingModelFlow || !selectedTypes.length;
+    fields.protocolPlanRows.replaceChildren();
+    if (!creatingModelFlow) return;
+    for (const transport of selectedTypes) {
+      const plan = protocolPlans.get(transport) || { transport, action: "later", reference: "", displayName: "", version: "", status: "pending" };
+      const group = document.createElement("fieldset");
+      const legend = document.createElement("legend");
+      legend.textContent = protocolTypes().find((type) => type.id === transport)?.displayName || transport.toUpperCase();
+      const action = document.createElement("select");
+      action.setAttribute("aria-label", `${legend.textContent}协议计划`);
+      for (const [value, label] of [["later", "稍后设置"], ["bind", "选择已发布协议版本"], ["create", "新建协议草稿"]]) {
+        const option = document.createElement("option"); option.value = value; option.textContent = label; action.append(option);
+      }
+      action.value = plan.action;
+      const existing = document.createElement("select");
+      existing.setAttribute("aria-label", `${legend.textContent}已发布协议版本`);
+      const empty = document.createElement("option"); empty.value = ""; empty.textContent = "请选择已发布版本"; existing.append(empty);
+      (protocolCatalog.catalog?.published || []).filter((item) => item.transport === transport).forEach((item) => {
+        const option = document.createElement("option");
+        option.value = JSON.stringify({ kind: "published", transport: item.transport, adapterId: item.adapterId, version: item.version });
+        option.textContent = `${item.metadata?.displayName || item.adapterId} · v${item.version}`;
+        existing.append(option);
+      });
+      existing.value = plan.reference || "";
+      existing.hidden = plan.action !== "bind";
+      const newFields = document.createElement("div");
+      newFields.className = "profile-field-grid";
+      newFields.hidden = plan.action !== "create";
+      const name = document.createElement("input"); name.maxLength = 80; name.value = plan.displayName || ""; name.placeholder = "协议名称（可选）"; name.setAttribute("aria-label", `${legend.textContent}协议名称`);
+      const version = document.createElement("input"); version.maxLength = 40; version.value = plan.version || ""; version.placeholder = "版本（可选）"; version.setAttribute("aria-label", `${legend.textContent}协议版本`);
+      const nameLabel = document.createElement("label"); nameLabel.textContent = "协议名称（可选）"; nameLabel.append(name);
+      const versionLabel = document.createElement("label"); versionLabel.textContent = "协议版本（可选）"; versionLabel.append(version);
+      newFields.append(nameLabel, versionLabel);
+      const builtin = (protocolCatalog.builtins || []).filter((item) => item.transport === transport);
+      group.append(legend, action, existing, newFields);
+      if (builtin.length) {
+        const note = document.createElement("small");
+        note.textContent = `内置协议：${builtin.map((item) => item.displayName || item.protocolId).join("、")}；随基础型号使用`;
+        group.append(note);
+      }
+      const status = document.createElement("small");
+      status.textContent = plan.status === "done" ? (plan.action === "create" ? "空白草稿已创建，待审核发布" : "已完成") : plan.status === "failed" ? `失败：${plan.error || "操作失败"}` : "";
+      group.append(status);
+      action.disabled = existing.disabled = name.disabled = version.disabled = protocolPlansBusy || profileActionBusy || publishedInThisFlow || editorReadOnly;
+      const savePlan = () => {
+        const displayName = name.value.trim();
+        const selectedAction = action.value;
+        const sourceReference = plan.action === selectedAction && plan.displayName === displayName && plan.version === version.value.trim()
+          ? plan.sourceReference : "";
+        protocolPlans.set(transport, { transport, action: selectedAction, reference: existing.value, displayName, version: version.value.trim(), sourceReference, status: "pending" });
+        existing.hidden = action.value !== "bind";
+        newFields.hidden = action.value !== "create";
+        updateProtocolPlanStatus();
+        invalidatePublishReview();
+      };
+      action.addEventListener("change", savePlan);
+      existing.addEventListener("change", savePlan);
+      name.addEventListener("input", savePlan);
+      version.addEventListener("input", savePlan);
+      fields.protocolPlanRows.append(group);
+    }
+    updateProtocolPlanStatus();
+  }
+
+  function updateProtocolPlanStatus() {
+    const failed = [...protocolPlans.values()].filter((plan) => plan.status === "failed");
+    fields.retryProtocolPlans.hidden = !failed.length || protocolPlansBusy;
+    fields.retryProtocolPlans.disabled = protocolPlansBusy;
+    if (protocolPlansBusy) fields.protocolPlanStatus.textContent = "正在处理协议计划…";
+    else if (failed.length) fields.protocolPlanStatus.textContent = `型号已发布；${failed.map((plan) => `${plan.transport.toUpperCase()}协议操作失败`).join("、")}。可重试失败项。`;
+    else if (publishedInThisFlow) fields.protocolPlanStatus.textContent = "型号已发布；协议选择已处理。新建的协议草稿仍需人工审核并发布。";
+    else fields.protocolPlanStatus.textContent = "保存型号草稿不会执行这些计划；仅在型号确认发布成功后创建或绑定协议。";
+  }
+
+  function setPlanInputsDisabled(disabled) {
+    fields.protocolTypes.querySelectorAll("input").forEach((input) => { input.disabled = disabled || editorReadOnly || publishedInThisFlow; });
+    fields.protocolPlanRows.querySelectorAll("select, input").forEach((input) => { input.disabled = disabled || editorReadOnly || publishedInThisFlow; });
+  }
+
+  async function protocolCatalogMutation(action, body) {
+    const response = await fetch(`/api/protocol-catalog/${action}`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...body, revision: protocolCatalog.revision }),
+    });
+    const payload = await response.json();
+    if (!response.ok || payload?.ok === false) throw new Error(payload?.error || `HTTP ${response.status}`);
+    protocolCatalog = payload;
+    await loadProtocolCatalog();
+    return payload;
+  }
+
+  function matchingPlannedDraft(plan, targetModelId, sourceReference) {
+    return (protocolCatalog.catalog?.drafts || []).filter((draft) => draft.targetModelId === targetModelId
+      && draft.sourceReference === sourceReference
+      && draft.fields?.adapterId === ""
+      && draft.fields?.transport === plan.transport
+      && draft.fields?.displayName === plan.displayName
+      && draft.fields?.version === plan.version);
+  }
+
+  async function processProtocolPlans(targetModelId, failedOnly = false) {
+    if (!targetModelId || protocolPlansBusy) return;
+    const selectedTypes = new Set([...fields.protocolTypes.querySelectorAll("input:checked")].map((input) => input.value));
+    const pending = [...protocolPlans.values()].filter((plan) => selectedTypes.has(plan.transport)
+      && plan.action !== "later" && (failedOnly ? plan.status === "failed" : plan.status !== "done"));
+    if (!pending.length) { updateProtocolPlanStatus(); return; }
+    protocolPlansBusy = true;
+    renderProtocolPlans();
+    try {
+      for (const plan of pending) {
+        plan.status = "running"; plan.error = ""; protocolPlans.set(plan.transport, plan); renderProtocolPlans();
+        try {
+          if (plan.action === "bind") {
+            const reference = JSON.parse(plan.reference || "null");
+            const valid = (protocolCatalog.catalog?.published || []).some((item) => item.transport === plan.transport
+              && item.adapterId === reference?.adapterId && item.version === reference?.version);
+            if (reference?.kind !== "published" || !valid) throw new Error("所选协议版本已不在已发布目录中，请刷新后重新选择");
+            try {
+              await protocolCatalogMutation("bind", { modelId: targetModelId, transport: plan.transport, reference });
+              plan.status = "done";
+            } catch (error) {
+              await loadProtocolCatalog();
+              const matches = (protocolCatalog.catalog?.bindings || []).filter((item) => item.modelId === targetModelId
+                && item.reference?.transport === plan.transport
+                && item.reference?.adapterId === reference.adapterId
+                && item.reference?.version === reference.version);
+              if (matches.length === 1) plan.status = "done";
+              else throw error;
+            }
+          } else {
+            const sourceReference = plan.sourceReference || (() => {
+              const unique = Math.random().toString(36).slice(2, 10);
+              const key = `${targetModelId}:${plan.transport}:${(plan.displayName || `未命名-${plan.transport}`).slice(0, 30)}:${unique}`.slice(0, 159);
+              plan.sourceReference = key;
+              protocolPlans.set(plan.transport, plan);
+              return key;
+            })();
+            try {
+              await protocolCatalogMutation("import", {
+                targetModelId, sourceReference,
+                fields: { adapterId: "", transport: plan.transport, displayName: plan.displayName, version: plan.version, requestSchema: {}, responseSchema: {} },
+                fieldEvidence: {}, examples: [],
+              });
+            } catch (error) {
+              await loadProtocolCatalog();
+              const matches = matchingPlannedDraft(plan, targetModelId, sourceReference);
+              if (matches.length === 1) plan.status = "done";
+              else throw new Error(matches.length > 1 ? "找到多个同名草稿，未自动重复创建" : error.message || error);
+            }
+            if (plan.status !== "done") plan.status = "done";
+          }
+        } catch (error) {
+          plan.status = "failed";
+          plan.error = error.message || String(error);
+        }
+        protocolPlans.set(plan.transport, plan);
+        renderProtocolPlans();
+      }
+    } finally {
+      protocolPlansBusy = false;
+      renderProtocolPlans();
+      window.dispatchEvent(new CustomEvent("protocol-catalog-changed"));
+      window.dispatchEvent(new CustomEvent("model-protocol-refresh"));
     }
   }
 
@@ -418,7 +576,7 @@ export function createDeviceProfileManager({
     });
     if (el("openDeviceProfilePageDialogHeader")) {
       el("openDeviceProfilePageDialogHeader").hidden = !profile;
-      el("openDeviceProfilePageDialogHeader").textContent = globalThis.SMARTLOCK_CLOUD?.role === "user" ? "查看型号" : "查看 / 编辑型号";
+      el("openDeviceProfilePageDialogHeader").textContent = globalThis.SMARTLOCK_CLOUD?.role === "user" ? "查看型号" : "编辑型号";
     }
     const root = el("modelProtocolFeatureList");
     if (!root) return;
@@ -503,6 +661,7 @@ export function createDeviceProfileManager({
       input.type = "checkbox";
       input.value = type.id;
       input.checked = selected.includes(type.id);
+      input.disabled = profileActionBusy || publishedInThisFlow || editorReadOnly;
       const text = document.createElement("span");
       text.textContent = type.displayName || type.id;
       label.append(input, text);
@@ -520,6 +679,7 @@ export function createDeviceProfileManager({
       protocolCatalog = payload;
       const selectedTypes = [...fields.protocolTypes.querySelectorAll("input:checked")].map((input) => input.value);
       renderProtocolTypeChoices(selectedTypes);
+      renderProtocolPlans();
     } catch (error) {
       if (requestId !== protocolLoadRequestId) return;
       protocolCatalog = { revision: 0, catalog: { published: [], bindings: [] } };
@@ -805,19 +965,49 @@ export function createDeviceProfileManager({
   }
 
   function openManager(modelId = "") {
+    if (profileActionBusy || protocolPlansBusy) {
+      setStatus("型号或协议计划正在保存，请稍后再打开型号管理。", "warn");
+      return;
+    }
     if (state.running || state.liveListenSessionId) {
       setStatus("请先停止当前任务再管理型号", "warn");
       return;
     }
-    fields.editorSelect.value = modelId;
+    creatingModelFlow = !modelId;
+    publishedInThisFlow = false;
+    protocolPlanTargetId = "";
+    protocolPlans.clear();
+    fields.protocolPlanStatus.textContent = "";
+    fields.retryProtocolPlans.hidden = true;
+    editingProfileId = modelId;
+    editorReadOnly = Boolean(modelId && globalThis.SMARTLOCK_CLOUD?.role === "user");
     if (modelId) loadIntoEditor();
     else resetEditor();
+    el("deviceProfileDialogTitle").textContent = modelId ? (editorReadOnly ? "查看型号" : "编辑型号") : "新增型号";
+    setEditorReadOnly(editorReadOnly);
     fields.dialog.showModal();
-    void loadProtocolCatalog().then(renderProtocolBindings);
+    void loadProtocolCatalog().then(() => { renderProtocolBindings(); setEditorReadOnly(editorReadOnly); });
   }
 
   function closeManager() {
     fields.dialog.close();
+  }
+
+  function setEditorReadOnly(readOnly) {
+    fields.form.querySelectorAll("input, select, textarea, button").forEach((control) => {
+      if (control === fields.closeDialog || control === fields.cancelDialog) return;
+      if (readOnly) {
+        if (control.dataset.readOnlyDisabled === undefined) control.dataset.readOnlyDisabled = String(control.disabled);
+        control.disabled = true;
+      } else if (control.dataset.readOnlyDisabled !== undefined) {
+        control.disabled = control.dataset.readOnlyDisabled === "true";
+        delete control.dataset.readOnlyDisabled;
+      }
+    });
+    fields.saveDraft.hidden = readOnly || globalThis.SMARTLOCK_CLOUD?.role === "user";
+    fields.publish.hidden = readOnly || globalThis.SMARTLOCK_CLOUD?.role === "user";
+    fields.saveDraft.disabled = readOnly || profileActionBusy || publishedInThisFlow;
+    fields.publish.disabled = readOnly || profileActionBusy || publishedInThisFlow;
   }
 
   function resetEditor() {
@@ -832,7 +1022,7 @@ export function createDeviceProfileManager({
     fields.capabilities.innerHTML = "";
     editorCapabilityOverrides = {};
     capabilityFilter = "differences";
-    fields.editorSelect.value = "";
+    editingProfileId = "";
     renderSelectors();
     fields.template.value = templates.some((template) => template.modelId === BLANK_TEMPLATE_ID)
       ? BLANK_TEMPLATE_ID : "";
@@ -841,15 +1031,17 @@ export function createDeviceProfileManager({
     fields.preview.textContent = "填写完成后点击“检查并发布”。";
     fields.editorStatus.textContent = loadError || "未保存";
     renderProtocolBindings();
+    setEditorReadOnly(false);
   }
 
   function loadIntoEditor() {
     const profile = profileEditorEntries(profiles)
-      .find((entry) => entry.modelId === fields.editorSelect.value)?.editable;
+      .find((entry) => entry.modelId === editingProfileId)?.editable;
     if (!profile) {
       resetEditor();
       return;
     }
+    editingProfileId = profile.modelId;
     fields.modelId.value = profile.modelId;
     fields.modelId.disabled = true;
     fields.displayName.value = profile.displayName || "";
@@ -886,13 +1078,11 @@ export function createDeviceProfileManager({
     const template = selectedTemplate();
     fields.capabilities.innerHTML = "";
     if (!template) {
-      fields.capabilitySummary.textContent = "选择已有型号后可查看功能。";
       updateCapabilityFilterUi({ all: 0, differences: 0, pending: 0 });
       fields.capabilities.innerHTML = "<p>请先选择空白型号或已有型号。</p>";
       return;
     }
     if (template.modelId === BLANK_TEMPLATE_ID) {
-      fields.capabilitySummary.textContent = "空白型号不继承任何 Capability；发布后仍不能执行设备用例。后续需定义、确认并发布该型号的能力映射，同时接入对应适配器。";
       updateCapabilityFilterUi({ all: 0, differences: 0, pending: 0 });
       fields.capabilities.innerHTML = '<p class="profile-capability-empty">空白型号没有功能声明。</p>';
       editorCapabilityOverrides = {};
@@ -909,9 +1099,6 @@ export function createDeviceProfileManager({
         capability.overrideStatus ? [[capability.id, capability.overrideStatus]] : []
       )),
     );
-    fields.capabilitySummary.textContent = editor.counts.all
-      ? `共 ${editor.counts.all} 项功能；当前 ${editor.counts.differences} 项差异，${editor.counts.pending} 项支持状态待确认。支持声明不代表已通过当前固件实测。`
-      : "服务端暂未提供功能目录，当前基础型号也没有可调整功能。";
     updateCapabilityFilterUi(editor.counts);
     if (!editor.counts.all) {
       fields.capabilities.innerHTML = '<p class="profile-capability-empty">暂无可调整功能。</p>';
@@ -1033,6 +1220,36 @@ export function createDeviceProfileManager({
     if (!draft.templateId || !draft.templateVersion) throw new Error("请选择空白型号或已有型号");
   }
 
+  function validateProtocolPlans() {
+    for (const transport of [...fields.protocolTypes.querySelectorAll("input:checked")].map((input) => input.value)) {
+      const plan = protocolPlans.get(transport);
+      if (plan?.action !== "bind") continue;
+      let reference;
+      try { reference = JSON.parse(plan.reference || "null"); } catch { throw new Error(`${transport.toUpperCase()}协议计划请选择有效的已发布版本`); }
+      if (reference?.kind !== "published" || reference.transport !== transport
+        || !(protocolCatalog.catalog?.published || []).some((item) => item.transport === transport
+          && item.adapterId === reference.adapterId && item.version === reference.version)) {
+        throw new Error(`${transport.toUpperCase()}协议计划请选择当前目录中的已发布版本`);
+      }
+    }
+  }
+
+  function protocolPlanSummary() {
+    return [...fields.protocolTypes.querySelectorAll("input:checked")].map((input) => {
+      const plan = protocolPlans.get(input.value) || { action: "later" };
+      if (plan.action === "bind") {
+        let reference = {};
+        try { reference = JSON.parse(plan.reference || "{}"); } catch { /* validation shows the actionable error */ }
+        const item = (protocolCatalog.catalog?.published || []).find((published) => {
+          return reference.transport === published.transport && reference.adapterId === published.adapterId && reference.version === published.version;
+        });
+        return { transport: input.value, action: "bind", displayName: item?.metadata?.displayName || item?.adapterId || "已选版本", reference: { kind: reference.kind, transport: reference.transport, adapterId: reference.adapterId, version: reference.version } };
+      }
+      if (plan.action === "create") return { transport: input.value, action: "create", displayName: plan.displayName || "", version: plan.version || "" };
+      return { transport: input.value, action: "later" };
+    });
+  }
+
   async function registerInlineProtocolType() {
     const id = fields.newProtocolTypeId.value.trim().toLowerCase();
     const displayName = fields.newProtocolTypeName.value.trim();
@@ -1088,6 +1305,13 @@ export function createDeviceProfileManager({
       `  型号差异：${summary.differenceCount} 项`,
       `  待确认：${summary.pendingCount} 项`,
       `  受影响用例：${summary.affectedCaseCount === null ? "后端暂未提供统计" : `${summary.affectedCaseCount} 条`}`,
+      "",
+      "发布后的协议计划：",
+      ...protocolPlanSummary().map((plan) => plan.action === "bind"
+        ? `  ${plan.transport.toUpperCase()}：绑定 ${plan.displayName} v${plan.reference.version}`
+        : plan.action === "create"
+          ? `  ${plan.transport.toUpperCase()}：新建协议草稿 ${plan.displayName || "（未命名）"}${plan.version ? ` v${plan.version}` : ""}`
+          : `  ${plan.transport.toUpperCase()}：稍后设置`),
       ...differences.map((capability) => (
         `    ${capability.label}：${capabilityStatusLabel(capability.effectiveStatus)}`
       )),
@@ -1149,6 +1373,10 @@ export function createDeviceProfileManager({
   }
 
   async function saveDraft() {
+    if (editorReadOnly || globalThis.SMARTLOCK_CLOUD?.role === "user" || profileActionBusy || publishedInThisFlow) return;
+    profileActionBusy = true;
+    fields.saveDraft.disabled = fields.publish.disabled = true;
+    setPlanInputsDisabled(true);
     try {
       await registerInlineProtocolType();
       const draft = readDraft();
@@ -1156,22 +1384,35 @@ export function createDeviceProfileManager({
       await requestApi("/api/device-profiles/drafts", { draft });
       await load();
       selectManagementModel(draft.modelId);
-      fields.editorSelect.value = draft.modelId;
+      editingProfileId = draft.modelId;
       loadIntoEditor();
       renderProtocolBindings();
-      fields.editorStatus.textContent = "草稿已保存，尚未用于自动化执行";
+      fields.editorStatus.textContent = creatingModelFlow
+        ? "型号草稿已保存；协议选择仍待型号确认发布后创建或绑定。"
+        : "草稿已保存，尚未用于自动化执行";
       window.dispatchEvent(new CustomEvent("profile-catalog-changed"));
     } catch (error) {
       fields.editorStatus.textContent = `保存失败：${error.message || error}`;
+    } finally {
+      profileActionBusy = false;
+      fields.saveDraft.disabled = editorReadOnly || publishedInThisFlow;
+      fields.publish.disabled = editorReadOnly || publishedInThisFlow;
+      setPlanInputsDisabled(false);
     }
   }
 
   async function publishDraft() {
+    if (editorReadOnly || globalThis.SMARTLOCK_CLOUD?.role === "user" || profileActionBusy || publishedInThisFlow) return;
+    profileActionBusy = true;
+    let modelPublishSucceeded = false;
+    fields.saveDraft.disabled = fields.publish.disabled = true;
+    setPlanInputsDisabled(true);
     try {
       await registerInlineProtocolType();
       const draft = readDraft();
       validateDraft(draft);
-      const signature = JSON.stringify(draft);
+      validateProtocolPlans();
+      const signature = JSON.stringify({ draft, protocolPlans: protocolPlanSummary() });
       const preview = await requestApi("/api/device-profiles/preview", { draft });
       renderPreview(preview.preview || preview, draft);
       if (pendingPublishSignature !== signature) {
@@ -1182,17 +1423,37 @@ export function createDeviceProfileManager({
         fields.reviewSection.scrollIntoView({ behavior: "smooth", block: "nearest" });
         return;
       }
+      validateProtocolPlans();
+      if (pendingPublishSignature !== JSON.stringify({ draft, protocolPlans: protocolPlanSummary() })) {
+        invalidatePublishReview();
+        fields.editorStatus.textContent = "型号或协议计划已变化，请重新检查并确认发布。";
+        return;
+      }
       await requestApi(`/api/device-profiles/${encodeURIComponent(draft.modelId)}/publish`, { draft });
+      modelPublishSucceeded = true;
+      const runProtocolPlans = creatingModelFlow;
+      if (runProtocolPlans) {
+        publishedInThisFlow = true;
+        protocolPlanTargetId = draft.modelId;
+      }
       await load();
       selectManagementModel(draft.modelId);
-      fields.editorSelect.value = draft.modelId;
+      editingProfileId = draft.modelId;
       loadIntoEditor();
       renderProtocolBindings();
       fields.editorStatus.textContent = `${draft.displayName} 已发布；MQTT 页面现在可以选择此型号`;
       renderCases();
       window.dispatchEvent(new CustomEvent("profile-catalog-changed"));
+      if (runProtocolPlans) await processProtocolPlans(draft.modelId);
     } catch (error) {
-      fields.editorStatus.textContent = `发布失败：${error.message || error}`;
+      fields.editorStatus.textContent = modelPublishSucceeded || publishedInThisFlow
+        ? `型号已发布；后续刷新或协议操作失败：${error.message || error}`
+        : `发布失败：${error.message || error}`;
+    } finally {
+      profileActionBusy = false;
+      fields.saveDraft.disabled = editorReadOnly || publishedInThisFlow;
+      fields.publish.disabled = editorReadOnly || publishedInThisFlow;
+      setPlanInputsDisabled(false);
     }
   }
 

@@ -13,6 +13,7 @@ let sharedMode = false;
 let catalogRequestId = 0;
 let protocolPage = 1;
 let protocolPageSize = 20;
+let importIntoDraftId = "";
 
 function setStatus(target, message, kind = "") {
   target.textContent = message;
@@ -458,10 +459,11 @@ function selectDraft(draftId) {
   const draft = state.catalog.drafts.find((item) => item.draftId === draftId);
   if (!draft) return;
   state.selectedDraftId = draftId;
+  byId("protocolImportIntoDraft").hidden = readOnly || Boolean(globalThis.SMARTLOCK_CLOUD);
   state.issues = [];
   state.confirmationId = draft.confirmationId || "";
   state.hasValidation = false;
-  byId("protocolEditorHint").textContent = `来源：${draft.sourceReference} · 草稿 ID：${draftId}`;
+  byId("protocolEditorHint").textContent = `来源：${draft.sourceReference}${draft.fields.documentSourceReference ? ` · 导入文档：${draft.fields.documentSourceReference}` : ""} · 草稿 ID：${draftId}`;
   byId("protocolTargetModel").value = draft.targetModelId || "";
   byId("protocolAdapterId").value = draft.fields.adapterId || "";
   byId("protocolTransport").value = draft.fields.transport || "";
@@ -492,6 +494,8 @@ function selectDraft(draftId) {
     byId("protocolEvidenceFields").querySelector(`[data-evidence-conflict="${key}"]`).value = draft.fieldEvidence?.[key]?.conflictDetails || "";
   }
   byId("protocolFields").disabled = readOnly;
+  byId("protocolImportIntoDraft").hidden = readOnly || Boolean(globalThis.SMARTLOCK_CLOUD);
+  byId("protocolImportIntoDraft").disabled = state.busy;
   byId("protocolSaveDraft").disabled = readOnly;
   byId("protocolValidateDraft").disabled = readOnly;
   byId("protocolReviewDraft").disabled = readOnly;
@@ -554,6 +558,8 @@ function editorValue() {
 
 function syncActionButtons() {
   const selected = Boolean(state.selectedDraftId);
+  byId("protocolImportIntoDraft").hidden = !selected || readOnly || Boolean(globalThis.SMARTLOCK_CLOUD);
+  byId("protocolImportIntoDraft").disabled = state.busy;
   byId("protocolPublishDraft").hidden = !state.confirmationId;
   byId("protocolPublishDraft").disabled = readOnly || !selected || !state.confirmationId || !state.hasValidation || state.issues.length > 0 || state.busy;
   for (const id of ["protocolSaveDraft", "protocolValidateDraft", "protocolReviewDraft", "protocolConfirmPublish"]) {
@@ -672,6 +678,7 @@ async function publishDraft() {
     const ref = result.reference;
     state.selectedDraftId = ""; state.confirmationId = ""; state.issues = [];
     byId("protocolFields").disabled = true;
+    byId("protocolImportIntoDraft").hidden = true;
     byId("protocolEditorHint").textContent = "选择一个草稿进行编辑和审核。";
     setStatus(byId("protocolEditorMessage"), `已发布不可变版本：${ref.adapterId} · ${ref.transport} · ${ref.version}`, "ok");
     syncActionButtons();
@@ -709,6 +716,7 @@ async function readSourceFile(file) {
     if (globalThis.SMARTLOCK_CLOUD) throw new Error("云端暂不接收协议文档；请在本机服务导入并审核。");
     const targetModelId = byId("protocolSourceModel").value;
     const transport = byId("protocolSourceTransport").value;
+    const targetDraftId = importIntoDraftId;
     if (!targetModelId) throw new Error("请先选择已发布型号；没有型号时，请先到型号管理新增并发布。");
     if (!transport) throw new Error("请选择协议类型");
     const body = { sourceReference: file.name };
@@ -730,19 +738,35 @@ async function readSourceFile(file) {
     if (detectedTransport && detectedTransport !== transport) throw new Error(`文档识别为 ${detectedTransport.toUpperCase()}，当前选择 ${transport.toUpperCase()}。请核对类型后重新导入。`);
     const { documentPreview, ...importPayload } = extracted;
     importPayload.fields = { ...importPayload.fields, transport };
-    const result = await mutate("import", { ...importPayload, targetModelId });
+    let result;
+    if (targetDraftId) {
+      if (!window.confirm(`将替换当前草稿的字段、证据和示例，并撤销原发布确认。原来源引用“${state.catalog.drafts.find((item) => item.draftId === targetDraftId)?.sourceReference || ""}”保留；导入文件名另行记录。确认替换？`)) {
+        setStatus(byId("protocolSourceStatus"), "已取消替换，草稿未修改；可重新选择文档。", "info");
+        return;
+      }
+      const draft = state.catalog.drafts.find((item) => item.draftId === targetDraftId);
+      if (!draft) throw new Error("目标草稿已不存在，请刷新目录后重试。");
+      importPayload.fields.documentSourceReference = file.name;
+      result = await mutate("edit", { ...importPayload, draftId: targetDraftId, targetModelId: draft.targetModelId || targetModelId });
+    } else {
+      result = await mutate("import", { ...importPayload, targetModelId });
+    }
     byId("protocolLocalPreview").value = extension === "docx" ? documentPreview || "" : body.documentText;
     byId("protocolLocalPreviewPanel").hidden = false;
     byId("protocolSourceReference").value = file.name;
-    state.selectedDraftId = result.draftId;
-    selectDraft(result.draftId);
+    const selectedDraftId = targetDraftId || result.draftId;
+    state.selectedDraftId = selectedDraftId;
+    selectDraft(selectedDraftId);
     byId("protocolSourceDialog").close();
     byId("protocolEditorDialog").showModal();
     showIssues(extracted.issues || []);
-    setStatus(byId("protocolSourceStatus"), "草稿已在本机创建，文档冲突待人工核对。", "ok");
+    setStatus(byId("protocolSourceStatus"), targetDraftId ? "文档内容已写入现有草稿；原来源引用未变，文件名已记录在字段中。" : "草稿已在本机创建，文档冲突待人工核对。", "ok");
     setStatus(byId("protocolEditorMessage"), `已提取 ${extracted.fields.features?.length || 0} 项功能、${extracted.examples.length} 组示例；请核对证据与待确认项。`, "info");
+    importIntoDraftId = "";
   } catch (error) {
     setStatus(byId("protocolSourceStatus"), importErrorMessage(error), "error");
+  } finally {
+    byId("protocolSourceFile").value = "";
   }
 }
 
@@ -752,7 +776,8 @@ byId("protocolDetailX").addEventListener("click", () => byId("protocolDetailDial
 byId("protocolDetailClose").addEventListener("click", () => byId("protocolDetailDialog").close());
 byId("protocolEditorClose").addEventListener("click", () => byId("protocolEditorDialog").close());
 byId("protocolEditorCancel").addEventListener("click", () => byId("protocolEditorDialog").close());
-byId("protocolSourceClose").addEventListener("click", () => byId("protocolSourceDialog").close());
+byId("protocolSourceClose").addEventListener("click", () => { importIntoDraftId = ""; byId("protocolSourceDialog").close(); });
+byId("protocolSourceDialog").addEventListener("close", () => { importIntoDraftId = ""; });
 byId("protocolImportButton").disabled = true;
 byId("protocolCreateDraft").disabled = true;
 byId("protocolSourceFile").disabled = true;
@@ -765,6 +790,7 @@ byId("protocolGoToModels").addEventListener("click", () => {
 if (readOnly || globalThis.SMARTLOCK_CLOUD) byId("protocolSourceStatus").textContent = globalThis.SMARTLOCK_CLOUD
   ? "协议文件只允许在本机服务离线导入。" : "当前账号仅可查看协议目录；导入、编辑和发布需要管理员权限。";
 byId("protocolImportButton").addEventListener("click", () => {
+  importIntoDraftId = "";
   const selected = state.models.find((item) => item.modelId === selectedModelId);
   if (!isPublishedProfile(selected)) return;
   byId("protocolSourceFile").value = "";
@@ -777,7 +803,22 @@ byId("protocolImportButton").addEventListener("click", () => {
   renderModelOptions();
   byId("protocolSourceFile").focus();
 });
+byId("protocolImportIntoDraft").addEventListener("click", () => {
+  const draft = state.catalog.drafts.find((item) => item.draftId === state.selectedDraftId);
+  if (!draft || readOnly || globalThis.SMARTLOCK_CLOUD) return;
+  importIntoDraftId = draft.draftId;
+  byId("protocolSourceFile").value = "";
+  byId("protocolSourceTitle").textContent = "导入文档到当前草稿";
+  byId("protocolSourceFileLabel").hidden = false;
+  byId("protocolManualSourceFields").hidden = true;
+  byId("protocolSourceDialog").showModal();
+  byId("protocolSourceModel").value = draft.targetModelId || "";
+  byId("protocolSourceTransport").value = draft.fields.transport || "";
+  renderModelOptions();
+  byId("protocolSourceFile").focus();
+});
 byId("protocolCreateDraft").addEventListener("click", () => {
+  importIntoDraftId = "";
   const selected = state.models.find((item) => item.modelId === selectedModelId);
   if (!isPublishedProfile(selected)) return;
   byId("protocolSourceTitle").textContent = "新建协议草稿";

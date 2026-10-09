@@ -4,6 +4,7 @@ import json
 import os
 import re
 import tempfile
+import time
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from enum import Enum
@@ -1061,7 +1062,15 @@ def _write_document_atomic(path: Path, document: Mapping[str, Any]) -> None:
             handle.write("\n")
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temporary_name, path)
+        for attempt in range(5):
+            try:
+                os.replace(temporary_name, path)
+                break
+            except PermissionError as error:
+                # Windows readers may briefly prevent replacing a closed file.
+                if getattr(error, "winerror", None) not in {5, 32, 33} or attempt == 4:
+                    raise
+                time.sleep(0.05)
     except Exception:
         try:
             os.unlink(temporary_name)

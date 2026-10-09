@@ -18,7 +18,10 @@ class Element {
   addEventListener(name, callback) { this.listeners[name] = callback; }
   setAttribute(name, value) { this.attributes[name] = value; }
   removeAttribute(name) { delete this.attributes[name]; }
-  querySelectorAll() { return []; }
+  querySelectorAll(selector) {
+    if (selector === "input:checked") return this.children.flatMap((label) => label.children || []).filter((child) => child.tagName === "INPUT" && child.checked);
+    return [];
+  }
   closest() { return null; }
   showModal() { this.open = true; }
   close() { this.open = false; }
@@ -57,7 +60,11 @@ const manyCapabilities = Object.fromEntries(Array.from({ length: 21 }, (_, index
 const profilePayload = { profiles: [
   { modelId: "001", displayName: "Alpha", lifecycleStatus: "published", profileVersion: "1", capabilities: manyCapabilities },
   { modelId: "K004", displayName: "Beta", lifecycleStatus: "published", profileVersion: "1", capabilities: { lock: "unknown" } },
-], templates: [], capabilityCatalog: { groups: [], capabilities: [
+], templates: [
+  { modelId: "MqttBase", displayName: "MQTT base", lifecycleStatus: "published", profileVersion: "1", protocolTypes: ["mqtt"], capabilities: { lock: "supported" } },
+  { modelId: "BleBase", displayName: "BLE base", lifecycleStatus: "published", profileVersion: "1", protocolTypes: ["ble"], capabilities: { lock: "supported" } },
+  { modelId: "BothBase", displayName: "Both base", lifecycleStatus: "published", profileVersion: "1", protocolTypes: ["mqtt", "ble"], capabilities: { lock: "supported" } },
+], capabilityCatalog: { groups: [], capabilities: [
   ...Object.keys(manyCapabilities).map((id) => ({ id, label: id, scope: "shared" })), { id: "lock", label: "锁", scope: "shared" },
 ] } };
 const counts = { profiles: 0, protocols: 0 };
@@ -90,6 +97,14 @@ const rerenderedMqttBranch = nodes.get("modelManagementList").children.find((bra
 assert.equal(rerenderedMqttBranch.children[0].attributes["aria-expanded"], "false", "collapse state survives rerender");
 rerenderedMqttBranch.children[0].listeners.click();
 assert.equal(nodes.get("modelProtocolHeading").textContent, "Alpha");
+assert.ok(nodes.get("deviceProfileTemplate").options.some((option) => option.value === "MqttBase"), "published model bases are offered before protocol types are selected");
+const protocolTypeInputs = nodes.get("deviceProfileProtocolTypes").children.map((label) => label.children[0]);
+protocolTypeInputs.find((input) => input.value === "mqtt").checked = true;
+nodes.get("deviceProfileProtocolTypes").listeners.change();
+assert.deepEqual(nodes.get("deviceProfileTemplate").options.map((option) => option.value).filter(Boolean).sort(), ["BothBase", "MqttBase"]);
+protocolTypeInputs.find((input) => input.value === "ble").checked = true;
+nodes.get("deviceProfileProtocolTypes").listeners.change();
+assert.deepEqual(nodes.get("deviceProfileTemplate").options.map((option) => option.value).filter(Boolean).sort(), ["BothBase"]);
 await new Promise((resolve) => setTimeout(resolve, 0));
 const rowTitle = (row) => row.children[0].children[0].textContent;
 assert.ok(nodes.get("protocolCatalogList").children.some((row) => rowTitle(row) === "A draft"));

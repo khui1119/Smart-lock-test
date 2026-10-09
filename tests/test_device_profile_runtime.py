@@ -752,7 +752,7 @@ def test_device_profile_manager_uses_guided_labels_and_publish_confirmation():
     assert 'data-profile-capability-filter="differences"' in html
     assert 'data-profile-capability-filter="all"' in html
     assert 'data-profile-capability-filter="pending"' in html
-    assert "deviceProfileCapabilitySummary" in html
+    assert "deviceProfileCapabilitySummary" not in html
     assert ">检查并发布</button>" in html
     assert "Device Profile 型号管理" not in html
     assert "Capability 差异" not in html

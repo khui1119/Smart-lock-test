@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from automation import device_profiles
 from automation.capability_catalog import CAPABILITIES
 from automation.device_profiles import (
     CapabilityStatus,
@@ -21,6 +22,60 @@ from automation.device_profiles import (
 
 PROFILE_STORE = Path(__file__).resolve().parent.parent / "profiles" / "device_profiles.json"
 NOW = datetime(2026, 7, 30, 8, 0, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize("winerror", [5, 32, 33])
+def test_atomic_save_retries_temporary_windows_lock(tmp_path, monkeypatch, winerror):
+    target = tmp_path / "profiles.json"
+    target.write_text("original", encoding="utf-8")
+    real_replace = device_profiles.os.replace
+    attempts = []
+    sleeps = []
+
+    def replace(source, destination):
+        attempts.append(source)
+        if len(attempts) < 3:
+            error = PermissionError("temporarily locked")
+            error.winerror = winerror
+            raise error
+        real_replace(source, destination)
+
+    monkeypatch.setattr(device_profiles.os, "replace", replace)
+    monkeypatch.setattr(device_profiles.time, "sleep", sleeps.append)
+    device_profiles._write_document_atomic(target, {"value": "saved"})
+
+    assert __import__("json").loads(target.read_text(encoding="utf-8")) == {"value": "saved"}
+    assert len(attempts) == 3
+    assert sleeps == [0.05, 0.05]
+    assert list(tmp_path.iterdir()) == [target]
+
+
+@pytest.mark.parametrize("winerror, expected_attempts", [(5, 5), (32, 5), (33, 5), (None, 1), (1314, 1)])
+def test_atomic_save_failure_preserves_original_and_cleans_temporary_file(
+    tmp_path, monkeypatch, winerror, expected_attempts
+):
+    target = tmp_path / "profiles.json"
+    target.write_bytes(b"original")
+    attempts = []
+    sleeps = []
+    error = PermissionError("locked or denied")
+    if winerror is not None:
+        error.winerror = winerror
+
+    def replace(source, destination):
+        attempts.append(source)
+        raise error
+
+    monkeypatch.setattr(device_profiles.os, "replace", replace)
+    monkeypatch.setattr(device_profiles.time, "sleep", sleeps.append)
+    with pytest.raises(PermissionError) as caught:
+        device_profiles._write_document_atomic(target, {"value": "saved"})
+
+    assert caught.value is error
+    assert len(attempts) == expected_attempts
+    assert sleeps == [0.05] * (expected_attempts - 1)
+    assert target.read_bytes() == b"original"
+    assert list(tmp_path.iterdir()) == [target]
 
 
 def _copy_catalog(tmp_path: Path) -> DeviceProfileCatalog:

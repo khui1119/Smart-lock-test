@@ -8,6 +8,8 @@ let page = 1;
 let modelId = "";
 let profiles = [];
 let protocolTypes = ["mqtt", "ble"];
+const collapsedProtocolBranches = new Set();
+let previousTreeSelection = "";
 let protocolLabels = { mqtt: "MQTT", ble: "BLE" };
 let protocolCatalog = null;
 let overrides = [];
@@ -184,10 +186,18 @@ function renderModelTree() {
     parent.textContent = protocolLabels[name] || name.toUpperCase();
     parent.classList.toggle("active", transport === name);
     parent.setAttribute("aria-pressed", String(transport === name));
-    parent.setAttribute("aria-expanded", "true");
-    parent.addEventListener("click", () => setTransport(name));
+    const expanded = !collapsedProtocolBranches.has(name);
+    parent.setAttribute("aria-expanded", String(expanded));
     const models = document.createElement("div");
     models.className = "case-tree-children";
+    models.hidden = !expanded;
+    parent.addEventListener("click", () => {
+      if (collapsedProtocolBranches.has(name)) collapsedProtocolBranches.delete(name);
+      else collapsedProtocolBranches.add(name);
+      const isExpanded = !collapsedProtocolBranches.has(name);
+      parent.setAttribute("aria-expanded", String(isExpanded));
+      models.hidden = !isExpanded;
+    });
     const scopedProfiles = profiles.filter((profile) => effectiveProtocolTypes(profile, protocolCatalog?.catalog || {}).includes(name));
     if (!scopedProfiles.length) {
       const empty = document.createElement("span");
@@ -263,6 +273,7 @@ function renderBoundProtocolOptions() {
 function selectModel(protocol, selectedModelId) {
   transport = protocol;
   modelId = selectedModelId;
+  collapsedProtocolBranches.delete(protocol);
   page = 1;
   updateModelTreeState();
   load();
@@ -300,6 +311,9 @@ async function load() {
     }
     protocolTypes = [...new Set(["mqtt", "ble", ...protocolNames.map(([name]) => String(name || "").trim().toLowerCase()).filter(Boolean)])];
     if (modelId !== "__unassigned__" && !profiles.some((profile) => profile.modelId === modelId)) modelId = profiles[0]?.modelId || "__unassigned__";
+    const treeSelection = `${transport}:${modelId}`;
+    if (treeSelection !== previousTreeSelection && modelId !== "__unassigned__") collapsedProtocolBranches.delete(transport);
+    previousTreeSelection = treeSelection;
     updateModelTreeState();
     renderBoundProtocolOptions();
     const [presets, custom, generated, overridePayload] = await Promise.all([
