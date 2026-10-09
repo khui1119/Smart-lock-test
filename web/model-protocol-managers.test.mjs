@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { buildProfileDraft } from "./device-profile-domain.mjs";
+
+assert.deepEqual(buildProfileDraft({ modelId: "N", protocolTypes: ["mqtt", "custom"] }).protocolTypes, ["mqtt", "custom"]);
 
 class Element {
   constructor(tag = "div") {
-    this.tagName = tag.toUpperCase(); this.children = []; this.listeners = {}; this.attributes = {};
+    this.tagName = tag.toUpperCase(); this.children = []; this.options = []; this.listeners = {}; this.attributes = {};
     this.dataset = {}; this.value = ""; this.textContent = ""; this.hidden = false; this.disabled = false;
     this.classList = { add() {}, remove() {}, contains: () => false, toggle() {} };
   }
@@ -47,7 +50,7 @@ const catalogPayload = {
     { draftId: "a-legacy", targetModelId: "001", fields: { transport: "legacy-x", displayName: "Legacy type" } },
     { draftId: "b-draft", targetModelId: "K004", fields: { transport: "mqtt", displayName: "B draft" } },
     { draftId: "unassigned", fields: { transport: "mqtt", displayName: "Shared draft" } },
-  ], published: [], bindings: [], protocolTypes: [{ id: "mqtt", displayName: "MQTT" }],
+  ], published: [], bindings: [], protocolTypes: [{ id: "mqtt", displayName: "MQTT" }, { id: "ble", displayName: "BLE" }],
   builtins: [{ protocolId: "builtin-id", transport: "mqtt", displayName: "Built-in MQTT" }],
 };
 const manyCapabilities = Object.fromEntries(Array.from({ length: 21 }, (_, index) => [`feature-${index}`, index % 2 ? "unknown" : "supported"]));
@@ -55,7 +58,7 @@ const profilePayload = { profiles: [
   { modelId: "001", displayName: "Alpha", lifecycleStatus: "published", profileVersion: "1", capabilities: manyCapabilities },
   { modelId: "K004", displayName: "Beta", lifecycleStatus: "published", profileVersion: "1", capabilities: { lock: "unknown" } },
 ], templates: [], capabilityCatalog: { groups: [], capabilities: [
-  ...Object.keys(manyCapabilities).map((id) => ({ id, label: id })), { id: "lock", label: "锁" },
+  ...Object.keys(manyCapabilities).map((id) => ({ id, label: id, scope: "shared" })), { id: "lock", label: "锁", scope: "shared" },
 ] } };
 const counts = { profiles: 0, protocols: 0 };
 globalThis.fetch = async (url) => {
@@ -72,7 +75,7 @@ await import("./protocol-manager.mjs");
 await manager.load();
 window.dispatchEvent(new CustomEvent("platform-workspace-change", { detail: { workspace: "model-protocol-management" } }));
 await new Promise((resolve) => setTimeout(resolve, 0));
-assert.equal(nodes.get("modelManagementList").children.length, 2);
+assert.equal(nodes.get("modelManagementList").children.filter((item) => item.tagName === "BUTTON").length, 5);
 assert.equal(nodes.get("modelProtocolHeading").textContent, "Alpha");
 await new Promise((resolve) => setTimeout(resolve, 0));
 const rowTitle = (row) => row.children[0].children[0].textContent;
@@ -103,7 +106,7 @@ await manager.load();
 assert.equal(nodes.get("modelFeaturePageNumber").textContent, "第 1 / 1 页");
 assert.equal(nodes.get("modelProtocolFeatureList").children.length, 3);
 
-nodes.get("modelManagementList").children[1].listeners.click();
+nodes.get("modelManagementList").children.find((item) => item.tagName === "BUTTON" && item.children[0].children[0].textContent === "Beta").listeners.click();
 assert.equal(nodes.get("modelProtocolHeading").textContent, "Beta");
 assert.equal(rowTitle(nodes.get("protocolCatalogList").children[0]), "B draft");
 
@@ -116,15 +119,13 @@ window.dispatchEvent(new CustomEvent("profile-catalog-changed"));
 await new Promise((resolve) => setTimeout(resolve, 0));
 assert.ok(counts.profiles > beforeProfileRefresh, "profile changes refresh the protocol manager model catalog");
 
-// A catalog mutation must preserve the known model IDs used by the shared filter.
-document.getElementById("protocolTypeId").value = "custom";
-document.getElementById("protocolTypeName").value = "Custom";
-await nodes.get("protocolTypeForm").listeners.submit({ preventDefault() {} });
+// The shared catalog remains available outside the model branches.
 nodes.get("modelProtocolShared").listeners.click();
 assert.equal(nodes.get("protocolCatalogList").children.length, 1);
 assert.equal(rowTitle(nodes.get("protocolCatalogList").children[0]), "Shared draft");
 
-nodes.get("modelManagementList").children[0].listeners.click();
+nodes.get("modelManagementList").children.find((item) => item.tagName === "BUTTON" && item.dataset.transport === "mqtt"
+  && item.children[0].children[0].textContent === "Alpha").listeners.click();
 const builtinRow = nodes.get("protocolCatalogList").children.find((row) => rowTitle(row) === "Built-in MQTT");
 builtinRow.children[3].children[0].listeners.click();
 assert.equal(nodes.get("protocolDetailDialog").open, true);
@@ -141,11 +142,12 @@ catalogPayload.bindings = catalogPayload.published.map((item) => ({
   supportedFeatures: { same: item.transport === "mqtt" ? "supported" : "unsupported" },
 }));
 await manager.load();
-nodes.get("modelManagementList").children[0].listeners.click();
+nodes.get("modelManagementList").children.find((item) => item.tagName === "BUTTON" && item.dataset.transport === "mqtt"
+  && item.children[0].children[0].textContent === "Alpha").listeners.click();
 const boundRows = nodes.get("modelProtocolBoundFeatures").children;
-assert.equal(boundRows.length, 2);
-assert.deepEqual(boundRows.map((row) => row.children.map((cell) => cell.textContent)), [
-  ["MQTT feature", "协议功能 · MQTT", "支持"],
-  ["BLE feature", "协议功能 · BLE", "不支持"],
-]);
+assert.equal(boundRows.length, 1);
+assert.deepEqual(boundRows.map((row) => row.children.map((cell) => cell.textContent)), [["MQTT feature", "协议功能 · MQTT", "支持"]]);
+nodes.get("modelManagementList").children.find((item) => item.tagName === "BUTTON" && item.dataset.transport === "ble"
+  && item.children[0].children[0].textContent === "Alpha").listeners.click();
+assert.deepEqual(nodes.get("modelProtocolBoundFeatures").children.map((row) => row.children.map((cell) => cell.textContent)), [["BLE feature", "协议功能 · BLE", "不支持"]]);
 console.log("Device-profile and protocol manager selection and catalog synchronization checks passed");

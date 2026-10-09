@@ -48,7 +48,8 @@ def normalize_document(document: Any) -> dict[str, Any]:
     return {"schemaVersion": 1, "revision": revision, "catalog": catalog.to_dict()}
 
 
-def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, model_ids: set[str] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
+def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, model_ids: set[str] | None = None,
+            model_protocol_types: dict[str, tuple[str, ...] | None] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
     """Return updated document and API result; caller controls durable storage."""
     document = normalize_document(document)
     catalog = ProtocolCatalog.from_dict(document["catalog"])
@@ -149,6 +150,12 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, mode
             catalog = bind_version(catalog, model_id, ProtocolReference.from_dict(raw_reference), body.get("supportedFeatures"))
         else:
             catalog = unbind_version(catalog, model_id, str(body.get("transport") or ""))
+    if action in {"bind", "publish"} and model_protocol_types is not None:
+        target = draft.target_model_id if action == "publish" else model_id
+        declared = model_protocol_types.get(target)
+        if declared is not None and any(binding.reference.transport not in declared
+                                        for binding in catalog.bindings if binding.model_id == target):
+            raise CatalogError("协议类型未关联当前型号；请先编辑型号的协议类型")
     updated = {"schemaVersion": 1, "revision": document["revision"] + 1, "catalog": catalog.to_dict()}
     if len(json.dumps(updated, ensure_ascii=False, allow_nan=False).encode("utf-8")) > _MAX_CATALOG_BYTES:
         raise CatalogError("协议目录超过 2 MiB 上限")
@@ -164,10 +171,13 @@ def local_api(action: str, body: dict[str, Any] | None = None, *, path: Path = C
         except (OSError, ValueError) as exc:
             raise CatalogError(f"协议目录读取失败：{exc}") from exc
         model_ids = None
+        model_protocol_types = None
         if action in {"bind", "unbind", "import", "publish", "edit"}:
             from automation.device_profiles import load_device_profile_catalog
-            model_ids = {profile.model_id for profile in load_device_profile_catalog(strict=True).list_published()}
-        updated, response = operate(document, action, body or {}, model_ids=model_ids)
+            profiles = load_device_profile_catalog(strict=True).list_published()
+            model_ids = {profile.model_id for profile in profiles}
+            model_protocol_types = {profile.model_id: profile.protocol_types for profile in profiles}
+        updated, response = operate(document, action, body or {}, model_ids=model_ids, model_protocol_types=model_protocol_types)
         if updated["revision"] != document["revision"]:
             path.parent.mkdir(parents=True, exist_ok=True)
             temporary = path.with_suffix(".tmp")

@@ -1443,6 +1443,16 @@ def ble_case_eligibility(request: dict[str, Any]) -> dict[str, Any]:
             "reasons": [resolution.reason or "广播未识别到有效的已发布型号"],
             "profileEvidence": resolution.to_dict(),
         }
+    declared_types = getattr(resolution.profile, "protocol_types", None)
+    if declared_types is not None and "ble" not in declared_types:
+        return {
+            "status": "blocked", "sendAllowed": False,
+            "modelId": resolution.profile.model_id, "profileVersion": resolution.profile.version,
+            "source": "profile-protocol-types", "manufacturerId": manufacturer_id,
+            "requiredCapabilities": required, "capabilityDecisions": [],
+            "reasons": ["当前型号未关联 BLE 协议类型；未发送设备命令"],
+            "profileEvidence": resolution.to_dict(),
+        }
     if str(case_id).startswith("custom.ble.") and preset.get("modelId") != resolution.profile.model_id:
         return {
             "status": "blocked", "sendAllowed": False, "modelId": resolution.profile.model_id,

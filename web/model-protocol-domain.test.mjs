@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
-import { canCreateProtocolForProfile, modelNavigationState, modelProtocolRows, protocolTargetForProfile } from "./model-protocol-domain.mjs";
+import { canCreateProtocolForProfile, effectiveProtocolTypes, modelNavigationState, modelProtocolRows, protocolTargetForProfile } from "./model-protocol-domain.mjs";
 
 const profiles = [
   { modelId: "A", lifecycleStatus: "published" },
@@ -14,6 +14,16 @@ assert.equal(canCreateProtocolForProfile(profiles[0]), true);
 assert.equal(canCreateProtocolForProfile(profiles[1]), false);
 assert.equal(protocolTargetForProfile(profiles[0]), "A");
 assert.equal(protocolTargetForProfile(profiles[0], true), "");
+assert.deepEqual(effectiveProtocolTypes({ modelId: "001", lifecycleStatus: "published" }).sort(), ["ble", "mqtt"]);
+assert.deepEqual(effectiveProtocolTypes({ modelId: "X", protocolTypes: ["mqtt", "custom"] }, { bindings: [{ modelId: "X", reference: { transport: "ble" } }] }), ["mqtt", "custom"]);
+const grouped = modelNavigationState([
+  { modelId: "001", displayName: "One", lifecycleStatus: "published" },
+  { modelId: "X", displayName: "Custom", lifecycleStatus: "published", protocolTypes: ["mqtt", "custom"] },
+  { modelId: "Z", displayName: "Unassigned", lifecycleStatus: "published" },
+], "", false, { protocolTypes: [{ id: "mqtt", displayName: "MQTT" }, { id: "custom", displayName: "Custom" }] });
+assert.deepEqual(grouped.groups.map((group) => [group.id, group.entries.map((entry) => entry.modelId)]), [
+  ["mqtt", ["X", "001"]], ["custom", ["X"]], ["__unassigned__", ["Z"]],
+]);
 
 const catalog = {
   modelIds: ["A", "B"],
@@ -26,7 +36,8 @@ assert.deepEqual(modelProtocolRows(catalog, [], null, true).map(({ kind, item })
 ]);
 assert.deepEqual(modelProtocolRows(catalog, [], profiles[0]).map(({ kind, item }) => `${kind}:${item.draftId || item.adapterId}`), ["published:bound"]);
 assert.deepEqual(modelProtocolRows(catalog, [], profiles[1]).map(({ kind, item }) => item.draftId), ["B"]);
-assert.deepEqual(modelProtocolRows(catalog, [{ protocolId: "builtin-mqtt", transport: "mqtt" }], profiles[0]).map(({ kind }) => kind), ["published"]);
+const legacy001 = { modelId: "001", lifecycleStatus: "published", protocolTypes: ["mqtt"] };
+assert.deepEqual(modelProtocolRows(catalog, [{ protocolId: "builtin-mqtt", transport: "mqtt" }], legacy001).map(({ kind }) => kind), ["builtin"]);
 
 // Run the real shell controller against a small DOM and verify both legacy routes.
 const ids = ["protocolWorkspace", "consistencyWorkspace", "protocolManagementWorkspace", "caseManagementWorkspace", "wifiPerformanceWorkspace", "blePerformanceWorkspace", "reportAggregateWorkspace", "embeddedBrokerWorkspace", "userManagementWorkspace", "pageTitle", "subtitle", "protocolCaseNavigation"];

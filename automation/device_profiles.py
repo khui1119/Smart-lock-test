@@ -34,6 +34,7 @@ _PROFILE_KEYS = frozenset(
         "updatedAt",
         "publishedAt",
         "actor",
+        "protocolTypes",
     }
 )
 _TEMPLATE_KEYS = frozenset({"templateId", "templateVersion", "capabilities"})
@@ -46,6 +47,7 @@ _DRAFT_INPUT_KEYS = frozenset(
         "version",
         "templateSnapshot",
         "capabilityOverrides",
+        "protocolTypes",
     }
 )
 
@@ -108,9 +110,10 @@ class DeviceProfile:
     updated_at: str
     published_at: str | None
     actor: str
+    protocol_types: tuple[str, ...] | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload = {
             "modelId": self.model_id,
             "displayName": self.display_name,
             "aliases": list(self.aliases),
@@ -131,6 +134,9 @@ class DeviceProfile:
             "publishedAt": self.published_at,
             "actor": self.actor,
         }
+        if self.protocol_types is not None:
+            payload["protocolTypes"] = list(self.protocol_types)
+        return payload
 
 
 @dataclass(frozen=True)
@@ -750,6 +756,16 @@ def _parse_profile(
     published_at = _parse_published_timestamp(
         raw.get("publishedAt"), expected_status, location, errors
     )
+    protocol_types = None
+    if "protocolTypes" in raw:
+        value = raw.get("protocolTypes")
+        if not isinstance(value, list) or not value or any(not isinstance(item, str) or not item.strip() for item in value):
+            errors.append(f"{location}.protocolTypes must be a non-empty array of non-empty strings")
+            protocol_types = ()
+        else:
+            protocol_types = tuple(dict.fromkeys(item.strip() for item in value))
+            if len(protocol_types) != len(value):
+                errors.append(f"{location}.protocolTypes must not contain duplicates")
     if template:
         unexpected_overrides = sorted(set(overrides) - set(template.capabilities))
         if unexpected_overrides:
@@ -793,6 +809,7 @@ def _parse_profile(
         updated_at,
         published_at,
         actor,
+        protocol_types,
     )
 
 

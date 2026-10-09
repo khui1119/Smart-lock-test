@@ -3,13 +3,45 @@ import { profileEditorEntries } from "./device-profile-domain.mjs";
 const MQTT_COMPATIBLE_MODELS = new Set(["001", "002"]);
 const BLE_COMPATIBLE_MODELS = new Set(["001", "002", "K004", "004_FP"]);
 
-export function modelNavigationState(profiles = [], selectedModelId = "", sharedMode = false) {
+export function effectiveProtocolTypes(profile, catalog = {}) {
+  if (Array.isArray(profile?.protocolTypes)) return [...profile.protocolTypes];
+  const types = new Set((catalog.bindings || [])
+    .filter((binding) => binding.modelId === profile?.modelId)
+    .map((binding) => binding.reference?.transport).filter(Boolean));
+  if (profile?.templateSnapshot?.templateId !== "BLANK_PROFILE") {
+    if (MQTT_COMPATIBLE_MODELS.has(profile?.modelId)) { types.add("mqtt"); types.add("ble"); }
+    else if (BLE_COMPATIBLE_MODELS.has(profile?.modelId)) types.add("ble");
+  }
+  (profile?.effectiveProtocolTypes || []).forEach((type) => types.add(type));
+  return [...types];
+}
+
+export function modelNavigationState(profiles = [], selectedModelId = "", sharedMode = false, catalog = {}) {
   const entries = profileEditorEntries(profiles);
-  if (sharedMode) return { entries, selectedModelId: "", sharedMode: true };
+  const navigationTypes = (profile) => {
+    const values = new Set(effectiveProtocolTypes(profile, catalog));
+    (catalog.drafts || []).filter((draft) => draft.targetModelId === profile.modelId)
+      .forEach((draft) => { if (draft.fields?.transport) values.add(draft.fields.transport); });
+    return [...values];
+  };
+  const protocolTypes = [...(catalog.protocolTypes || [{ id: "mqtt", displayName: "MQTT" }, { id: "ble", displayName: "BLE" }])];
+  for (const draft of catalog.drafts || []) {
+    const id = draft.fields?.transport;
+    if (id && !protocolTypes.some((type) => type.id === id)) protocolTypes.push({ id, displayName: id.toUpperCase() });
+  }
+  const groups = protocolTypes
+    .map((type) => ({ ...type, entries: entries.filter((entry) => navigationTypes(entry.editable).includes(type.id)) }))
+    .filter((group) => group.entries.length);
+  const unassigned = entries.filter((entry) => !navigationTypes(entry.editable).length);
+  if (unassigned.length) groups.push({ id: "__unassigned__", displayName: "待分配", entries: unassigned });
+  groups.forEach((group) => group.entries.sort((a, b) => (
+    (a.editable.displayName || a.modelId).localeCompare(b.editable.displayName || b.modelId, "zh-CN", { numeric: true })
+  )));
+  if (sharedMode) return { entries, groups, selectedModelId: "", sharedMode: true };
   const selected = entries.find((entry) => entry.modelId === selectedModelId) || entries[0];
   return selected
-    ? { entries, selectedModelId: selected.modelId, sharedMode: false }
-    : { entries, selectedModelId: "", sharedMode: true };
+    ? { entries, groups, selectedModelId: selected.modelId, sharedMode: false }
+    : { entries, groups, selectedModelId: "", sharedMode: true };
 }
 
 export function isPublishedProfile(profile) {
@@ -33,6 +65,7 @@ export function protocolTargetForProfile(profile, sharedMode = false) {
 export function builtinCompatibility(profile, transport) {
   if (!isPublishedProfile(profile)) return false;
   if (profile.templateSnapshot?.templateId === "BLANK_PROFILE") return false;
+  if (!effectiveProtocolTypes(profile).includes(transport)) return false;
   return transport === "mqtt"
     ? MQTT_COMPATIBLE_MODELS.has(profile.modelId)
     : transport === "ble" && BLE_COMPATIBLE_MODELS.has(profile.modelId);

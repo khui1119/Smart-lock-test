@@ -1,3 +1,7 @@
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
 import pytest
 
 from automation.protocol_catalog import CatalogError
@@ -45,7 +49,7 @@ def test_document_preview_extracts_without_persisting_source(tmp_path):
     assert not path.exists()
 
 
-def test_bind_is_per_published_model_and_can_restore_legacy_fallback():
+def test_bind_is_per_published_model_and_can_restore_legacy_fallback(tmp_path, monkeypatch):
     document = empty_document()
     fields = {"adapterId": "sample", "transport": "ble", "displayName": "Sample", "version": "1",
               "requestSchema": {"type": "object"}, "responseSchema": {"type": "object"}}
@@ -53,6 +57,11 @@ def test_bind_is_per_published_model_and_can_restore_legacy_fallback():
     document, imported = operate(document, "import", {"revision": 0, "targetModelId": "001", "sourceReference": "sample.md", "fields": fields,
                                                       "fieldEvidence": evidence, "examples": [{"request": {}, "expectedResponse": {}}]}, model_ids={"001"})
     document, confirmed = operate(document, "confirm", {"revision": 1, "draftId": imported["draftId"], "confirmed": True})
+    with pytest.raises(CatalogError, match="协议类型未关联"):
+        operate(document, "publish", {"revision": 2, "draftId": imported["draftId"],
+                "confirmationId": confirmed["confirmationId"]}, model_ids={"001"},
+                model_protocol_types={"001": ("mqtt",)})
+    assert document["revision"] == 2 and not document["catalog"]["published"]
     document, published = operate(document, "publish", {"revision": 2, "draftId": imported["draftId"],
                                                         "confirmationId": confirmed["confirmationId"]}, model_ids={"001"})
     unchanged, generated = operate(document, "generate-cases", {"reference": published["reference"]})
@@ -66,7 +75,31 @@ def test_bind_is_per_published_model_and_can_restore_legacy_fallback():
     bind = {"revision": 3, "modelId": "001", "reference": published["reference"]}
     with pytest.raises(CatalogError, match="已发布型号"):
         operate(document, "bind", bind, model_ids={"002"})
-    document, _ = operate(document, "bind", bind, model_ids={"001", "002"})
+    with pytest.raises(CatalogError, match="协议类型未关联"):
+        operate(document, "bind", bind, model_ids={"001"}, model_protocol_types={"001": ("mqtt",)})
+    assert document["revision"] == 3
+    document, _ = operate(document, "bind", bind, model_ids={"001", "002"}, model_protocol_types={"001": ("mqtt", "ble")})
     assert [(item["modelId"], item["reference"]["transport"]) for item in document["catalog"]["bindings"]] == [("001", "ble")]
     document, _ = operate(document, "unbind", {"revision": 4, "modelId": "001", "transport": "ble"}, model_ids={"001"})
     assert not document["catalog"]["bindings"]
+
+    # Both persistence wrappers must enforce declarations, not merely the pure operation.
+    from automation import device_profiles
+    from automation.cloud_content import CloudContent
+    profiles = json.loads((Path(__file__).resolve().parents[1] / "profiles/device_profiles.json").read_text(encoding="utf-8"))
+    for record in profiles["profiles"]:
+        record["published"]["protocolTypes"] = ["mqtt"]
+    restricted = device_profiles.DeviceProfileCatalog.from_document(profiles, strict=True)
+    monkeypatch.setattr(device_profiles, "load_device_profile_catalog", lambda **_: restricted)
+    path = tmp_path / "restricted-protocols.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    before = path.read_bytes()
+    bind["revision"] = document["revision"]
+    with pytest.raises(CatalogError, match="协议类型未关联"):
+        local_api("bind", bind, path=path)
+    assert path.read_bytes() == before
+    writes = []
+    content = SimpleNamespace(get=lambda *_: document, profiles=lambda: profiles, put=lambda *args: writes.append(args))
+    with pytest.raises(CatalogError, match="协议类型未关联"):
+        CloudContent.protocol_api(content, "bind", bind)
+    assert not writes

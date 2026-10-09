@@ -1,4 +1,5 @@
 import { isCaseHidden } from "./case-ownership.mjs";
+import { effectiveProtocolTypes } from "./model-protocol-domain.mjs";
 const byId = (id) => document.getElementById(id);
 let transport = "mqtt";
 let rows = [];
@@ -187,13 +188,14 @@ function renderModelTree() {
     parent.addEventListener("click", () => setTransport(name));
     const models = document.createElement("div");
     models.className = "case-tree-children";
-    if (!profiles.length) {
+    const scopedProfiles = profiles.filter((profile) => effectiveProtocolTypes(profile, protocolCatalog?.catalog || {}).includes(name));
+    if (!scopedProfiles.length) {
       const empty = document.createElement("span");
       empty.className = "case-tree-empty";
       empty.textContent = "暂无已发布型号";
       models.append(empty);
     }
-    for (const profile of [...profiles].sort((a, b) => (a.displayName || a.modelId).localeCompare(b.displayName || b.modelId, "zh-CN", { numeric: true }))) {
+    for (const profile of [...scopedProfiles].sort((a, b) => (a.displayName || a.modelId).localeCompare(b.displayName || b.modelId, "zh-CN", { numeric: true }))) {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "case-model-button";

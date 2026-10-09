@@ -456,6 +456,7 @@ export function buildProfileDraft(values = {}) {
     templateId: text(values.templateId),
     templateVersion: text(values.templateVersion),
     capabilityOverrides: overrides,
+    ...(Array.isArray(values.protocolTypes) ? { protocolTypes: values.protocolTypes.map(text).filter(Boolean) } : {}),
     manufacturerIds: Array.isArray(values.manufacturerIds)
       ? values.manufacturerIds.map(text).filter(Boolean)
       : text(values.manufacturerIds).split(/[,，\s]+/).map(text).filter(Boolean),

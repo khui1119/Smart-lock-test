@@ -2859,7 +2859,7 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
   #protocolSourceDialog .cloud-dialog-form > header { margin: -20px -20px 0; padding: 28px 20px 12px; }
 }
 .cloud-user-panel { display: grid; gap: 20px; padding: 0; overflow: hidden; }
-#protocolManagementWorkspace .cloud-user-panel { grid-template-columns: minmax(0, 1fr); }
+#protocolManagementWorkspace .cloud-user-panel { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .cloud-user-header { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 26px 28px 4px; }
 .cloud-user-header h2 { margin: 4px 0 0; font-size: 24px; }.cloud-user-header p { margin: 6px 0 0; color: var(--muted); }
 .cloud-user-header-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -2911,7 +2911,7 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
 .protocol-list-toolbar h3 { margin: 0 0 8px; font-size: 16px; }
 .protocol-catalog-controls { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: end; gap: 8px; }
 .protocol-catalog-controls label { display: grid; gap: 4px; font-size: 12px; }
-#protocolNameFilterLabel[hidden], #modelFeaturePagination[hidden], #boundFeaturePagination[hidden] { display: none !important; }
+#protocolTypeFilterLabel[hidden], #protocolNameFilterLabel[hidden], #modelFeaturePagination[hidden], #boundFeaturePagination[hidden] { display: none !important; }
 .protocol-catalog-controls select { min-width: 130px; min-height: 38px; font-size: 13px; }
 .protocol-catalog-controls > button { min-height: 38px; white-space: nowrap; font-size: 13px; }
 .protocol-more { position: relative; }
@@ -2956,6 +2956,27 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
 .protocol-management-tree > .protocol-tree-filter { text-align: left; border-color: transparent; background: transparent; }
 .protocol-management-tree > .protocol-tree-filter.active { border-color: #b7d8e5; background: var(--accent-soft); color: var(--accent-dark); }
 .protocol-management-tree .case-tree-parent { font-size: 14px; }
+.model-protocol-type-heading { margin: 12px 10px 2px; font-size: 14px; font-weight: 400; }
+#protocolManagementWorkspace .cloud-user-header { padding: 16px 16px 12px; gap: 12px; }
+#protocolManagementWorkspace .cloud-user-header-actions button { flex: 0 0 auto; width: auto; white-space: nowrap; font-size: 13px; }
+#protocolManagementWorkspace .model-protocol-current h2 { font-size: 18px; }
+#protocolManagementWorkspace .model-protocol-tabs { padding: 0 16px; margin-bottom: 12px; }
+#protocolManagementWorkspace .protocol-list-toolbar { margin: 0 16px 12px; align-items: center; }
+#protocolManagementWorkspace .protocol-list-toolbar h3 { margin: 0; font-size: 14px; font-weight: 400; }
+#protocolManagementWorkspace .case-management-filters { padding: 0 16px 12px; }
+#protocolManagementWorkspace .protocol-row, #protocolManagementWorkspace .protocol-row strong { font-size: 13px; }
+.profile-protocol-types { margin-top: 14px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; min-width: 0; }
+.profile-protocol-types legend { padding: 0 5px; font-size: 14px; }
+.profile-protocol-type-options { display: flex; flex-wrap: wrap; gap: 12px 20px; }
+.profile-protocol-type-options label { display: flex; align-items: center; gap: 8px; }
+.profile-protocol-type-options input[type="checkbox"] { width: 18px; height: 18px; min-height: 0; margin: 0; accent-color: var(--accent); }
+.profile-inline-type { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+.profile-protocol-types > small { display: block; margin-top: 8px; color: var(--muted); }
+@media (max-width: 760px) {
+  #protocolManagementWorkspace .protocol-list-toolbar { display: grid; justify-content: stretch; }
+  #protocolManagementWorkspace .protocol-catalog-controls { justify-content: flex-start; }
+  .profile-inline-type { grid-template-columns: minmax(0, 1fr); }
+}
 .case-management-content { min-width: 0; }
 .case-management-pagination { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 28px; color: var(--muted); font-size: 13px; }
 .case-management-pagination > div { display: flex; align-items: center; gap: 10px; }

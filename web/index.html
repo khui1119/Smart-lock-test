@@ -242,6 +242,16 @@
                   <small>例如：007 指纹版。</small>
                 </label>
               </div>
+              <fieldset class="profile-protocol-types">
+                <legend>协议归属（至少选择一项）</legend>
+                <div id="deviceProfileProtocolTypes" class="profile-protocol-type-options"></div>
+                <div class="profile-inline-type">
+                  <label>新增类型 ID<input id="deviceProfileNewTypeId" maxlength="40" pattern="[A-Za-z][A-Za-z0-9_-]*" autocomplete="off" /></label>
+                  <label>显示名称<input id="deviceProfileNewTypeName" maxlength="80" autocomplete="off" /></label>
+                </div>
+                <small>新类型会先注册，再保存型号。保存失败时保留表单，可修正后重试。</small>
+                <output id="deviceProfileTypeStatus" role="status" aria-live="polite"></output>
+              </fieldset>
             </section>
 
             <section class="profile-step">
@@ -1198,10 +1208,10 @@
 
       <section id="protocolManagementWorkspace" class="cloud-admin-workspace hidden" aria-labelledby="pageTitle">
         <div class="case-management-layout protocol-management-layout">
-        <aside class="panel case-management-tree protocol-management-tree" aria-label="型号导航">
-          <h2>型号列表</h2>
+        <aside class="panel case-management-tree protocol-management-tree" aria-label="协议与型号导航">
+          <h2>协议 &amp; 型号列表</h2>
           <button type="button" id="openDeviceProfilePageDialog" class="primary">新增型号</button>
-          <div id="modelManagementList" class="model-protocol-nav-list" role="list" aria-label="型号列表"></div>
+          <div id="modelManagementList" class="model-protocol-nav-list" role="list" aria-label="协议与型号列表"></div>
           <p id="modelManagementMessage" class="cloud-list-message" role="status" aria-live="polite"></p>
           <button type="button" id="modelProtocolShared" class="model-protocol-nav" aria-pressed="false">未关联型号的协议</button>
         </aside>
@@ -1215,9 +1225,11 @@
           </header>
           <nav class="model-protocol-tabs" aria-label="管理内容"><button type="button" data-model-protocol-tab="protocols" aria-selected="true">协议列表</button><button type="button" data-model-protocol-tab="features" aria-selected="false">功能支持</button></nav>
           <section id="modelProtocolProtocols">
-          <div class="protocol-list-toolbar"><h3 id="protocolCatalogTitle">已关联协议</h3><div class="protocol-catalog-controls"><label>协议类型<select id="protocolTypeFilter" aria-label="协议类型"><option value="all">全部类型</option></select></label><label id="protocolNameFilterLabel" hidden>协议名称<select id="protocolNameFilter" aria-label="协议名称"><option value="all">全部名称</option></select></label><button type="button" id="protocolImportButton" class="primary" aria-describedby="protocolSourceStatus">导入协议文档</button><button type="button" id="protocolCreateDraft">手动新增协议</button><details class="protocol-more"><summary>更多</summary><button type="button" id="protocolAddType">新增协议类型</button></details></div></div>
+          <div class="protocol-list-toolbar"><h3 id="protocolCatalogTitle">已关联协议</h3><div class="protocol-catalog-controls"><label id="protocolTypeFilterLabel" hidden>协议类型<select id="protocolTypeFilter" aria-label="协议类型"><option value="all">全部类型</option></select></label><label id="protocolNameFilterLabel" hidden>协议名称<select id="protocolNameFilter" aria-label="协议名称"><option value="all">全部名称</option></select></label><button type="button" id="protocolImportButton" class="primary" aria-describedby="protocolSourceStatus">导入协议文档</button><button type="button" id="protocolCreateDraft">手动新增协议</button></div></div>
+          <div class="case-management-filters"><label>查找协议<input id="protocolCatalogSearch" type="search" placeholder="名称、来源或协议类型" autocomplete="off" /></label></div>
           <div class="management-list-head protocol-list-head" aria-hidden="true"><span>协议名称</span><span>协议类型</span><span>状态</span><span>操作</span></div>
           <ul id="protocolCatalogList" class="management-list protocol-list" role="list" aria-label="协议目录"></ul>
+          <nav id="protocolCatalogPagination" class="case-management-pagination" aria-label="协议列表分页"><label class="case-management-page-size">每页<select id="protocolCatalogPageSize" aria-label="协议每页条数"><option value="5">5</option><option value="10">10</option><option value="20" selected>20</option><option value="100">100</option></select></label><span id="protocolCatalogPageSummary">共 0 项</span><div><button type="button" id="protocolCatalogPrevious" disabled>上一页</button><span id="protocolCatalogPageNumber">第 1 / 1 页</span><button type="button" id="protocolCatalogNext" disabled>下一页</button></div></nav>
           <p id="protocolCatalogMessage" class="cloud-list-message" role="status" aria-live="polite" aria-atomic="true"></p>
           </section>
           <section id="modelProtocolFeatures" hidden><h3>型号功能</h3><p id="modelProtocolFeatureSummary" class="cloud-list-message"></p><div id="modelProtocolFeatureList" class="management-list" role="list" aria-label="型号功能"></div><nav id="modelFeaturePagination" class="case-management-pagination" aria-label="型号功能分页"><label class="case-management-page-size">每页<select id="modelFeaturePageSize" aria-label="型号功能每页条数"><option value="5">5</option><option value="10">10</option><option value="20" selected>20</option><option value="100">100</option></select></label><span id="modelFeaturePageSummary">共 0 项</span><div><button type="button" id="modelFeaturePrevious" disabled>上一页</button><span id="modelFeaturePageNumber">第 1 / 1 页</span><button type="button" id="modelFeatureNext" disabled>下一页</button></div></nav><h3>协议功能支持</h3><p id="modelProtocolBoundFeatureSummary" class="cloud-list-message"></p><div id="modelProtocolBoundFeatures" class="management-list" role="list" aria-label="协议功能支持"></div><nav id="boundFeaturePagination" class="case-management-pagination" aria-label="协议功能支持分页"><label class="case-management-page-size">每页<select id="boundFeaturePageSize" aria-label="协议功能每页条数"><option value="5">5</option><option value="10">10</option><option value="20" selected>20</option><option value="100">100</option></select></label><span id="boundFeaturePageSummary">共 0 项</span><div><button type="button" id="boundFeaturePrevious" disabled>上一页</button><span id="boundFeaturePageNumber">第 1 / 1 页</span><button type="button" id="boundFeatureNext" disabled>下一页</button></div></nav><button type="button" id="modelProtocolEditFeatures" class="primary">设置功能支持</button></section>
@@ -1241,16 +1253,6 @@
               <label>仅此浏览器可见的文件正文<textarea id="protocolLocalPreview" rows="8" readonly></textarea></label>
             </details>
           </div>
-        </dialog>
-        <dialog id="protocolTypeDialog" class="cloud-management-dialog" aria-labelledby="protocolTypeTitle">
-          <form id="protocolTypeForm" class="cloud-dialog-form">
-            <header><h2 id="protocolTypeTitle">新增协议类型</h2><button type="button" id="protocolTypeClose" class="dialog-close" aria-label="关闭新增协议类型">×</button></header>
-            <label>类型 ID（英文、数字、下划线或短横线）<input id="protocolTypeId" pattern="[A-Za-z][A-Za-z0-9_-]*" maxlength="40" required autocomplete="off" /></label>
-            <label>类型名称<input id="protocolTypeName" maxlength="80" required autocomplete="off" /></label>
-            <p>新增类型可管理协议和用例草稿；没有执行适配器时不会发送到设备。</p>
-            <output id="protocolTypeMessage" class="status" role="status" aria-live="polite"></output>
-            <footer><button type="button" id="protocolTypeCancel">取消</button><button type="submit" class="primary">保存类型</button></footer>
-          </form>
         </dialog>
         <dialog id="protocolEditorDialog" class="cloud-management-dialog protocol-editor-dialog" aria-labelledby="protocolEditorTitle">
           <div class="protocol-editor-content">

@@ -143,10 +143,13 @@ class CloudContent:
 
         document = self.get(0, "protocol-catalog", empty_document())
         model_ids = None
+        model_protocol_types = None
         if action in {"bind", "unbind", "import", "edit", "publish"}:
             from automation.device_profiles import DeviceProfileCatalog
-            model_ids = {profile.model_id for profile in DeviceProfileCatalog.from_document(self.profiles(), strict=True).list_published()}
-        updated, response = operate(document, action, body, model_ids=model_ids)
+            profiles = DeviceProfileCatalog.from_document(self.profiles(), strict=True).list_published()
+            model_ids = {profile.model_id for profile in profiles}
+            model_protocol_types = {profile.model_id: profile.protocol_types for profile in profiles}
+        updated, response = operate(document, action, body, model_ids=model_ids, model_protocol_types=model_protocol_types)
         if updated["revision"] != document["revision"]:
             self.put(0, "protocol-catalog", updated)
         return response
@@ -196,14 +199,16 @@ class CloudContent:
                 content.put(0, "profiles", self.to_dict())
 
         catalog = StoredCatalog.from_document(self.profiles())
+        from automation.protocol_catalog_service import empty_document
+        protocol_document = self.get(0, "protocol-catalog", empty_document())
         body = {**body, "actor": actor}
         if path == "/api/device-profiles":
-            return device_profile_catalog_payload(catalog)
+            return device_profile_catalog_payload(catalog, protocol_document)
         if path.endswith("/preview"):
-            return preview_device_profile(body, catalog=catalog)
+            return preview_device_profile(body, catalog=catalog, protocol_catalog_document=protocol_document)
         if path.endswith("/drafts"):
-            return save_device_profile_draft(body, catalog=catalog)
-        return publish_device_profile(path.split("/")[-2], body, catalog=catalog)
+            return save_device_profile_draft(body, catalog=catalog, protocol_catalog_document=protocol_document)
+        return publish_device_profile(path.split("/")[-2], body, catalog=catalog, protocol_catalog_document=protocol_document)
 
     def resources(self, user):
         resources = self.get(user, "resources", {})

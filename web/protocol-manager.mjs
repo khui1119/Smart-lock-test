@@ -1,4 +1,4 @@
-import { modelProtocolRows, isPublishedProfile, protocolTargetForProfile } from "./model-protocol-domain.mjs";
+import { modelProtocolRows, isPublishedProfile, protocolTargetForProfile, effectiveProtocolTypes } from "./model-protocol-domain.mjs";
 const byId = (id) => document.getElementById(id);
 const FIELD_KEYS = ["adapterId", "transport", "displayName", "version", "requestSchema", "responseSchema"];
 const FIELD_LABELS = {
@@ -8,8 +8,11 @@ const FIELD_LABELS = {
 const state = { revision: 0, catalog: { drafts: [], published: [], bindings: [], protocolTypes: [] }, builtins: [], models: [], profiles: [], selectedDraftId: "", issues: [], confirmationId: "", hasValidation: false, loaded: false, busy: false, filterTransport: "all", filterName: "all" };
 const readOnly = globalThis.SMARTLOCK_CLOUD?.role === "user";
 let selectedModelId = "";
+let selectedTransport = "";
 let sharedMode = false;
 let catalogRequestId = 0;
+let protocolPage = 1;
+let protocolPageSize = 20;
 
 function setStatus(target, message, kind = "") {
   target.textContent = message;
@@ -52,13 +55,18 @@ function acceptCatalog(payload) {
 }
 
 function renderModelOptions() {
-  for (const id of ["protocolSourceModel", "protocolTargetModel"]) {
-    const select = byId(id);
-    const selected = select.value;
-    select.replaceChildren(new Option("请选择已发布型号", ""));
-    for (const item of state.models) select.add(new Option(`${item.modelId} · ${item.displayName || item.modelId}`, item.modelId));
-    if (state.models.some((item) => item.modelId === selected)) select.value = selected;
-  }
+  const source = byId("protocolSourceModel");
+  const sourceValue = source.value || selectedModelId;
+  source.replaceChildren(new Option("请选择已发布型号", ""));
+  const sourceTransport = byId("protocolSourceTransport").value || selectedTransport;
+  const compatible = state.models.filter((item) => !sourceTransport || effectiveProtocolTypes(item, state.catalog).includes(sourceTransport));
+  for (const item of compatible) source.add(new Option(`${item.modelId} · ${item.displayName || item.modelId}`, item.modelId));
+  if (compatible.some((item) => item.modelId === sourceValue)) source.value = sourceValue;
+  const target = byId("protocolTargetModel");
+  const targetValue = target.value;
+  target.replaceChildren(new Option("请选择已发布型号", ""));
+  for (const item of state.models) target.add(new Option(`${item.modelId} · ${item.displayName || item.modelId}`, item.modelId));
+  if (state.models.some((item) => item.modelId === targetValue)) target.value = targetValue;
 }
 
 function protocolTypes() {
@@ -105,6 +113,7 @@ function renderTree() {
   const entries = modelProtocolRows(state.catalog, state.builtins, selectedProfile, sharedMode);
   const typeSelect = byId("protocolTypeFilter");
   const types = [...protocolTypes()];
+  if (selectedTransport === "__unassigned__") types.push({ id: "__unassigned__", displayName: "待分配" });
   const known = new Set(types.map((item) => item.id));
   entries.forEach(({ kind, item }) => {
     const id = entryTransport(kind, item);
@@ -199,11 +208,16 @@ function renderLists() {
   list.replaceChildren();
   const selectedProfile = selectedModelProfile();
   const allEntries = renderTree();
-  const entries = allEntries.filter(({ kind, item }) => {
+  const query = byId("protocolCatalogSearch")?.value.trim().toLocaleLowerCase() || "";
+  const filteredEntries = allEntries.filter(({ kind, item }) => {
     const transport = entryTransport(kind, item);
     return (state.filterTransport === "all" || transport === state.filterTransport)
-      && (state.filterName === "all" || entryName(kind, item) === state.filterName);
+      && (state.filterName === "all" || entryName(kind, item) === state.filterName)
+      && (!query || `${entryName(kind, item)} ${item.sourceReference || ""} ${transport}`.toLocaleLowerCase().includes(query));
   });
+  const pageCount = Math.max(1, Math.ceil(filteredEntries.length / protocolPageSize));
+  protocolPage = Math.min(protocolPage, pageCount);
+  const entries = filteredEntries.slice((protocolPage - 1) * protocolPageSize, protocolPage * protocolPageSize);
   if (!entries.length) {
     const empty = document.createElement("li");
     empty.className = "management-empty";
@@ -257,6 +271,11 @@ function renderLists() {
     row.append(identity, transport, status, actions);
     list.append(row);
   }
+  byId("protocolCatalogPageSummary").textContent = `共 ${filteredEntries.length} 项`;
+  byId("protocolCatalogPageNumber").textContent = `第 ${protocolPage} / ${pageCount} 页`;
+  byId("protocolCatalogPrevious").disabled = protocolPage <= 1;
+  byId("protocolCatalogNext").disabled = protocolPage >= pageCount;
+  byId("protocolCatalogPagination").hidden = false;
   byId("protocolCatalogMessage").textContent = readOnly
     ? "当前账号仅可查看协议目录；草稿编辑、导入和发布需要管理员权限。"
     : !sharedMode && selectedProfile && !isPublishedProfile(selectedProfile)
@@ -275,14 +294,22 @@ function renderLists() {
 function setProtocolFilter(transport, name) {
   state.filterTransport = transport;
   state.filterName = name;
+  protocolPage = 1;
   renderLists();
 }
 
 window.addEventListener("model-protocol-selection-change", (event) => {
   selectedModelId = event.detail?.modelId || "";
+  selectedTransport = event.detail?.transport || "";
   sharedMode = Boolean(event.detail?.sharedMode);
-  state.filterTransport = "all";
+  state.filterTransport = selectedTransport || "all";
   state.filterName = "all";
+  protocolPage = 1;
+  if (selectedTransport && [...byId("protocolSourceTransport").options].some((option) => option.value === selectedTransport)) {
+    byId("protocolSourceTransport").value = selectedTransport;
+  }
+  renderModelOptions();
+  renderTypeOptions();
   renderTree();
   renderLists();
 });
@@ -292,6 +319,10 @@ window.addEventListener("protocol-binding-changed", () => void loadCatalog());
 
 byId("protocolTypeFilter").addEventListener("change", (event) => setProtocolFilter(event.target.value, "all"));
 byId("protocolNameFilter").addEventListener("change", (event) => setProtocolFilter(state.filterTransport, event.target.value));
+byId("protocolCatalogSearch").addEventListener("input", () => { protocolPage = 1; renderLists(); });
+byId("protocolCatalogPageSize").addEventListener("change", (event) => { protocolPageSize = Number(event.target.value) || 20; protocolPage = 1; renderLists(); });
+byId("protocolCatalogPrevious").addEventListener("click", () => { protocolPage -= 1; renderLists(); });
+byId("protocolCatalogNext").addEventListener("click", () => { protocolPage += 1; renderLists(); });
 
 function makeEvidenceRows() {
   const root = byId("protocolEvidenceFields");
@@ -586,20 +617,6 @@ function importErrorMessage(error) {
     : error.message;
 }
 
-async function addProtocolType(event) {
-  event.preventDefault();
-  const id = byId("protocolTypeId").value.trim().toLowerCase();
-  const displayName = byId("protocolTypeName").value.trim();
-  try {
-    const result = await request("/api/protocol-catalog/add-type", { revision: state.revision, id, displayName });
-    acceptCatalog(result);
-    window.dispatchEvent(new CustomEvent("protocol-catalog-changed"));
-    byId("protocolSourceTransport").value = id;
-    byId("protocolTypeDialog").close();
-    setStatus(byId("protocolCatalogMessage"), `已新增协议类型：${displayName}`, "ok");
-  } catch (error) { setStatus(byId("protocolTypeMessage"), error.message, "error"); }
-}
-
 async function saveDraft(event) {
   event?.preventDefault();
   if (!state.selectedDraftId) return;
@@ -740,16 +757,7 @@ byId("protocolImportButton").disabled = true;
 byId("protocolCreateDraft").disabled = true;
 byId("protocolSourceFile").disabled = true;
 byId("protocolSourceReference").disabled = readOnly;
-byId("protocolAddType").disabled = readOnly;
-byId("protocolTypeForm").addEventListener("submit", addProtocolType);
-byId("protocolTypeClose").addEventListener("click", () => byId("protocolTypeDialog").close());
-byId("protocolTypeCancel").addEventListener("click", () => byId("protocolTypeDialog").close());
-byId("protocolAddType").addEventListener("click", () => {
-  byId("protocolTypeForm").reset();
-  setStatus(byId("protocolTypeMessage"), "");
-  byId("protocolTypeDialog").showModal();
-  byId("protocolTypeId").focus();
-});
+byId("protocolSourceTransport").addEventListener("change", renderModelOptions);
 byId("protocolGoToModels").addEventListener("click", () => {
   byId("protocolSourceDialog").close();
   window.DEVICE_TEST_SET_WORKSPACE?.("model-management");
@@ -765,6 +773,8 @@ byId("protocolImportButton").addEventListener("click", () => {
   byId("protocolManualSourceFields").hidden = true;
   byId("protocolSourceDialog").showModal();
   byId("protocolSourceModel").value = protocolTargetForProfile(selected, sharedMode);
+  if (selectedTransport && [...byId("protocolSourceTransport").options].some((option) => option.value === selectedTransport)) byId("protocolSourceTransport").value = selectedTransport;
+  renderModelOptions();
   byId("protocolSourceFile").focus();
 });
 byId("protocolCreateDraft").addEventListener("click", () => {
@@ -775,6 +785,8 @@ byId("protocolCreateDraft").addEventListener("click", () => {
   byId("protocolManualSourceFields").hidden = false;
   byId("protocolSourceDialog").showModal();
   byId("protocolSourceModel").value = protocolTargetForProfile(selected, sharedMode);
+  if (selectedTransport && [...byId("protocolSourceTransport").options].some((option) => option.value === selectedTransport)) byId("protocolSourceTransport").value = selectedTransport;
+  renderModelOptions();
   byId("protocolSourceReference").focus();
 });
 window.addEventListener("protocol-create-for-model", async (event) => {
