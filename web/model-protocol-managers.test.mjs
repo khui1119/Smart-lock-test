@@ -75,7 +75,20 @@ await import("./protocol-manager.mjs");
 await manager.load();
 window.dispatchEvent(new CustomEvent("platform-workspace-change", { detail: { workspace: "model-protocol-management" } }));
 await new Promise((resolve) => setTimeout(resolve, 0));
-assert.equal(nodes.get("modelManagementList").children.filter((item) => item.tagName === "BUTTON").length, 5);
+const managementRows = () => nodes.get("modelManagementList").children.flatMap((branch) => branch.children[1].children);
+const managementRow = (name, transport) => managementRows().find((row) => row.textContent === name && (!transport || row.dataset.transport === transport));
+assert.equal(managementRows().length, 5);
+assert.ok(nodes.get("modelManagementList").children.every((branch) => branch.className === "case-tree-branch"));
+assert.ok(managementRows().every((row) => row.className === "case-model-button" && row.textContent && /ID /.test(row.attributes["aria-label"])));
+const mqttBranch = nodes.get("modelManagementList").children.find((branch) => branch.children[0].textContent === "MQTT");
+mqttBranch.children[0].listeners.click();
+assert.equal(mqttBranch.children[0].attributes["aria-expanded"], "false");
+assert.equal(mqttBranch.children[1].hidden, true);
+assert.equal(mqttBranch.children[0].attributes["aria-pressed"], "true");
+await manager.load();
+const rerenderedMqttBranch = nodes.get("modelManagementList").children.find((branch) => branch.children[0].textContent === "MQTT");
+assert.equal(rerenderedMqttBranch.children[0].attributes["aria-expanded"], "false", "collapse state survives rerender");
+rerenderedMqttBranch.children[0].listeners.click();
 assert.equal(nodes.get("modelProtocolHeading").textContent, "Alpha");
 await new Promise((resolve) => setTimeout(resolve, 0));
 const rowTitle = (row) => row.children[0].children[0].textContent;
@@ -106,7 +119,7 @@ await manager.load();
 assert.equal(nodes.get("modelFeaturePageNumber").textContent, "第 1 / 1 页");
 assert.equal(nodes.get("modelProtocolFeatureList").children.length, 3);
 
-nodes.get("modelManagementList").children.find((item) => item.tagName === "BUTTON" && item.children[0].children[0].textContent === "Beta").listeners.click();
+managementRow("Beta").listeners.click();
 assert.equal(nodes.get("modelProtocolHeading").textContent, "Beta");
 assert.equal(rowTitle(nodes.get("protocolCatalogList").children[0]), "B draft");
 
@@ -124,8 +137,7 @@ nodes.get("modelProtocolShared").listeners.click();
 assert.equal(nodes.get("protocolCatalogList").children.length, 1);
 assert.equal(rowTitle(nodes.get("protocolCatalogList").children[0]), "Shared draft");
 
-nodes.get("modelManagementList").children.find((item) => item.tagName === "BUTTON" && item.dataset.transport === "mqtt"
-  && item.children[0].children[0].textContent === "Alpha").listeners.click();
+managementRow("Alpha", "mqtt").listeners.click();
 const builtinRow = nodes.get("protocolCatalogList").children.find((row) => rowTitle(row) === "Built-in MQTT");
 builtinRow.children[3].children[0].listeners.click();
 assert.equal(nodes.get("protocolDetailDialog").open, true);
@@ -142,12 +154,10 @@ catalogPayload.bindings = catalogPayload.published.map((item) => ({
   supportedFeatures: { same: item.transport === "mqtt" ? "supported" : "unsupported" },
 }));
 await manager.load();
-nodes.get("modelManagementList").children.find((item) => item.tagName === "BUTTON" && item.dataset.transport === "mqtt"
-  && item.children[0].children[0].textContent === "Alpha").listeners.click();
+managementRow("Alpha", "mqtt").listeners.click();
 const boundRows = nodes.get("modelProtocolBoundFeatures").children;
 assert.equal(boundRows.length, 1);
 assert.deepEqual(boundRows.map((row) => row.children.map((cell) => cell.textContent)), [["MQTT feature", "协议功能 · MQTT", "支持"]]);
-nodes.get("modelManagementList").children.find((item) => item.tagName === "BUTTON" && item.dataset.transport === "ble"
-  && item.children[0].children[0].textContent === "Alpha").listeners.click();
+managementRow("Alpha", "ble").listeners.click();
 assert.deepEqual(nodes.get("modelProtocolBoundFeatures").children.map((row) => row.children.map((cell) => cell.textContent)), [["BLE feature", "协议功能 · BLE", "不支持"]]);
 console.log("Device-profile and protocol manager selection and catalog synchronization checks passed");

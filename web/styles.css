@@ -2889,16 +2889,16 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
 .case-tree-children { display: grid; gap: 2px; padding-left: 14px; }
 .case-tree-children[hidden] { display: none; }
 .case-tree-children button { min-height: 34px; padding: 7px 10px; font-size: 14px; font-weight: 400; }
-.protocol-management-layout { grid-template-columns: 230px minmax(0, 1fr); }
+.protocol-management-layout { grid-template-columns: 190px minmax(0, 1fr); }
 .model-protocol-nav-list { display: grid; gap: 5px; margin: 10px 0; }
-.model-protocol-nav-item, .model-protocol-nav { display: block; width: 100%; min-height: 44px; padding: 9px 11px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: inherit; text-align: left; cursor: pointer; }
-.model-protocol-nav-item.active, .model-protocol-nav.active { border-color: #b7d8e5; background: var(--accent-soft); color: var(--accent-dark); }
 #protocolManagementWorkspace .protocol-management-tree > #openDeviceProfilePageDialog { width: 100%; min-height: 40px; border-color: var(--accent); background: var(--accent); color: #fff; text-align: center; }
 #protocolManagementWorkspace .protocol-management-tree > #openDeviceProfilePageDialog:hover { background: var(--accent-dark); }
-.model-protocol-nav-item .management-name { display: grid; gap: 3px; font-size: 14px; font-weight: 400; }
-.model-protocol-nav-item strong { overflow-wrap: anywhere; font-size: 14px; font-weight: 400; }
-.model-protocol-nav-item small { color: var(--muted); font-size: 12px; font-weight: 400; }
-.model-protocol-nav { margin-top: 10px; border-top: 1px solid var(--line); border-radius: 0 0 8px 8px; }
+#protocolManagementWorkspace .protocol-management-tree .case-model-button,
+#protocolManagementWorkspace .protocol-management-tree .case-tree-unassigned { width: 100%; min-height: 34px; padding: 7px 10px; overflow-wrap: anywhere; font-size: 13px; font-weight: 400; }
+#protocolManagementWorkspace .protocol-management-tree .case-tree-parent { display: flex; align-items: center; gap: 7px; min-height: 34px; }
+#protocolManagementWorkspace .protocol-management-tree .case-tree-parent::before { content: "⌄"; display: inline-block; width: 10px; color: var(--muted); transition: transform .12s ease; }
+#protocolManagementWorkspace .protocol-management-tree .case-tree-parent[aria-expanded="false"]::before { transform: rotate(-90deg); }
+#protocolManagementWorkspace .protocol-management-tree .case-tree-unassigned { margin-top: 6px; border-top: 1px solid var(--line); border-radius: 0 0 8px 8px; }
 .model-protocol-current > span { color: var(--muted); font-size: 12px; }
 .model-protocol-current h2 { margin: 4px 0; font-size: 20px; font-weight: 600; }
 .model-protocol-current p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }

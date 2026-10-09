@@ -91,6 +91,8 @@ export function createDeviceProfileManager({
   let selectedManagementModelId = "";
   let selectedManagementTransport = "";
   let sharedManagementMode = false;
+  const collapsedManagementGroups = new Set();
+  let lastExpandedManagementSelection = "";
   let profileLoadRequestId = 0;
   let protocolLoadRequestId = 0;
   let lastSelectionEvent = "";
@@ -322,35 +324,52 @@ export function createDeviceProfileManager({
     }
     const entries = nav.entries;
     fields.pageMessage.textContent = loadError || (!entries.length ? "暂无型号" : "");
+    const managementSelection = `${selectedManagementTransport}:${selectedManagementModelId}:${sharedManagementMode}`;
+    if (managementSelection !== lastExpandedManagementSelection && !sharedManagementMode && selectedManagementModelId) {
+      const selectedGroup = nav.groups.find((group) => group.id === selectedManagementTransport && group.entries.some((entry) => entry.modelId === selectedManagementModelId));
+      if (selectedGroup) collapsedManagementGroups.delete(selectedGroup.id);
+    }
+    lastExpandedManagementSelection = managementSelection;
     for (const group of nav.groups) {
       if (!group.entries.length) continue;
-      const heading = document.createElement("h3");
-      heading.className = "model-protocol-type-heading";
-      heading.textContent = group.displayName || group.id.toUpperCase();
-      fields.pageList.append(heading);
+      const branch = document.createElement("div");
+      branch.className = "case-tree-branch";
+      const parent = document.createElement("button");
+      parent.type = "button";
+      parent.className = "case-tree-parent";
+      parent.textContent = group.displayName || group.id.toUpperCase();
+      const activeGroup = !sharedManagementMode && selectedManagementTransport === group.id;
+      parent.classList.toggle("active", activeGroup);
+      parent.setAttribute("aria-pressed", String(activeGroup));
+      parent.setAttribute("aria-expanded", String(!collapsedManagementGroups.has(group.id)));
+      const children = document.createElement("div");
+      children.className = "case-tree-children";
+      children.hidden = collapsedManagementGroups.has(group.id);
+      parent.addEventListener("click", () => {
+        if (collapsedManagementGroups.has(group.id)) collapsedManagementGroups.delete(group.id);
+        else collapsedManagementGroups.add(group.id);
+        const expanded = !collapsedManagementGroups.has(group.id);
+        parent.setAttribute("aria-expanded", String(expanded));
+        children.hidden = !expanded;
+      });
       for (const entry of group.entries) {
         const profile = entry.editable;
         const row = document.createElement("button");
         row.type = "button";
         row.dataset.transport = group.id;
-        row.className = `model-protocol-nav-item${selectedManagementModelId === profile.modelId && selectedManagementTransport === group.id ? " active" : ""}`;
-        row.setAttribute("aria-pressed", String(selectedManagementModelId === profile.modelId && selectedManagementTransport === group.id));
-        const name = document.createElement("div");
-        name.className = "management-name";
-        const title = document.createElement("strong");
-        title.textContent = profile.displayName || profile.modelId;
-        if (profile.displayName && profile.displayName !== profile.modelId) {
-          const id = document.createElement("small");
-          id.textContent = profile.modelId;
-          name.append(title, id);
-        } else name.append(title);
-        const status = document.createElement("small");
-        status.textContent = entry.draft && entry.published ? "有未发布修改" : isPublishedProfile(profile) ? "已发布" : "草稿";
-        name.append(status);
-        row.append(name);
+        row.className = "case-model-button";
+        row.textContent = profile.displayName || profile.modelId;
+        const selected = selectedManagementModelId === profile.modelId && selectedManagementTransport === group.id;
+        const status = entry.draft && entry.published ? "有未发布修改" : isPublishedProfile(profile) ? "已发布" : "草稿";
+        row.setAttribute("aria-label", `型号 ${profile.displayName || profile.modelId}，ID ${profile.modelId}，${status}`);
+        row.title = `ID ${profile.modelId} · ${status}`;
+        row.setAttribute("aria-pressed", String(selected));
+        row.classList.toggle("active", selected);
         row.addEventListener("click", () => selectManagementModel(profile.modelId, group.id));
-        fields.pageList.append(row);
+        children.append(row);
       }
+      branch.append(parent, children);
+      fields.pageList.append(branch);
     }
     el("modelProtocolShared")?.classList.toggle("active", sharedManagementMode);
     el("modelProtocolShared")?.setAttribute("aria-pressed", String(sharedManagementMode));
