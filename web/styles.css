@@ -2931,6 +2931,7 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
 .protocol-feature-edit-form h2 { margin: 2px 0 0; font-size: 19px; }
 .protocol-feature-edit-form header p, .protocol-feature-edit-form > p { margin: 5px 0 0; color: var(--muted); }
 .protocol-feature-edit-form label { display: grid; gap: 5px; font-weight: 600; }
+.protocol-feature-edit-form label[hidden] { display: none; }
 .protocol-feature-edit-form input, .protocol-feature-edit-form textarea, .protocol-feature-edit-form select { width: 100%; min-width: 0; }
 .protocol-feature-edit-form textarea { resize: vertical; font: 13px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; }
 .protocol-feature-edit-form > footer { position: sticky; bottom: -20px; display: flex; justify-content: flex-end; gap: 8px; margin: 0 -24px -20px; padding: 12px 24px; border-top: 1px solid var(--line); background: var(--panel); }
