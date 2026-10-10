@@ -197,6 +197,12 @@ def test_feature_definition_read_is_authenticated_but_save_remains_admin_only(co
     assert status == 200
     definition = json.loads(payload)["definition"]
     assert definition["requestTopic"] == "access_device/v1/cmd/{uuid}"
+    sound_variants = [item for item in definition["operationVariants"]
+                      if isinstance(item.get("request"), dict) and
+                      isinstance(item["request"].get("data"), dict) and
+                      "sound" in item["request"]["data"].get("doorInfo", {})]
+    assert {item["request"]["data"]["doorInfo"]["sound"] for item in sound_variants} == {0, 1}
+    assert all(item["expectedResponse"]["code"] == "000000" for item in sound_variants)
     assert call(browser(), url + "/api/protocol-catalog/feature-definition", body)[0] == 401
     assert call(clients["alice"], url + "/api/protocol-catalog/save-feature-draft", {
         **body, "revision": 0, "definition": definition})[0] == 403

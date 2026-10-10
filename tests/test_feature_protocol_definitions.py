@@ -1,4 +1,9 @@
 from automation.feature_protocol_definitions import builtin_feature_definition
+from automation.feature_protocol_definitions import _ble_variant
+from automation.case_definitions import BLE_PRESETS
+from automation.case_definitions import BLE_EVENT_PRESETS, ble_case_ids_for_model
+from automation.capability_catalog import required_capabilities_for_case
+import ble_protocol
 
 
 class _Capabilities(dict):
@@ -9,30 +14,70 @@ class _Capabilities(dict):
 _PROFILE = type("Profile", (), {"capabilities": _Capabilities()})()
 
 
-def test_mqtt_definition_keeps_all_normal_operations_and_marks_samples():
+def test_mqtt_sound_operations_are_real_request_and_expected_reply_data():
     definition = builtin_feature_definition("mqtt", "configuration.sound", "001", profile=_PROFILE)
-    assert isinstance(definition["requestTopic"], str)
     assert definition["requestTopic"] == "access_device/v1/cmd/{uuid}"
-    operations = definition["requestParameters"]["operations"]
-    ids = {item["caseId"] for item in operations}
-    assert {"setConfig.sound", "setConfig.soundOff"} <= ids
-    assert not any("Invalid" in item["caseId"] or item["caseId"].endswith(".empty") for item in operations)
-    assert all(item["example"] for item in operations)
-    assert "protocolCommon" in definition["responseParameters"]
+    by_id = {item["id"]: item for item in definition["operationVariants"]}
+    assert by_id["setConfig.sound"]["request"]["data"] == {"doorInfo": {"sound": 1}}
+    assert by_id["setConfig.soundOff"]["request"]["data"] == {"doorInfo": {"sound": 0}}
+    assert by_id["setConfig.sound"]["expectedResponse"]["code"] == "000000"
 
 
-def test_ble_definition_has_independent_frame_fields_and_all_matching_cases():
-    definition = builtin_feature_definition("ble", "device.status.read", "001", profile=_PROFILE)
-    assert "bleRequest" in definition and "requestParameters" not in definition
-    assert definition["bleRequest"]["frame"]["inner"]["command"] == "uint8"
-    assert definition["bleRequest"]["frame"]["inner"]["headerHex"] == ""
-    assert definition["bleRequest"]["frame"]["outer"]["commandHex"] == "0x0F"
-    assert all(item["example"] for item in definition["bleRequest"]["operations"])
-    assert len(definition["bleRequest"]["operations"]) > 1
-    assert all("commandHex" in item for item in definition["bleRequest"]["operations"])
-    assert "status" in definition["bleResponse"]["frame"]["inner"]
+def test_ble_sound_operations_use_tlv_payload_and_expected_success():
+    definition = builtin_feature_definition("ble", "configuration.sound", "001", profile=_PROFILE)
+    by_id = {item["id"]: item for item in definition["operationVariants"]}
+    assert by_id["config.soundOff"]["request"] == {"commandHex": "0x07", "dataHex": "020100"}
+    assert by_id["config.soundOn"]["request"] == {"commandHex": "0x07", "dataHex": "020101"}
+    assert by_id["config.querySound"]["request"]["dataHex"] == "0200", "query operation remains available"
+    assert by_id["config.soundOn"]["expectedResponse"]["statusHex"] == "0x00"
 
 
-def test_unmapped_feature_and_unsupported_model_remain_unknown():
-    assert builtin_feature_definition("ble", "feature.without.cases", "001", profile=_PROFILE)["bleRequest"]["operations"] == []
-    assert builtin_feature_definition("mqtt", "configuration.sound", "K004", profile=_PROFILE)["requestParameters"]["operations"] == []
+def test_other_ble_operation_uses_builder_and_preserves_explicit_expected_fields():
+    variant = _ble_variant("devInfo.queryStatus", BLE_PRESETS["devInfo.queryStatus"])
+    frame = ble_protocol.build_case_request(BLE_PRESETS["devInfo.queryStatus"], {})
+    assert variant["request"]["dataHex"] == frame.data.hex().upper()
+    explicit = _ble_variant("custom.case", {"command": 9, "dataHex": "AABB", "expectedStatus": "0x04",
+                                              "expectedDataHex": "FF", "responseCommand": 10})
+    assert explicit["expectedResponse"] == {"commandHex": "0x0A", "statusHex": "0x04", "dataHex": "FF"}
+
+
+def test_dynamic_ble_values_are_left_pending_without_sample_secrets():
+    variant = _ble_variant("whitelist.addPassword", BLE_PRESETS["whitelist.addPassword"])
+    assert "dataHex" not in variant["request"]
+    assert "request.dataHex" in variant["pendingFields"]
+
+
+def test_ble_special_and_resource_operations_remain_pending_without_fabricated_frames():
+    any_event = _ble_variant("event.any", {"command": -1, "direction": "event", "title": "任意上报"})
+    assert any_event["request"] is None
+    assert any_event["expectedResponse"] is None
+    assert "request" in any_event["pendingFields"]
+    resource = _ble_variant("resource.queryResume", {"command": 0xA3, "control": 0, "resourceFlow": True})
+    assert resource["request"] == {"commandHex": "0xA3"}
+    assert resource["expectedResponse"] == {}, "resource control steps have no inferred success status"
+    assert "request.dataHex" in resource["pendingFields"]
+    assert "expectedResponse" in resource["pendingFields"]
+    invalid_command = _ble_variant("custom.invalid", {"command": 0x100})
+    assert invalid_command["request"] is None
+
+
+def test_all_visible_builtin_ble_feature_definitions_resolve_offline():
+    all_presets = {**BLE_PRESETS, **BLE_EVENT_PRESETS}
+    total_visible_cases = 0
+    total_variants = 0
+    for model_id in ("001", "002", "K004", "004_FP"):
+        visible_ids = ble_case_ids_for_model(model_id)
+        feature_ids = {feature for case_id in visible_ids
+                       for feature in required_capabilities_for_case("ble", case_id)}
+        profile = type("Profile", (), {"model_id": model_id, "capabilities": _Capabilities()})()
+        for feature_id in feature_ids:
+            definition = builtin_feature_definition("ble", feature_id, model_id, profile=profile)
+            variants = definition["operationVariants"]
+            total_variants += len(variants)
+            for variant in variants:
+                assert isinstance(variant.get("request"), (dict, list)) or variant.get("request") is None
+                assert isinstance(variant.get("expectedResponse"), (dict, list)) or variant.get("expectedResponse") is None
+                if variant["id"] in all_presets:
+                    total_visible_cases += 1
+    assert total_visible_cases > 0
+    assert total_variants >= total_visible_cases

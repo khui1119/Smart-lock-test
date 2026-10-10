@@ -114,16 +114,38 @@ def _published_feature_definition(catalog, profile, source, feature_id):
                 definition[target] = {"legacyParameters": explicit[old_key]}
     else:
         definition = {key: explicit.get(key) for key in ("requestTopic", "responseTopic", "requestParameters", "responseParameters", "resultCodes")}
-        details = published.metadata.get("mqttDetails")
-        if not isinstance(details, dict):
-            details = {}
-        for key in ("requestParameters", "responseParameters", "resultCodes"):
-            if key not in explicit:
-                values = details.get(key)
-                rows = [item for item in values if isinstance(item, dict) and
-                        (item.get("scope") == feature_id or item.get("scope") == feature.get("command", feature_id))] if isinstance(values, list) else []
-                definition[key] = rows or None
+        # mqttDetails contains field descriptions, not concrete payload values.
+        # Only explicit feature values or exactly associated examples are editable.
     binding = next(item for item in catalog.bindings if item.model_id == profile.model_id and item.reference.transport == transport)
+    if "operationVariants" in explicit:
+        definition["operationVariants"] = explicit["operationVariants"]
+    elif not any(explicit.get(key) is not None for key in ("requestParameters", "bleRequest")):
+        command = feature.get("command", feature_id)
+        unique_command = sum(item.get("command", item.get("id")) == command
+                             for item in published.metadata["features"] if isinstance(item, dict)) == 1
+        variants = []
+        for index, example in enumerate(json.loads(published.examples_json), 1):
+            if not isinstance(example, dict) or not isinstance(example.get("request"), (dict, list)):
+                continue
+            request = example["request"]
+            exact_feature = example.get("featureId") == feature_id
+            exact_command = ("featureId" not in example and unique_command and isinstance(request, dict)
+                             and request.get("cmd") == command)
+            if not exact_feature and not exact_command:
+                continue
+            row = {"id": f"document-example-{index}", "label": str(example.get("title") or f"文档示例 {index}"),
+                   "request": request, "expectedResponse": example.get("expectedResponse")}
+            pending = [] if row["expectedResponse"] is not None else ["期望回复"]
+            if transport == "mqtt":
+                for key in ("requestTopic", "responseTopic"):
+                    row[key] = example.get(key, explicit.get(key))
+                    if not row[key]:
+                        pending.append("发送 Topic" if key == "requestTopic" else "回复 Topic")
+            if pending:
+                row["pendingFields"] = pending
+            variants.append(row)
+        if variants:
+            definition["operationVariants"] = variants
     definition["supportStatus"] = binding.supported_features.get(feature_id, "unknown")
     return definition
 

@@ -1256,15 +1256,18 @@
         <dialog id="protocolFeatureEditDialog" class="cloud-management-dialog protocol-feature-edit-dialog" aria-labelledby="protocolFeatureEditTitle">
           <form id="protocolFeatureEditForm" class="protocol-feature-edit-form">
             <header><div><span class="section-kicker">FEATURE DRAFT</span><h2 id="protocolFeatureEditTitle">编辑协议功能</h2><p id="protocolFeatureEditContext"></p></div><button type="button" id="protocolFeatureEditClose" class="dialog-close" aria-label="关闭功能编辑">×</button></header>
-            <label>请求 Topic<input id="protocolFeatureRequestTopic" autocomplete="off" placeholder="待确认" /></label>
-            <label>响应 Topic<input id="protocolFeatureResponseTopic" autocomplete="off" placeholder="待确认" /></label>
-            <label>发送参数（JSON 对象或数组）<textarea id="protocolFeatureRequestParameters" rows="5" spellcheck="false" placeholder="留空表示待确认"></textarea></label>
-            <label>响应参数（JSON 对象或数组）<textarea id="protocolFeatureResponseParameters" rows="5" spellcheck="false" placeholder="留空表示待确认"></textarea></label>
-            <label id="protocolFeatureBleRequestLabel" hidden>发送定义（命令字、HEX/TLV、步骤）<textarea id="protocolFeatureBleRequest" rows="7" spellcheck="false" placeholder="留空表示待确认"></textarea></label>
-            <label id="protocolFeatureBleResponseLabel" hidden>响应定义（状态码、HEX/TLV）<textarea id="protocolFeatureBleResponse" rows="5" spellcheck="false" placeholder="留空表示待确认"></textarea></label>
-            <label>结果码（JSON 对象或数组）<textarea id="protocolFeatureResultCodes" rows="5" spellcheck="false" placeholder="留空表示待确认"></textarea></label>
-            <label>型号支持状态<select id="protocolFeatureSupportStatus"><option value="unknown">待确认</option><option value="supported">支持</option><option value="unsupported">不支持</option></select></label>
-            <p id="protocolFeatureEditStatus" role="status" aria-live="polite"></p>
+            <div class="protocol-feature-edit-fields">
+              <label>请求 Topic<input id="protocolFeatureRequestTopic" autocomplete="off" placeholder="待确认" /></label>
+              <label>响应 Topic<input id="protocolFeatureResponseTopic" autocomplete="off" placeholder="待确认" /></label>
+              <label id="protocolFeatureVariantLabel" hidden>操作<select id="protocolFeatureVariant"></select></label>
+              <label>请求 JSON（实际发送内容）<textarea id="protocolFeatureRequestParameters" rows="12" spellcheck="false" placeholder="留空表示待确认"></textarea></label>
+              <label>预期响应 JSON<textarea id="protocolFeatureResponseParameters" rows="12" spellcheck="false" placeholder="留空表示待确认"></textarea></label>
+              <label id="protocolFeatureBleRequestLabel" hidden>请求 JSON<textarea id="protocolFeatureBleRequest" rows="7" spellcheck="false" placeholder="留空表示待确认"></textarea></label>
+              <label id="protocolFeatureBleResponseLabel" hidden>预期响应 JSON<textarea id="protocolFeatureBleResponse" rows="7" spellcheck="false" placeholder="留空表示待确认"></textarea></label>
+              <label hidden>结果码（兼容旧定义）<textarea id="protocolFeatureResultCodes" rows="5" spellcheck="false"></textarea></label>
+              <label id="protocolFeatureSupportStatusLabel">型号支持状态<select id="protocolFeatureSupportStatus"><option value="unknown">待确认</option><option value="supported">支持</option><option value="unsupported">不支持</option></select></label>
+              <p id="protocolFeatureEditStatus" role="status" aria-live="polite"></p>
+            </div>
             <footer><button type="button" id="protocolFeatureEditCancel">取消</button><button type="submit" id="protocolFeatureEditSave" class="primary">保存为待审核草稿</button></footer>
           </form>
         </dialog>

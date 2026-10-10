@@ -53,7 +53,7 @@ class Element {
   }
   set innerHTML(_value) { this.children = []; this.options = []; }
   get innerHTML() { return ""; }
-  append(...items) { this.children.push(...items); }
+  append(...items) { this.children.push(...items); this.options.push(...items.filter((item) => item.tagName === "OPTION")); }
   appendChild(item) { this.children.push(item); if (item.tagName === "OPTION") this.options.push(item); return item; }
   add(item) { this.appendChild(item); }
   replaceChildren(...items) { this.children = items; this.options = items.filter((item) => item.tagName === "OPTION"); }
@@ -111,15 +111,18 @@ const profilePayload = { profiles: [
 const counts = { profiles: 0, protocols: 0 };
 let featureDraftWrites = 0;
 let lastFeatureSave = null;
+let featureDefinitionFixture = null;
 globalThis.fetch = async (url, options = {}) => {
   if (String(url).includes("device-profiles")) { counts.profiles += 1; return { ok: true, json: async () => profilePayload }; }
   if (String(url).includes("feature-definition")) {
     const body = JSON.parse(options.body);
     const pending = catalogPayload.drafts.find((draft) => draft.fields?.featureEditIds?.includes(body.featureId)
       && draft.fields.featureEditBase?.transport === body.transport);
-    const definition = pending?.fields.featureDefinitions[body.featureId] || (body.transport === "mqtt"
+    const definition = featureDefinitionFixture || pending?.fields.featureDefinitions[body.featureId] || (body.transport === "mqtt"
       ? { requestTopic: "cmd/{uuid}", responseTopic: "reply", requestParameters: [{ name: "explicit-feature-param" }], responseParameters: [], resultCodes: [], supportStatus: "supported" }
-      : { bleRequest: { operations: [{ command: 1 }] }, bleResponse: { frame: { status: "uint8" } }, resultCodes: {}, supportStatus: "supported" });
+      : { bleRequest: { operations: [{ caseId: "read-status", command: 1, dataHex: "0100" }] },
+        bleResponse: { operations: [{ caseId: "read-status", expected: { responseCommand: 1, expectedStatus: "0x03", expectedDataHex: "AABB" } }] },
+        resultCodes: {}, supportStatus: "supported" });
     return { ok: true, json: async () => ({ ok: true, revision: catalogPayload.revision, isPending: Boolean(pending), sourceLabel: "当前已发布协议定义", definition }) };
   }
   if (String(url).includes("save-feature-draft")) {
@@ -273,7 +276,93 @@ assert.match(nodes.get("protocolFeatureEditStatus").textContent, /当前已发�
 nodes.get("protocolFeatureBleRequest").value = '{"operations":[{"command":2}]}';
 nodes.get("protocolFeatureEditForm").listeners.submit({ preventDefault() {} });
 await new Promise((resolve) => setTimeout(resolve, 0));
-assert.deepEqual(Object.keys(lastFeatureSave.definition).sort(), ["bleRequest", "bleResponse", "resultCodes", "supportStatus"].sort());
+assert.deepEqual(Object.keys(lastFeatureSave.definition).sort(), ["bleRequest", "bleResponse", "operationVariants", "resultCodes", "supportStatus"].sort());
+assert.equal(lastFeatureSave.definition.bleRequest.operations[0].command, 1, "legacy wrapper is retained on save");
+assert.deepEqual(lastFeatureSave.definition.operationVariants[0].expectedResponse,
+  { commandHex: "0x01", statusHex: "0x03", dataHex: "AABB" }, "legacy reply expectations survive wrapper conversion");
+
+featureDefinitionFixture = { bleRequest: { operations: [{ caseId: "legacy-tlv", label: "旧 TLV 操作", commandHex: "0X07", command: 7, dataHex: "",
+  tlv: [{ tag: 2, tagHex: "0x02", value: 1 }] }] },
+bleResponse: { operations: [{ caseId: "legacy-tlv", expected: { expectedStatus: "0x04", expectedTlvs: [{ tag: 2, value: 1 }] } }] },
+resultCodes: {}, supportStatus: "supported" };
+editButton().listeners.click();
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.equal(nodes.get("protocolFeatureVariant").options[0].textContent, "旧 TLV 操作");
+assert.deepEqual(JSON.parse(nodes.get("protocolFeatureBleRequest").value), { commandHex: "0x07", dataHex: "020101" }, "legacy TLV is rendered as exact bytes even when wrapper dataHex is empty");
+assert.deepEqual(JSON.parse(nodes.get("protocolFeatureBleResponse").value), { statusHex: "0x04", tlvs: [{ tag: 2, value: 1 }] });
+nodes.get("protocolFeatureEditForm").listeners.submit({ preventDefault() {} });
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.equal(lastFeatureSave.definition.operationVariants[0].request.dataHex, "020101");
+featureDefinitionFixture = null;
+
+featureDefinitionFixture = { bleRequest: { original: true }, bleResponse: { original: true }, resultCodes: { old: "kept" }, supportStatus: "unknown" };
+editButton().listeners.click();
+await new Promise((resolve) => setTimeout(resolve, 0));
+nodes.get("protocolFeatureBleRequest").value = '{"request":"edited"}';
+nodes.get("protocolFeatureBleResponse").value = '{"reply":"edited"}';
+nodes.get("protocolFeatureResultCodes").value = '{"new":"edited"}';
+nodes.get("protocolFeatureEditForm").listeners.submit({ preventDefault() {} });
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.deepEqual(lastFeatureSave.definition.bleRequest, { request: "edited" }, "legacy four-field BLE request edits are saved");
+assert.deepEqual(lastFeatureSave.definition.bleResponse, { reply: "edited" }, "legacy four-field BLE reply edits are saved");
+assert.deepEqual(lastFeatureSave.definition.resultCodes, { new: "edited" });
+featureDefinitionFixture = null;
+
+featureDefinitionFixture = { operationVariants: [], supportStatus: "unknown" };
+editButton().listeners.click();
+await new Promise((resolve) => setTimeout(resolve, 0));
+nodes.get("protocolFeatureEditForm").listeners.submit({ preventDefault() {} });
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.deepEqual(lastFeatureSave.definition, { operationVariants: [
+  { id: "pending-operation", label: "待确认操作", request: null, expectedResponse: null, pendingFields: ["request", "expectedResponse"] },
+], supportStatus: "unknown" }, "unmapped feature saves a valid pending operation instead of an invalid empty array");
+editButton().listeners.click();
+await new Promise((resolve) => setTimeout(resolve, 0));
+nodes.get("protocolFeatureBleRequest").value = '{"commandHex":"0x07","dataHex":"020100"}';
+nodes.get("protocolFeatureBleResponse").value = '{"statusHex":"0x00"}';
+await nodes.get("protocolFeatureEditForm").listeners.submit({ preventDefault() {} });
+assert.deepEqual(lastFeatureSave.definition.operationVariants[0].request, { commandHex: "0x07", dataHex: "020100" }, "user-entered values on an unmapped function are saved");
+assert.deepEqual(lastFeatureSave.definition.operationVariants[0].expectedResponse, { statusHex: "0x00" });
+featureDefinitionFixture = null;
+
+featureDefinitionFixture = { requestTopic: "cmd/{uuid}", responseTopic: "reply", operationVariants: [
+  { id: "sound.on", label: "开启锁声音", requestTopic: "cmd/{uuid}", responseTopic: "reply",
+    request: { cmd: "setConfig", data: { doorInfo: { sound: 1 } } }, expectedResponse: { code: "000000" } },
+  { id: "sound.off", label: "关闭锁声音", requestTopic: "cmd/{uuid}", responseTopic: "reply",
+    request: { cmd: "setConfig", data: { doorInfo: { sound: 0 } } }, expectedResponse: { code: "000000" } },
+], supportStatus: "supported" };
+managementRow("Alpha", "mqtt").listeners.click();
+editButton().listeners.click();
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.deepEqual(nodes.get("protocolFeatureVariant").options.map(({ textContent }) => textContent), ["开启锁声音", "关闭锁声音"]);
+nodes.get("protocolFeatureVariant").value = "1";
+nodes.get("protocolFeatureVariant").listeners.change({ target: nodes.get("protocolFeatureVariant") });
+nodes.get("protocolFeatureRequestParameters").value = '{"cmd":"setConfig","data":{"doorInfo":{"sound":0,"localEdit":true}}}';
+nodes.get("protocolFeatureVariant").value = "0";
+nodes.get("protocolFeatureVariant").listeners.change({ target: nodes.get("protocolFeatureVariant") });
+assert.deepEqual(JSON.parse(nodes.get("protocolFeatureRequestParameters").value), { cmd: "setConfig", data: { doorInfo: { sound: 1 } } });
+nodes.get("protocolFeatureVariant").value = "1";
+nodes.get("protocolFeatureVariant").listeners.change({ target: nodes.get("protocolFeatureVariant") });
+assert.equal(JSON.parse(nodes.get("protocolFeatureRequestParameters").value).data.doorInfo.localEdit, true, "variant edits survive selector changes");
+nodes.get("protocolFeatureVariant").value = "0";
+nodes.get("protocolFeatureVariant").listeners.change({ target: nodes.get("protocolFeatureVariant") });
+nodes.get("protocolFeatureRequestParameters").value = "{invalid JSON";
+nodes.get("protocolFeatureVariant").value = "1";
+nodes.get("protocolFeatureVariant").listeners.change({ target: nodes.get("protocolFeatureVariant") });
+assert.equal(nodes.get("protocolFeatureVariant").value, "0", "invalid JSON blocks variant switch");
+assert.equal(nodes.get("protocolFeatureRequestParameters").value, "{invalid JSON", "invalid JSON remains available for correction");
+assert.match(nodes.get("protocolFeatureEditStatus").textContent, /JSON 格式错误/);
+nodes.get("protocolFeatureRequestParameters").value = '{"cmd":"setConfig","data":{"doorInfo":{"sound":1}}}';
+nodes.get("protocolFeatureVariant").value = "1";
+nodes.get("protocolFeatureVariant").listeners.change({ target: nodes.get("protocolFeatureVariant") });
+assert.equal(JSON.parse(nodes.get("protocolFeatureRequestParameters").value).data.doorInfo.localEdit, true);
+nodes.get("protocolFeatureResponseParameters").value = "null";
+nodes.get("protocolFeatureEditForm").listeners.submit({ preventDefault() {} });
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.equal(lastFeatureSave.definition.operationVariants[1].request.data.doorInfo.localEdit, true);
+assert.equal(lastFeatureSave.definition.operationVariants[1].expectedResponse, null, "JSON null is accepted consistently for expected replies");
+assert.equal(lastFeatureSave.definition.operationVariants[0].label, "开启锁声音");
+featureDefinitionFixture = null;
 
 // A delayed save must not close or overwrite another feature opened meanwhile.
 const normalFetch = globalThis.fetch;
@@ -310,13 +399,11 @@ oldBleDraft.fields.featureDefinitions.same = { requestTopic: "", responseTopic: 
   resultCodes: { "00": "成功" }, supportStatus: "unknown" };
 editButton().listeners.click();
 await new Promise((resolve) => setTimeout(resolve, 0));
-assert.deepEqual(JSON.parse(nodes.get("protocolFeatureBleRequest").value), {
-  legacyRequestParameters: { oldCommand: 7, nested: [1, 2] },
-});
+assert.deepEqual(JSON.parse(nodes.get("protocolFeatureBleRequest").value), { oldCommand: 7, nested: [1, 2] });
 await nodes.get("protocolFeatureEditForm").listeners.submit({ preventDefault() {} });
-assert.deepEqual(lastFeatureSave.definition.bleResponse, { legacyResponseParameters: { oldStatus: 0 } });
+assert.deepEqual(lastFeatureSave.definition.responseParameters, { oldStatus: 0 });
 assert.equal(lastFeatureSave.definition.supportStatus, "unknown");
-assert.deepEqual(lastFeatureSave.definition.bleRequest.legacyRequestParameters, { oldCommand: 7, nested: [1, 2] });
+assert.deepEqual(lastFeatureSave.definition.requestParameters, { oldCommand: 7, nested: [1, 2] });
 
 globalThis.fetch = async (url, options) => {
   if (String(url).includes("feature-definition")) throw new Error("offline read failed");

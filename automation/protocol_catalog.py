@@ -257,21 +257,67 @@ def import_draft(
     return replace(catalog, drafts=catalog.drafts + (draft,)), draft.draft_id
 
 
+def _clean_operation_variants(value: Any, transport: str) -> list[dict[str, Any]]:
+    if not isinstance(value, list) or not 1 <= len(value) <= 100:
+        raise CatalogError("功能操作必须是包含 1~100 项的数组")
+    cleaned = []
+    seen = set()
+    required = {"id", "label", "request", "expectedResponse"}
+    allowed = required | {"requestTopic", "responseTopic", "pendingFields", "checks"}
+    for item in value:
+        if not isinstance(item, dict) or not required <= set(item) or set(item) - allowed:
+            raise CatalogError("功能操作字段无效")
+        row = dict(item)
+        for key in ("id", "label"):
+            if not isinstance(row[key], str):
+                raise CatalogError(f"功能操作 {key} 必须是字符串")
+            row[key] = _id(row[key], key)
+        if row["id"] in seen:
+            raise CatalogError("功能操作 ID 不能重复")
+        seen.add(row["id"])
+        for key in ("request", "expectedResponse", "checks"):
+            if row.get(key) is not None and not isinstance(row[key], (dict, list)):
+                raise CatalogError(f"{key} 必须是 JSON 对象、数组或待确认")
+        for key in ("requestTopic", "responseTopic"):
+            if key not in row:
+                continue
+            if row[key] is not None and not isinstance(row[key], str):
+                raise CatalogError(f"{key} 必须是字符串或待确认")
+            row[key] = row[key].strip() or None if isinstance(row[key], str) else None
+            if transport == "ble" and row[key]:
+                raise CatalogError("BLE 功能不能包含 MQTT Topic")
+        pending = row.get("pendingFields", [])
+        if not isinstance(pending, list) or any(not isinstance(field, str) or not field.strip() for field in pending):
+            raise CatalogError("待确认项必须是非空字符串数组")
+        cleaned.append(row)
+    return cleaned
+
+
 def save_feature_draft(catalog: ProtocolCatalog, *, profile: Any, source: dict[str, Any], feature_id: str,
                        definition: dict[str, Any]) -> tuple[ProtocolCatalog, str]:
     """Save one model-scoped, non-publishable feature edit without changing a binding."""
     transport = str(source.get("transport") or "")
     expected_keys = BLE_FEATURE_EDIT_KEYS if transport == "ble" else FEATURE_EDIT_KEYS
     # Older clients may still submit the previous BLE parameter shape.
-    legacy_ble = transport == "ble" and isinstance(definition, dict) and set(definition) == FEATURE_EDIT_KEYS
-    if not isinstance(definition, dict) or (set(definition) != expected_keys and not legacy_ble):
+    legacy_ble = transport == "ble" and isinstance(definition, dict) and FEATURE_EDIT_KEYS <= set(definition)
+    has_variants = isinstance(definition, dict) and "operationVariants" in definition
+    allowed_keys = FEATURE_EDIT_KEYS if legacy_ble else expected_keys
+    if not isinstance(definition, dict):
+        raise CatalogError("单功能修订字段无效")
+    keys = set(definition) - {"operationVariants"}
+    if (has_variants and (keys - allowed_keys or "supportStatus" not in keys)
+            or not has_variants and keys != allowed_keys):
         raise CatalogError("单功能修订字段无效")
     feature_id = _id(feature_id, "featureId")
     support = definition.get("supportStatus")
     if not isinstance(support, str) or support not in {"supported", "unsupported", "unknown"}:
         raise CatalogError("型号功能支持状态无效")
     cleaned: dict[str, Any] = {"supportStatus": support}
+    if has_variants:
+        cleaned["operationVariants"] = _clean_operation_variants(definition["operationVariants"], transport)
     for key in (("requestTopic", "responseTopic") if transport != "ble" or legacy_ble else ()):
+        if has_variants and key not in definition:
+            continue
         value = definition.get(key)
         if value is not None and not isinstance(value, str):
             raise CatalogError(f"{key} 必须是字符串或待确认")
@@ -281,6 +327,8 @@ def save_feature_draft(catalog: ProtocolCatalog, *, profile: Any, source: dict[s
         cleaned[key] = value or None
     json_keys = ("bleRequest", "bleResponse", "resultCodes") if transport == "ble" and not legacy_ble else ("requestParameters", "responseParameters", "resultCodes")
     for key in json_keys:
+        if has_variants and key not in definition:
+            continue
         value = definition.get(key)
         if value is not None and not isinstance(value, (dict, list)):
             raise CatalogError(f"{key} 必须是 JSON 对象、数组或待确认")

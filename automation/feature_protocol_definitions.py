@@ -1,4 +1,4 @@
-"""Resolve built-in model features to their current offline execution templates."""
+"""Resolve built-in feature operations to editable request and reply examples."""
 from __future__ import annotations
 
 from copy import deepcopy
@@ -7,14 +7,8 @@ from typing import Any
 import ble_protocol
 import mqtt_protocol
 from automation.capability_catalog import required_capabilities_for_case
-from automation.case_definitions import (
-    BLE_CASE_DEPENDENCIES,
-    BLE_EVENT_PRESETS,
-    BLE_PRESETS,
-    CASE_DEPENDENCIES,
-    COMMAND_PRESETS,
-    ble_case_ids_for_model,
-)
+from automation.case_definitions import BLE_EVENT_PRESETS, BLE_PRESETS, CASE_META, COMMAND_PRESETS, ble_case_ids_for_model
+from automation.ble_case_data import BLE_TEST_PASSWORD_TOKENS, hex_text
 
 
 def _profile_cases(transport: str, model_id: str, profile: Any = None) -> list[tuple[str, dict[str, Any]]]:
@@ -27,130 +21,137 @@ def _profile_cases(transport: str, model_id: str, profile: Any = None) -> list[t
         presets = {**BLE_PRESETS, **BLE_EVENT_PRESETS}
         allowed = ble_case_ids_for_model(model)
         presets = {key: value for key, value in presets.items() if key in allowed}
-
     if profile is None:
         return []
-    selected = []
-    for case_id, preset in presets.items():
-        if preset.get("allowInvalid") or preset.get("caseVariant") == "abnormal" or preset.get("internal"):
-            continue
-        required = required_capabilities_for_case(transport, case_id)
-        if all(getattr(profile.capabilities.get(item), "value", profile.capabilities.get(item)) == "supported"
-               for item in required):
-            selected.append((case_id, preset))
-    return selected
+    return [(case_id, preset) for case_id, preset in presets.items()
+            if not (preset.get("allowInvalid") or preset.get("caseVariant") == "abnormal" or preset.get("internal"))
+            and all(getattr(profile.capabilities.get(item), "value", profile.capabilities.get(item)) == "supported"
+                    for item in required_capabilities_for_case(transport, case_id))]
 
 
-def _mqtt_operation(case_id: str, preset: dict[str, Any]) -> dict[str, Any]:
-    direction = preset.get("direction", "command")
-    will = case_id.startswith("event.breakLink")
-    operation = {
-        "caseId": case_id,
-        "label": preset.get("title") or case_id,
-        "cmd": preset.get("cmd") or case_id,
-        "topic": mqtt_protocol.EVENT_TOPIC if direction == "event" else mqtt_protocol.CMD_TOPIC,
-        "responseTopic": None if will else mqtt_protocol.EVENT_REPLY_TOPIC if direction == "event" else mqtt_protocol.CMD_REPLY_TOPIC,
-        "direction": "will" if will else direction,
-        "example": True,
-    }
-    if preset.get("data") is None:
-        operation["dataOmitted"] = True
+def _mqtt_variant(case_id: str, preset: dict[str, Any]) -> dict[str, Any]:
+    event = preset.get("direction", "command") == "event"
+    cmd = preset.get("cmd") or case_id
+    def variables(value):
+        if isinstance(value, list):
+            return [variables(item) for item in value]
+        if isinstance(value, dict):
+            result = {key: variables(item) for key, item in value.items()}
+            if "clientId" in result:
+                result["clientId"] = "${uuid}_client"
+            return result
+        return {"__NOW__": "${time}", "__FIRMWARE_URL__": "${firmwareUrl}",
+                "__FIRMWARE_MD5__": "${firmwareMd5}"}.get(value, value) if isinstance(value, str) else value
+
+    data = variables(deepcopy(preset.get("data")))
+    # Match materializeMqttTestData: only six-digit password credentials of
+    # built-in permission commands are replaced at run time.
+    if cmd in {"insertPermission", "getPermission", "delPermission"}:
+        for entry in (data if isinstance(data, list) else [data]):
+            if (isinstance(entry, dict) and type(entry.get("type", 0)) is int and entry.get("type", 0) == 0
+                    and isinstance(entry.get("code"), str) and len(entry["code"]) == 6
+                    and entry["code"].isascii() and entry["code"].isdigit()):
+                entry["code"] = f"${{testPassword.{entry['code']}}}"
+
+    label = (CASE_META.get(case_id) or (None, None))[1] or preset.get("title") or case_id
+    if event:
+        # These UI cases monitor device events; their match filters are not
+        # messages that the platform sends to the lock.
+        expected = {"uuid": "${uuid}", "cmd": cmd}
+        checks = {}
+        if isinstance(data, dict):
+            expected["data"] = {key: value for key, value in data.items() if value != "__ABSENT__"}
+            absent = [f"data.{key}" for key, value in data.items() if value == "__ABSENT__"]
+            if absent:
+                checks["absentFields"] = absent
+        if preset.get("resultRule"):
+            checks["resultRule"] = preset["resultRule"]
+        return {"id": case_id, "label": label, "requestTopic": "", "responseTopic": mqtt_protocol.EVENT_TOPIC,
+                "request": None, "expectedResponse": expected, **({"checks": checks} if checks else {})}
+    request = {"serialNo": "${serialNo}", "uuid": "${uuid}", "cmd": cmd,
+               "time": "${time}", "sign": ""}
+    if data is not None:
+        request["data"] = data
+    expected = {"serialNo": "${serialNo}", "uuid": "${uuid}", "cmd": cmd}
+    pending = []
+    if "expectedCode" not in preset:
+        pending.append("expectedResponse.code")
     else:
-        operation["data"] = deepcopy(preset["data"])
-    if case_id in CASE_DEPENDENCIES:
-        operation["dependencies"] = list(CASE_DEPENDENCIES[case_id])
-    expected = {key: deepcopy(preset[key]) for key in ("expectedCode", "expectEmptyPermissionData", "resultRule") if key in preset}
-    if expected:
-        operation["expected"] = {**expected, "example": True}
-    return operation
+        expected["code"] = preset["expectedCode"]
+    if cmd in {"getConfig", "getPermission"}:
+        pending.append("expectedResponse.data")
+    return {"id": case_id, "label": label,
+            "requestTopic": mqtt_protocol.CMD_TOPIC,
+            "responseTopic": mqtt_protocol.CMD_REPLY_TOPIC,
+            "request": request, "expectedResponse": expected, "pendingFields": pending}
 
 
-def _ble_operation(case_id: str, preset: dict[str, Any]) -> dict[str, Any]:
-    operation: dict[str, Any] = {
-        "caseId": case_id,
-        "label": preset.get("title") or case_id,
-        "command": int(preset["command"]),
-        "commandHex": f"0x{int(preset['command']):02X}" if int(preset["command"]) >= 0 else "任意命令",
-        "dataHex": str(preset.get("dataHex") or ""),
-        "example": True,
-    }
-    if preset.get("tlv"):
-        operation["tlv"] = [{**deepcopy(item), **({"tagHex": f"0x{int(item['tag']):02X}"} if "tag" in item else {})}
-                              for item in preset["tlv"]]
-    if case_id in BLE_CASE_DEPENDENCIES:
-        operation["dependencies"] = list(BLE_CASE_DEPENDENCIES[case_id])
-    for key in ("control", "steps", "orderAfterCaseId", "orderOffset"):
-        if key in preset:
-            operation[key] = deepcopy(preset[key])
-    expected = {key: deepcopy(preset[key]) for key in ("expectedStatus", "expectedDataHex", "expectedTlvs", "responseCommand") if key in preset}
-    if expected:
-        operation["expectedResponse"] = {**expected, "example": True}
-    return operation
+def _ble_variant(case_id: str, preset: dict[str, Any]) -> dict[str, Any]:
+    label = preset.get("title") or case_id
+    direction = str(preset.get("direction") or "command").lower()
+    try:
+        command = int(preset["command"])
+    except (KeyError, TypeError, ValueError):
+        command = None
+    if command is None or command < 0 or command > 0xFF or direction == "event":
+        return {"id": case_id, "label": label, "request": None, "expectedResponse": None,
+                "pendingFields": ["request", "expectedResponse"]}
+    dynamic = bool(preset.get("requiresDeviceSn") or preset.get("networkConnectTimeout") or
+                   preset.get("resourceFlow") or "password" in case_id.lower() or case_id.startswith(("net.", "resource.", "upgradeFirmware.")) or
+                   case_id.startswith(("config.setTime", "config.setBleAdvertise", "config.openTimeout")) or
+                   any(hex_text(token) in str(preset.get("dataHex", "")) for token in BLE_TEST_PASSWORD_TOKENS.values()) or
+                   any("password" in str(item).lower() for item in preset.get("tlv", [])) or
+                   preset.get("control") is not None)
+    data_hex = None
+    if not dynamic:
+        try:
+            frame = ble_protocol.build_case_request(preset, {})
+            data_hex = frame.data.hex().upper()
+        except Exception:
+            dynamic = True
+    pending = ["request.dataHex"] if dynamic else []
+    expected: dict[str, Any] = {}
+    ordinary_reply = preset.get("control") is None and not preset.get("resourceFlow")
+    response_command = preset.get("responseCommand")
+    if response_command is not None and int(response_command) >= 0:
+        expected["commandHex"] = f"0x{int(response_command):02X}"
+    elif ordinary_reply:
+        expected["commandHex"] = f"0x{command:02X}"
+    if "expectedStatus" in preset:
+        expected["statusHex"] = str(preset["expectedStatus"])
+    elif ordinary_reply:
+        expected["statusHex"] = "0x00"
+    if "expectedDataHex" in preset:
+        expected["dataHex"] = preset["expectedDataHex"]
+    elif "expectedTlvs" in preset:
+        expected["tlvs"] = deepcopy(preset["expectedTlvs"])
+    elif expected:
+        pending.append("expectedResponse.dataHex")
+    if not expected:
+        pending.append("expectedResponse")
+    return {"id": case_id, "label": label,
+            "request": {"commandHex": f"0x{command:02X}",
+                        **({"dataHex": data_hex} if data_hex is not None else {})},
+            "expectedResponse": expected, **({"pendingFields": pending} if pending else {})}
 
 
 def builtin_feature_definition(transport: str, feature_id: str, model_id: str, *, profile: Any = None) -> dict[str, Any]:
-    """Return current supported operation templates for a built-in capability.
-
-    Values copied from case presets are explicitly examples, not protocol defaults.
-    """
+    """Return per-operation request/reply examples without protocol metadata in payloads."""
     transport = str(transport or "").strip().lower()
     feature_id = str(feature_id or "").strip()
     if transport not in {"mqtt", "ble"} or not feature_id:
         return {}
-    cases = [
-        (case_id, preset)
-        for case_id, preset in _profile_cases(transport, model_id, profile)
-        if feature_id in required_capabilities_for_case(transport, case_id)
-    ]
-    if transport == "mqtt":
-        topics = {_mqtt_operation(case_id, preset)["topic"] for case_id, preset in cases}
-        response_topics = {_mqtt_operation(case_id, preset)["responseTopic"] for case_id, preset in cases}
-        return {
-            "mappingStatus": "已按当前型号能力匹配到内置操作" if cases else "待确认：没有匹配的当前可用内置操作",
-            "requestTopic": next(iter(topics)) if len(topics) == 1 else "",
-            "responseTopic": next(iter(response_topics)) if len(response_topics) == 1 and None not in response_topics else "",
-            "requestParameters": {
-                "protocolCommon": ["serialNo", "uuid", "cmd", "time", "sign", "data"],
-                "operations": [_mqtt_operation(case_id, preset) for case_id, preset in cases],
-                "protocolCommonSource": "mqtt_protocol.build_message / validate_cmd_request",
-                "exampleValues": "每条 operation 的 data 是当前执行用例样例，不是协议默认值",
-            },
-            "responseParameters": {
-                "protocolCommon": ["serialNo", "uuid", "cmd", "code", "data", "time", "sign"],
-                "source": "mqtt_protocol.build_message / validate_reply",
-            },
-            "resultCodes": sorted(mqtt_protocol.RESULT_CODES),
-        }
-    return {
-        "mappingStatus": "已按当前型号能力匹配到内置操作" if cases else "待确认：没有匹配的当前可用内置操作",
-        "bleRequest": {
-            "serviceUuid": ble_protocol.SMARTLOCK_SERVICE_UUID,
-            "candidateCharacteristicUuids": sorted(ble_protocol.SMARTLOCK_CHAR_UUIDS),
-            "frame": {
-                "outer": {"headerHex": ble_protocol.HEADER_55AA.hex().upper(),
-                          "commandHex": f"0x{ble_protocol.OUTER_BLE_CMD:02X}",
-                          "dataLength": "uint16 little-endian", "data": "P3 + inner",
-                          "p3Hex": ble_protocol.OUTER_P3_TRANSPARENT.hex().upper(), "bcc": "XOR"},
-                "inner": {"headerHex": "", "command": "uint8", "dataLength": "uint16 little-endian",
-                          "data": "HEX/TLV", "bcc": "XOR"},
-            },
-            "operations": [_ble_operation(case_id, preset) for case_id, preset in cases],
-            "exampleValues": "每条 operation 的 HEX/TLV 值是当前执行用例样例，不是规范默认值",
-        },
-        "bleResponse": {
-            "frame": {
-                "outer": {"headerHex": ble_protocol.HEADER_55AA.hex().upper(),
-                          "commandHex": f"0x{ble_protocol.OUTER_BLE_CMD:02X}", "status": "uint8",
-                          "dataLength": "uint16 little-endian", "data": "P3 + inner",
-                          "p3Hex": ble_protocol.OUTER_P3_TRANSPARENT.hex().upper(), "bcc": "XOR"},
-                "inner": {"headerHex": "", "command": "uint8", "status": "uint8",
-                          "dataLength": "uint16 little-endian", "data": "HEX/TLV", "bcc": "XOR"},
-            },
-            "source": "ble_protocol.parse_response / BleResponse",
-            "operations": [{"caseId": case_id, "label": preset.get("title") or case_id,
-                            **({"expected": _ble_operation(case_id, preset)["expectedResponse"]}
-                               if "expectedResponse" in _ble_operation(case_id, preset) else {}),
-                            "dynamicData": "待确认"} for case_id, preset in cases],
-        },
-        "resultCodes": {f"0x{code:02X}": text for code, text in sorted(ble_protocol.BLE_STATUS_TEXT.items())},
-    }
+    cases = [(case_id, preset) for case_id, preset in _profile_cases(transport, model_id, profile)
+             if feature_id in required_capabilities_for_case(transport, case_id)]
+    variants = [_mqtt_variant(case_id, preset) if transport == "mqtt" else _ble_variant(case_id, preset)
+                for case_id, preset in cases]
+    result = {"mappingStatus": "已匹配内置操作" if variants else "待确认：没有匹配的内置操作",
+              "operationVariants": variants}
+    if transport == "mqtt" and variants:
+        topics = {item["requestTopic"] for item in variants}
+        replies = {item["responseTopic"] for item in variants}
+        if len(topics) == 1:
+            result["requestTopic"] = next(iter(topics))
+        if len(replies) == 1:
+            result["responseTopic"] = next(iter(replies))
+    return result

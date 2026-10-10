@@ -198,3 +198,94 @@ def test_ble_feature_shape_is_distinct_and_roundtrips_without_publication():
         operate(document, "save-feature-draft", {**body, "transport": "mqtt",
                 "source": {"kind": "builtin", "adapterId": "overseas-lock-mqtt"},
                 "revision": 0, "definition": definition}, model_ids={"001"}, profiles=profiles)
+
+
+@pytest.mark.parametrize("transport", ["mqtt", "ble"])
+def test_concrete_operations_roundtrip_and_remain_model_scoped(transport):
+    document = empty_document()
+    profiles = {model: _profile(model, {"configuration.sound": CapabilityStatus.SUPPORTED}) for model in ("001", "002")}
+    body = {"modelId": "001", "transport": transport, "featureId": "configuration.sound",
+            "source": {"kind": "builtin", "adapterId": f"overseas-lock-{transport}"}}
+    variants = [{"id": "off", "label": "关闭", "request": {"cmd": "setConfig", "data": {"doorInfo": {"sound": 0}}}
+                 if transport == "mqtt" else {"commandHex": "0x07", "dataHex": "020100"},
+                 "expectedResponse": {"cmd": "setConfig", "code": "000000"} if transport == "mqtt"
+                 else {"commandHex": "0x07", "statusHex": "0x00"}},
+                {"id": "on", "label": "开启", "request": None, "expectedResponse": None,
+                 "pendingFields": ["发送数据", "期望回复"]}]
+    definition = {"operationVariants": variants, "supportStatus": "supported"}
+    updated, result = operate(document, "save-feature-draft", {**body, "revision": 0, "definition": definition},
+                              model_ids=set(profiles), profiles=profiles)
+    unchanged, read = operate(updated, "feature-definition", body, model_ids=set(profiles), profiles=profiles)
+    assert unchanged == updated and read["definition"] == definition and read["isPending"]
+    _, other = operate(updated, "feature-definition", {**body, "modelId": "002"}, model_ids=set(profiles), profiles=profiles)
+    assert not other["isPending"]
+    assert other["definition"] != definition
+    assert updated["catalog"]["published"] == [] and updated["catalog"]["bindings"] == []
+    with pytest.raises(CatalogError, match="仅供离线审核"):
+        operate(updated, "confirm", {"revision": 1, "draftId": result["draftId"], "confirmed": True})
+    for invalid in ([{**variants[0], "request": "not-json"}], [variants[0], variants[0]],
+                    [{**variants[0], "pendingFields": [None]}], [{**variants[0], "unrecognized": True}], []):
+        with pytest.raises(CatalogError):
+            operate(document, "save-feature-draft", {**body, "revision": 0,
+                    "definition": {**definition, "operationVariants": invalid}}, model_ids=set(profiles), profiles=profiles)
+    if transport == "ble":
+        with pytest.raises(CatalogError, match="BLE 功能不能包含"):
+            operate(document, "save-feature-draft", {**body, "revision": 0,
+                    "definition": {**definition, "operationVariants": [{**variants[0], "requestTopic": "cmd"}]}},
+                    model_ids=set(profiles), profiles=profiles)
+
+
+def test_operations_preserve_legacy_fields_and_published_original():
+    document, reference = _published_catalog()
+    profiles = {"001": _profile()}
+    body = {"modelId": "001", "transport": "mqtt", "featureId": "read",
+            "source": {"kind": "published", "adapterId": reference["adapterId"], "version": reference["version"]}}
+    definition = {**_definition(), "operationVariants": [{"id": "read", "label": "读取",
+                  "request": {"cmd": "get", "data": 1}, "expectedResponse": {"code": "000000"}}]}
+    updated, _ = operate(document, "save-feature-draft", {**body, "revision": 3, "definition": definition},
+                          model_ids=set(profiles), profiles=profiles)
+    assert updated["catalog"]["published"] == document["catalog"]["published"]
+    assert updated["catalog"]["bindings"] == document["catalog"]["bindings"]
+    _, read = operate(updated, "feature-definition", body, model_ids=set(profiles), profiles=profiles)
+    assert read["definition"] == definition
+    # New published definitions read their own exact operation values, without a builtin fallback.
+    document["catalog"]["published"][0]["metadata"]["featureDefinitions"]["read"] = definition
+    _, read = operate(document, "feature-definition", body, model_ids=set(profiles), profiles=profiles)
+    assert read["definition"]["operationVariants"] == definition["operationVariants"]
+
+
+def test_published_document_examples_are_matched_to_exact_feature_without_inference():
+    document, reference = _published_catalog()
+    published = document["catalog"]["published"][0]
+    published["metadata"]["featureDefinitions"] = {}
+    published["examples"] = [
+        {"title": "原始读取示例", "request": {"cmd": "read", "data": 42},
+         "expectedResponse": {"cmd": "read", "code": "100001"}},
+        {"featureId": "write", "request": {"cmd": "read", "data": 99}, "expectedResponse": {"code": "000000"}},
+    ]
+    profiles = {"001": _profile()}
+    body = {"modelId": "001", "transport": "mqtt", "featureId": "read",
+            "source": {"kind": "published", "adapterId": reference["adapterId"], "version": reference["version"]}}
+    unchanged, read = operate(document, "feature-definition", body, model_ids=set(profiles), profiles=profiles)
+    assert unchanged == document
+    variants = read["definition"]["operationVariants"]
+    assert len(variants) == 1
+    assert variants[0]["request"] == {"cmd": "read", "data": 42}
+    assert variants[0]["expectedResponse"] == {"cmd": "read", "code": "100001"}
+    assert variants[0]["requestTopic"] is None
+    assert "发送 Topic" in variants[0]["pendingFields"]
+    published["metadata"]["features"].append({"id": "another-read", "command": "read"})
+    _, ambiguous = operate(document, "feature-definition", body, model_ids=set(profiles), profiles=profiles)
+    assert "operationVariants" not in ambiguous["definition"]
+
+
+def test_imported_field_descriptions_are_not_outgoing_message_values():
+    document, reference = _published_catalog()
+    metadata = document["catalog"]["published"][0]["metadata"]
+    metadata["featureDefinitions"] = {}
+    metadata["mqttDetails"]["requestParameters"] = [{"scope": "read", "name": "cmd", "type": "string", "source": "spec.md"}]
+    profiles = {"001": _profile()}
+    _, read = operate(document, "feature-definition", {"modelId": "001", "transport": "mqtt", "featureId": "read",
+        "source": {"kind": "published", "adapterId": reference["adapterId"], "version": reference["version"]}},
+        model_ids=set(profiles), profiles=profiles)
+    assert read["definition"]["requestParameters"] is None

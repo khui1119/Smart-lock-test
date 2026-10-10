@@ -144,6 +144,13 @@ export function createDeviceProfileManager({
       featureEditTarget = null;
     });
     el("protocolFeatureEditForm")?.addEventListener("submit", saveFeatureEdit);
+    el("protocolFeatureVariant")?.addEventListener("change", (event) => {
+      try { showFeatureVariant(Number(event.target.value)); }
+      catch (error) {
+        event.target.value = String(featureEditTarget?.variantIndex ?? 0);
+        el("protocolFeatureEditStatus").textContent = `JSON 格式错误，无法切换操作：${error.message}`;
+      }
+    });
     window.addEventListener("platform-workspace-change", (event) => {
       if (["model-management", "protocol-management", "model-protocol-management"].includes(event.detail?.workspace)) void load();
     });
@@ -697,6 +704,111 @@ export function createDeviceProfileManager({
     renderManagementDetails();
   }
 
+  function showFeatureVariant(index, { cacheCurrent = true } = {}) {
+    const target = featureEditTarget;
+    if (!target?.operationVariants?.length) return;
+    const current = target.operationVariants[target.variantIndex];
+    const requestId = target.feature.transport === "ble" ? "protocolFeatureBleRequest" : "protocolFeatureRequestParameters";
+    const responseId = target.feature.transport === "ble" ? "protocolFeatureBleResponse" : "protocolFeatureResponseParameters";
+    if (cacheCurrent && current) {
+      const request = JSON.parse(el(requestId).value || "null");
+      const expectedResponse = JSON.parse(el(responseId).value || "null");
+      for (const value of [request, expectedResponse]) {
+        if (value !== null && typeof value !== "object") throw new Error("须为 JSON 对象、数组或留空");
+      }
+      current.request = request;
+      current.expectedResponse = expectedResponse;
+      if (target.feature.transport === "mqtt") {
+        current.requestTopic = el("protocolFeatureRequestTopic").value;
+        current.responseTopic = el("protocolFeatureResponseTopic").value;
+      }
+    }
+    target.variantIndex = index;
+    const selected = target.operationVariants[index];
+    if (!selected) return;
+    el(requestId).value = selected.request == null ? "" : JSON.stringify(selected.request, null, 2);
+    el(responseId).value = selected.expectedResponse == null ? "" : JSON.stringify(selected.expectedResponse, null, 2);
+    if (target.feature.transport === "mqtt") {
+      el("protocolFeatureRequestTopic").value = selected.requestTopic || "";
+      el("protocolFeatureResponseTopic").value = selected.responseTopic || "";
+    }
+    const pending = Array.isArray(selected.pendingFields) ? selected.pendingFields : [];
+    el("protocolFeatureEditStatus").textContent = [target.baseStatus, pending.length ? `待确认：${pending.join("、")}` : ""].filter(Boolean).join("；");
+  }
+
+  function legacyFeatureVariants(definition, transport) {
+    const operations = transport === "ble" ? definition.bleRequest?.operations : definition.requestParameters?.operations;
+    if (!Array.isArray(operations)) return [];
+    const replies = transport === "ble" && Array.isArray(definition.bleResponse?.operations)
+      ? new Map(definition.bleResponse.operations.map((item) => [item.caseId || item.id, item])) : new Map();
+    const legacyBleDataHex = (item) => {
+      const caseId = String(item.caseId || item.id || "");
+      if (/password|credential/i.test(caseId) || /^(net\.|resource\.|upgradeFirmware\.)/.test(caseId)
+          || /^(config\.setTime|config\.setBleAdvertise|config\.openTimeout)/.test(caseId)
+          || ["bind.bindApp", "bind.unbindApp", "appBinding.bind", "appBinding.unbind", "restore.factoryConfig", "restore.reboot"].includes(caseId)) return null;
+      if (typeof item.dataHex === "string" && item.dataHex.replace(/\s+/g, "")) {
+        return item.dataHex.replace(/\s+/g, "").toUpperCase();
+      }
+      if (!Array.isArray(item.tlv)) return "";
+      try {
+        return item.tlv.map((entry) => {
+          const tag = Number(entry.tag ?? (entry.tagHex ? Number.parseInt(String(entry.tagHex).replace(/^0x/i, ""), 16) : NaN));
+          if (!Number.isInteger(tag) || tag < 0 || tag > 255) throw new Error("invalid TLV tag");
+          let bytes;
+          if (entry.valueHex != null) {
+            const raw = String(entry.valueHex).replace(/^0x/i, "").replace(/\s+/g, "");
+            if (raw.length % 2 || !/^[\da-f]*$/i.test(raw)) throw new Error("invalid TLV HEX");
+            bytes = raw.match(/../g) || [];
+          } else if (Number.isInteger(entry.value)) {
+            if (entry.value < 0 || entry.value > 255) throw new Error("invalid TLV byte");
+            bytes = [entry.value.toString(16).padStart(2, "0")];
+          } else if (typeof entry.value === "boolean") {
+            bytes = [entry.value ? "01" : "00"];
+          } else if (entry.value == null || typeof entry.value === "string") {
+            bytes = [...new TextEncoder().encode(String(entry.value ?? ""))].map((byte) => byte.toString(16).padStart(2, "0"));
+          } else {
+            throw new Error("unsupported TLV value");
+          }
+          if (bytes.length > 255) throw new Error("oversized TLV");
+          return `${tag.toString(16).padStart(2, "0")}${bytes.length.toString(16).padStart(2, "0")}${bytes.join("")}`;
+        }).join("").toUpperCase();
+      } catch { return null; }
+    };
+    return operations.map((item) => {
+      const id = item.caseId || item.id || "operation";
+      if (transport === "ble") {
+        const expected = replies.get(id)?.expected || item.expectedResponse || {};
+        const hasExpected = Object.keys(expected).length > 0;
+        const dataHex = legacyBleDataHex(item);
+        const rawCommand = Number(item.command);
+        const rawCommandHex = typeof item.commandHex === "string" ? item.commandHex.trim() : "";
+        const commandHex = /^0x[\da-f]{1,2}$/i.test(rawCommandHex)
+          ? `0x${Number.parseInt(rawCommandHex.slice(2), 16).toString(16).padStart(2, "0").toUpperCase()}` : Number.isInteger(rawCommand) && rawCommand >= 0 && rawCommand <= 255
+            ? `0x${rawCommand.toString(16).padStart(2, "0").toUpperCase()}` : null;
+        return { id, label: item.label || item.title || id,
+        request: commandHex ? { commandHex, ...(dataHex === null ? {} : { dataHex }) } : null,
+        expectedResponse: {
+          ...(Number(expected.responseCommand) >= 0 ? { commandHex: `0x${Number(expected.responseCommand).toString(16).padStart(2, "0").toUpperCase()}` } : {}),
+          ...(expected.expectedStatus != null ? { statusHex: String(expected.expectedStatus) } : {}),
+          ...(expected.expectedDataHex != null ? { dataHex: expected.expectedDataHex } : {}),
+          ...(expected.expectedTlvs != null ? { tlvs: expected.expectedTlvs } : {}),
+        }, pendingFields: [
+          ...(!commandHex ? ["request.commandHex"] : []),
+          ...(dataHex === null ? ["request.dataHex"] : []),
+          ...(!hasExpected ? ["expectedResponse"] : []),
+        ] };
+      }
+      const cmd = item.cmd || id;
+      const request = { serialNo: "${serialNo}", uuid: "${uuid}", cmd, time: "${time}", sign: "" };
+      if (Object.hasOwn(item, "data")) request.data = item.data;
+      return { id, label: item.label || item.title || id, requestTopic: item.topic || definition.requestTopic || "",
+        responseTopic: item.responseTopic || definition.responseTopic || "",
+        request, expectedResponse: { serialNo: "${serialNo}", uuid: "${uuid}", cmd,
+          ...(item.expected?.expectedCode ? { code: item.expected.expectedCode } : {}) },
+        ...(item.expected?.expectedCode ? {} : { pendingFields: ["expectedResponse.code"] }) };
+    });
+  }
+
   function featureEditBase(profile, transport, feature) {
     return { kind: feature.kind, modelId: profile?.modelId, transport,
       adapterId: feature.adapterId || "", version: feature.version || "legacy" };
@@ -740,6 +852,20 @@ export function createDeviceProfileManager({
       if (featureEditTarget?.loadId !== loadId || !el("protocolFeatureEditDialog").open) return;
       const definition = payload.definition || {};
       featureEditTarget.revision = payload.revision;
+      featureEditTarget.baseStatus = payload.isPending ? "已载入待审核修订。" : [payload.sourceLabel, definition.mappingStatus].filter(Boolean).join("；") || "留空表示待确认。";
+      featureEditTarget.originalDefinition = definition;
+      featureEditTarget.operationVariants = Array.isArray(definition.operationVariants) ? structuredClone(definition.operationVariants) : legacyFeatureVariants(definition, feature.transport);
+      featureEditTarget.variantIndex = -1;
+      const variantLabel = el("protocolFeatureVariantLabel");
+      const variantSelect = el("protocolFeatureVariant");
+      variantLabel.hidden = !featureEditTarget.operationVariants.length;
+      variantSelect.replaceChildren();
+      for (const [index, variant] of featureEditTarget.operationVariants.entries()) {
+        const option = document.createElement("option");
+        option.value = String(index);
+        option.textContent = variant.label || variant.id || `操作 ${index + 1}`;
+        variantSelect.append(option);
+      }
       featureEditTarget.legacyBle = ble && !("bleRequest" in definition) && ("requestParameters" in definition || "responseParameters" in definition);
       if (mqtt) {
         el("protocolFeatureRequestTopic").value = definition.requestTopic?.value ?? definition.requestTopic ?? "";
@@ -747,18 +873,22 @@ export function createDeviceProfileManager({
         el("protocolFeatureRequestParameters").value = definition.requestParameters == null ? "" : JSON.stringify(definition.requestParameters, null, 2);
         el("protocolFeatureResponseParameters").value = definition.responseParameters == null ? "" : JSON.stringify(definition.responseParameters, null, 2);
       } else if (ble) {
-        const request = definition.bleRequest ?? (featureEditTarget.legacyBle ? { legacyRequestParameters: definition.requestParameters ?? null } : null);
-        const reply = definition.bleResponse ?? (featureEditTarget.legacyBle ? { legacyResponseParameters: definition.responseParameters ?? null } : null);
+        const request = definition.bleRequest ?? (featureEditTarget.legacyBle ? definition.requestParameters : null);
+        const reply = definition.bleResponse ?? (featureEditTarget.legacyBle ? definition.responseParameters : null);
         el("protocolFeatureBleRequest").value = request == null ? "" : JSON.stringify(request, null, 2);
         el("protocolFeatureBleResponse").value = reply == null ? "" : JSON.stringify(reply, null, 2);
       } else {
         el("protocolFeatureRequestParameters").value = definition.requestParameters == null ? "" : JSON.stringify(definition.requestParameters, null, 2);
         el("protocolFeatureResponseParameters").value = definition.responseParameters == null ? "" : JSON.stringify(definition.responseParameters, null, 2);
       }
+      if (featureEditTarget.operationVariants.length) {
+        variantSelect.value = "0";
+        showFeatureVariant(0, { cacheCurrent: false });
+      }
       el("protocolFeatureResultCodes").value = definition.resultCodes == null ? "" : JSON.stringify(definition.resultCodes, null, 2);
       el("protocolFeatureSupportStatus").value = definition.supportStatus || feature.status || "unknown";
       for (const id of [...topicIds, ...genericIds, ...bleIds, "protocolFeatureResultCodes", "protocolFeatureSupportStatus"]) el(id).disabled = !editable;
-      el("protocolFeatureEditStatus").textContent = payload.isPending ? "已载入待审核修订。" : [payload.sourceLabel, definition.mappingStatus].filter(Boolean).join("；") || "留空表示待确认。";
+      if (!featureEditTarget.operationVariants.length) el("protocolFeatureEditStatus").textContent = featureEditTarget.baseStatus;
       el("protocolFeatureEditSave").disabled = !editable;
       const firstField = el(ble ? "protocolFeatureBleRequest" : mqtt ? "protocolFeatureRequestTopic" : "protocolFeatureRequestParameters");
       firstField.focus();
@@ -778,7 +908,7 @@ export function createDeviceProfileManager({
       const value = el(id).value.trim();
       if (!value) return null;
       const parsed = JSON.parse(value);
-      if (parsed === null || typeof parsed !== "object") throw new Error("参数和结果码须为 JSON 对象、数组，或留空待确认。");
+      if (parsed !== null && typeof parsed !== "object") throw new Error("参数和结果码须为 JSON 对象、数组，或留空待确认。");
       return parsed;
     };
     const status = el("protocolFeatureEditStatus");
@@ -786,21 +916,51 @@ export function createDeviceProfileManager({
     save.disabled = true;
     try {
       const feature = target.feature;
+      const operationVariants = target.operationVariants || [];
+      const legacy = target.originalDefinition || {};
+      const hasOperationVariantsField = operationVariants.length > 0 || Array.isArray(legacy.operationVariants);
+      const variantsToSave = [...operationVariants];
+      if (hasOperationVariantsField && operationVariants.length === 0) {
+        const request = parseJson(feature.transport === "ble" ? "protocolFeatureBleRequest" : "protocolFeatureRequestParameters");
+        const expectedResponse = parseJson(feature.transport === "ble" ? "protocolFeatureBleResponse" : "protocolFeatureResponseParameters");
+        variantsToSave.push({ id: "pending-operation", label: "待确认操作", request, expectedResponse,
+          ...(feature.transport === "mqtt" ? { requestTopic: el("protocolFeatureRequestTopic").value, responseTopic: el("protocolFeatureResponseTopic").value } : {}),
+          pendingFields: [...(request == null ? ["request"] : []), ...(expectedResponse == null ? ["expectedResponse"] : [])] });
+      }
+      const hasOperationVariants = variantsToSave.length > 0;
+      const hasLegacyBleShape = ["bleRequest", "bleResponse", "requestParameters", "responseParameters", "resultCodes"]
+        .some((key) => Object.hasOwn(legacy, key));
+      if (operationVariants.length) showFeatureVariant(target.variantIndex);
+      const definition = feature.transport === "ble" ? {
+        ...(legacy.bleRequest !== undefined ? { bleRequest: hasOperationVariants ? legacy.bleRequest : parseJson("protocolFeatureBleRequest") } :
+          !hasOperationVariantsField && !hasLegacyBleShape && !target.legacyBle ? { bleRequest: parseJson("protocolFeatureBleRequest") } : {}),
+        ...(legacy.bleResponse !== undefined ? { bleResponse: hasOperationVariants ? legacy.bleResponse : parseJson("protocolFeatureBleResponse") } :
+          !hasOperationVariantsField && !hasLegacyBleShape && !target.legacyBle ? { bleResponse: parseJson("protocolFeatureBleResponse") } : {}),
+        ...(legacy.requestParameters !== undefined ? { requestParameters: legacy.requestParameters } : {}),
+        ...(legacy.responseParameters !== undefined ? { responseParameters: legacy.responseParameters } : {}),
+        ...(legacy.resultCodes !== undefined ? { resultCodes: hasOperationVariants ? legacy.resultCodes : parseJson("protocolFeatureResultCodes") } :
+          !hasOperationVariantsField && !hasLegacyBleShape && !target.legacyBle ? { resultCodes: parseJson("protocolFeatureResultCodes") } : {}),
+        ...(target.legacyBle ? {
+          requestTopic: el("protocolFeatureRequestTopic").value,
+          responseTopic: el("protocolFeatureResponseTopic").value,
+          requestParameters: hasOperationVariants && legacy.requestParameters !== undefined ? legacy.requestParameters : parseJson("protocolFeatureBleRequest"),
+          responseParameters: hasOperationVariants && legacy.responseParameters !== undefined ? legacy.responseParameters : parseJson("protocolFeatureBleResponse"),
+          resultCodes: hasOperationVariants && legacy.resultCodes !== undefined ? legacy.resultCodes : parseJson("protocolFeatureResultCodes"),
+        } : {}),
+        ...(hasOperationVariantsField ? { operationVariants: variantsToSave } : {}), supportStatus: el("protocolFeatureSupportStatus").value,
+      } : {
+        ...(legacy.requestParameters !== undefined ? { requestParameters: operationVariants.length ? legacy.requestParameters : parseJson("protocolFeatureRequestParameters") } : {}),
+        ...(legacy.responseParameters !== undefined ? { responseParameters: operationVariants.length ? legacy.responseParameters : parseJson("protocolFeatureResponseParameters") } : {}),
+        ...(feature.transport === "mqtt" ? { requestTopic: el("protocolFeatureRequestTopic").value, responseTopic: el("protocolFeatureResponseTopic").value } : {}),
+        ...(legacy.resultCodes !== undefined ? { resultCodes: parseJson("protocolFeatureResultCodes") } : {}),
+        ...(hasOperationVariantsField ? { operationVariants: variantsToSave } : {}), supportStatus: el("protocolFeatureSupportStatus").value,
+      };
       const response = await fetch("/api/protocol-catalog/save-feature-draft", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ revision: target.revision, modelId: target.profile.modelId,
           transport: feature.transport, featureId: feature.id,
           source: { kind: feature.kind, adapterId: feature.adapterId || "", version: feature.version || "legacy" },
-          definition: feature.transport === "ble" ? {
-            bleRequest: parseJson("protocolFeatureBleRequest"), bleResponse: parseJson("protocolFeatureBleResponse"),
-            resultCodes: parseJson("protocolFeatureResultCodes"), supportStatus: el("protocolFeatureSupportStatus").value,
-          } : {
-            requestTopic: feature.transport === "mqtt" ? el("protocolFeatureRequestTopic").value : "",
-            responseTopic: feature.transport === "mqtt" ? el("protocolFeatureResponseTopic").value : "",
-            requestParameters: parseJson("protocolFeatureRequestParameters"),
-            responseParameters: parseJson("protocolFeatureResponseParameters"),
-            resultCodes: parseJson("protocolFeatureResultCodes"), supportStatus: el("protocolFeatureSupportStatus").value,
-          } }),
+          definition }),
       });
       const payload = await response.json();
       if (!response.ok || payload?.ok === false) throw new Error(payload?.error || `HTTP ${response.status}`);
