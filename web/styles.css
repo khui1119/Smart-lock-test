@@ -2909,15 +2909,12 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
 .model-protocol-current h2 { margin: 4px 0; font-size: 20px; font-weight: 600; }
 .model-protocol-current p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
 .model-protocol-current p:empty { display: none; }
-.model-protocol-tabs { display: flex; gap: 8px; margin: 0 0 14px; border-bottom: 1px solid var(--line); }
-.model-protocol-tabs button { min-height: 42px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; }
-.model-protocol-tabs button[aria-selected="true"] { border-bottom-color: var(--accent); color: var(--accent-dark); }
-.model-protocol-tabs button:disabled { display: none; }
 .protocol-list-toolbar { display: flex; justify-content: space-between; align-items: end; gap: 14px; margin: 6px 28px 14px; }
 .protocol-list-toolbar h3 { margin: 0 0 8px; font-size: 16px; }
 .protocol-catalog-controls { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: end; gap: 8px; }
 .protocol-catalog-controls label { display: grid; gap: 4px; font-size: 12px; }
-#protocolTypeFilterLabel[hidden], #protocolNameFilterLabel[hidden], #modelFeaturePagination[hidden], #boundFeaturePagination[hidden] { display: none !important; }
+#protocolTypeFilterLabel[hidden], #protocolNameFilterLabel[hidden], #modelProtocolFeaturePagination[hidden] { display: none !important; }
+#modelProtocolFeatureActions[hidden], #modelProtocolFeatureSection[hidden], #modelProtocolProtocols[hidden] { display: none !important; }
 .protocol-catalog-controls select { min-width: 130px; min-height: 38px; font-size: 13px; }
 .protocol-catalog-controls > button { min-height: 38px; white-space: nowrap; font-size: 13px; }
 .protocol-more { position: relative; }
@@ -2938,10 +2935,15 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
 #protocolDetailBody pre, #protocolDetailRaw { max-height: 280px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .protocol-detail-content > details { margin: 0 22px 12px; }
 .protocol-detail-content > footer { display: flex; justify-content: flex-end; padding: 12px 22px; border-top: 1px solid var(--line); }
-#modelProtocolFeatures .case-management-pagination { padding: 8px 12px; }
-#modelProtocolFeatures .management-row { grid-template-columns: minmax(0, 1.5fr) minmax(140px, 1fr); min-height: 44px; padding: 10px 14px; }
-#modelProtocolFeatures .management-row strong { font-size: 13px; font-weight: 400; }
-#modelProtocolBoundFeatures .management-row { grid-template-columns: minmax(0, 1.5fr) minmax(90px, .8fr) minmax(90px, .7fr); }
+#protocolManagementWorkspace .protocol-feature-list-head,
+#protocolManagementWorkspace .protocol-feature-row { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(90px, .65fr) minmax(100px, .6fr); }
+.protocol-feature-list { list-style: none; margin: 0; padding: 0; }
+.protocol-feature-row { min-height: 44px; padding: 9px 16px; }
+.protocol-feature-row strong { font-size: 13px; font-weight: 400; }
+.protocol-feature-row .management-actions { justify-content: flex-start; }
+.protocol-draft-features { margin-top: 18px; }
+.protocol-draft-features h3 { margin: 0 28px 8px; font-size: 15px; }
+.protocol-feature-list-head #modelProtocolEditFeatures { min-height: 32px; padding: 5px 10px; white-space: nowrap; }
 .protocol-tree-inline { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 .protocol-tree-inline .case-tree-branch { display: flex; align-items: center; gap: 5px; }
 .protocol-tree-inline .case-tree-children { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -2956,6 +2958,14 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
   .protocol-catalog-controls label { flex: 1 1 120px; }
   .protocol-catalog-controls > button { flex: 1 1 140px; }
   #protocolManagementWorkspace .protocol-row { grid-template-columns: minmax(0, 1fr) auto; }
+  #protocolManagementWorkspace .protocol-feature-list-head { grid-template-columns: minmax(0, 1fr) auto; }
+  #protocolManagementWorkspace .protocol-feature-list-head > :nth-child(2),
+  #protocolManagementWorkspace .protocol-feature-list-head > :nth-child(3) { display: none; }
+  #protocolManagementWorkspace .protocol-feature-row { grid-template-columns: minmax(0, 1fr) auto; }
+  #protocolManagementWorkspace .protocol-feature-row > :nth-child(2) { grid-column: 1; color: var(--muted); font-size: 12px; }
+  #protocolManagementWorkspace .protocol-feature-row > :nth-child(3) { grid-column: 1; }
+  #protocolManagementWorkspace .protocol-feature-row > :nth-child(4) { grid-column: 2; grid-row: 1 / span 3; }
+  .protocol-draft-features h3 { margin-inline: 16px; }
   .protocol-row > span { grid-column: 1; }
   .protocol-row .management-actions { grid-column: 2; grid-row: 1 / span 4; }
 }

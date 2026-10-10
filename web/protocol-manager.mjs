@@ -245,8 +245,6 @@ function renderLists() {
       detail.textContent = "系统内置兼容实现";
       transport.textContent = String(item.transport || "未知").toUpperCase();
       status.textContent = "内置协议";
-      button.textContent = "查看说明";
-      button.addEventListener("click", () => showProtocolDetail(kind, item));
     } else if (kind === "draft") {
       const fields = item.fields || {};
       title.textContent = fields.displayName || "未命名协议";
@@ -268,7 +266,7 @@ function renderLists() {
       button.addEventListener("click", () => showProtocolDetail(kind, item));
     }
     identity.append(title, detail);
-    actions.append(button);
+    if (kind !== "builtin") actions.append(button);
     row.append(identity, transport, status, actions);
     list.append(row);
   }
@@ -313,6 +311,19 @@ window.addEventListener("model-protocol-selection-change", (event) => {
   renderTypeOptions();
   renderTree();
   renderLists();
+});
+window.addEventListener("protocol-open-published", (event) => {
+  const reference = event.detail || {};
+  const item = state.catalog.published.find((candidate) => candidate.adapterId === reference.adapterId
+    && candidate.transport === reference.transport && candidate.version === reference.version);
+  if (item) showProtocolDetail("published", item);
+});
+window.addEventListener("protocol-open-draft", (event) => {
+  const draft = state.catalog.drafts.find((candidate) => candidate.draftId === event.detail?.draftId);
+  if (!draft) return;
+  if (readOnly) { showProtocolDetail("draft", draft); return; }
+  selectDraft(draft.draftId);
+  byId("protocolEditorDialog").showModal();
 });
 window.addEventListener("model-protocol-refresh", () => void loadCatalog());
 window.addEventListener("profile-catalog-changed", () => void loadCatalog());

@@ -1219,19 +1219,35 @@
             <div class="cloud-user-header-actions">
               <button type="button" id="protocolCatalogRefresh">刷新</button>
               <button type="button" id="openDeviceProfilePageDialog" class="primary">新增型号</button>
-              <button type="button" id="openDeviceProfilePageDialogHeader" class="model-protocol-edit" hidden>编辑型号</button>
             </div>
           </header>
-          <nav class="model-protocol-tabs" aria-label="管理内容"><button type="button" data-model-protocol-tab="protocols" aria-selected="true">协议列表</button><button type="button" data-model-protocol-tab="features" aria-selected="false">功能支持</button></nav>
-          <section id="modelProtocolProtocols">
-          <div class="protocol-list-toolbar"><h3 id="protocolCatalogTitle">已关联协议</h3><div class="protocol-catalog-controls"><label id="protocolTypeFilterLabel" hidden>协议类型<select id="protocolTypeFilter" aria-label="协议类型"><option value="all">全部类型</option></select></label><label id="protocolNameFilterLabel" hidden>协议名称<select id="protocolNameFilter" aria-label="协议名称"><option value="all">全部名称</option></select></label><button type="button" id="protocolImportButton" class="primary" aria-describedby="protocolSourceStatus">导入协议文档</button><button type="button" id="protocolCreateDraft">手动新增协议</button></div></div>
-          <div class="case-management-filters"><label>查找协议<input id="protocolCatalogSearch" type="search" placeholder="名称、来源或协议类型" autocomplete="off" /></label></div>
-          <div class="management-list-head protocol-list-head" aria-hidden="true"><span>协议名称</span><span>协议类型</span><span>状态</span><span>操作</span></div>
-          <ul id="protocolCatalogList" class="management-list protocol-list" role="list" aria-label="协议目录"></ul>
-          <nav id="protocolCatalogPagination" class="case-management-pagination" aria-label="协议列表分页"><label class="case-management-page-size">每页<select id="protocolCatalogPageSize" aria-label="协议每页条数"><option value="5">5</option><option value="10">10</option><option value="20" selected>20</option><option value="100">100</option></select></label><span id="protocolCatalogPageSummary">共 0 项</span><div><button type="button" id="protocolCatalogPrevious" disabled>上一页</button><span id="protocolCatalogPageNumber">第 1 / 1 页</span><button type="button" id="protocolCatalogNext" disabled>下一页</button></div></nav>
-          <p id="protocolCatalogMessage" class="cloud-list-message" role="status" aria-live="polite" aria-atomic="true"></p>
+          <section id="modelProtocolFeatureSection">
+            <div id="modelProtocolFeatureActions" class="protocol-list-toolbar">
+              <h3>协议功能</h3>
+              <div class="protocol-catalog-controls">
+                <button type="button" id="protocolImportButton" class="primary" aria-describedby="protocolSourceStatus">导入协议文档</button>
+                <button type="button" id="protocolCreateDraft">手动新增协议</button>
+                <label>查找功能<input id="modelProtocolFeatureSearch" type="search" placeholder="功能名称、来源或类型" autocomplete="off" /></label>
+              </div>
+            </div>
+            <p id="modelProtocolFeatureSummary" class="cloud-list-message" role="status" aria-live="polite"></p>
+            <div class="management-list-head protocol-feature-list-head"><span>功能</span><span>协议来源</span><span>状态</span><span><button type="button" id="modelProtocolEditFeatures" class="model-protocol-edit" hidden>编辑型号</button></span></div>
+            <ul id="modelProtocolFeatureList" class="management-list protocol-feature-list" role="list" aria-label="型号协议功能"></ul>
+            <nav id="modelProtocolFeaturePagination" class="case-management-pagination" aria-label="协议功能列表分页">
+              <label class="case-management-page-size">每页<select id="modelProtocolFeaturePageSize" aria-label="协议功能每页条数"><option value="5">5</option><option value="10">10</option><option value="20" selected>20</option><option value="100">100</option></select></label>
+              <span id="modelProtocolFeaturePageSummary">共 0 项</span>
+              <div><button type="button" id="modelProtocolFeaturePrevious" disabled>上一页</button><span id="modelProtocolFeaturePageNumber">第 1 / 1 页</span><button type="button" id="modelProtocolFeatureNext" disabled>下一页</button></div>
+            </nav>
+            <section class="protocol-draft-features"><h3>协议草稿</h3><ul id="modelProtocolDraftList" class="management-list protocol-feature-list" role="list" aria-label="待审核协议草稿"></ul></section>
           </section>
-          <section id="modelProtocolFeatures" hidden><h3>型号功能</h3><p id="modelProtocolFeatureSummary" class="cloud-list-message"></p><div id="modelProtocolFeatureList" class="management-list" role="list" aria-label="型号功能"></div><nav id="modelFeaturePagination" class="case-management-pagination" aria-label="型号功能分页"><label class="case-management-page-size">每页<select id="modelFeaturePageSize" aria-label="型号功能每页条数"><option value="5">5</option><option value="10">10</option><option value="20" selected>20</option><option value="100">100</option></select></label><span id="modelFeaturePageSummary">共 0 项</span><div><button type="button" id="modelFeaturePrevious" disabled>上一页</button><span id="modelFeaturePageNumber">第 1 / 1 页</span><button type="button" id="modelFeatureNext" disabled>下一页</button></div></nav><h3>协议功能支持</h3><p id="modelProtocolBoundFeatureSummary" class="cloud-list-message"></p><div id="modelProtocolBoundFeatures" class="management-list" role="list" aria-label="协议功能支持"></div><nav id="boundFeaturePagination" class="case-management-pagination" aria-label="协议功能支持分页"><label class="case-management-page-size">每页<select id="boundFeaturePageSize" aria-label="协议功能每页条数"><option value="5">5</option><option value="10">10</option><option value="20" selected>20</option><option value="100">100</option></select></label><span id="boundFeaturePageSummary">共 0 项</span><div><button type="button" id="boundFeaturePrevious" disabled>上一页</button><span id="boundFeaturePageNumber">第 1 / 1 页</span><button type="button" id="boundFeatureNext" disabled>下一页</button></div></nav><button type="button" id="modelProtocolEditFeatures" class="primary">设置功能支持</button></section>
+          <section id="modelProtocolProtocols" hidden>
+            <div class="protocol-list-toolbar"><h3 id="protocolCatalogTitle">未关联型号的协议</h3><div class="protocol-catalog-controls"><label id="protocolTypeFilterLabel" hidden>协议类型<select id="protocolTypeFilter" aria-label="协议类型"><option value="all">全部类型</option></select></label><label id="protocolNameFilterLabel" hidden>协议名称<select id="protocolNameFilter" aria-label="协议名称"><option value="all">全部名称</option></select></label></div></div>
+            <div class="case-management-filters"><label>查找协议<input id="protocolCatalogSearch" type="search" placeholder="名称、来源或协议类型" autocomplete="off" /></label></div>
+            <div class="management-list-head protocol-list-head" aria-hidden="true"><span>协议名称</span><span>协议类型</span><span>状态</span><span>操作</span></div>
+            <ul id="protocolCatalogList" class="management-list protocol-list" role="list" aria-label="协议目录"></ul>
+            <nav id="protocolCatalogPagination" class="case-management-pagination" aria-label="协议列表分页"><label class="case-management-page-size">每页<select id="protocolCatalogPageSize" aria-label="协议每页条数"><option value="5">5</option><option value="10">10</option><option value="20" selected>20</option><option value="100">100</option></select></label><span id="protocolCatalogPageSummary">共 0 项</span><div><button type="button" id="protocolCatalogPrevious" disabled>上一页</button><span id="protocolCatalogPageNumber">第 1 / 1 页</span><button type="button" id="protocolCatalogNext" disabled>下一页</button></div></nav>
+            <p id="protocolCatalogMessage" class="cloud-list-message" role="status" aria-live="polite" aria-atomic="true"></p>
+          </section>
         </article>
         </div>
         <dialog id="protocolDetailDialog" class="cloud-management-dialog protocol-detail-dialog" aria-labelledby="protocolDetailTitle">

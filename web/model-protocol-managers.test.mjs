@@ -1,7 +1,49 @@
 import assert from "node:assert/strict";
 import { buildProfileDraft } from "./device-profile-domain.mjs";
+import { modelProtocolFeatureRows, modelProtocolDraftRows } from "./model-protocol-domain.mjs";
 
 assert.deepEqual(buildProfileDraft({ modelId: "N", protocolTypes: ["mqtt", "custom"] }).protocolTypes, ["mqtt", "custom"]);
+
+const builtins = [
+  { protocolId: "legacy-mqtt", transport: "mqtt", displayName: "legacy mqtt", status: "builtin" },
+  { protocolId: "legacy-ble", transport: "ble", displayName: "legacy ble", status: "builtin" },
+];
+const capabilityDefinitions = [
+  { id: "shared", label: "Shared capability", scope: "shared" },
+  { id: "mqtt-only", label: "MQTT capability", scope: "mqtt" },
+  { id: "ble-only", label: "BLE capability", scope: "ble" },
+];
+const firstModel = { modelId: "001", lifecycleStatus: "published", protocolTypes: ["mqtt", "ble"], capabilities: {
+  shared: "supported", "mqtt-only": "unknown", "ble-only": "unsupported", "unmapped-capability": "supported",
+} };
+assert.deepEqual(modelProtocolFeatureRows(firstModel, "mqtt", { catalog: { bindings: [] }, builtins }, capabilityDefinitions)
+  .map(({ id, source, status }) => [id, source, status]), [
+  ["shared", "内置协议功能", "supported"], ["mqtt-only", "内置协议功能", "unknown"],
+  ["unmapped-capability", "内置协议功能", "unknown"],
+]);
+const anotherModel = { ...firstModel, modelId: "002", capabilities: { shared: "unknown" } };
+assert.deepEqual(modelProtocolFeatureRows(anotherModel, "mqtt", { catalog: { bindings: [] }, builtins }, capabilityDefinitions)
+  .map(({ id, status }) => [id, status]), [["shared", "unknown"]], "builtin support status is model-specific");
+const publishedCatalog = {
+  bindings: [{ modelId: "001", reference: { adapterId: "new-mqtt", transport: "mqtt", version: "2" }, supportedFeatures: { old: "unsupported", pending: "unknown", yes: "supported" } }],
+  published: [{ adapterId: "new-mqtt", transport: "mqtt", version: "2", metadata: { features: [
+    { id: "old", label: "Deprecated" }, { id: "pending", label: "Pending" }, { id: "yes", label: "Supported" },
+  ] } }],
+};
+assert.deepEqual(modelProtocolFeatureRows(firstModel, "mqtt", { catalog: publishedCatalog, builtins }, capabilityDefinitions)
+  .map(({ id, source, status }) => [id, source, status]), [
+  ["pending", "new-mqtt", "unknown"], ["yes", "new-mqtt", "supported"],
+], "an explicit published binding replaces legacy capability rows and hides unsupported features");
+assert.deepEqual(modelProtocolFeatureRows(firstModel, "ble", { catalog: publishedCatalog, builtins }, capabilityDefinitions)
+  .map(({ id, status }) => [id, status]), [["shared", "supported"], ["unmapped-capability", "unknown"]], "changing transport selects the other applicable feature scope");
+const draftRows = modelProtocolDraftRows("001", "mqtt", [
+  { draftId: "with-features", targetModelId: "001", sourceReference: "draft.md", fields: { transport: "mqtt", displayName: "Draft", features: [{ id: "draft-feature", label: "Draft feature" }] } },
+  { draftId: "empty", targetModelId: "001", sourceReference: "empty.md", fields: { transport: "mqtt" } },
+  { draftId: "wrong-model", targetModelId: "002", sourceReference: "other.md", fields: { transport: "mqtt", features: [{ id: "hide" }] } },
+]);
+assert.deepEqual(draftRows.map(({ draftId, id, label }) => [draftId, id, label]), [
+  ["with-features", "Draft", "Draft"], ["empty", "empty.md", "未命名协议草稿"],
+]);
 
 class Element {
   constructor(tag = "div") {
@@ -29,11 +71,10 @@ class Element {
   scrollIntoView() {}
 }
 const nodes = new Map();
-const tabs = ["protocols", "features"].map((tab) => { const item = new Element("button"); item.dataset.modelProtocolTab = tab; return item; });
 const document = {
   body: new Element("body"),
   getElementById(id) { if (!nodes.has(id)) nodes.set(id, new Element()); return nodes.get(id); },
-  querySelectorAll(selector) { return selector === "[data-model-protocol-tab]" ? tabs : []; },
+  querySelectorAll() { return []; },
   createElement(tag) { return new Element(tag); },
 };
 const listeners = new Map();
@@ -121,17 +162,16 @@ nodes.get("protocolNameFilter").listeners.change({ target: nodes.get("protocolNa
 assert.equal(nodes.get("protocolCatalogList").children.length, 1);
 assert.equal(rowTitle(nodes.get("protocolCatalogList").children[0]), "A draft");
 
-tabs[1].listeners.click();
 assert.equal(nodes.get("modelProtocolFeatureList").children.length, 20);
-nodes.get("modelFeatureNext").listeners.click();
+nodes.get("modelProtocolFeatureNext").listeners.click();
 assert.equal(nodes.get("modelProtocolFeatureList").children.length, 1);
-nodes.get("modelFeaturePageSize").value = "5";
-nodes.get("modelFeaturePageSize").listeners.change({ target: nodes.get("modelFeaturePageSize") });
+nodes.get("modelProtocolFeaturePageSize").value = "5";
+nodes.get("modelProtocolFeaturePageSize").listeners.change({ target: nodes.get("modelProtocolFeaturePageSize") });
 assert.equal(nodes.get("modelProtocolFeatureList").children.length, 5);
 profilePayload.profiles[0].capabilities = Object.fromEntries(Object.entries(manyCapabilities).slice(0, 3));
 profilePayload.capabilityCatalog.capabilities = profilePayload.capabilityCatalog.capabilities.slice(0, 3);
 await manager.load();
-assert.equal(nodes.get("modelFeaturePageNumber").textContent, "第 1 / 1 页");
+assert.equal(nodes.get("modelProtocolFeaturePageNumber").textContent, "第 1 / 1 页");
 assert.equal(nodes.get("modelProtocolFeatureList").children.length, 3);
 
 managementRow("Beta").listeners.click();
@@ -152,14 +192,6 @@ nodes.get("modelProtocolShared").listeners.click();
 assert.equal(nodes.get("protocolCatalogList").children.length, 1);
 assert.equal(rowTitle(nodes.get("protocolCatalogList").children[0]), "Shared draft");
 
-managementRow("Alpha", "mqtt").listeners.click();
-const builtinRow = nodes.get("protocolCatalogList").children.find((row) => rowTitle(row) === "Built-in MQTT");
-builtinRow.children[3].children[0].listeners.click();
-assert.equal(nodes.get("protocolDetailDialog").open, true);
-assert.match(nodes.get("protocolDetailBody").children[0].textContent, /现有内置兼容实现/);
-nodes.get("protocolDetailX").listeners.click();
-assert.equal(nodes.get("protocolDetailDialog").open, false);
-
 catalogPayload.published = [
   { adapterId: "mqtt-a", transport: "mqtt", version: "1", metadata: { features: [{ id: "same", label: "MQTT feature" }] } },
   { adapterId: "ble-a", transport: "ble", version: "1", metadata: { features: [{ id: "same", label: "BLE feature" }] } },
@@ -170,9 +202,9 @@ catalogPayload.bindings = catalogPayload.published.map((item) => ({
 }));
 await manager.load();
 managementRow("Alpha", "mqtt").listeners.click();
-const boundRows = nodes.get("modelProtocolBoundFeatures").children;
+const boundRows = nodes.get("modelProtocolFeatureList").children;
 assert.equal(boundRows.length, 1);
-assert.deepEqual(boundRows.map((row) => row.children.map((cell) => cell.textContent)), [["MQTT feature", "协议功能 · MQTT", "支持"]]);
+assert.deepEqual(boundRows.map((row) => row.children.map((cell) => cell.textContent)), [["MQTT feature", "mqtt-a · v1", "支持", ""]]);
 managementRow("Alpha", "ble").listeners.click();
-assert.deepEqual(nodes.get("modelProtocolBoundFeatures").children.map((row) => row.children.map((cell) => cell.textContent)), [["BLE feature", "协议功能 · BLE", "不支持"]]);
+assert.equal(nodes.get("modelProtocolFeatureList").children.length, 0, "unsupported published features are omitted");
 console.log("Device-profile and protocol manager selection and catalog synchronization checks passed");

@@ -71,6 +71,47 @@ export function builtinCompatibility(profile, transport) {
     : transport === "ble" && BLE_COMPATIBLE_MODELS.has(profile.modelId);
 }
 
+export function modelProtocolFeatureRows(profile, transport, payload = {}, capabilityCatalog = []) {
+  if (!isPublishedProfile(profile) || !transport) return [];
+  const catalog = payload.catalog || payload;
+  const builtins = payload.builtins || catalog.builtins || [];
+  const binding = (catalog.bindings || []).find((item) => item.modelId === profile.modelId
+    && item.reference?.transport === transport);
+  if (binding) {
+    const reference = binding.reference;
+    const protocol = (catalog.published || []).find((item) => item.adapterId === reference.adapterId
+      && item.transport === reference.transport && item.version === reference.version);
+    if (!protocol) return [];
+    return (protocol.metadata?.features || []).flatMap((feature) => {
+      const id = typeof feature === "string" ? feature : feature?.id;
+      if (typeof id !== "string" || !id.trim()) return [];
+      const status = binding.supportedFeatures?.[id] || "unknown";
+      if (status === "unsupported") return [];
+      return [{ kind: "published", id, label: feature?.label || feature?.name || id,
+        source: protocol.metadata?.displayName || protocol.adapterId, transport,
+        version: protocol.version, adapterId: protocol.adapterId, status: ["supported", "unknown"].includes(status) ? status : "unknown" }];
+    });
+  }
+  if (!modelProtocolRows(catalog, builtins, profile).some(({ kind, item }) => kind === "builtin" && item.transport === transport)) return [];
+  const definitions = new Map(capabilityCatalog.map((item) => [item.id, item]));
+  return Object.entries(profile.capabilities || {}).flatMap(([id, value]) => {
+    const definition = definitions.get(id);
+    if (definition && definition.scope !== "shared" && definition.scope !== transport) return [];
+    if (value === "unsupported") return [];
+    return [{ kind: "builtin", id, label: definition?.label || id,
+      source: "内置协议功能", transport,
+      status: !definition || !["supported", "unknown"].includes(value) ? "unknown" : value }];
+  });
+}
+
+export function modelProtocolDraftRows(modelId, transport, drafts = []) {
+  return drafts.filter((draft) => draft.targetModelId === modelId && draft.fields?.transport === transport)
+    .map((draft) => ({ kind: "draft", draftId: draft.draftId,
+      id: draft.fields?.displayName || draft.sourceReference || draft.draftId,
+      label: draft.fields?.displayName || "未命名协议草稿",
+      source: draft.sourceReference || "协议草稿" }));
+}
+
 export function modelProtocolRows(catalog = {}, builtins = [], profile = null, sharedMode = false) {
   const drafts = catalog.drafts || [];
   const published = catalog.published || [];
