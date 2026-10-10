@@ -110,11 +110,23 @@ const profilePayload = { profiles: [
 ] } };
 const counts = { profiles: 0, protocols: 0 };
 let featureDraftWrites = 0;
+let lastFeatureSave = null;
 globalThis.fetch = async (url, options = {}) => {
   if (String(url).includes("device-profiles")) { counts.profiles += 1; return { ok: true, json: async () => profilePayload }; }
+  if (String(url).includes("feature-definition")) {
+    const body = JSON.parse(options.body);
+    const pending = catalogPayload.drafts.find((draft) => draft.fields?.featureEditIds?.includes(body.featureId)
+      && draft.fields.featureEditBase?.transport === body.transport);
+    const definition = pending?.fields.featureDefinitions[body.featureId] || (body.transport === "mqtt"
+      ? { requestTopic: "cmd/{uuid}", responseTopic: "reply", requestParameters: [{ name: "explicit-feature-param" }], responseParameters: [], resultCodes: [], supportStatus: "supported" }
+      : { bleRequest: { operations: [{ command: 1 }] }, bleResponse: { frame: { status: "uint8" } }, resultCodes: {}, supportStatus: "supported" });
+    return { ok: true, json: async () => ({ ok: true, revision: catalogPayload.revision, isPending: Boolean(pending), sourceLabel: "当前已发布协议定义", definition }) };
+  }
   if (String(url).includes("save-feature-draft")) {
     featureDraftWrites += 1;
     const body = JSON.parse(options.body);
+    lastFeatureSave = body;
+    assert.equal(body.revision, catalogPayload.revision, "save uses the definition load revision");
     const base = { kind: body.source.kind, modelId: body.modelId, transport: body.transport,
       adapterId: body.source.adapterId, version: body.source.version };
     const existing = catalogPayload.drafts.find((draft) => draft.fields?.featureEditBase
@@ -218,7 +230,7 @@ catalogPayload.published = [
 ];
 catalogPayload.bindings = catalogPayload.published.map((item) => ({
   modelId: "001", reference: { adapterId: item.adapterId, transport: item.transport, version: item.version },
-  supportedFeatures: { same: item.transport === "mqtt" ? "supported" : "unsupported" },
+  supportedFeatures: { same: "supported" },
 }));
 await manager.load();
 managementRow("Alpha", "mqtt").listeners.click();
@@ -227,6 +239,7 @@ assert.equal(boundRows.length, 1);
 assert.deepEqual(boundRows.map((row) => row.children.map((cell) => cell.textContent)), [["MQTT feature", "mqtt-a · v1", "支持", ""]]);
 const editButton = () => nodes.get("modelProtocolFeatureList").children[0].children[3].children[1];
 editButton().listeners.click();
+await new Promise((resolve) => setTimeout(resolve, 0));
 assert.equal(nodes.get("protocolFeatureEditDialog").open, true);
 assert.equal(nodes.get("protocolFeatureSupportStatus").value, "supported", "support status is model-specific, not copied from shared metadata");
 assert.match(nodes.get("protocolFeatureRequestParameters").value, /explicit-feature-param/, "explicit per-feature definition is read back");
@@ -234,19 +247,86 @@ nodes.get("protocolFeatureEditCancel").listeners.click();
 assert.equal(nodes.get("protocolFeatureEditDialog").open, false);
 assert.equal(featureDraftWrites, 0, "cancel does not persist a feature draft");
 editButton().listeners.click();
+await new Promise((resolve) => setTimeout(resolve, 0));
 nodes.get("protocolFeatureRequestTopic").value = "device/{id}/request";
 nodes.get("protocolFeatureRequestParameters").value = '{"cmd":"read"}';
 nodes.get("protocolFeatureSupportStatus").value = "unsupported";
 nodes.get("protocolFeatureEditForm").listeners.submit({ preventDefault() {} });
 await new Promise((resolve) => setTimeout(resolve, 0));
 assert.equal(featureDraftWrites, 1);
+assert.equal(lastFeatureSave.definition.requestTopic, "device/{id}/request");
+assert.deepEqual(Object.keys(lastFeatureSave.definition).sort(), ["requestParameters", "requestTopic", "responseParameters", "responseTopic", "resultCodes", "supportStatus"].sort());
 assert.equal(nodes.get("protocolFeatureEditDialog").open, false);
 assert.match(nodes.get("modelProtocolFeatureList").children[0].children[2].textContent, /^不支持 · 待审核修改$/);
 editButton().listeners.click();
+await new Promise((resolve) => setTimeout(resolve, 0));
 assert.equal(nodes.get("protocolFeatureRequestTopic").value, "device/{id}/request", "reopening reads the saved feature draft");
 assert.equal(nodes.get("protocolFeatureRequestParameters").value, '{\n  "cmd": "read"\n}');
 assert.equal(nodes.get("protocolFeatureSupportStatus").value, "unsupported");
 nodes.get("protocolFeatureEditCancel").listeners.click();
 managementRow("Alpha", "ble").listeners.click();
-assert.equal(nodes.get("modelProtocolFeatureList").children.length, 0, "unsupported published features are omitted");
+assert.equal(nodes.get("modelProtocolFeatureList").children.length, 1, "BLE is read from its own transport binding");
+nodes.get("modelProtocolFeatureList").children[0].children[3].children[1].listeners.click();
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.match(nodes.get("protocolFeatureBleRequest").value, /command/);
+assert.match(nodes.get("protocolFeatureEditStatus").textContent, /当前已发布协议定义/);
+nodes.get("protocolFeatureBleRequest").value = '{"operations":[{"command":2}]}';
+nodes.get("protocolFeatureEditForm").listeners.submit({ preventDefault() {} });
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.deepEqual(Object.keys(lastFeatureSave.definition).sort(), ["bleRequest", "bleResponse", "resultCodes", "supportStatus"].sort());
+
+// A delayed save must not close or overwrite another feature opened meanwhile.
+const normalFetch = globalThis.fetch;
+for (const fails of [false, true]) {
+  let releaseSave;
+  const saveGate = new Promise((resolve) => { releaseSave = resolve; });
+  globalThis.fetch = async (url, options) => {
+    if (String(url).includes("save-feature-draft")) {
+      await saveGate;
+      if (fails) throw new Error("delayed save failed");
+    }
+    return normalFetch(url, options);
+  };
+  managementRow("Alpha", "mqtt").listeners.click();
+  editButton().listeners.click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const saving = nodes.get("protocolFeatureEditForm").listeners.submit({ preventDefault() {} });
+  nodes.get("protocolFeatureEditCancel").listeners.click();
+  managementRow("Alpha", "ble").listeners.click();
+  editButton().listeners.click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const newStatus = nodes.get("protocolFeatureEditStatus").textContent;
+  releaseSave();
+  await saving;
+  assert.equal(nodes.get("protocolFeatureEditDialog").open, true);
+  assert.equal(nodes.get("protocolFeatureEditStatus").textContent, newStatus);
+  assert.equal(nodes.get("protocolFeatureEditSave").disabled, false);
+  nodes.get("protocolFeatureEditCancel").listeners.click();
+}
+globalThis.fetch = normalFetch;
+const oldBleDraft = catalogPayload.drafts.find((draft) => draft.fields?.featureEditBase?.transport === "ble");
+oldBleDraft.fields.featureDefinitions.same = { requestTopic: "", responseTopic: "",
+  requestParameters: { oldCommand: 7, nested: [1, 2] }, responseParameters: { oldStatus: 0 },
+  resultCodes: { "00": "成功" }, supportStatus: "unknown" };
+editButton().listeners.click();
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.deepEqual(JSON.parse(nodes.get("protocolFeatureBleRequest").value), {
+  legacyRequestParameters: { oldCommand: 7, nested: [1, 2] },
+});
+await nodes.get("protocolFeatureEditForm").listeners.submit({ preventDefault() {} });
+assert.deepEqual(lastFeatureSave.definition.bleResponse, { legacyResponseParameters: { oldStatus: 0 } });
+assert.equal(lastFeatureSave.definition.supportStatus, "unknown");
+assert.deepEqual(lastFeatureSave.definition.bleRequest.legacyRequestParameters, { oldCommand: 7, nested: [1, 2] });
+
+globalThis.fetch = async (url, options) => {
+  if (String(url).includes("feature-definition")) throw new Error("offline read failed");
+  return normalFetch(url, options);
+};
+editButton().listeners.click();
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.equal(nodes.get("protocolFeatureEditSave").disabled, true);
+assert.equal(nodes.get("protocolFeatureBleRequest").disabled, true);
+assert.match(nodes.get("protocolFeatureEditStatus").textContent, /载入失败/);
+nodes.get("protocolFeatureEditCancel").listeners.click();
+globalThis.fetch = normalFetch;
 console.log("Device-profile and protocol manager selection and catalog synchronization checks passed");

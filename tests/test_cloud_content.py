@@ -187,3 +187,17 @@ def test_protocol_catalog_is_cloud_owned_and_admin_only(content_cloud):
         "sourceReference": "private.md", "documentText": "# 海外锁 MQTT 协议文档 V2.0.9",
     })[0] == 403
     assert json.loads(call(alice, url + "/api/protocol-catalog")[1])["revision"] == 1
+
+
+def test_feature_definition_read_is_authenticated_but_save_remains_admin_only(content_cloud):
+    hub, url, clients = content_cloud
+    body = {"modelId": "002", "transport": "mqtt", "featureId": "configuration.sound",
+            "source": {"kind": "builtin", "adapterId": "overseas-lock-mqtt"}}
+    status, payload, _ = call(clients["alice"], url + "/api/protocol-catalog/feature-definition", body)
+    assert status == 200
+    definition = json.loads(payload)["definition"]
+    assert definition["requestTopic"] == "access_device/v1/cmd/{uuid}"
+    assert call(browser(), url + "/api/protocol-catalog/feature-definition", body)[0] == 401
+    assert call(clients["alice"], url + "/api/protocol-catalog/save-feature-draft", {
+        **body, "revision": 0, "definition": definition})[0] == 403
+    assert hub.content.protocol_api("list", {})["revision"] == 0

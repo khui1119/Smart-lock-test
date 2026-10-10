@@ -22,6 +22,7 @@ _PLACEHOLDERS = {"unknown", "tbd", "todo", "n/a", "not provided", "unspecified"}
 _BUILTIN_TYPES = ({"id": "mqtt", "displayName": "MQTT"}, {"id": "ble", "displayName": "BLE"})
 FEATURE_EDIT_SOURCE_PREFIX = "feature-edit:"
 FEATURE_EDIT_KEYS = frozenset({"requestTopic", "responseTopic", "requestParameters", "responseParameters", "resultCodes", "supportStatus"})
+BLE_FEATURE_EDIT_KEYS = frozenset({"bleRequest", "bleResponse", "resultCodes", "supportStatus"})
 
 
 def _json(value: Any) -> str:
@@ -259,20 +260,27 @@ def import_draft(
 def save_feature_draft(catalog: ProtocolCatalog, *, profile: Any, source: dict[str, Any], feature_id: str,
                        definition: dict[str, Any]) -> tuple[ProtocolCatalog, str]:
     """Save one model-scoped, non-publishable feature edit without changing a binding."""
-    if not isinstance(definition, dict) or set(definition) != FEATURE_EDIT_KEYS:
+    transport = str(source.get("transport") or "")
+    expected_keys = BLE_FEATURE_EDIT_KEYS if transport == "ble" else FEATURE_EDIT_KEYS
+    # Older clients may still submit the previous BLE parameter shape.
+    legacy_ble = transport == "ble" and isinstance(definition, dict) and set(definition) == FEATURE_EDIT_KEYS
+    if not isinstance(definition, dict) or (set(definition) != expected_keys and not legacy_ble):
         raise CatalogError("单功能修订字段无效")
     feature_id = _id(feature_id, "featureId")
     support = definition.get("supportStatus")
     if not isinstance(support, str) or support not in {"supported", "unsupported", "unknown"}:
         raise CatalogError("型号功能支持状态无效")
     cleaned: dict[str, Any] = {"supportStatus": support}
-    for key in ("requestTopic", "responseTopic"):
+    for key in (("requestTopic", "responseTopic") if transport != "ble" or legacy_ble else ()):
         value = definition.get(key)
         if value is not None and not isinstance(value, str):
             raise CatalogError(f"{key} 必须是字符串或待确认")
         value = value.strip() if isinstance(value, str) else None
+        if transport == "ble" and value:
+            raise CatalogError("BLE 功能不能包含 MQTT Topic")
         cleaned[key] = value or None
-    for key in ("requestParameters", "responseParameters", "resultCodes"):
+    json_keys = ("bleRequest", "bleResponse", "resultCodes") if transport == "ble" and not legacy_ble else ("requestParameters", "responseParameters", "resultCodes")
+    for key in json_keys:
         value = definition.get(key)
         if value is not None and not isinstance(value, (dict, list)):
             raise CatalogError(f"{key} 必须是 JSON 对象、数组或待确认")

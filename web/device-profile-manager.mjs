@@ -110,6 +110,7 @@ export function createDeviceProfileManager({
   let protocolFeaturePageSize = 20;
   let protocolFeatureQuery = "";
   let featureEditTarget = null;
+  let featureEditLoadId = 0;
 
   function bindActions() {
     document.body.append(fields.dialog);
@@ -137,6 +138,11 @@ export function createDeviceProfileManager({
     el("modelProtocolFeatureNext")?.addEventListener("click", () => { protocolFeaturePage += 1; renderManagementDetails(); });
     el("protocolFeatureEditCancel")?.addEventListener("click", () => el("protocolFeatureEditDialog")?.close());
     el("protocolFeatureEditClose")?.addEventListener("click", () => el("protocolFeatureEditDialog")?.close());
+    el("protocolFeatureEditDialog")?.addEventListener("close", () => {
+      if (el("protocolFeatureEditDialog")?.open) return;
+      featureEditLoadId += 1;
+      featureEditTarget = null;
+    });
     el("protocolFeatureEditForm")?.addEventListener("submit", saveFeatureEdit);
     window.addEventListener("platform-workspace-change", (event) => {
       if (["model-management", "protocol-management", "model-protocol-management"].includes(event.detail?.workspace)) void load();
@@ -704,45 +710,64 @@ export function createDeviceProfileManager({
     });
   }
 
-  function openFeatureEditor(profile, feature, draft = null) {
-    featureEditTarget = { profile, feature };
-    const pending = draft?.fields?.featureEditIds?.includes(feature.id)
-      ? draft?.fields?.featureDefinitions?.[feature.id] : null;
-    const published = feature.kind === "published" && (protocolCatalog.catalog?.published || []).find((item) => (
-      item.adapterId === feature.adapterId && item.transport === feature.transport && item.version === feature.version
-    ));
-    const rawFeature = published?.metadata?.features?.find((item) => item.id === feature.id) || {};
-    const command = rawFeature.command || feature.id;
-    const scoped = (key) => {
-      const matches = (published?.metadata?.mqttDetails?.[key] || [])
-        .filter((item) => item?.scope === command || item?.scope === feature.id);
-      return matches.length ? matches : null;
-    };
-    const explicit = published?.metadata?.featureDefinitions?.[feature.id] || {
-      requestTopic: rawFeature.requestTopic ?? null,
-      responseTopic: rawFeature.responseTopic ?? null,
-      requestParameters: rawFeature.requestParameters ?? scoped("requestParameters"),
-      responseParameters: rawFeature.responseParameters ?? scoped("responseParameters"),
-      resultCodes: rawFeature.resultCodes ?? scoped("resultCodes"),
-    };
-    const definition = pending || explicit;
-    const topicsHidden = feature.transport !== "mqtt";
-    for (const id of ["protocolFeatureRequestTopic", "protocolFeatureResponseTopic"]) {
-      const fieldLabel = el(id)?.closest?.("label");
-      if (fieldLabel) fieldLabel.hidden = topicsHidden;
-    }
+  async function openFeatureEditor(profile, feature) {
+    const loadId = ++featureEditLoadId;
+    featureEditTarget = { profile, feature, revision: null, loadId, legacyBle: false };
+    const mqtt = feature.transport === "mqtt";
+    const ble = feature.transport === "ble";
+    const editable = globalThis.SMARTLOCK_CLOUD?.role !== "user";
+    const topicIds = ["protocolFeatureRequestTopic", "protocolFeatureResponseTopic"];
+    const genericIds = ["protocolFeatureRequestParameters", "protocolFeatureResponseParameters"];
+    const bleIds = ["protocolFeatureBleRequest", "protocolFeatureBleResponse"];
+    for (const id of topicIds) { const label = el(id).closest?.("label"); if (label) label.hidden = !mqtt; }
+    for (const id of genericIds) { const label = el(id).closest?.("label"); if (label) label.hidden = ble; }
+    for (const id of bleIds) { const label = el(id).closest?.("label"); if (label) label.hidden = !ble; }
+    for (const id of [...topicIds, ...genericIds, ...bleIds, "protocolFeatureResultCodes", "protocolFeatureSupportStatus"]) el(id).disabled = true;
+    el("protocolFeatureEditSave").disabled = true;
     el("protocolFeatureEditTitle").textContent = `编辑功能：${feature.label}`;
     el("protocolFeatureEditContext").textContent = `${profile.displayName || profile.modelId} · ${feature.transport.toUpperCase()} · ${feature.source}${feature.kind === "published" ? ` · ${feature.version}` : ""}`;
-    el("protocolFeatureRequestTopic").value = definition.requestTopic || "";
-    el("protocolFeatureResponseTopic").value = definition.responseTopic || "";
-    el("protocolFeatureRequestParameters").value = definition.requestParameters == null ? "" : JSON.stringify(definition.requestParameters, null, 2);
-    el("protocolFeatureResponseParameters").value = definition.responseParameters == null ? "" : JSON.stringify(definition.responseParameters, null, 2);
-    el("protocolFeatureResultCodes").value = definition.resultCodes == null ? "" : JSON.stringify(definition.resultCodes, null, 2);
-    el("protocolFeatureSupportStatus").value = pending?.supportStatus || feature.status || "unknown";
-    el("protocolFeatureEditStatus").textContent = pending ? "已载入此功能待审核修订。" : "留空待确认；保存为离线草稿。";
-    el("protocolFeatureEditSave").disabled = globalThis.SMARTLOCK_CLOUD?.role === "user";
+    el("protocolFeatureEditStatus").textContent = "正在载入当前协议定义…";
+    for (const id of [...topicIds, ...genericIds, ...bleIds, "protocolFeatureResultCodes"]) el(id).value = "";
     el("protocolFeatureEditDialog").showModal();
-    el(topicsHidden ? "protocolFeatureRequestParameters" : "protocolFeatureRequestTopic").focus();
+    try {
+      const response = await fetch("/api/protocol-catalog/feature-definition", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ modelId: profile.modelId, transport: feature.transport, featureId: feature.id,
+          source: { kind: feature.kind, adapterId: feature.adapterId || "", version: feature.version || "legacy" } }),
+      });
+      const payload = await response.json();
+      if (!response.ok || payload?.ok === false) throw new Error(payload?.error || `HTTP ${response.status}`);
+      if (featureEditTarget?.loadId !== loadId || !el("protocolFeatureEditDialog").open) return;
+      const definition = payload.definition || {};
+      featureEditTarget.revision = payload.revision;
+      featureEditTarget.legacyBle = ble && !("bleRequest" in definition) && ("requestParameters" in definition || "responseParameters" in definition);
+      if (mqtt) {
+        el("protocolFeatureRequestTopic").value = definition.requestTopic?.value ?? definition.requestTopic ?? "";
+        el("protocolFeatureResponseTopic").value = definition.responseTopic?.value ?? definition.responseTopic ?? "";
+        el("protocolFeatureRequestParameters").value = definition.requestParameters == null ? "" : JSON.stringify(definition.requestParameters, null, 2);
+        el("protocolFeatureResponseParameters").value = definition.responseParameters == null ? "" : JSON.stringify(definition.responseParameters, null, 2);
+      } else if (ble) {
+        const request = definition.bleRequest ?? (featureEditTarget.legacyBle ? { legacyRequestParameters: definition.requestParameters ?? null } : null);
+        const reply = definition.bleResponse ?? (featureEditTarget.legacyBle ? { legacyResponseParameters: definition.responseParameters ?? null } : null);
+        el("protocolFeatureBleRequest").value = request == null ? "" : JSON.stringify(request, null, 2);
+        el("protocolFeatureBleResponse").value = reply == null ? "" : JSON.stringify(reply, null, 2);
+      } else {
+        el("protocolFeatureRequestParameters").value = definition.requestParameters == null ? "" : JSON.stringify(definition.requestParameters, null, 2);
+        el("protocolFeatureResponseParameters").value = definition.responseParameters == null ? "" : JSON.stringify(definition.responseParameters, null, 2);
+      }
+      el("protocolFeatureResultCodes").value = definition.resultCodes == null ? "" : JSON.stringify(definition.resultCodes, null, 2);
+      el("protocolFeatureSupportStatus").value = definition.supportStatus || feature.status || "unknown";
+      for (const id of [...topicIds, ...genericIds, ...bleIds, "protocolFeatureResultCodes", "protocolFeatureSupportStatus"]) el(id).disabled = !editable;
+      el("protocolFeatureEditStatus").textContent = payload.isPending ? "已载入待审核修订。" : [payload.sourceLabel, definition.mappingStatus].filter(Boolean).join("；") || "留空表示待确认。";
+      el("protocolFeatureEditSave").disabled = !editable;
+      const firstField = el(ble ? "protocolFeatureBleRequest" : mqtt ? "protocolFeatureRequestTopic" : "protocolFeatureRequestParameters");
+      firstField.focus();
+      firstField.setSelectionRange?.(0, 0);
+      firstField.scrollTop = 0;
+    } catch (error) {
+      if (featureEditTarget?.loadId !== loadId) return;
+      el("protocolFeatureEditStatus").textContent = `载入失败：${error.message || error}。保存已禁用，请关闭后重试。`;
+    }
   }
 
   async function saveFeatureEdit(event) {
@@ -763,23 +788,30 @@ export function createDeviceProfileManager({
       const feature = target.feature;
       const response = await fetch("/api/protocol-catalog/save-feature-draft", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ revision: protocolCatalog.revision, modelId: target.profile.modelId,
+        body: JSON.stringify({ revision: target.revision, modelId: target.profile.modelId,
           transport: feature.transport, featureId: feature.id,
           source: { kind: feature.kind, adapterId: feature.adapterId || "", version: feature.version || "legacy" },
-          definition: { requestTopic: el("protocolFeatureRequestTopic").value,
-            responseTopic: el("protocolFeatureResponseTopic").value,
+          definition: feature.transport === "ble" ? {
+            bleRequest: parseJson("protocolFeatureBleRequest"), bleResponse: parseJson("protocolFeatureBleResponse"),
+            resultCodes: parseJson("protocolFeatureResultCodes"), supportStatus: el("protocolFeatureSupportStatus").value,
+          } : {
+            requestTopic: feature.transport === "mqtt" ? el("protocolFeatureRequestTopic").value : "",
+            responseTopic: feature.transport === "mqtt" ? el("protocolFeatureResponseTopic").value : "",
             requestParameters: parseJson("protocolFeatureRequestParameters"),
             responseParameters: parseJson("protocolFeatureResponseParameters"),
-            resultCodes: parseJson("protocolFeatureResultCodes"),
-            supportStatus: el("protocolFeatureSupportStatus").value } }),
+            resultCodes: parseJson("protocolFeatureResultCodes"), supportStatus: el("protocolFeatureSupportStatus").value,
+          } }),
       });
       const payload = await response.json();
       if (!response.ok || payload?.ok === false) throw new Error(payload?.error || `HTTP ${response.status}`);
       protocolCatalog = payload;
-      status.textContent = "单功能修改已保存为待审核草稿，未改动已发布协议或型号能力。";
-      el("protocolFeatureEditDialog").close();
+      if (featureEditTarget === target) {
+        status.textContent = "单功能修改已保存为待审核草稿，未改动已发布协议或型号能力。";
+        el("protocolFeatureEditDialog").close();
+      }
       window.dispatchEvent(new CustomEvent("protocol-catalog-changed"));
     } catch (error) {
+      if (featureEditTarget !== target) return;
       status.textContent = `保存失败：${error.message || error}`;
       save.disabled = globalThis.SMARTLOCK_CLOUD?.role === "user";
     }

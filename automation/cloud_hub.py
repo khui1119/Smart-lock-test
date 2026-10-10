@@ -741,7 +741,8 @@ class HubHandler(BaseHTTPRequestHandler):
                 except ValueError as exc:
                     raise HubError(str(exc), 409 if "其他页面修改" in str(exc) else 400) from exc
             if path.startswith("/api/protocol-catalog/") and method == "POST":
-                self.hub.require_admin(user)
+                if path != "/api/protocol-catalog/feature-definition":
+                    self.hub.require_admin(user)
                 if path == "/api/protocol-catalog/preview-document":
                     raise HubError("协议文件只能在本机服务离线导入", 403)
                 from automation.protocol_catalog import CatalogError

@@ -1260,6 +1260,8 @@
             <label>响应 Topic<input id="protocolFeatureResponseTopic" autocomplete="off" placeholder="待确认" /></label>
             <label>发送参数（JSON 对象或数组）<textarea id="protocolFeatureRequestParameters" rows="5" spellcheck="false" placeholder="留空表示待确认"></textarea></label>
             <label>响应参数（JSON 对象或数组）<textarea id="protocolFeatureResponseParameters" rows="5" spellcheck="false" placeholder="留空表示待确认"></textarea></label>
+            <label id="protocolFeatureBleRequestLabel" hidden>发送定义（命令字、HEX/TLV、步骤）<textarea id="protocolFeatureBleRequest" rows="7" spellcheck="false" placeholder="留空表示待确认"></textarea></label>
+            <label id="protocolFeatureBleResponseLabel" hidden>响应定义（状态码、HEX/TLV）<textarea id="protocolFeatureBleResponse" rows="5" spellcheck="false" placeholder="留空表示待确认"></textarea></label>
             <label>结果码（JSON 对象或数组）<textarea id="protocolFeatureResultCodes" rows="5" spellcheck="false" placeholder="留空表示待确认"></textarea></label>
             <label>型号支持状态<select id="protocolFeatureSupportStatus"><option value="unknown">待确认</option><option value="supported">支持</option><option value="unsupported">不支持</option></select></label>
             <p id="protocolFeatureEditStatus" role="status" aria-live="polite"></p>

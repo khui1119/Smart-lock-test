@@ -148,3 +148,53 @@ def test_builtin_feature_draft_accumulates_without_inventing_wire_schema():
             "revision": 3, "modelId": "001", "transport": "mqtt",
             "source": source, "featureId": "configuration.read", "definition": definition,
         }, model_ids={"001"}, profiles=profiles)
+
+
+def test_read_feature_definition_is_readonly_exact_and_returns_saved_revision():
+    document, reference = _published_catalog()
+    profiles = {"001": _profile()}
+    body = {"modelId": "001", "transport": "mqtt", "featureId": "read",
+            "source": {"kind": "published", "adapterId": reference["adapterId"], "version": reference["version"]}}
+    unchanged, result = operate(document, "feature-definition", body, model_ids={"001"}, profiles=profiles)
+    assert unchanged == document and result["revision"] == 3
+    assert result["definition"]["requestParameters"] == [{"name": "original-read"}]
+    assert result["definition"]["requestTopic"] is None
+    assert result["isPending"] is False
+    for change in ({"modelId": "002"}, {"featureId": "missing"},
+                   {"source": {**body["source"], "version": "wrong"}}):
+        with pytest.raises(CatalogError):
+            operate(document, "feature-definition", {**body, **change}, model_ids={"001"}, profiles=profiles)
+    updated, _ = operate(document, "save-feature-draft", {**body, "revision": 3, "definition": _definition()},
+                         model_ids={"001"}, profiles=profiles)
+    unchanged, result = operate(updated, "feature-definition", body, model_ids={"001"}, profiles=profiles)
+    assert unchanged == updated and result["revision"] == 4 and result["isPending"]
+    assert result["definition"] == _definition()
+    with pytest.raises(CatalogError, match="其他页面修改"):
+        operate(updated, "save-feature-draft", {**body, "revision": 3, "definition": _definition("stale")},
+                model_ids={"001"}, profiles=profiles)
+
+
+def test_ble_feature_shape_is_distinct_and_roundtrips_without_publication():
+    document = empty_document()
+    profiles = {"001": _profile(capabilities={"configuration.sound": CapabilityStatus.SUPPORTED})}
+    body = {"modelId": "001", "transport": "ble", "featureId": "configuration.sound",
+            "source": {"kind": "builtin", "adapterId": "overseas-lock-ble"}}
+    definition = {"bleRequest": {"commandHex": "81", "dataHex": "1000"},
+                  "bleResponse": {"statusHex": "00", "dataHex": None},
+                  "resultCodes": {"00": "成功"}, "supportStatus": "unknown"}
+    updated, saved = operate(document, "save-feature-draft", {**body, "revision": 0, "definition": definition},
+                             model_ids={"001"}, profiles=profiles)
+    stored = updated["catalog"]["drafts"][0]["fields"]["featureDefinitions"]["configuration.sound"]
+    assert stored == definition and "requestTopic" not in stored
+    unchanged, result = operate(updated, "feature-definition", body, model_ids={"001"}, profiles=profiles)
+    assert unchanged == updated and result["definition"] == definition and result["isPending"]
+    assert not updated["catalog"]["bindings"] and not updated["catalog"]["published"]
+    with pytest.raises(CatalogError, match="仅供离线审核"):
+        operate(updated, "confirm", {"revision": 1, "draftId": saved["draftId"], "confirmed": True})
+    with pytest.raises(CatalogError, match="BLE 功能不能包含"):
+        operate(document, "save-feature-draft", {**body, "revision": 0, "definition": _definition()},
+                model_ids={"001"}, profiles=profiles)
+    with pytest.raises(CatalogError, match="单功能修订字段"):
+        operate(document, "save-feature-draft", {**body, "transport": "mqtt",
+                "source": {"kind": "builtin", "adapterId": "overseas-lock-mqtt"},
+                "revision": 0, "definition": definition}, model_ids={"001"}, profiles=profiles)

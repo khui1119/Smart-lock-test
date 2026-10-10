@@ -49,6 +49,85 @@ def normalize_document(document: Any) -> dict[str, Any]:
     return {"schemaVersion": 1, "revision": revision, "catalog": catalog.to_dict()}
 
 
+def _feature_source(document, catalog, body, model_ids, profiles):
+    """Resolve the same model and protocol origin for reading and editing."""
+    model_id = str(body.get("modelId") or "").strip()
+    if model_ids is None or model_id not in model_ids or profiles is None or model_id not in profiles:
+        raise CatalogError("只能为当前已发布型号读取或保存功能修订")
+    profile = profiles[model_id]
+    transport = str(body.get("transport") or "")
+    raw_source = body.get("source")
+    if not isinstance(raw_source, dict):
+        raise CatalogError("协议功能来源无效")
+    feature_id = body.get("featureId")
+    if not isinstance(feature_id, str) or not feature_id.strip():
+        raise CatalogError("协议功能标识无效")
+    if raw_source.get("kind") == "builtin":
+        from automation.device_profile_service import effective_profile_protocol_types
+        from automation.capability_catalog import CAPABILITIES
+        model_support = {"mqtt": {"001", "002"}, "ble": {"001", "002", "K004", "004_FP"}}
+        if (profile.template_snapshot.template_id == "BLANK_PROFILE"
+                or profile.model_id not in model_support.get(transport, set())
+                or transport not in effective_profile_protocol_types(profile, document)):
+            raise CatalogError("该型号没有此类型的内置兼容协议")
+        if any(binding.model_id == model_id and binding.reference.transport == transport for binding in catalog.bindings):
+            raise CatalogError("该型号已绑定发布协议，不能编辑内置协议功能")
+        if not any(item["protocolId"] == raw_source.get("adapterId") and item["transport"] == transport for item in _BUILTIN_PROTOCOLS):
+            raise CatalogError("内置协议来源无效")
+        capability = CAPABILITIES.get(feature_id)
+        status = profile.capabilities.get(feature_id)
+        if (capability is None or capability.scope not in {"shared", transport}
+                or status is None or getattr(status, "value", status) == "unsupported"):
+            raise CatalogError("内置功能不属于当前型号可展示的能力")
+        source = {"base": {"kind": "builtin", "adapterId": raw_source["adapterId"], "version": "legacy"},
+                  "builtins": _BUILTIN_PROTOCOLS,
+                  "capabilities": {key: {"label": item.label, "scope": item.scope} for key, item in CAPABILITIES.items()}}
+    elif raw_source.get("kind") == "published":
+        binding = next((item for item in catalog.bindings if item.model_id == model_id
+                        and item.reference.transport == transport and item.reference.adapter_id == raw_source.get("adapterId")
+                        and item.reference.version == raw_source.get("version")), None)
+        published = next((item for item in catalog.published if item.transport == transport
+                          and item.adapter_id == raw_source.get("adapterId") and item.version == raw_source.get("version")), None)
+        if not binding or not published or not any(isinstance(item, dict) and item.get("id") == feature_id
+                                                 for item in published.metadata.get("features", [])):
+            raise CatalogError("功能必须属于该型号当前精确绑定的已发布协议版本")
+        source = {"base": {"kind": "published", "adapterId": published.adapter_id, "version": published.version}}
+    else:
+        raise CatalogError("协议功能来源无效")
+    return profile, {**source, "transport": transport}
+
+
+def _published_feature_definition(catalog, profile, source, feature_id):
+    base, transport = source["base"], source["transport"]
+    published = next(item for item in catalog.published if item.transport == transport
+                     and item.adapter_id == base["adapterId"] and item.version == base["version"])
+    feature = next(item for item in published.metadata["features"] if item["id"] == feature_id)
+    definitions = published.metadata.get("featureDefinitions")
+    explicit = definitions.get(feature_id) if isinstance(definitions, dict) else None
+    if not isinstance(explicit, dict):
+        explicit = feature
+    if transport == "ble":
+        definition = {"bleRequest": explicit.get("bleRequest"), "bleResponse": explicit.get("bleResponse"),
+                      "resultCodes": explicit.get("resultCodes")}
+        for target, old_key in (("bleRequest", "requestParameters"), ("bleResponse", "responseParameters")):
+            if target not in explicit and old_key in explicit:
+                definition[target] = {"legacyParameters": explicit[old_key]}
+    else:
+        definition = {key: explicit.get(key) for key in ("requestTopic", "responseTopic", "requestParameters", "responseParameters", "resultCodes")}
+        details = published.metadata.get("mqttDetails")
+        if not isinstance(details, dict):
+            details = {}
+        for key in ("requestParameters", "responseParameters", "resultCodes"):
+            if key not in explicit:
+                values = details.get(key)
+                rows = [item for item in values if isinstance(item, dict) and
+                        (item.get("scope") == feature_id or item.get("scope") == feature.get("command", feature_id))] if isinstance(values, list) else []
+                definition[key] = rows or None
+    binding = next(item for item in catalog.bindings if item.model_id == profile.model_id and item.reference.transport == transport)
+    definition["supportStatus"] = binding.supported_features.get(feature_id, "unknown")
+    return definition
+
+
 def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, model_ids: set[str] | None = None,
             model_protocol_types: dict[str, tuple[str, ...] | None] | None = None,
             profiles: dict[str, Any] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -57,6 +136,22 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, mode
     catalog = ProtocolCatalog.from_dict(document["catalog"])
     if action == "list":
         return document, {"ok": True, **document, "builtins": list(_BUILTIN_PROTOCOLS)}
+    if action == "feature-definition":
+        profile, source = _feature_source(document, catalog, body, model_ids, profiles)
+        if source["base"]["kind"] == "builtin":
+            from automation.feature_protocol_definitions import builtin_feature_definition
+            definition = builtin_feature_definition(source["transport"], body["featureId"], profile.model_id, profile=profile)
+            definition["supportStatus"] = getattr(profile.capabilities[body["featureId"]], "value", profile.capabilities[body["featureId"]])
+        else:
+            definition = _published_feature_definition(catalog, profile, source, body["featureId"])
+        base = {**source["base"], "modelId": profile.model_id, "transport": source["transport"]}
+        pending = next((item for item in catalog.drafts if item.target_model_id == profile.model_id
+                        and item.fields.get("featureEditBase") == base
+                        and body["featureId"] in item.fields.get("featureEditIds", [])), None)
+        if pending:
+            definition = pending.fields["featureDefinitions"][body["featureId"]]
+        return document, {"ok": True, "revision": document["revision"], "definition": definition, "isPending": pending is not None,
+                          "sourceLabel": "当前内置执行定义（操作参数为测试样例）" if source["base"]["kind"] == "builtin" else "当前已发布协议定义"}
     if action == "validate":
         return document, {"ok": True, "issues": list(validate_draft(catalog, str(body.get("draftId") or "")))}
     if action == "generate-cases":
@@ -102,39 +197,9 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, mode
     if action == "add-type":
         catalog = catalog.add_type(body.get("id"), body.get("displayName"))
     elif action == "save-feature-draft":
-        model_id = str(body.get("modelId") or "").strip()
-        if model_ids is None or model_id not in model_ids or profiles is None or model_id not in profiles:
-            raise CatalogError("只能为当前已发布型号保存功能修订")
-        profile = profiles[model_id]
-        transport = str(body.get("transport") or "")
-        raw_source = body.get("source")
-        if not isinstance(raw_source, dict):
-            raise CatalogError("协议功能来源无效")
-        kind = raw_source.get("kind")
-        if kind == "builtin":
-            from automation.device_profile_service import effective_profile_protocol_types
-            model_support = {"mqtt": {"001", "002"}, "ble": {"001", "002", "K004", "004_FP"}}
-            if (profile.template_snapshot.template_id == "BLANK_PROFILE"
-                    or profile.model_id not in model_support.get(transport, set())
-                    or transport not in effective_profile_protocol_types(profile, document)):
-                raise CatalogError("该型号没有此类型的内置兼容协议")
-            if any(binding.model_id == model_id and binding.reference.transport == transport
-                   for binding in catalog.bindings):
-                raise CatalogError("该型号已绑定发布协议，不能编辑内置协议功能")
-            from automation.capability_catalog import CAPABILITIES
-            capability_definitions = {
-                key: {"label": item.label, "scope": item.scope} for key, item in CAPABILITIES.items()
-            }
-            source = {"base": {"kind": "builtin", "adapterId": raw_source.get("adapterId"),
-                               "version": "legacy"},
-                      "builtins": _BUILTIN_PROTOCOLS, "capabilities": capability_definitions}
-        elif kind == "published":
-            source = {"base": {"kind": "published", "adapterId": raw_source.get("adapterId"),
-                               "version": raw_source.get("version")}}
-        else:
-            raise CatalogError("协议功能来源无效")
+        profile, source = _feature_source(document, catalog, body, model_ids, profiles)
         catalog, draft_id = save_feature_draft(
-            catalog, profile=profile, source={**source, "transport": transport},
+            catalog, profile=profile, source=source,
             feature_id=body.get("featureId"), definition=body.get("definition"),
         )
         result["draftId"] = draft_id
@@ -217,7 +282,7 @@ def local_api(action: str, body: dict[str, Any] | None = None, *, path: Path = C
         model_ids = None
         model_protocol_types = None
         profiles = None
-        if action in {"bind", "unbind", "import", "publish", "edit", "save-feature-draft"}:
+        if action in {"bind", "unbind", "import", "publish", "edit", "save-feature-draft", "feature-definition"}:
             from automation.device_profiles import load_device_profile_catalog
             profile_list = load_device_profile_catalog(strict=True).list_published()
             profiles = {profile.model_id: profile for profile in profile_list}
