@@ -1,0 +1,150 @@
+from types import SimpleNamespace
+
+import pytest
+
+from automation.device_profiles import CapabilityStatus
+from automation.protocol_catalog import CatalogError, ProtocolCatalog
+from automation.protocol_catalog_service import empty_document, operate
+
+
+def _profile(model_id="001", capabilities=None, types=("mqtt", "ble")):
+    return SimpleNamespace(
+        model_id=model_id,
+        display_name=f"Model {model_id}",
+        capabilities=capabilities or {"configuration.read": CapabilityStatus.SUPPORTED},
+        template_snapshot=SimpleNamespace(template_id="BASE"),
+        protocol_types=types,
+    )
+
+
+def _published_catalog():
+    document = empty_document()
+    fields = {
+        "adapterId": "sample", "transport": "mqtt", "displayName": "Sample", "version": "1",
+        "requestSchema": {"type": "object"}, "responseSchema": {"type": "object"},
+        "mqttDetails": {
+            "topics": {"commandRequest": {"value": "cmd/{uuid}", "source": "spec.md section 1"},
+                       "commandResponse": {"value": "reply", "source": "spec.md section 1"},
+                       "eventRequest": {"value": "event", "source": "spec.md section 1", "status": "confirmed"},
+                       "eventResponse": {"value": "event-reply", "source": "spec.md section 1", "status": "confirmed"}},
+            "requestParameters": [{"scope": "common", "name": "cmd", "type": "string", "required": True, "source": "spec.md section 1"}],
+            "responseParameters": [{"scope": "common", "name": "ok", "type": "boolean", "required": True, "source": "spec.md section 1"}],
+            "resultCodes": [{"scope": "common", "code": "true", "meaning": "success", "source": "spec.md section 1"}],
+        },
+        "features": [{"id": "read", "label": "读取", "source": "spec.md"},
+                     {"id": "write", "label": "写入", "source": "spec.md"},
+                     {"id": "delete", "label": "删除", "source": "spec.md"}],
+        "featureDefinitions": {"read": {"requestParameters": [{"name": "original-read"}]},
+                               "write": {"responseParameters": [{"name": "original-write"}]},
+                               "delete": {"resultCodes": [{"code": "original-delete"}]}},
+    }
+    evidence = {key: {"status": "confirmed", "source": "spec.md section 1"} for key in fields}
+    document, imported = operate(document, "import", {
+        "revision": 0, "targetModelId": "001", "sourceReference": "spec.md",
+        "fields": fields, "fieldEvidence": evidence,
+        "examples": [{"request": {}, "expectedResponse": {}}],
+    }, model_ids={"001"})
+    document, confirmed = operate(document, "confirm", {
+        "revision": 1, "draftId": imported["draftId"], "confirmed": True,
+    })
+    document, published = operate(document, "publish", {
+        "revision": 2, "draftId": imported["draftId"], "confirmationId": confirmed["confirmationId"],
+    }, model_ids={"001"}, model_protocol_types={"001": ("mqtt", "ble")})
+    return document, published["reference"]
+
+
+def _definition(request="get"):
+    return {
+        "requestTopic": "cmd/request", "responseTopic": None,
+        "requestParameters": {"cmd": request}, "responseParameters": [],
+        "resultCodes": None, "supportStatus": "supported",
+    }
+
+
+def test_published_feature_drafts_accumulate_are_idempotent_and_do_not_mutate_source():
+    document, reference = _published_catalog()
+    original = document["catalog"]
+    profile = _profile()
+    profiles = {"001": profile}
+    body = {"revision": 3, "modelId": "001", "transport": "mqtt",
+            "source": {"kind": "published", "adapterId": reference["adapterId"], "version": reference["version"]}}
+
+    document, first = operate(document, "save-feature-draft", {
+        **body, "featureId": "read", "definition": _definition(),
+    }, model_ids={"001"}, profiles=profiles)
+    draft_id = first["draftId"]
+    document, second = operate(document, "save-feature-draft", {
+        **body, "revision": 4, "featureId": "write", "definition": _definition("set"),
+    }, model_ids={"001"}, profiles=profiles)
+    assert second["draftId"] == draft_id
+    document, repeated = operate(document, "save-feature-draft", {
+        **body, "revision": 5, "featureId": "read", "definition": _definition("get-updated"),
+    }, model_ids={"001"}, profiles=profiles)
+    assert repeated["draftId"] == draft_id
+    draft = document["catalog"]["drafts"][0]
+    assert draft["fields"]["featureDefinitions"] == {
+        "read": _definition("get-updated"), "write": _definition("set"),
+        "delete": {"resultCodes": [{"code": "original-delete"}]},
+    }
+    assert set(draft["fields"]["featureEditIds"]) == {"read", "write"}
+    assert len(document["catalog"]["drafts"]) == 1
+    assert document["catalog"]["published"] == original["published"]
+    assert document["catalog"]["bindings"] == original["bindings"]
+    assert profile.capabilities["configuration.read"] is CapabilityStatus.SUPPORTED
+    with pytest.raises(CatalogError, match="仅供离线审核"):
+        operate(document, "publish", {"revision": 6, "draftId": draft_id, "confirmationId": "anything"}, model_ids={"001"})
+    with pytest.raises(CatalogError, match="请从对应功能行"):
+        operate(document, "edit", {"revision": 6, "draftId": draft_id, "fields": {}, "fieldEvidence": {}}, model_ids={"001"})
+
+
+def test_feature_edit_requires_exact_published_binding_and_validates_definition_types():
+    document, reference = _published_catalog()
+    profiles = {"001": _profile()}
+    body = {"revision": 3, "modelId": "001", "transport": "mqtt",
+            "source": {"kind": "published", "adapterId": reference["adapterId"], "version": reference["version"]},
+            "featureId": "read", "definition": _definition()}
+    for change in (
+        {"modelId": "002"},
+        {"transport": "ble"},
+        {"source": {"kind": "published", "adapterId": "other", "version": "1"}},
+        {"featureId": "missing"},
+    ):
+        with pytest.raises(CatalogError):
+            operate(document, "save-feature-draft", {**body, **change}, model_ids={"001", "002"}, profiles=profiles)
+    bad = {**body, "definition": {**_definition(), "requestParameters": "not-json"}}
+    with pytest.raises(CatalogError, match="JSON 对象、数组或待确认"):
+        operate(document, "save-feature-draft", bad, model_ids={"001"}, profiles=profiles)
+    with pytest.raises(CatalogError, match="其他页面修改"):
+        operate(document, "save-feature-draft", {**body, "revision": 2}, model_ids={"001"}, profiles=profiles)
+
+
+def test_builtin_feature_draft_accumulates_without_inventing_wire_schema():
+    document = empty_document()
+    profile = _profile(capabilities={
+        "configuration.read": CapabilityStatus.SUPPORTED,
+        "configuration.write": CapabilityStatus.UNKNOWN,
+    })
+    profiles = {"001": profile}
+    source = {"kind": "builtin", "adapterId": "overseas-lock-mqtt", "version": "legacy"}
+    definition = {"requestTopic": None, "responseTopic": None, "requestParameters": None,
+                 "responseParameters": None, "resultCodes": None, "supportStatus": "unknown"}
+    document, first = operate(document, "save-feature-draft", {
+        "revision": 0, "modelId": "001", "transport": "mqtt", "source": source,
+        "featureId": "configuration.read", "definition": definition,
+    }, model_ids={"001"}, profiles=profiles)
+    document, second = operate(document, "save-feature-draft", {
+        "revision": 1, "modelId": "001", "transport": "mqtt", "source": source,
+        "featureId": "configuration.write", "definition": definition,
+    }, model_ids={"001"}, profiles=profiles)
+    draft = document["catalog"]["drafts"][0]
+    assert first["draftId"] == second["draftId"]
+    assert {item["id"] for item in draft["fields"]["features"]} == {"configuration.read", "configuration.write"}
+    assert all(draft["fields"]["featureDefinitions"][feature][key] is None
+               for feature in ("configuration.read", "configuration.write")
+               for key in ("requestTopic", "responseTopic", "requestParameters", "responseParameters", "resultCodes"))
+    published_document, _ = _published_catalog()
+    with pytest.raises(CatalogError, match="已绑定发布协议"):
+        operate(published_document, "save-feature-draft", {
+            "revision": 3, "modelId": "001", "transport": "mqtt",
+            "source": source, "featureId": "configuration.read", "definition": definition,
+        }, model_ids={"001"}, profiles=profiles)

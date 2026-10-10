@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import re
 import uuid
 from dataclasses import dataclass, replace
@@ -19,6 +20,8 @@ _SCHEMA_KEYS = {"type", "properties", "required", "additionalProperties", "items
 _SCHEMA_TYPES = {"object", "array", "string", "number", "integer", "boolean", "null"}
 _PLACEHOLDERS = {"unknown", "tbd", "todo", "n/a", "not provided", "unspecified"}
 _BUILTIN_TYPES = ({"id": "mqtt", "displayName": "MQTT"}, {"id": "ble", "displayName": "BLE"})
+FEATURE_EDIT_SOURCE_PREFIX = "feature-edit:"
+FEATURE_EDIT_KEYS = frozenset({"requestTopic", "responseTopic", "requestParameters", "responseParameters", "resultCodes", "supportStatus"})
 
 
 def _json(value: Any) -> str:
@@ -237,6 +240,8 @@ def import_draft(
     if not isinstance(fields, dict) or not isinstance(field_evidence, dict):
         raise CatalogError("fields 和 fieldEvidence 必须是对象")
     source_reference = _id(source_reference, "sourceReference")
+    if source_reference.startswith(FEATURE_EDIT_SOURCE_PREFIX):
+        raise CatalogError("该草稿来源前缀保留给单功能修订")
     identity = tuple(fields.get(key) for key in ("adapterId", "transport", "version"))
     if any(item.source_reference == source_reference and
            tuple(item.fields.get(key) for key in ("adapterId", "transport", "version")) == identity
@@ -248,6 +253,108 @@ def import_draft(
         raise CatalogError("examples 中每项必须是对象")
     draft = ProtocolDraft(uuid.uuid4().hex, source_reference, _json(fields), _json(evidence), _json(example_list),
                           target_model_id=_id(target_model_id, "targetModelId") if target_model_id else "")
+    return replace(catalog, drafts=catalog.drafts + (draft,)), draft.draft_id
+
+
+def save_feature_draft(catalog: ProtocolCatalog, *, profile: Any, source: dict[str, Any], feature_id: str,
+                       definition: dict[str, Any]) -> tuple[ProtocolCatalog, str]:
+    """Save one model-scoped, non-publishable feature edit without changing a binding."""
+    if not isinstance(definition, dict) or set(definition) != FEATURE_EDIT_KEYS:
+        raise CatalogError("单功能修订字段无效")
+    feature_id = _id(feature_id, "featureId")
+    support = definition.get("supportStatus")
+    if not isinstance(support, str) or support not in {"supported", "unsupported", "unknown"}:
+        raise CatalogError("型号功能支持状态无效")
+    cleaned: dict[str, Any] = {"supportStatus": support}
+    for key in ("requestTopic", "responseTopic"):
+        value = definition.get(key)
+        if value is not None and not isinstance(value, str):
+            raise CatalogError(f"{key} 必须是字符串或待确认")
+        value = value.strip() if isinstance(value, str) else None
+        cleaned[key] = value or None
+    for key in ("requestParameters", "responseParameters", "resultCodes"):
+        value = definition.get(key)
+        if value is not None and not isinstance(value, (dict, list)):
+            raise CatalogError(f"{key} 必须是 JSON 对象、数组或待确认")
+        cleaned[key] = value
+    if len(_json(cleaned).encode("utf-8")) > 32 * 1024:
+        raise CatalogError("单功能修订不能超过 32 KiB")
+
+    base = source.get("base")
+    if (not isinstance(base, dict) or not isinstance(base.get("kind"), str)
+            or base.get("kind") not in {"published", "builtin"}):
+        raise CatalogError("协议功能来源无效")
+    model_id = profile.model_id
+    transport = str(source.get("transport") or "")
+    if transport not in {item["id"] for item in catalog.protocol_types}:
+        raise CatalogError("协议功能类型无效")
+    source_identity = [model_id, transport, base["kind"], str(base.get("adapterId") or ""),
+                       str(base.get("version") or "legacy")]
+    source_reference = f"{FEATURE_EDIT_SOURCE_PREFIX}{hashlib.sha256(_json(source_identity).encode('utf-8')).hexdigest()}"
+    existing = next((item for item in catalog.drafts if item.source_reference == source_reference
+                     and item.target_model_id == model_id), None)
+    if base.get("kind") == "published":
+        binding = next((item for item in catalog.bindings if item.model_id == model_id
+                        and item.reference.transport == transport
+                        and item.reference.adapter_id == base.get("adapterId")
+                        and item.reference.version == base.get("version")), None)
+        published = next((item for item in catalog.published if item.transport == transport
+                          and item.adapter_id == base.get("adapterId")
+                          and item.version == base.get("version")), None)
+        feature = next((item for item in (published.metadata.get("features", []) if published else [])
+                        if isinstance(item, dict) and item.get("id") == feature_id), None)
+        if not binding or not published or not feature:
+            raise CatalogError("功能必须属于该型号当前精确绑定的已发布协议版本")
+        fields = {**(existing.fields if existing else published.metadata)}
+        evidence = existing.evidence if existing else json.loads(published.evidence_json)
+        examples = existing.examples if existing else json.loads(published.examples_json)
+        adapter_id, version = published.adapter_id, published.version
+        label, origin = str(feature.get("label") or feature_id), published.source_reference
+    else:
+        adapter_id = str(base.get("adapterId") or "")
+        version = str(base.get("version") or "legacy")
+        if not any(item.get("protocolId") == adapter_id and item.get("transport") == transport
+                   for item in source.get("builtins", [])):
+            raise CatalogError("内置协议来源无效")
+        definition_source = source.get("capabilities", {}).get(feature_id)
+        if not isinstance(definition_source, dict) or definition_source.get("scope") not in {"shared", transport}:
+            raise CatalogError("内置功能不属于当前型号和协议类型")
+        status = profile.capabilities.get(feature_id)
+        if status is None or getattr(status, "value", status) == "unsupported":
+            raise CatalogError("内置功能不属于当前型号可展示的能力")
+        fields = existing.fields if existing else {"adapterId": adapter_id, "transport": transport, "displayName": definition_source["label"],
+                  "version": version, "requestSchema": {}, "responseSchema": {},
+                  "features": [{"id": feature_id, "label": definition_source["label"], "source": "型号能力目录"}]}
+        fields["features"] = list(fields.get("features") or [])
+        if not any(isinstance(item, dict) and item.get("id") == feature_id for item in fields["features"]):
+            fields["features"].append({"id": feature_id, "label": definition_source["label"], "source": "型号能力目录"})
+        evidence = existing.evidence if existing else {}
+        examples = existing.examples if existing else []
+        label, origin = definition_source["label"], "内置协议能力"
+
+    base = {"kind": base["kind"], "modelId": model_id, "transport": transport,
+            "adapterId": adapter_id, "version": version}
+    fields["featureEditBase"] = base
+    edited_ids = list(fields.get("featureEditIds") or []) if existing else []
+    if feature_id not in edited_ids:
+        edited_ids.append(feature_id)
+    fields["featureEditIds"] = edited_ids
+    definitions = fields.get("featureDefinitions")
+    if not isinstance(definitions, dict):
+        definitions = {}
+    definitions[feature_id] = cleaned
+    fields["featureDefinitions"] = definitions
+    fields["displayName"] = f"{label} · 单功能修订"
+    fields["sourceReference"] = origin
+    if existing:
+        updated = replace(existing, fields_json=_json(fields), evidence_json=_json(evidence),
+                          examples_json=_json(examples), confirmation_id="")
+        catalog = replace(catalog, drafts=tuple(updated if item.draft_id == existing.draft_id else item for item in catalog.drafts))
+        return catalog, existing.draft_id
+    if len(catalog.drafts) >= 100:
+        raise CatalogError("协议草稿数量已达上限")
+    draft = ProtocolDraft(uuid.uuid4().hex, source_reference, _json(fields), _json(evidence), _json(examples),
+                          target_model_id=model_id)
     return replace(catalog, drafts=catalog.drafts + (draft,)), draft.draft_id
 
 
@@ -398,6 +505,8 @@ def _mqtt_detail_errors(details: Any) -> list[str]:
 
 def validate_draft(catalog: ProtocolCatalog, draft_id: str) -> tuple[str, ...]:
     draft = _draft(catalog, draft_id)
+    if draft.source_reference.startswith(FEATURE_EDIT_SOURCE_PREFIX) or "featureEditBase" in draft.fields:
+        return ("单功能内容修订仅供离线审核；逐功能内容尚未接入执行适配器，禁止发布。",)
     fields, evidence = draft.fields, draft.evidence
     errors = []
     for key, item in evidence.items():
@@ -493,6 +602,8 @@ def confirm_for_publication(catalog: ProtocolCatalog, draft_id: str, *, confirme
 
 def publish_draft(catalog: ProtocolCatalog, draft_id: str, *, confirmation_id: str) -> tuple[ProtocolCatalog, ProtocolReference]:
     draft = _draft(catalog, draft_id)
+    if draft.source_reference.startswith(FEATURE_EDIT_SOURCE_PREFIX) or "featureEditBase" in draft.fields:
+        raise CatalogError("单功能内容修订仅供离线审核；逐功能内容尚未接入执行适配器，禁止发布。")
     if not confirmation_id or draft.confirmation_id != confirmation_id:
         raise CatalogError("缺少有效的发布确认")
     errors = validate_draft(catalog, draft_id)

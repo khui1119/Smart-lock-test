@@ -321,6 +321,7 @@ window.addEventListener("protocol-open-published", (event) => {
 window.addEventListener("protocol-open-draft", (event) => {
   const draft = state.catalog.drafts.find((candidate) => candidate.draftId === event.detail?.draftId);
   if (!draft) return;
+  if (draft.fields?.featureEditBase || String(draft.sourceReference || "").startsWith("feature-edit:")) return;
   if (readOnly) { showProtocolDetail("draft", draft); return; }
   selectDraft(draft.draftId);
   byId("protocolEditorDialog").showModal();

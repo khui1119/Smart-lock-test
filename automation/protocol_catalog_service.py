@@ -16,6 +16,7 @@ from automation.protocol_catalog import (
     bind_version,
     confirm_for_publication,
     edit_draft,
+    save_feature_draft,
     import_draft,
     publish_draft,
     unbind_version,
@@ -49,7 +50,8 @@ def normalize_document(document: Any) -> dict[str, Any]:
 
 
 def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, model_ids: set[str] | None = None,
-            model_protocol_types: dict[str, tuple[str, ...] | None] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
+            model_protocol_types: dict[str, tuple[str, ...] | None] | None = None,
+            profiles: dict[str, Any] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
     """Return updated document and API result; caller controls durable storage."""
     document = normalize_document(document)
     catalog = ProtocolCatalog.from_dict(document["catalog"])
@@ -92,13 +94,50 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, mode
         elif not isinstance(content, str) or len(content.encode("utf-8")) > 2 * 1024 * 1024:
             raise CatalogError("协议文档必须是 2 MiB 以内的 UTF-8 文本")
         return document, {"ok": True, "extraction": extract_protocol_document(source, content)}
-    if action not in {"import", "edit", "confirm", "publish", "bind", "unbind", "add-type"}:
+    if action not in {"import", "edit", "confirm", "publish", "bind", "unbind", "add-type", "save-feature-draft"}:
         raise CatalogError("协议目录操作无效")
     if type(body.get("revision")) is not int or body["revision"] != document["revision"]:
         raise CatalogError("协议目录已被其他页面修改，请重新加载")
     result: dict[str, Any] = {}
     if action == "add-type":
         catalog = catalog.add_type(body.get("id"), body.get("displayName"))
+    elif action == "save-feature-draft":
+        model_id = str(body.get("modelId") or "").strip()
+        if model_ids is None or model_id not in model_ids or profiles is None or model_id not in profiles:
+            raise CatalogError("只能为当前已发布型号保存功能修订")
+        profile = profiles[model_id]
+        transport = str(body.get("transport") or "")
+        raw_source = body.get("source")
+        if not isinstance(raw_source, dict):
+            raise CatalogError("协议功能来源无效")
+        kind = raw_source.get("kind")
+        if kind == "builtin":
+            from automation.device_profile_service import effective_profile_protocol_types
+            model_support = {"mqtt": {"001", "002"}, "ble": {"001", "002", "K004", "004_FP"}}
+            if (profile.template_snapshot.template_id == "BLANK_PROFILE"
+                    or profile.model_id not in model_support.get(transport, set())
+                    or transport not in effective_profile_protocol_types(profile, document)):
+                raise CatalogError("该型号没有此类型的内置兼容协议")
+            if any(binding.model_id == model_id and binding.reference.transport == transport
+                   for binding in catalog.bindings):
+                raise CatalogError("该型号已绑定发布协议，不能编辑内置协议功能")
+            from automation.capability_catalog import CAPABILITIES
+            capability_definitions = {
+                key: {"label": item.label, "scope": item.scope} for key, item in CAPABILITIES.items()
+            }
+            source = {"base": {"kind": "builtin", "adapterId": raw_source.get("adapterId"),
+                               "version": "legacy"},
+                      "builtins": _BUILTIN_PROTOCOLS, "capabilities": capability_definitions}
+        elif kind == "published":
+            source = {"base": {"kind": "published", "adapterId": raw_source.get("adapterId"),
+                               "version": raw_source.get("version")}}
+        else:
+            raise CatalogError("协议功能来源无效")
+        catalog, draft_id = save_feature_draft(
+            catalog, profile=profile, source={**source, "transport": transport},
+            feature_id=body.get("featureId"), definition=body.get("definition"),
+        )
+        result["draftId"] = draft_id
     elif action == "import":
         if len(catalog.drafts) >= _MAX_DRAFTS:
             raise CatalogError("协议草稿数量已达上限")
@@ -115,6 +154,11 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, mode
         )
         result["draftId"] = draft_id
     elif action == "edit":
+        draft_id = str(body.get("draftId") or "")
+        draft_to_edit = next((item for item in catalog.drafts if item.draft_id == draft_id), None)
+        if draft_to_edit and (draft_to_edit.source_reference.startswith("feature-edit:")
+                              or "featureEditBase" in draft_to_edit.fields):
+            raise CatalogError("单功能修订请从对应功能行重新编辑")
         target_model_id = body.get("targetModelId")
         if target_model_id is not None and str(target_model_id).strip() and (
             model_ids is None or str(target_model_id).strip() not in model_ids
@@ -172,12 +216,15 @@ def local_api(action: str, body: dict[str, Any] | None = None, *, path: Path = C
             raise CatalogError(f"协议目录读取失败：{exc}") from exc
         model_ids = None
         model_protocol_types = None
-        if action in {"bind", "unbind", "import", "publish", "edit"}:
+        profiles = None
+        if action in {"bind", "unbind", "import", "publish", "edit", "save-feature-draft"}:
             from automation.device_profiles import load_device_profile_catalog
-            profiles = load_device_profile_catalog(strict=True).list_published()
-            model_ids = {profile.model_id for profile in profiles}
-            model_protocol_types = {profile.model_id: profile.protocol_types for profile in profiles}
-        updated, response = operate(document, action, body or {}, model_ids=model_ids, model_protocol_types=model_protocol_types)
+            profile_list = load_device_profile_catalog(strict=True).list_published()
+            profiles = {profile.model_id: profile for profile in profile_list}
+            model_ids = set(profiles)
+            model_protocol_types = {profile.model_id: profile.protocol_types for profile in profile_list}
+        updated, response = operate(document, action, body or {}, model_ids=model_ids,
+                                    model_protocol_types=model_protocol_types, profiles=profiles)
         if updated["revision"] != document["revision"]:
             path.parent.mkdir(parents=True, exist_ok=True)
             temporary = path.with_suffix(".tmp")

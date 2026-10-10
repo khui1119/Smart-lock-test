@@ -2925,6 +2925,16 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
 .protocol-row { font-size: 14px; }
 .protocol-row .management-name strong { font-size: 14px; font-weight: 400; }
 .protocol-detail-dialog { width: min(780px, calc(100vw - 32px)); max-width: none; max-height: min(85vh, 900px); padding: 0; overflow: hidden; }
+.protocol-feature-edit-dialog { width: min(760px, calc(100vw - 32px)); max-width: none; max-height: min(88vh, 920px); padding: 0; overflow: hidden; }
+.protocol-feature-edit-form { display: grid; gap: 12px; max-height: min(88vh, 920px); overflow: auto; padding: 20px 24px; }
+.protocol-feature-edit-form > header { position: sticky; top: -20px; z-index: 2; display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin: -20px -24px 0; padding: 22px 24px 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.protocol-feature-edit-form h2 { margin: 2px 0 0; font-size: 19px; }
+.protocol-feature-edit-form header p, .protocol-feature-edit-form > p { margin: 5px 0 0; color: var(--muted); }
+.protocol-feature-edit-form label { display: grid; gap: 5px; font-weight: 600; }
+.protocol-feature-edit-form input, .protocol-feature-edit-form textarea, .protocol-feature-edit-form select { width: 100%; min-width: 0; }
+.protocol-feature-edit-form textarea { resize: vertical; font: 13px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; }
+.protocol-feature-edit-form > footer { position: sticky; bottom: -20px; display: flex; justify-content: flex-end; gap: 8px; margin: 0 -24px -20px; padding: 12px 24px; border-top: 1px solid var(--line); background: var(--panel); }
+.protocol-feature-edit-form :focus-visible { outline: 3px solid #3478d4; outline-offset: 2px; }
 .protocol-detail-content { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto auto; max-height: min(85vh, 900px); }
 .protocol-detail-content > header { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; align-items: center; padding: 16px 22px; border-bottom: 1px solid var(--line); background: #fff; }
 .protocol-detail-content h2 { margin: 0; font-size: 18px; }
@@ -2936,11 +2946,12 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
 .protocol-detail-content > details { margin: 0 22px 12px; }
 .protocol-detail-content > footer { display: flex; justify-content: flex-end; padding: 12px 22px; border-top: 1px solid var(--line); }
 #protocolManagementWorkspace .protocol-feature-list-head,
-#protocolManagementWorkspace .protocol-feature-row { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(90px, .65fr) minmax(100px, .6fr); }
+#protocolManagementWorkspace .protocol-feature-row { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(90px, .65fr) minmax(150px, .8fr); }
 .protocol-feature-list { list-style: none; margin: 0; padding: 0; }
 .protocol-feature-row { min-height: 44px; padding: 9px 16px; }
 .protocol-feature-row strong { font-size: 13px; font-weight: 400; }
 .protocol-feature-row .management-actions { justify-content: flex-start; }
+.protocol-feature-row .management-actions button { white-space: nowrap; }
 .protocol-draft-features { margin-top: 18px; }
 .protocol-draft-features h3 { margin: 0 28px 8px; font-size: 15px; }
 .protocol-feature-list-head #modelProtocolEditFeatures { min-height: 32px; padding: 5px 10px; white-space: nowrap; }

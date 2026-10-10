@@ -1253,6 +1253,19 @@
         <dialog id="protocolDetailDialog" class="cloud-management-dialog protocol-detail-dialog" aria-labelledby="protocolDetailTitle">
           <section class="protocol-detail-content"><header><h2 id="protocolDetailTitle">协议详情</h2><button type="button" id="protocolDetailX" class="dialog-close" aria-label="关闭协议详情">×</button></header><p id="protocolDetailMetadata"></p><div id="protocolDetailBody"></div><details id="protocolDetailAdvanced"><summary>高级数据</summary><pre id="protocolDetailRaw"></pre></details><footer><button type="button" id="protocolDetailClose">关闭</button></footer></section>
         </dialog>
+        <dialog id="protocolFeatureEditDialog" class="cloud-management-dialog protocol-feature-edit-dialog" aria-labelledby="protocolFeatureEditTitle">
+          <form id="protocolFeatureEditForm" class="protocol-feature-edit-form">
+            <header><div><span class="section-kicker">FEATURE DRAFT</span><h2 id="protocolFeatureEditTitle">编辑协议功能</h2><p id="protocolFeatureEditContext"></p></div><button type="button" id="protocolFeatureEditClose" class="dialog-close" aria-label="关闭功能编辑">×</button></header>
+            <label>请求 Topic<input id="protocolFeatureRequestTopic" autocomplete="off" placeholder="待确认" /></label>
+            <label>响应 Topic<input id="protocolFeatureResponseTopic" autocomplete="off" placeholder="待确认" /></label>
+            <label>发送参数（JSON 对象或数组）<textarea id="protocolFeatureRequestParameters" rows="5" spellcheck="false" placeholder="留空表示待确认"></textarea></label>
+            <label>响应参数（JSON 对象或数组）<textarea id="protocolFeatureResponseParameters" rows="5" spellcheck="false" placeholder="留空表示待确认"></textarea></label>
+            <label>结果码（JSON 对象或数组）<textarea id="protocolFeatureResultCodes" rows="5" spellcheck="false" placeholder="留空表示待确认"></textarea></label>
+            <label>型号支持状态<select id="protocolFeatureSupportStatus"><option value="unknown">待确认</option><option value="supported">支持</option><option value="unsupported">不支持</option></select></label>
+            <p id="protocolFeatureEditStatus" role="status" aria-live="polite"></p>
+            <footer><button type="button" id="protocolFeatureEditCancel">取消</button><button type="submit" id="protocolFeatureEditSave" class="primary">保存为待审核草稿</button></footer>
+          </form>
+        </dialog>
         <dialog id="protocolSourceDialog" class="cloud-management-dialog protocol-source-dialog" aria-labelledby="protocolSourceTitle">
           <div class="cloud-dialog-form">
             <header><h2 id="protocolSourceTitle">创建协议草稿</h2><button type="button" id="protocolSourceClose" class="dialog-close" aria-label="关闭创建协议草稿">×</button></header>

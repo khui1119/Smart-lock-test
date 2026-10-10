@@ -92,20 +92,23 @@ export function modelProtocolFeatureRows(profile, transport, payload = {}, capab
         version: protocol.version, adapterId: protocol.adapterId, status: ["supported", "unknown"].includes(status) ? status : "unknown" }];
     });
   }
-  if (!modelProtocolRows(catalog, builtins, profile).some(({ kind, item }) => kind === "builtin" && item.transport === transport)) return [];
+  const builtinEntry = modelProtocolRows(catalog, builtins, profile)
+    .find(({ kind, item }) => kind === "builtin" && item.transport === transport);
+  if (!builtinEntry) return [];
   const definitions = new Map(capabilityCatalog.map((item) => [item.id, item]));
   return Object.entries(profile.capabilities || {}).flatMap(([id, value]) => {
     const definition = definitions.get(id);
     if (definition && definition.scope !== "shared" && definition.scope !== transport) return [];
     if (value === "unsupported") return [];
-    return [{ kind: "builtin", id, label: definition?.label || id,
+    return [{ kind: "builtin", id, label: definition?.label || id, adapterId: builtinEntry.item.protocolId, version: "legacy",
       source: "内置协议功能", transport,
       status: !definition || !["supported", "unknown"].includes(value) ? "unknown" : value }];
   });
 }
 
 export function modelProtocolDraftRows(modelId, transport, drafts = []) {
-  return drafts.filter((draft) => draft.targetModelId === modelId && draft.fields?.transport === transport)
+  return drafts.filter((draft) => !draft.fields?.featureEditBase && !String(draft.sourceReference || "").startsWith("feature-edit:")
+    && draft.targetModelId === modelId && draft.fields?.transport === transport)
     .map((draft) => ({ kind: "draft", draftId: draft.draftId,
       id: draft.fields?.displayName || draft.sourceReference || draft.draftId,
       label: draft.fields?.displayName || "未命名协议草稿",
@@ -113,7 +116,8 @@ export function modelProtocolDraftRows(modelId, transport, drafts = []) {
 }
 
 export function modelProtocolRows(catalog = {}, builtins = [], profile = null, sharedMode = false) {
-  const drafts = catalog.drafts || [];
+  const drafts = (catalog.drafts || []).filter((draft) => !draft.fields?.featureEditBase
+    && !String(draft.sourceReference || "").startsWith("feature-edit:"));
   const published = catalog.published || [];
   const bindings = catalog.bindings || [];
   if (sharedMode) {

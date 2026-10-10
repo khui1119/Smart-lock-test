@@ -109,6 +109,7 @@ export function createDeviceProfileManager({
   let protocolFeaturePage = 1;
   let protocolFeaturePageSize = 20;
   let protocolFeatureQuery = "";
+  let featureEditTarget = null;
 
   function bindActions() {
     document.body.append(fields.dialog);
@@ -134,6 +135,9 @@ export function createDeviceProfileManager({
     });
     el("modelProtocolFeaturePrevious")?.addEventListener("click", () => { protocolFeaturePage -= 1; renderManagementDetails(); });
     el("modelProtocolFeatureNext")?.addEventListener("click", () => { protocolFeaturePage += 1; renderManagementDetails(); });
+    el("protocolFeatureEditCancel")?.addEventListener("click", () => el("protocolFeatureEditDialog")?.close());
+    el("protocolFeatureEditClose")?.addEventListener("click", () => el("protocolFeatureEditDialog")?.close());
+    el("protocolFeatureEditForm")?.addEventListener("submit", saveFeatureEdit);
     window.addEventListener("platform-workspace-change", (event) => {
       if (["model-management", "protocol-management", "model-protocol-management"].includes(event.detail?.workspace)) void load();
     });
@@ -595,7 +599,12 @@ export function createDeviceProfileManager({
       const source = document.createElement("span"); source.textContent = feature.kind === "builtin"
         ? feature.source : `${feature.source} · v${feature.version}`;
       const featureStatus = document.createElement("span"); featureStatus.className = "management-status";
-      featureStatus.textContent = feature.status === "supported" ? "支持" : "待确认";
+      const featureDraft = findFeatureEditDraft(profile, selectedManagementTransport, feature);
+      const isPending = featureDraft?.fields?.featureEditIds?.includes(feature.id);
+      const pendingDefinition = isPending ? featureDraft?.fields?.featureDefinitions?.[feature.id] : null;
+      const displayedStatus = pendingDefinition?.supportStatus || feature.status;
+      const statusLabel = displayedStatus === "supported" ? "支持" : displayedStatus === "unsupported" ? "不支持" : "待确认";
+      featureStatus.textContent = `${statusLabel}${isPending ? " · 待审核修改" : ""}`;
       const actions = document.createElement("div"); actions.className = "management-actions";
       if (feature.kind === "published") {
         const view = document.createElement("button"); view.type = "button"; view.textContent = "查看协议";
@@ -605,6 +614,10 @@ export function createDeviceProfileManager({
         })));
         actions.append(view);
       }
+      const edit = document.createElement("button"); edit.type = "button"; edit.textContent = "编辑";
+      edit.setAttribute("aria-label", `编辑功能 ${feature.label}`);
+      edit.addEventListener("click", () => openFeatureEditor(profile, feature, featureDraft));
+      actions.append(edit);
       row.append(title, source, featureStatus, actions);
       root.append(row);
     }
@@ -676,6 +689,100 @@ export function createDeviceProfileManager({
     updateExecutionUi();
     renderManagementList();
     renderManagementDetails();
+  }
+
+  function featureEditBase(profile, transport, feature) {
+    return { kind: feature.kind, modelId: profile?.modelId, transport,
+      adapterId: feature.adapterId || "", version: feature.version || "legacy" };
+  }
+
+  function findFeatureEditDraft(profile, transport, feature) {
+    const base = featureEditBase(profile, transport, feature);
+    return (protocolCatalog.catalog?.drafts || []).find((draft) => {
+      const draftBase = draft.fields?.featureEditBase;
+      return draftBase && Object.keys(base).every((key) => draftBase[key] === base[key]);
+    });
+  }
+
+  function openFeatureEditor(profile, feature, draft = null) {
+    featureEditTarget = { profile, feature };
+    const pending = draft?.fields?.featureEditIds?.includes(feature.id)
+      ? draft?.fields?.featureDefinitions?.[feature.id] : null;
+    const published = feature.kind === "published" && (protocolCatalog.catalog?.published || []).find((item) => (
+      item.adapterId === feature.adapterId && item.transport === feature.transport && item.version === feature.version
+    ));
+    const rawFeature = published?.metadata?.features?.find((item) => item.id === feature.id) || {};
+    const command = rawFeature.command || feature.id;
+    const scoped = (key) => {
+      const matches = (published?.metadata?.mqttDetails?.[key] || [])
+        .filter((item) => item?.scope === command || item?.scope === feature.id);
+      return matches.length ? matches : null;
+    };
+    const explicit = published?.metadata?.featureDefinitions?.[feature.id] || {
+      requestTopic: rawFeature.requestTopic ?? null,
+      responseTopic: rawFeature.responseTopic ?? null,
+      requestParameters: rawFeature.requestParameters ?? scoped("requestParameters"),
+      responseParameters: rawFeature.responseParameters ?? scoped("responseParameters"),
+      resultCodes: rawFeature.resultCodes ?? scoped("resultCodes"),
+    };
+    const definition = pending || explicit;
+    const topicsHidden = feature.transport !== "mqtt";
+    for (const id of ["protocolFeatureRequestTopic", "protocolFeatureResponseTopic"]) {
+      const fieldLabel = el(id)?.closest?.("label");
+      if (fieldLabel) fieldLabel.hidden = topicsHidden;
+    }
+    el("protocolFeatureEditTitle").textContent = `编辑功能：${feature.label}`;
+    el("protocolFeatureEditContext").textContent = `${profile.displayName || profile.modelId} · ${feature.transport.toUpperCase()} · ${feature.source}${feature.kind === "published" ? ` · ${feature.version}` : ""}`;
+    el("protocolFeatureRequestTopic").value = definition.requestTopic || "";
+    el("protocolFeatureResponseTopic").value = definition.responseTopic || "";
+    el("protocolFeatureRequestParameters").value = definition.requestParameters == null ? "" : JSON.stringify(definition.requestParameters, null, 2);
+    el("protocolFeatureResponseParameters").value = definition.responseParameters == null ? "" : JSON.stringify(definition.responseParameters, null, 2);
+    el("protocolFeatureResultCodes").value = definition.resultCodes == null ? "" : JSON.stringify(definition.resultCodes, null, 2);
+    el("protocolFeatureSupportStatus").value = pending?.supportStatus || feature.status || "unknown";
+    el("protocolFeatureEditStatus").textContent = pending ? "已载入此功能待审核修订。" : "留空待确认；保存为离线草稿。";
+    el("protocolFeatureEditSave").disabled = globalThis.SMARTLOCK_CLOUD?.role === "user";
+    el("protocolFeatureEditDialog").showModal();
+    el(topicsHidden ? "protocolFeatureRequestParameters" : "protocolFeatureRequestTopic").focus();
+  }
+
+  async function saveFeatureEdit(event) {
+    event.preventDefault();
+    const target = featureEditTarget;
+    if (!target) return;
+    const parseJson = (id) => {
+      const value = el(id).value.trim();
+      if (!value) return null;
+      const parsed = JSON.parse(value);
+      if (parsed === null || typeof parsed !== "object") throw new Error("参数和结果码须为 JSON 对象、数组，或留空待确认。");
+      return parsed;
+    };
+    const status = el("protocolFeatureEditStatus");
+    const save = el("protocolFeatureEditSave");
+    save.disabled = true;
+    try {
+      const feature = target.feature;
+      const response = await fetch("/api/protocol-catalog/save-feature-draft", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ revision: protocolCatalog.revision, modelId: target.profile.modelId,
+          transport: feature.transport, featureId: feature.id,
+          source: { kind: feature.kind, adapterId: feature.adapterId || "", version: feature.version || "legacy" },
+          definition: { requestTopic: el("protocolFeatureRequestTopic").value,
+            responseTopic: el("protocolFeatureResponseTopic").value,
+            requestParameters: parseJson("protocolFeatureRequestParameters"),
+            responseParameters: parseJson("protocolFeatureResponseParameters"),
+            resultCodes: parseJson("protocolFeatureResultCodes"),
+            supportStatus: el("protocolFeatureSupportStatus").value } }),
+      });
+      const payload = await response.json();
+      if (!response.ok || payload?.ok === false) throw new Error(payload?.error || `HTTP ${response.status}`);
+      protocolCatalog = payload;
+      status.textContent = "单功能修改已保存为待审核草稿，未改动已发布协议或型号能力。";
+      el("protocolFeatureEditDialog").close();
+      window.dispatchEvent(new CustomEvent("protocol-catalog-changed"));
+    } catch (error) {
+      status.textContent = `保存失败：${error.message || error}`;
+      save.disabled = globalThis.SMARTLOCK_CLOUD?.role === "user";
+    }
   }
 
   function renderProtocolBindings() {

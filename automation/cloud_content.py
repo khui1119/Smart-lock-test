@@ -144,12 +144,15 @@ class CloudContent:
         document = self.get(0, "protocol-catalog", empty_document())
         model_ids = None
         model_protocol_types = None
-        if action in {"bind", "unbind", "import", "edit", "publish"}:
+        profiles = None
+        if action in {"bind", "unbind", "import", "edit", "publish", "save-feature-draft"}:
             from automation.device_profiles import DeviceProfileCatalog
-            profiles = DeviceProfileCatalog.from_document(self.profiles(), strict=True).list_published()
-            model_ids = {profile.model_id for profile in profiles}
-            model_protocol_types = {profile.model_id: profile.protocol_types for profile in profiles}
-        updated, response = operate(document, action, body, model_ids=model_ids, model_protocol_types=model_protocol_types)
+            profile_list = DeviceProfileCatalog.from_document(self.profiles(), strict=True).list_published()
+            profiles = {profile.model_id: profile for profile in profile_list}
+            model_ids = set(profiles)
+            model_protocol_types = {profile.model_id: profile.protocol_types for profile in profile_list}
+        updated, response = operate(document, action, body, model_ids=model_ids,
+                                    model_protocol_types=model_protocol_types, profiles=profiles)
         if updated["revision"] != document["revision"]:
             self.put(0, "protocol-catalog", updated)
         return response

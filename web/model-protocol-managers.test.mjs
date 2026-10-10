@@ -109,8 +109,25 @@ const profilePayload = { profiles: [
   ...Object.keys(manyCapabilities).map((id) => ({ id, label: id, scope: "shared" })), { id: "lock", label: "锁", scope: "shared" },
 ] } };
 const counts = { profiles: 0, protocols: 0 };
-globalThis.fetch = async (url) => {
+let featureDraftWrites = 0;
+globalThis.fetch = async (url, options = {}) => {
   if (String(url).includes("device-profiles")) { counts.profiles += 1; return { ok: true, json: async () => profilePayload }; }
+  if (String(url).includes("save-feature-draft")) {
+    featureDraftWrites += 1;
+    const body = JSON.parse(options.body);
+    const base = { kind: body.source.kind, modelId: body.modelId, transport: body.transport,
+      adapterId: body.source.adapterId, version: body.source.version };
+    const existing = catalogPayload.drafts.find((draft) => draft.fields?.featureEditBase
+      && Object.keys(base).every((key) => draft.fields.featureEditBase[key] === base[key]));
+    if (existing) {
+      existing.fields.featureEditIds = [...new Set([...(existing.fields.featureEditIds || []), body.featureId])];
+      existing.fields.featureDefinitions[body.featureId] = body.definition;
+    } else catalogPayload.drafts.push({ draftId: "feature-edit-draft", targetModelId: body.modelId,
+      sourceReference: "feature-edit:test", fields: { transport: body.transport, featureEditBase: base,
+        featureEditIds: [body.featureId], featureDefinitions: { [body.featureId]: body.definition } } });
+    catalogPayload.revision += 1;
+    return { ok: true, json: async () => ({ revision: catalogPayload.revision, catalog: catalogPayload, builtins: catalogPayload.builtins }) };
+  }
   if (String(url).includes("protocol-catalog")) { counts.protocols += 1; return { ok: true, json: async () => ({ revision: catalogPayload.revision, catalog: catalogPayload, builtins: catalogPayload.builtins }) }; }
   throw new Error(`Unexpected fetch ${url}`);
 };
@@ -193,7 +210,10 @@ assert.equal(nodes.get("protocolCatalogList").children.length, 1);
 assert.equal(rowTitle(nodes.get("protocolCatalogList").children[0]), "Shared draft");
 
 catalogPayload.published = [
-  { adapterId: "mqtt-a", transport: "mqtt", version: "1", metadata: { features: [{ id: "same", label: "MQTT feature" }] } },
+  { adapterId: "mqtt-a", transport: "mqtt", version: "1", metadata: {
+    features: [{ id: "same", label: "MQTT feature" }],
+    featureDefinitions: { same: { supportStatus: "unsupported", requestParameters: [{ name: "explicit-feature-param" }] } },
+  } },
   { adapterId: "ble-a", transport: "ble", version: "1", metadata: { features: [{ id: "same", label: "BLE feature" }] } },
 ];
 catalogPayload.bindings = catalogPayload.published.map((item) => ({
@@ -205,6 +225,28 @@ managementRow("Alpha", "mqtt").listeners.click();
 const boundRows = nodes.get("modelProtocolFeatureList").children;
 assert.equal(boundRows.length, 1);
 assert.deepEqual(boundRows.map((row) => row.children.map((cell) => cell.textContent)), [["MQTT feature", "mqtt-a · v1", "支持", ""]]);
+const editButton = () => nodes.get("modelProtocolFeatureList").children[0].children[3].children[1];
+editButton().listeners.click();
+assert.equal(nodes.get("protocolFeatureEditDialog").open, true);
+assert.equal(nodes.get("protocolFeatureSupportStatus").value, "supported", "support status is model-specific, not copied from shared metadata");
+assert.match(nodes.get("protocolFeatureRequestParameters").value, /explicit-feature-param/, "explicit per-feature definition is read back");
+nodes.get("protocolFeatureEditCancel").listeners.click();
+assert.equal(nodes.get("protocolFeatureEditDialog").open, false);
+assert.equal(featureDraftWrites, 0, "cancel does not persist a feature draft");
+editButton().listeners.click();
+nodes.get("protocolFeatureRequestTopic").value = "device/{id}/request";
+nodes.get("protocolFeatureRequestParameters").value = '{"cmd":"read"}';
+nodes.get("protocolFeatureSupportStatus").value = "unsupported";
+nodes.get("protocolFeatureEditForm").listeners.submit({ preventDefault() {} });
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.equal(featureDraftWrites, 1);
+assert.equal(nodes.get("protocolFeatureEditDialog").open, false);
+assert.match(nodes.get("modelProtocolFeatureList").children[0].children[2].textContent, /^不支持 · 待审核修改$/);
+editButton().listeners.click();
+assert.equal(nodes.get("protocolFeatureRequestTopic").value, "device/{id}/request", "reopening reads the saved feature draft");
+assert.equal(nodes.get("protocolFeatureRequestParameters").value, '{\n  "cmd": "read"\n}');
+assert.equal(nodes.get("protocolFeatureSupportStatus").value, "unsupported");
+nodes.get("protocolFeatureEditCancel").listeners.click();
 managementRow("Alpha", "ble").listeners.click();
 assert.equal(nodes.get("modelProtocolFeatureList").children.length, 0, "unsupported published features are omitted");
 console.log("Device-profile and protocol manager selection and catalog synchronization checks passed");
