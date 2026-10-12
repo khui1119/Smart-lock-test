@@ -16,6 +16,7 @@ import {
 } from "./device-profile-domain.mjs";
 import { readMqttConnection } from "./shared-connection-parameters.mjs";
 import { modelNavigationState, isPublishedProfile, effectiveProtocolTypes, modelProtocolFeatureRows, modelProtocolDraftRows } from "./model-protocol-domain.mjs";
+import { decodeWhitelistRequest, encodeWhitelistRequest, parseWhitelistTimestamp, whitelistTimestampLabel, WHITELIST_PASSWORD_ROLES } from "./ble-whitelist-editor.mjs";
 
 const el = (id) => document.getElementById(id);
 const CAPABILITY_STATUS_LABELS = {
@@ -112,6 +113,158 @@ export function createDeviceProfileManager({
   let featureEditTarget = null;
   let featureEditLoadId = 0;
 
+  function updateWhitelistVisibility() {
+    const model = featureEditTarget?.whitelistDecoded;
+    if (!model) return;
+    const cycle = Number(el("bleWhitelistCycle").value);
+    el("bleWhitelistWeekdayChecks").hidden = !(cycle & 1);
+    for (let i = 1; i <= 3; i += 1) el(`bleWhitelistPeriod${i}Fields`).hidden = !(cycle & (1 << i));
+    el("bleWhitelistCountLabel").hidden = !(cycle & 16);
+    for (const [kind, role, value] of [
+      ["bleWhitelistCredentialKind", "bleWhitelistCredentialRoleLabel", "bleWhitelistCredentialValueLabel"],
+      ["bleWhitelistSimpleCredentialKind", "bleWhitelistSimpleCredentialRoleLabel", "bleWhitelistSimpleCredentialValueLabel"],
+      ["bleWhitelistOldCredentialKind", "bleWhitelistOldCredentialRoleLabel", "bleWhitelistOldCredentialValueLabel"],
+    ]) {
+      const isOld = kind === "bleWhitelistOldCredentialKind";
+      el(role).hidden = (isOld && model.command !== 0x18) || el(kind).value !== "runtime";
+      el(value).hidden = (isOld && model.command !== 0x18) || el(kind).value !== "custom";
+    }
+  }
+
+  function syncWhitelistFormToJson() {
+    const target = featureEditTarget;
+    if (!target?.whitelistDecoded) return;
+    const id = "protocolFeatureBleRequest";
+    const rawValue = el(id).value;
+    JSON.parse(rawValue || "null");
+    if (rawValue !== target.whitelistRawValue) {
+      target.whitelistDecoded = null;
+      el("protocolFeatureBleForm").hidden = true;
+      el("protocolFeatureBleRaw").open = true;
+      return;
+    }
+    const timeSeconds = (key) => {
+      const value = el(key).value;
+      if (!/^\d{2}:\d{2}(?::\d{2})?$/.test(value)) throw new Error("时段请输入 HH:MM 或 HH:MM:SS");
+      const [h, m, s = 0] = value.split(":").map(Number);
+      if (h > 23 || m > 59 || s > 59) throw new Error("时段时间无效");
+      return h * 3600 + m * 60 + s;
+    };
+    const decoded = target.whitelistDecoded;
+    if (decoded.mode === "credential") {
+      const fields = { ...decoded.fields, credentialType: el("bleWhitelistSimpleType").value,
+        credentialKind: el("bleWhitelistSimpleCredentialKind").value, role: el("bleWhitelistSimpleCredentialRole").value,
+        credentialValue: el("bleWhitelistSimpleCredentialValue").value,
+        ...(decoded.command === 0x13 ? { index: el("bleWhitelistIndex").value } : {}) };
+      el(id).value = JSON.stringify(encodeWhitelistRequest(decoded, fields), null, 2);
+      target.whitelistRawValue = el(id).value;
+      return;
+    }
+    const fields = {
+      startTimestamp: parseWhitelistTimestamp(el("bleWhitelistStart").value), endTimestamp: parseWhitelistTimestamp(el("bleWhitelistEnd").value),
+      weekdays: el("bleWhitelistWeekdays").value, cycle: el("bleWhitelistCycle").value, count: el("bleWhitelistCount").value,
+      periods: [1, 2, 3].map((i) => [timeSeconds(`bleWhitelistPeriod${i}Start`), timeSeconds(`bleWhitelistPeriod${i}End`)]),
+      username: el("bleWhitelistUsername").value,
+      credentialType: el("bleWhitelistCredentialType").value,
+      source: decoded.fields.source,
+      credentialKind: el("bleWhitelistCredentialKind").value, role: el("bleWhitelistCredentialRole").value,
+      credentialValue: el("bleWhitelistCredentialValue").value,
+      ...(decoded.command === 0x18 ? { oldCredentialKind: el("bleWhitelistOldCredentialKind").value,
+        oldRole: el("bleWhitelistOldCredentialRole").value, oldCredentialValue: el("bleWhitelistOldCredentialValue").value } : {}),
+    };
+    const request = encodeWhitelistRequest(decoded, fields);
+    el(id).value = JSON.stringify(request, null, 2);
+    target.whitelistRawValue = el(id).value;
+  }
+
+  function renderWhitelistForm(request, reply = null) {
+    const decoded = decodeWhitelistRequest(request);
+    const supported = decoded?.mode === "record" || decoded?.mode === "credential";
+    const panel = el("protocolFeatureBleForm");
+    const raw = el("protocolFeatureBleRaw");
+    panel.hidden = !supported;
+    el("protocolFeatureEditKicker").hidden = true;
+    el("protocolFeatureBleRequestLabel").hidden = false;
+    el("protocolFeatureBleResponseLabel").hidden = false;
+    el("protocolFeatureBleReplySummary").hidden = false;
+    const replyPieces = [];
+    if (reply && typeof reply === "object") {
+      if (reply.commandHex != null) replyPieces.push(`回复命令 ${reply.commandHex}`);
+      if (reply.statusHex != null) replyPieces.push(String(reply.statusHex).toLowerCase() === "0x00" ? "成功（0x00）" : `状态 ${reply.statusHex}`);
+    }
+    el("protocolFeatureBleReplySummary").textContent = replyPieces.length ? `预期响应：${replyPieces.join(" · ")}` : "预期响应：回复数据待确认";
+    if (!supported) { raw.open = true; featureEditTarget.whitelistDecoded = null; return; }
+    raw.open = false;
+    featureEditTarget.whitelistDecoded = decoded;
+    featureEditTarget.whitelistRawValue = el("protocolFeatureBleRequest").value;
+    const fields = decoded.fields;
+    const recordMode = decoded.mode === "record";
+    el("bleWhitelistRecordFields").hidden = !recordMode;
+    el("bleWhitelistCredentialFields").hidden = recordMode;
+    const setRole = (id, role) => {
+      const select = el(id);
+      if (!select.options?.length || select.options.length < 11) {
+        select.replaceChildren();
+        for (const [value, label] of Object.entries(WHITELIST_PASSWORD_ROLES)) {
+          const option = document.createElement("option"); option.value = value; option.textContent = label; select.append(option);
+        }
+      }
+      if (role && ![...select.options].some((option) => option.value === role)) { const option = document.createElement("option"); option.value = role; option.textContent = `未知角色 ${role}`; select.append(option); }
+      select.value = role || "primary";
+    };
+    const runtime = fields.credentialKind !== "custom";
+    el("bleWhitelistCredentialKind").value = fields.credentialKind || (fields.role ? "runtime" : "custom");
+    el("bleWhitelistCredentialValue").value = fields.credentialValue || "";
+    el("bleWhitelistCredentialValueLabel").hidden = runtime;
+    setRole("bleWhitelistCredentialRole", fields.role);
+    if (decoded.command === 0x18) {
+      el("bleWhitelistOldCredentialKindLabel").hidden = false; el("bleWhitelistOldCredentialRoleLabel").hidden = false;
+      el("bleWhitelistOldCredentialValueLabel").hidden = fields.oldCredentialKind !== "custom";
+      el("bleWhitelistOldCredentialKind").value = fields.oldCredentialKind || "runtime";
+      el("bleWhitelistOldCredentialValue").value = fields.oldCredentialValue || "";
+      setRole("bleWhitelistOldCredentialRole", fields.oldRole);
+    } else {
+      el("bleWhitelistOldCredentialKindLabel").hidden = true; el("bleWhitelistOldCredentialRoleLabel").hidden = true; el("bleWhitelistOldCredentialValueLabel").hidden = true;
+    }
+    if (!recordMode) {
+      el("bleWhitelistSimpleType").value = String(fields.credentialType);
+      if (!el("bleWhitelistSimpleType").value) {
+        const option = document.createElement("option"); option.value = String(fields.credentialType); option.textContent = `未知类型 ${fields.credentialType}`; el("bleWhitelistSimpleType").append(option); el("bleWhitelistSimpleType").value = String(fields.credentialType);
+      }
+      el("bleWhitelistIndexLabel").hidden = decoded.command !== 0x13;
+      el("bleWhitelistIndex").value = fields.index ?? "";
+      el("bleWhitelistSimpleCredentialKind").value = fields.credentialKind || "runtime";
+      el("bleWhitelistSimpleCredentialValueLabel").hidden = fields.credentialKind !== "custom";
+      el("bleWhitelistSimpleCredentialValue").value = fields.credentialValue || "";
+      setRole("bleWhitelistSimpleCredentialRole", fields.role);
+      updateWhitelistVisibility();
+      return;
+    }
+    el("bleWhitelistStart").value = whitelistTimestampLabel(fields.startTimestamp).replace(" ", "T");
+    el("bleWhitelistEnd").value = whitelistTimestampLabel(fields.endTimestamp).replace(" ", "T");
+    el("bleWhitelistWeekdays").value = fields.weekdays;
+    el("bleWhitelistWeekdayChecks")?.querySelectorAll?.("input[data-weekday]").forEach((input) => { input.checked = Boolean(fields.weekdays & Number(input.dataset.weekday)); });
+    el("bleWhitelistCycle").value = fields.cycle;
+    el("bleWhitelistCycleChecks")?.querySelectorAll?.("input[data-cycle]").forEach((input) => { input.checked = Boolean(fields.cycle & Number(input.dataset.cycle)); });
+    el("bleWhitelistCount").value = fields.count;
+    el("bleWhitelistUsername").value = fields.username;
+    const type = el("bleWhitelistCredentialType");
+    if (!["0", "2", "3"].includes(String(fields.credentialType))) {
+      const option = document.createElement("option"); option.value = String(fields.credentialType); option.textContent = `未知类型 ${fields.credentialType}`; type.append(option);
+    }
+    type.value = String(fields.credentialType);
+    el("bleWhitelistSource").value = fields.source;
+    fields.periods.forEach(([start, end], i) => {
+      const fmt = (value) => [Math.floor(value / 3600), Math.floor(value % 3600 / 60), value % 60].map((n) => String(n).padStart(2, "0")).join(":");
+      el(`bleWhitelistPeriod${i + 1}Start`).value = fmt(start); el(`bleWhitelistPeriod${i + 1}End`).value = fmt(end);
+    });
+    el("bleWhitelistCredentialRole").value = fields.role || "primary";
+    el("bleWhitelistCredentialKind").value = fields.credentialKind || "runtime";
+    el("bleWhitelistCredentialValue").value = fields.credentialValue || "";
+    el("bleWhitelistCredentialValueLabel").hidden = fields.credentialKind !== "custom";
+    updateWhitelistVisibility();
+  }
+
   function bindActions() {
     document.body.append(fields.dialog);
     el("openDeviceProfilePageDialog")?.addEventListener("click", () => openManager());
@@ -150,6 +303,34 @@ export function createDeviceProfileManager({
         event.target.value = String(featureEditTarget?.variantIndex ?? 0);
         el("protocolFeatureEditStatus").textContent = `JSON 格式错误，无法切换操作：${error.message}`;
       }
+    });
+    for (const id of ["bleWhitelistStart", "bleWhitelistEnd", "bleWhitelistWeekdays", "bleWhitelistCycle", "bleWhitelistCount", "bleWhitelistUsername", "bleWhitelistCredentialType", "bleWhitelistCredentialRole", "bleWhitelistCredentialKind", "bleWhitelistCredentialValue", "bleWhitelistOldCredentialKind", "bleWhitelistOldCredentialRole", "bleWhitelistOldCredentialValue", "bleWhitelistSimpleType", "bleWhitelistIndex", "bleWhitelistSimpleCredentialKind", "bleWhitelistSimpleCredentialRole", "bleWhitelistSimpleCredentialValue", "bleWhitelistPeriod1Start", "bleWhitelistPeriod1End", "bleWhitelistPeriod2Start", "bleWhitelistPeriod2End", "bleWhitelistPeriod3Start", "bleWhitelistPeriod3End"]) {
+      el(id)?.addEventListener("change", () => {
+        updateWhitelistVisibility();
+        try { syncWhitelistFormToJson(); el("protocolFeatureEditStatus").textContent = ""; }
+        catch (error) { el("protocolFeatureEditStatus").textContent = `白名单字段无效：${error.message}`; }
+      });
+    }
+    el("bleWhitelistWeekdayChecks")?.addEventListener("change", () => {
+      const known = [...el("bleWhitelistWeekdayChecks").querySelectorAll("input[data-weekday]")].reduce((mask, input) => mask | Number(input.dataset.weekday), 0);
+      const unknown = Number(el("bleWhitelistWeekdays").value) & ~known;
+      const selected = [...el("bleWhitelistWeekdayChecks").querySelectorAll("input[data-weekday]")].filter((input) => input.checked).reduce((mask, input) => mask | Number(input.dataset.weekday), 0);
+      el("bleWhitelistWeekdays").value = unknown | selected;
+      try { syncWhitelistFormToJson(); } catch (error) { el("protocolFeatureEditStatus").textContent = `白名单字段无效：${error.message}`; }
+    });
+    el("bleWhitelistCycleChecks")?.addEventListener("change", () => {
+      const known = [...el("bleWhitelistCycleChecks").querySelectorAll("input[data-cycle]")].reduce((mask, input) => mask | Number(input.dataset.cycle), 0);
+      const unknown = Number(el("bleWhitelistCycle").value) & ~known;
+      const selected = [...el("bleWhitelistCycleChecks").querySelectorAll("input[data-cycle]")].filter((input) => input.checked).reduce((mask, input) => mask | Number(input.dataset.cycle), 0);
+      el("bleWhitelistCycle").value = unknown | selected;
+      updateWhitelistVisibility();
+      try { syncWhitelistFormToJson(); } catch (error) { el("protocolFeatureEditStatus").textContent = `白名单字段无效：${error.message}`; }
+    });
+    for (const id of ["protocolFeatureBleRequest", "protocolFeatureBleResponse"]) el(id)?.addEventListener("input", () => {
+      if (!featureEditTarget?.whitelistDecoded) return;
+      featureEditTarget.whitelistDecoded = null;
+      el("protocolFeatureBleForm").hidden = true;
+      el("protocolFeatureBleRaw").open = true;
     });
     window.addEventListener("platform-workspace-change", (event) => {
       if (["model-management", "protocol-management", "model-protocol-management"].includes(event.detail?.workspace)) void load();
@@ -711,6 +892,7 @@ export function createDeviceProfileManager({
     const requestId = target.feature.transport === "ble" ? "protocolFeatureBleRequest" : "protocolFeatureRequestParameters";
     const responseId = target.feature.transport === "ble" ? "protocolFeatureBleResponse" : "protocolFeatureResponseParameters";
     if (cacheCurrent && current) {
+      if (target.feature.transport === "ble" && target.whitelistDecoded) syncWhitelistFormToJson();
       const request = JSON.parse(el(requestId).value || "null");
       const expectedResponse = JSON.parse(el(responseId).value || "null");
       for (const value of [request, expectedResponse]) {
@@ -732,8 +914,14 @@ export function createDeviceProfileManager({
       el("protocolFeatureRequestTopic").value = selected.requestTopic || "";
       el("protocolFeatureResponseTopic").value = selected.responseTopic || "";
     }
+    if (target.feature.transport === "ble") {
+      target.whitelistDecoded = null;
+      let request = selected.request;
+      if (request == null && target.legacyBle) request = selected.request;
+      renderWhitelistForm(request, selected.expectedResponse);
+    }
     const pending = Array.isArray(selected.pendingFields) ? selected.pendingFields : [];
-    el("protocolFeatureEditStatus").textContent = [target.baseStatus, pending.length ? `待确认：${pending.join("、")}` : ""].filter(Boolean).join("；");
+    el("protocolFeatureEditStatus").textContent = target.whitelistDecoded && !pending.length ? "" : [target.baseStatus, pending.length ? `待确认：${pending.join("、")}` : ""].filter(Boolean).join("；");
   }
 
   function legacyFeatureVariants(definition, transport) {
@@ -828,6 +1016,15 @@ export function createDeviceProfileManager({
     const mqtt = feature.transport === "mqtt";
     const ble = feature.transport === "ble";
     const editable = globalThis.SMARTLOCK_CLOUD?.role !== "user";
+    el("protocolFeatureEditKicker").hidden = true;
+    el("protocolFeatureBleForm").hidden = true;
+    el("protocolFeatureBleReplySummary").hidden = true;
+    el("protocolFeatureBleRaw").hidden = !ble;
+    el("protocolFeatureBleRaw").open = false;
+    el("protocolFeatureVariantLabel").hidden = true;
+    const structuredControls = el("protocolFeatureBleForm").querySelectorAll("input, select");
+    for (const control of structuredControls) control.disabled = true;
+    el("protocolFeatureVariant").disabled = true;
     const topicIds = ["protocolFeatureRequestTopic", "protocolFeatureResponseTopic"];
     const genericIds = ["protocolFeatureRequestParameters", "protocolFeatureResponseParameters"];
     const bleIds = ["protocolFeatureBleRequest", "protocolFeatureBleResponse"];
@@ -885,12 +1082,20 @@ export function createDeviceProfileManager({
         variantSelect.value = "0";
         showFeatureVariant(0, { cacheCurrent: false });
       }
+      if (ble && !featureEditTarget.operationVariants.length) {
+        const request = definition.bleRequest ?? (featureEditTarget.legacyBle ? definition.requestParameters : null);
+        renderWhitelistForm(request, definition.bleResponse);
+        // renderWhitelistForm chooses structured or raw BLE presentation.
+      }
       el("protocolFeatureResultCodes").value = definition.resultCodes == null ? "" : JSON.stringify(definition.resultCodes, null, 2);
       el("protocolFeatureSupportStatus").value = definition.supportStatus || feature.status || "unknown";
       for (const id of [...topicIds, ...genericIds, ...bleIds, "protocolFeatureResultCodes", "protocolFeatureSupportStatus"]) el(id).disabled = !editable;
-      if (!featureEditTarget.operationVariants.length) el("protocolFeatureEditStatus").textContent = featureEditTarget.baseStatus;
+      for (const control of structuredControls) control.disabled = !editable;
+      el("protocolFeatureVariant").disabled = !editable;
+      featureEditTarget.loaded = true;
+      if (!featureEditTarget.operationVariants.length) el("protocolFeatureEditStatus").textContent = featureEditTarget.whitelistDecoded ? "" : featureEditTarget.baseStatus;
       el("protocolFeatureEditSave").disabled = !editable;
-      const firstField = el(ble ? "protocolFeatureBleRequest" : mqtt ? "protocolFeatureRequestTopic" : "protocolFeatureRequestParameters");
+      const firstField = el(featureEditTarget.whitelistDecoded ? (featureEditTarget.whitelistDecoded.mode === "record" ? "bleWhitelistCredentialType" : "bleWhitelistSimpleType") : ble ? "protocolFeatureBleRequest" : mqtt ? "protocolFeatureRequestTopic" : "protocolFeatureRequestParameters");
       firstField.focus();
       firstField.setSelectionRange?.(0, 0);
       firstField.scrollTop = 0;
@@ -903,7 +1108,7 @@ export function createDeviceProfileManager({
   async function saveFeatureEdit(event) {
     event.preventDefault();
     const target = featureEditTarget;
-    if (!target) return;
+    if (!target?.loaded || globalThis.SMARTLOCK_CLOUD?.role === "user") return;
     const parseJson = (id) => {
       const value = el(id).value.trim();
       if (!value) return null;
@@ -915,6 +1120,7 @@ export function createDeviceProfileManager({
     const save = el("protocolFeatureEditSave");
     save.disabled = true;
     try {
+      if (target.feature.transport === "ble" && target.whitelistDecoded) syncWhitelistFormToJson();
       const feature = target.feature;
       const operationVariants = target.operationVariants || [];
       const legacy = target.originalDefinition || {};

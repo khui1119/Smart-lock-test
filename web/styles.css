@@ -2930,18 +2930,35 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
 .protocol-feature-edit-form > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 22px 24px 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
 .protocol-feature-edit-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start; align-items: start; gap: 12px 16px; min-height: 0; overflow: auto; padding: 14px 24px 20px; }
 .protocol-feature-edit-fields > #protocolFeatureVariantLabel, .protocol-feature-edit-fields > #protocolFeatureSupportStatusLabel, .protocol-feature-edit-fields > #protocolFeatureEditStatus { grid-column: 1 / -1; }
+.protocol-feature-edit-fields > .ble-whitelist-form, .protocol-feature-edit-fields > .ble-raw-json, .protocol-feature-edit-fields > .ble-reply-summary { grid-column: 1 / -1; }
+.ble-whitelist-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; }
+.ble-whitelist-form[hidden], .ble-whitelist-form [hidden], #protocolFeatureBleReplySummary[hidden], #protocolFeatureBleRaw[hidden] { display: none !important; }
+.ble-whitelist-form > p { grid-column: 1 / -1; margin: 0; color: var(--muted); }
+.ble-whitelist-form label { font-size: 13px; }
+.ble-whitelist-form fieldset { display: flex; flex-wrap: wrap; gap: 8px 12px; grid-column: 1 / -1; border: 1px solid var(--line); border-radius: 8px; }
+.ble-whitelist-form fieldset label { display: flex; align-items: center; gap: 5px; font-weight: 400; }
+.ble-whitelist-form fieldset input { width: auto; }
+.ble-whitelist-form > div { display: contents; }
+.ble-whitelist-form h3 { grid-column: 1 / -1; margin: 0; font-size: 14px; font-weight: 500; }
+.ble-whitelist-period { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
+.ble-raw-json > summary { cursor: pointer; color: var(--muted); }
+.ble-raw-json label { margin-top: 10px; }
+.ble-reply-summary { margin: 0; color: var(--muted); }
 .protocol-feature-edit-fields > label:has(#protocolFeatureRequestParameters), .protocol-feature-edit-fields > label:has(#protocolFeatureBleRequest) { grid-column: 1; }
 .protocol-feature-edit-fields > label:has(#protocolFeatureResponseParameters), .protocol-feature-edit-fields > label:has(#protocolFeatureBleResponse) { grid-column: 2; }
 .protocol-feature-edit-form h2 { margin: 2px 0 0; font-size: 19px; }
 .protocol-feature-edit-form header p, .protocol-feature-edit-fields > p { margin: 5px 0 0; color: var(--muted); }
 .protocol-feature-edit-form label { display: grid; gap: 5px; font-weight: 600; }
 .protocol-feature-edit-form label[hidden] { display: none; }
+#protocolFeatureEditKicker[hidden] { display: none; }
 .protocol-feature-edit-form input, .protocol-feature-edit-form textarea, .protocol-feature-edit-form select { width: 100%; min-width: 0; }
 .protocol-feature-edit-form textarea { resize: vertical; font: 13px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; }
 .protocol-feature-edit-form > footer { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 24px; border-top: 1px solid var(--line); background: var(--panel); }
 .protocol-feature-edit-form :focus-visible { outline: 3px solid #3478d4; outline-offset: 2px; }
 @media (max-width: 680px) {
   .protocol-feature-edit-fields { grid-template-columns: minmax(0, 1fr); padding-right: 18px; padding-left: 18px; }
+  .ble-whitelist-form { grid-template-columns: minmax(0, 1fr); }
+  .ble-whitelist-period { grid-template-columns: minmax(0, 1fr); }
   .protocol-feature-edit-fields > #protocolFeatureVariantLabel, .protocol-feature-edit-fields > #protocolFeatureSupportStatusLabel, .protocol-feature-edit-fields > #protocolFeatureEditStatus,
   .protocol-feature-edit-fields > label:has(#protocolFeatureRequestParameters), .protocol-feature-edit-fields > label:has(#protocolFeatureResponseParameters),
   .protocol-feature-edit-fields > label:has(#protocolFeatureBleRequest), .protocol-feature-edit-fields > label:has(#protocolFeatureBleResponse) { grid-column: 1; }

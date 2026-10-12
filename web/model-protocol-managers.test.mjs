@@ -295,6 +295,48 @@ await new Promise((resolve) => setTimeout(resolve, 0));
 assert.equal(lastFeatureSave.definition.operationVariants[0].request.dataHex, "020101");
 featureDefinitionFixture = null;
 
+const whitelistHex = "000000000000000000000080700020FD00000000000000000000000000000002000006${testPassword.period.hex}0454657374";
+featureDefinitionFixture = { operationVariants: [
+  { id: "whitelist.add", label: "添加白名单", request: { commandHex: "0x10", dataHex: whitelistHex, extraRequest: "keep" }, expectedResponse: { statusHex: "0x07", extraReply: "keep" } },
+  { id: "whitelist.query", label: "查询白名单", request: { commandHex: "0x13", dataHex: "00000006313233343536", extraRequest: true }, expectedResponse: null },
+], supportStatus: "supported" };
+editButton().listeners.click();
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.equal(nodes.get("protocolFeatureBleForm").hidden, false, "recognized whitelist layout opens readable controls");
+assert.equal(nodes.get("bleWhitelistPeriod1Start").value, "08:00:00");
+assert.equal(nodes.get("protocolFeatureBleRaw").open, false, "raw bytes are collapsed by default");
+assert.equal(nodes.get("bleWhitelistPeriod2Fields").hidden, true, "disabled periods stay out of the basic form");
+const beforeInvalidWhitelistSave = lastFeatureSave;
+nodes.get("bleWhitelistCount").value = "";
+await nodes.get("protocolFeatureEditForm").listeners.submit({ preventDefault() {} });
+assert.equal(lastFeatureSave, beforeInvalidWhitelistSave, "invalid numeric input cannot create a draft");
+assert.match(nodes.get("protocolFeatureEditStatus").textContent, /数值不能为空/);
+nodes.get("bleWhitelistCount").value = "0";
+nodes.get("bleWhitelistPeriod1Start").value = "09:15:00";
+nodes.get("bleWhitelistPeriod1Start").listeners.change();
+nodes.get("protocolFeatureVariant").value = "1";
+nodes.get("protocolFeatureVariant").listeners.change({ target: nodes.get("protocolFeatureVariant") });
+assert.equal(nodes.get("protocolFeatureBleForm").hidden, false, "credential query has a readable form");
+nodes.get("protocolFeatureVariant").value = "0";
+nodes.get("protocolFeatureVariant").listeners.change({ target: nodes.get("protocolFeatureVariant") });
+assert.equal(nodes.get("bleWhitelistPeriod1Start").value, "09:15:00", "structured edit survives switching operations");
+nodes.get("protocolFeatureEditForm").listeners.submit({ preventDefault() {} });
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.deepEqual(lastFeatureSave.definition.operationVariants[0].expectedResponse, { statusHex: "0x07", extraReply: "keep" }, "structured editing preserves non-status reply properties");
+assert.equal(lastFeatureSave.definition.operationVariants[0].request.extraRequest, "keep", "structured editing preserves extra request properties");
+assert.match(lastFeatureSave.definition.operationVariants[0].request.dataHex, /14820020FD00/);
+editButton().listeners.click();
+await new Promise((resolve) => setTimeout(resolve, 0));
+nodes.get("protocolFeatureBleRequest").value = "{broken";
+const beforeBrokenWhitelistSave = lastFeatureSave;
+await nodes.get("protocolFeatureEditForm").listeners.submit({ preventDefault() {} });
+assert.equal(lastFeatureSave, beforeBrokenWhitelistSave, "invalid raw JSON is not overwritten or saved by the form");
+assert.equal(nodes.get("protocolFeatureBleRequest").value, "{broken");
+nodes.get("protocolFeatureBleRequest").value = '{"commandHex":"0x10","dataHex":"unknown","manual":true}';
+await nodes.get("protocolFeatureEditForm").listeners.submit({ preventDefault() {} });
+assert.equal(lastFeatureSave.definition.operationVariants[0].request.manual, true, "manual raw edits are preserved");
+featureDefinitionFixture = null;
+
 featureDefinitionFixture = { bleRequest: { original: true }, bleResponse: { original: true }, resultCodes: { old: "kept" }, supportStatus: "unknown" };
 editButton().listeners.click();
 await new Promise((resolve) => setTimeout(resolve, 0));
@@ -414,6 +456,9 @@ await new Promise((resolve) => setTimeout(resolve, 0));
 assert.equal(nodes.get("protocolFeatureEditSave").disabled, true);
 assert.equal(nodes.get("protocolFeatureBleRequest").disabled, true);
 assert.match(nodes.get("protocolFeatureEditStatus").textContent, /载入失败/);
+const beforeFailedLoadSave = lastFeatureSave;
+await nodes.get("protocolFeatureEditForm").listeners.submit({ preventDefault() {} });
+assert.equal(lastFeatureSave, beforeFailedLoadSave, "a failed read cannot overwrite a definition");
 nodes.get("protocolFeatureEditCancel").listeners.click();
 globalThis.fetch = normalFetch;
 console.log("Device-profile and protocol manager selection and catalog synchronization checks passed");

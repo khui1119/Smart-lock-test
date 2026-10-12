@@ -1255,15 +1255,49 @@
         </dialog>
         <dialog id="protocolFeatureEditDialog" class="cloud-management-dialog protocol-feature-edit-dialog" aria-labelledby="protocolFeatureEditTitle">
           <form id="protocolFeatureEditForm" class="protocol-feature-edit-form">
-            <header><div><span class="section-kicker">FEATURE DRAFT</span><h2 id="protocolFeatureEditTitle">编辑协议功能</h2><p id="protocolFeatureEditContext"></p></div><button type="button" id="protocolFeatureEditClose" class="dialog-close" aria-label="关闭功能编辑">×</button></header>
+            <header><div><span id="protocolFeatureEditKicker" class="section-kicker">FEATURE DRAFT</span><h2 id="protocolFeatureEditTitle">编辑协议功能</h2><p id="protocolFeatureEditContext"></p></div><button type="button" id="protocolFeatureEditClose" class="dialog-close" aria-label="关闭功能编辑">×</button></header>
             <div class="protocol-feature-edit-fields">
               <label>请求 Topic<input id="protocolFeatureRequestTopic" autocomplete="off" placeholder="待确认" /></label>
               <label>响应 Topic<input id="protocolFeatureResponseTopic" autocomplete="off" placeholder="待确认" /></label>
               <label id="protocolFeatureVariantLabel" hidden>操作<select id="protocolFeatureVariant"></select></label>
+              <section id="protocolFeatureBleForm" class="ble-whitelist-form" hidden aria-label="发送参数">
+                <div id="bleWhitelistRecordFields">
+                  <h3>发送参数</h3>
+                  <label>凭证类型<select id="bleWhitelistCredentialType"><option value="0">密码</option><option value="2">蓝牙</option><option value="3">指纹</option></select></label>
+                  <label>用户名<input id="bleWhitelistUsername" /></label>
+                  <label>凭证输入<select id="bleWhitelistCredentialKind"><option value="runtime">本轮测试密码</option><option value="custom">自定义凭证</option></select></label>
+                  <label id="bleWhitelistCredentialRoleLabel">测试密码<select id="bleWhitelistCredentialRole"></select></label>
+                  <label id="bleWhitelistCredentialValueLabel" hidden>凭证内容<input id="bleWhitelistCredentialValue" autocomplete="off" /></label>
+                  <label id="bleWhitelistOldCredentialKindLabel" hidden>旧凭证输入<select id="bleWhitelistOldCredentialKind"><option value="runtime">本轮测试密码</option><option value="custom">自定义凭证</option></select></label>
+                  <label id="bleWhitelistOldCredentialRoleLabel" hidden>旧测试密码<select id="bleWhitelistOldCredentialRole"></select></label>
+                  <label id="bleWhitelistOldCredentialValueLabel" hidden>旧凭证内容<input id="bleWhitelistOldCredentialValue" autocomplete="off" /></label>
+                  <label>生效时间（UTC，不填则不限）<input id="bleWhitelistStart" type="datetime-local" step="1" /></label>
+                  <label>失效时间（UTC，不填则不限）<input id="bleWhitelistEnd" type="datetime-local" step="1" /></label>
+                  <fieldset id="bleWhitelistCycleChecks"><legend>限制条件</legend>
+                    <label><input type="checkbox" data-cycle="1" />按星期重复</label><label><input type="checkbox" data-cycle="2" />时段 1</label><label><input type="checkbox" data-cycle="4" />时段 2</label><label><input type="checkbox" data-cycle="8" />时段 3</label><label><input type="checkbox" data-cycle="16" />次数限制</label>
+                  </fieldset>
+                  <fieldset id="bleWhitelistWeekdayChecks" hidden><legend>重复星期</legend>
+                    <label><input type="checkbox" data-weekday="2" />周一</label><label><input type="checkbox" data-weekday="4" />周二</label><label><input type="checkbox" data-weekday="8" />周三</label><label><input type="checkbox" data-weekday="16" />周四</label><label><input type="checkbox" data-weekday="32" />周五</label><label><input type="checkbox" data-weekday="64" />周六</label><label><input type="checkbox" data-weekday="1" />周日</label>
+                  </fieldset>
+                  <div id="bleWhitelistPeriod1Fields" class="ble-whitelist-period"><label>时段 1 开始<input id="bleWhitelistPeriod1Start" type="time" step="1" /></label><label>时段 1 结束<input id="bleWhitelistPeriod1End" type="time" step="1" /></label></div>
+                  <div id="bleWhitelistPeriod2Fields" class="ble-whitelist-period" hidden><label>时段 2 开始<input id="bleWhitelistPeriod2Start" type="time" step="1" /></label><label>时段 2 结束<input id="bleWhitelistPeriod2End" type="time" step="1" /></label></div>
+                  <div id="bleWhitelistPeriod3Fields" class="ble-whitelist-period" hidden><label>时段 3 开始<input id="bleWhitelistPeriod3Start" type="time" step="1" /></label><label>时段 3 结束<input id="bleWhitelistPeriod3End" type="time" step="1" /></label></div>
+                  <label id="bleWhitelistCountLabel" hidden>允许次数<input id="bleWhitelistCount" type="number" min="0" max="65535" /></label>
+                  <label hidden>星期位值<input id="bleWhitelistWeekdays" /></label><label hidden>循环位值<input id="bleWhitelistCycle" /></label><label hidden>来源码<input id="bleWhitelistSource" readonly /></label>
+                </div>
+                <div id="bleWhitelistCredentialFields" hidden>
+                  <h3>发送参数</h3>
+                  <label>凭证类型<select id="bleWhitelistSimpleType"><option value="0">密码</option><option value="2">蓝牙</option><option value="3">指纹</option><option value="255">全部类型</option></select></label>
+                  <label id="bleWhitelistIndexLabel">记录索引<input id="bleWhitelistIndex" type="number" min="0" max="65535" /></label>
+                  <label>凭证输入<select id="bleWhitelistSimpleCredentialKind"><option value="runtime">本轮测试密码</option><option value="custom">自定义凭证</option></select></label>
+                  <label id="bleWhitelistSimpleCredentialRoleLabel">测试密码<select id="bleWhitelistSimpleCredentialRole"></select></label>
+                  <label id="bleWhitelistSimpleCredentialValueLabel" hidden>凭证内容<input id="bleWhitelistSimpleCredentialValue" autocomplete="off" /></label>
+                </div>
+              </section>
+              <p id="protocolFeatureBleReplySummary" class="ble-reply-summary" hidden></p>
               <label>请求 JSON（实际发送内容）<textarea id="protocolFeatureRequestParameters" rows="12" spellcheck="false" placeholder="留空表示待确认"></textarea></label>
               <label>预期响应 JSON<textarea id="protocolFeatureResponseParameters" rows="12" spellcheck="false" placeholder="留空表示待确认"></textarea></label>
-              <label id="protocolFeatureBleRequestLabel" hidden>请求 JSON<textarea id="protocolFeatureBleRequest" rows="7" spellcheck="false" placeholder="留空表示待确认"></textarea></label>
-              <label id="protocolFeatureBleResponseLabel" hidden>预期响应 JSON<textarea id="protocolFeatureBleResponse" rows="7" spellcheck="false" placeholder="留空表示待确认"></textarea></label>
+              <details id="protocolFeatureBleRaw" class="ble-raw-json"><summary>高级数据：原始 JSON / HEX</summary><label id="protocolFeatureBleRequestLabel">请求 JSON<textarea id="protocolFeatureBleRequest" rows="7" spellcheck="false" placeholder="留空表示待确认"></textarea></label><label id="protocolFeatureBleResponseLabel">预期响应 JSON<textarea id="protocolFeatureBleResponse" rows="7" spellcheck="false" placeholder="留空表示待确认"></textarea></label></details>
               <label hidden>结果码（兼容旧定义）<textarea id="protocolFeatureResultCodes" rows="5" spellcheck="false"></textarea></label>
               <label id="protocolFeatureSupportStatusLabel">型号支持状态<select id="protocolFeatureSupportStatus"><option value="unknown">待确认</option><option value="supported">支持</option><option value="unsupported">不支持</option></select></label>
               <p id="protocolFeatureEditStatus" role="status" aria-live="polite"></p>

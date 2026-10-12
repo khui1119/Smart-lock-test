@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 @pytest.mark.parametrize("script", [
     "web/model-protocol-domain.test.mjs",
     "web/model-protocol-managers.test.mjs",
+    "web/ble-whitelist-editor.test.mjs",
 ])
 def test_model_protocol_management_navigation_and_catalog_scope(script):
     result = subprocess.run(
