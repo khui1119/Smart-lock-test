@@ -113,10 +113,11 @@ def _ble_variant(case_id: str, preset: dict[str, Any]) -> dict[str, Any]:
     if command is None or command < 0 or command > 0xFF or direction == "event":
         return {"id": case_id, "label": label, "request": None, "expectedResponse": None,
                 "pendingFields": ["request", "expectedResponse"]}
+    password_roles = [role for role, token in BLE_TEST_PASSWORD_TOKENS.items()
+                      if hex_text(token) in str(preset.get("dataHex", ""))]
     dynamic = bool(preset.get("requiresDeviceSn") or preset.get("networkConnectTimeout") or
-                   preset.get("resourceFlow") or "password" in case_id.lower() or case_id.startswith(("net.", "resource.", "upgradeFirmware.")) or
+                   preset.get("resourceFlow") or case_id.startswith(("net.", "resource.", "upgradeFirmware.")) or
                    case_id.startswith(("config.setTime", "config.setBleAdvertise", "config.openTimeout")) or
-                   any(hex_text(token) in str(preset.get("dataHex", "")) for token in BLE_TEST_PASSWORD_TOKENS.values()) or
                    any("password" in str(item).lower() for item in preset.get("tlv", [])) or
                    preset.get("control") is not None)
     data_hex = None
@@ -124,9 +125,12 @@ def _ble_variant(case_id: str, preset: dict[str, Any]) -> dict[str, Any]:
         try:
             frame = ble_protocol.build_case_request(preset, {})
             data_hex = frame.data.hex().upper()
+            for role in password_roles:
+                data_hex = data_hex.replace(hex_text(BLE_TEST_PASSWORD_TOKENS[role]),
+                                            f"${{testPassword.{role}.hex}}")
         except Exception:
             dynamic = True
-    pending = ["request.dataHex"] if dynamic else []
+    pending = ["request.dataHex"] if dynamic or password_roles else []
     expected: dict[str, Any] = {}
     ordinary_reply = preset.get("control") is None and not preset.get("resourceFlow")
     response_command = preset.get("responseCommand")

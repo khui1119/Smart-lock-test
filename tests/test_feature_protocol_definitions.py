@@ -2,6 +2,7 @@ from automation.feature_protocol_definitions import builtin_feature_definition
 from automation.feature_protocol_definitions import _ble_variant
 from automation.case_definitions import BLE_PRESETS
 from automation.case_definitions import BLE_EVENT_PRESETS, ble_case_ids_for_model
+from automation.ble_case_data import BLE_TEST_PASSWORD_TOKENS, hex_text, materialize_ble_test_passwords
 from automation.capability_catalog import required_capabilities_for_case
 import ble_protocol
 
@@ -98,10 +99,39 @@ def test_other_ble_operation_uses_builder_and_preserves_explicit_expected_fields
     assert explicit["expectedResponse"] == {"commandHex": "0x0A", "statusHex": "0x04", "dataHex": "FF"}
 
 
-def test_dynamic_ble_values_are_left_pending_without_sample_secrets():
+def test_dynamic_ble_password_preview_keeps_frame_bytes_and_marks_hex_variable():
     variant = _ble_variant("whitelist.addPassword", BLE_PRESETS["whitelist.addPassword"])
-    assert "dataHex" not in variant["request"]
+    data_hex = variant["request"]["dataHex"]
+    assert "${testPassword.primary.hex}" in data_hex
+    assert hex_text(BLE_TEST_PASSWORD_TOKENS["primary"]) not in data_hex
     assert "request.dataHex" in variant["pendingFields"]
+
+
+def test_ble_whitelist_and_access_queries_preserve_static_hex_and_password_roles():
+    cases = {case_id: preset for case_id, preset in BLE_PRESETS.items()
+             if case_id.startswith("whitelist.") or case_id.startswith("access.queryPassword")}
+    passwords = {role: str(100000 + index) for index, role in enumerate(BLE_TEST_PASSWORD_TOKENS)}
+    assert cases
+    for case_id, preset in cases.items():
+        variant = _ble_variant(case_id, preset)
+        roles = [role for role, token in BLE_TEST_PASSWORD_TOKENS.items()
+                 if hex_text(token) in preset.get("dataHex", "")]
+        frame = ble_protocol.build_case_request(preset, {})
+        actual_hex = frame.data.hex().upper()
+        template_hex = variant["request"]["dataHex"]
+        if roles:
+            for role in roles:
+                marker = f"${{testPassword.{role}.hex}}"
+                assert marker in template_hex
+                template_hex = template_hex.replace(marker, hex_text(passwords[role]))
+            materialized = materialize_ble_test_passwords(preset, {"testPasswords": passwords})
+            expected_hex = ble_protocol.build_case_request(materialized, {}).data.hex().upper()
+            assert template_hex == expected_hex
+            assert "request.dataHex" in variant["pendingFields"]
+        else:
+            assert template_hex == actual_hex
+            assert "request.dataHex" not in variant.get("pendingFields", [])
+    assert _ble_variant("whitelist.queryAllPasswords", cases["whitelist.queryAllPasswords"])["request"]["dataHex"] == "00000000"
 
 
 def test_ble_special_and_resource_operations_remain_pending_without_fabricated_frames():
