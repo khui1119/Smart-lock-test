@@ -11,6 +11,23 @@ from automation.case_definitions import BLE_EVENT_PRESETS, BLE_PRESETS, CASE_MET
 from automation.ble_case_data import BLE_TEST_PASSWORD_TOKENS, hex_text
 
 
+# Some MQTT read capabilities are fields returned by a single configuration
+# query. Keep these relationships exact: labels or model names are not evidence.
+_MQTT_CASE_ALIASES = {
+    "battery.level.read": {"getConfig.sysInfo"},
+    "firmware.main.version.read": {"getConfig.sysInfo"},
+    "firmware.subdevice1.version.read": {"getConfig.sysInfo"},
+    "configuration.device_time.read": {"getConfig.sysInfo"},
+    "door.state.read": {"getConfig.doorInfo"},
+    "lock.state.read": {"getConfig.doorInfo"},
+}
+_MQTT_COMMAND_ALIASES = {
+    "configuration.write": "setConfig",
+    "remote_control.command": "control",
+    "firmware.upgrade.command": "upgradeFirmware",
+}
+
+
 def _profile_cases(transport: str, model_id: str, profile: Any = None) -> list[tuple[str, dict[str, Any]]]:
     model = str(getattr(profile, "model_id", None) or model_id or "").strip().upper()
     if transport == "mqtt":
@@ -141,8 +158,12 @@ def builtin_feature_definition(transport: str, feature_id: str, model_id: str, *
     feature_id = str(feature_id or "").strip()
     if transport not in {"mqtt", "ble"} or not feature_id:
         return {}
+    related_cases = _MQTT_CASE_ALIASES.get(feature_id, set()) if transport == "mqtt" else set()
+    related_command = _MQTT_COMMAND_ALIASES.get(feature_id) if transport == "mqtt" else None
     cases = [(case_id, preset) for case_id, preset in _profile_cases(transport, model_id, profile)
-             if feature_id in required_capabilities_for_case(transport, case_id)]
+             if (feature_id in required_capabilities_for_case(transport, case_id)
+                 or case_id in related_cases
+                 or (related_command is not None and preset.get("cmd", case_id) == related_command))]
     variants = [_mqtt_variant(case_id, preset) if transport == "mqtt" else _ble_variant(case_id, preset)
                 for case_id, preset in cases]
     result = {"mappingStatus": "已匹配内置操作" if variants else "待确认：没有匹配的内置操作",

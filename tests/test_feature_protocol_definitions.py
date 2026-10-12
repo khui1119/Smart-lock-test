@@ -23,6 +23,63 @@ def test_mqtt_sound_operations_are_real_request_and_expected_reply_data():
     assert by_id["setConfig.sound"]["expectedResponse"]["code"] == "000000"
 
 
+def test_mqtt_sysinfo_and_doorinfo_queries_are_shown_for_exact_read_capabilities():
+    from automation.device_profiles import load_device_profile_catalog
+
+    expected = {
+        "battery.level.read": "getConfig.sysInfo",
+        "firmware.main.version.read": "getConfig.sysInfo",
+        "firmware.subdevice1.version.read": "getConfig.sysInfo",
+        "configuration.device_time.read": "getConfig.sysInfo",
+        "door.state.read": "getConfig.doorInfo",
+        "lock.state.read": "getConfig.doorInfo",
+    }
+    catalog = load_device_profile_catalog(strict=True)
+    for model in ("001", "002"):
+        profile = catalog.resolve_model(model).profile
+        for feature_id, case_id in expected.items():
+            definition = builtin_feature_definition("mqtt", feature_id, model, profile=profile)
+            assert [item["id"] for item in definition["operationVariants"]] == [case_id]
+            variant = definition["operationVariants"][0]
+            assert variant["request"]["cmd"] == "getConfig"
+            assert variant["request"]["data"] == case_id.removeprefix("getConfig.")
+            assert variant["expectedResponse"]["cmd"] == "getConfig"
+            assert "expectedResponse.data" in variant["pendingFields"]
+
+
+def test_mqtt_read_alias_does_not_bypass_source_case_capability_filter():
+    profile = type("Profile", (), {"model_id": "001", "capabilities": _Capabilities({
+        "battery.level.read": "supported",
+        "configuration.system.read": "unsupported",
+    })})()
+    definition = builtin_feature_definition("mqtt", "battery.level.read", "001", profile=profile)
+    assert definition["operationVariants"] == []
+
+
+def test_mqtt_generic_command_capabilities_show_only_existing_normal_templates():
+    from automation.device_profiles import load_device_profile_catalog
+    from automation.feature_protocol_definitions import _profile_cases
+
+    expected = {
+        "configuration.write": "setConfig",
+        "remote_control.command": "control",
+        "firmware.upgrade.command": "upgradeFirmware",
+    }
+    catalog = load_device_profile_catalog(strict=True)
+    for model in ("001", "002"):
+        profile = catalog.resolve_model(model).profile
+        available = _profile_cases("mqtt", model, profile)
+        for feature_id, command in expected.items():
+            expected_ids = [case_id for case_id, preset in available
+                            if preset.get("cmd", case_id) == command]
+            definition = builtin_feature_definition("mqtt", feature_id, model, profile=profile)
+            assert [item["id"] for item in definition["operationVariants"]] == expected_ids
+            assert expected_ids
+            assert all(item["request"]["cmd"] == command for item in definition["operationVariants"])
+            assert all(not (preset.get("allowInvalid") or preset.get("caseVariant") == "abnormal")
+                       for case_id, preset in available if case_id in expected_ids)
+
+
 def test_ble_sound_operations_use_tlv_payload_and_expected_success():
     definition = builtin_feature_definition("ble", "configuration.sound", "001", profile=_PROFILE)
     by_id = {item["id"]: item for item in definition["operationVariants"]}

@@ -200,6 +200,59 @@ def test_ble_feature_shape_is_distinct_and_roundtrips_without_publication():
                 "revision": 0, "definition": definition}, model_ids={"001"}, profiles=profiles)
 
 
+def test_builtin_access_record_query_is_ble_only_but_published_mqtt_query_remains_editable():
+    from automation.capability_catalog import CAPABILITIES
+
+    assert CAPABILITIES["access_record.query"].scope == "ble"
+    document = empty_document()
+    ble_profile = _profile(capabilities={"access_record.query": CapabilityStatus.SUPPORTED})
+    ble_body = {"modelId": "001", "transport": "ble", "featureId": "access_record.query",
+                "source": {"kind": "builtin", "adapterId": "overseas-lock-ble"}}
+    _, ble_result = operate(document, "feature-definition", ble_body, model_ids={"001"},
+                            profiles={"001": ble_profile})
+    variants = ble_result["definition"]["operationVariants"]
+    assert variants
+    assert all(variant["request"]["commandHex"] == "0x14" for variant in variants)
+    assert all(variant["request"].get("dataHex") for variant in variants)
+    with pytest.raises(CatalogError, match="内置功能不属于"):
+        operate(document, "feature-definition", {**ble_body, "transport": "mqtt",
+                "source": {"kind": "builtin", "adapterId": "overseas-lock-mqtt"}},
+                model_ids={"001"}, profiles={"001": ble_profile})
+
+    published_document, reference = _published_catalog()
+    published = published_document["catalog"]["published"][0]
+    published["metadata"]["features"].append({"id": "access_record.query", "label": "自定义查询"})
+    custom_request = {"cmd": "customAccessQuery", "data": {"cursor": 0}}
+    published["metadata"].setdefault("featureDefinitions", {})["access_record.query"] = {
+        "requestTopic": "access/request", "responseTopic": "access/response",
+        "requestParameters": custom_request, "responseParameters": {"code": "00"},
+    }
+    query_body = {"modelId": "001", "transport": "mqtt", "featureId": "access_record.query",
+                  "source": {"kind": "published", "adapterId": reference["adapterId"],
+                             "version": reference["version"]}}
+    _, result = operate(published_document, "feature-definition", query_body,
+                        model_ids={"001"}, profiles={"001": _profile()})
+    assert result["definition"]["requestParameters"] == custom_request
+
+
+def test_explicit_pending_null_builtin_request_is_not_filled_by_query_aliases():
+    document = empty_document()
+    profile = _profile(capabilities={"battery.level.read": CapabilityStatus.SUPPORTED})
+    body = {"modelId": "001", "transport": "mqtt", "featureId": "battery.level.read",
+            "source": {"kind": "builtin", "adapterId": "overseas-lock-mqtt"}}
+    definition = {"requestTopic": None, "responseTopic": None, "requestParameters": None,
+                 "responseParameters": None, "resultCodes": None,
+                 "operationVariants": [{"id": "unconfirmed", "label": "待确认",
+                                         "request": None, "expectedResponse": None,
+                                         "pendingFields": ["发送数据", "期望回复"]}],
+                 "supportStatus": "supported"}
+    updated, _ = operate(document, "save-feature-draft", {**body, "revision": 0,
+                            "definition": definition}, model_ids={"001"}, profiles={"001": profile})
+    _, result = operate(updated, "feature-definition", body, model_ids={"001"}, profiles={"001": profile})
+    assert result["isPending"] is True
+    assert result["definition"] == definition
+
+
 @pytest.mark.parametrize("transport", ["mqtt", "ble"])
 def test_concrete_operations_roundtrip_and_remain_model_scoped(transport):
     document = empty_document()

@@ -113,7 +113,7 @@ _CAPABILITIES = (
     ),
     *_definitions(
         "access_records",
-        ("access_record.query", "查询通行记录", "shared"),
+        ("access_record.query", "查询通行记录", "ble"),
         ("access_record.filter.code", "按凭证筛选通行记录", "ble"),
         ("access_record.filter.name", "按用户名筛选通行记录", "ble"),
         ("access_record.filter.time", "按时间范围筛选通行记录", "ble"),
