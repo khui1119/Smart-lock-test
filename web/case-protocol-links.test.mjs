@@ -42,7 +42,20 @@ assert.equal(builtinDraft.protocolVersion, "legacy");
 assert.equal(builtinDraft.protocolRevisionId, "builtin");
 
 const publishedValues = operationForBuiltinCase([feature], "read-door");
-assert.deepEqual(publishedValues.request, operation.request);
-assert.deepEqual(publishedValues.expectedResponse, operation.expectedResponse);
+assert.equal(publishedValues.feature.id, "access.config");
+assert.equal(publishedValues.operation.id, "read-door");
+const duplicate = { ...feature, id: "config.alias" };
+assert.equal(operationForBuiltinCase([feature, duplicate], "read-door"), null, "ambiguous stable IDs must not guess a feature");
+const shared = operationForBuiltinCase([feature, duplicate], "read-door", ["config.alias", "access.config"]);
+assert.equal(shared.feature.id, "config.alias", "equivalent shared operations prefer required capability order");
+assert.deepEqual(shared.features.map((item) => item.id), ["access.config", "config.alias"]);
+assert.equal(operationForBuiltinCase([feature, { ...duplicate, source: { ...duplicate.source, adapterId: "other" } }], "read-door", ["config.alias"]), null,
+  "different protocol sources are not equivalent");
+const changedOperation = { ...duplicate, definition: { ...duplicate.definition, operationVariants: [
+  { ...duplicate.definition.operationVariants[0], request: { cmd: "setConfig" } }] } };
+assert.equal(operationForBuiltinCase([feature, changedOperation], "read-door", ["access.config", "config.alias"]), null,
+  "different wire parameters are not equivalent");
+assert.equal(operationForBuiltinCase([feature, { ...duplicate, definition: { ...duplicate.definition, responseTopic: "other/reply" } }], "read-door", ["access.config", "config.alias"]), null,
+  "different topics are not equivalent");
 assert.deepEqual(cleanBuiltinPresetRequest({ direction: "request", data: { payload: 1 }, protocolRevision: "r1", revisionId: "r1" }),
   { data: { payload: 1 } }, "protocol metadata must not be shown in the builtin request editor");

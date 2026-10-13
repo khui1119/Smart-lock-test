@@ -3077,6 +3077,10 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
 .builtin-case-dialog .mqtt-case-dialog-head { position: relative; flex: 0 0 auto; padding-right: 60px; }
 .builtin-case-dialog .mqtt-case-dialog-head .dialog-close { position: absolute; top: 12px; right: 14px; }
 .builtin-case-dialog .case-dialog-scroll { display: grid; gap: 12px; padding: 16px; }
+.builtin-case-dialog .builtin-protocol-summary { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.builtin-case-dialog [data-link-status]:empty { display: none; }
+.builtin-case-dialog .generated-case-draft-card h3 { margin: 0; }
+.builtin-case-dialog .protocol-link-operation-chooser { display: grid; gap: 8px; padding: 10px 0; }
 .builtin-case-source { border: 1px solid var(--line); border-radius: 8px; background: #f8fafc; }
 .builtin-case-source summary { padding: 8px 12px; cursor: pointer; font-size: 13px; }
 .builtin-case-source pre { max-height: 220px; margin: 0; padding: 10px 12px; overflow: auto; border-top: 1px solid var(--line); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }

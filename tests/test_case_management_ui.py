@@ -32,19 +32,26 @@ def test_case_management_tree_is_model_scoped_and_keeps_legacy_entry():
     assert 'modelId === "__unassigned__" ? !item.modelId : item.modelId === modelId' in script
 
 
-def test_builtin_editor_shows_sources_and_saves_review_only_overrides():
+def test_builtin_editor_uses_protocol_step_editor_and_keeps_review_only_overrides():
     html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
     script = (ROOT / "web" / "case-management.mjs").read_text(encoding="utf-8")
 
-    assert 'id="builtinCaseRaw"' in html
-    assert 'id="builtinCasePreset"' in html
+    dialog = html.split('id="builtinCaseDialog"', 1)[1].split("</dialog>", 1)[0]
+    for obsolete in ('原始 case', '原始 preset', 'id="builtinCaseRaw"', 'id="builtinCasePreset"', 'id="builtinCaseRequest"', 'id="builtinCaseExpected"'):
+        assert obsolete not in dialog
     assert 'id="builtinCaseSave"' in html
-    assert "编辑发送参数和预期会保存为当前型号的待审核覆盖草稿" not in html
-    assert 'byId("builtinCaseRaw").textContent = JSON.stringify(item.raw, null, 2)' in script
-    assert 'byId("builtinCasePreset").textContent = JSON.stringify(item.preset, null, 2)' in script
-    assert '缺少原始发送配置或预期，无法编辑。' in script
-    assert 'fetch("/api/builtin-case-overrides/save"' in script
-    assert '待审核覆盖草稿已保存；当前执行仍使用原内置项。' in script
+    assert 'id="builtinCaseSave" type="submit" class="primary" disabled>保存关联草稿' in html
+    assert 'data-case-protocol-link-editor' in script
+    assert 'operationForBuiltinCase(editor.state.features, state.builtinCase.id, state.builtinCase.requiredCapabilities || [])' in script
+    assert 'await saveProtocolLinkDraft(editor)' in script
+    assert 'addTextNode(editor, "h3", "关联协议")' in script
+    assert 'addTextNode(addOperation, "summary", "添加协议操作")' in script
+    assert '当前用例没有显式 protocolLink；不按名称推测协议操作。' in script
+    assert '接收关联' in script
+    assert 'fetch("/api/builtin-case-overrides")' in script
+    assert 'fetch("/api/builtin-case-overrides/save"' not in script
+    assert 'editor.querySelector("[data-link-save]").hidden = Boolean(editor.state.builtinCase)' in script
+    assert 'await saveProtocolLinkDraft(editor)' in script
 
 
 def test_generation_uses_only_the_current_models_bound_published_protocol():

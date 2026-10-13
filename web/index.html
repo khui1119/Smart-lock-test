@@ -1180,13 +1180,9 @@
             <button id="builtinCaseClose" type="button" class="dialog-close" aria-label="关闭内置用例详情">×</button>
           </header>
           <div class="case-dialog-scroll">
-            <details class="builtin-case-source"><summary>原始 case</summary><pre id="builtinCaseRaw"></pre></details>
-            <details class="builtin-case-source"><summary>原始 preset</summary><pre id="builtinCasePreset"></pre></details>
-            <label class="json-field">发送参数（JSON）<textarea id="builtinCaseRequest" rows="10" spellcheck="false" required></textarea></label>
-            <label class="json-field"><span id="builtinCaseExpectedLabel">预期结果（JSON）</span><textarea id="builtinCaseExpected" rows="8" spellcheck="false" required></textarea></label>
             <output id="builtinCaseStatus" class="status" role="status" aria-live="polite"></output>
           </div>
-          <footer class="mqtt-case-dialog-foot"><div class="dialog-actions"><button id="builtinCaseCancel" type="button">取消</button><button id="builtinCaseSave" type="submit" class="primary">保存待审核覆盖草稿</button></div></footer>
+          <footer class="mqtt-case-dialog-foot"><div class="dialog-actions"><button id="builtinCaseCancel" type="button">取消</button><button id="builtinCaseSave" type="submit" class="primary" disabled>保存关联草稿</button></div></footer>
         </form>
       </dialog>
 

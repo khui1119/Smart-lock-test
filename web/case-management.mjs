@@ -1,6 +1,6 @@
 import { isCaseHidden } from "./case-ownership.mjs";
 import { effectiveProtocolTypes } from "./model-protocol-domain.mjs";
-import { cleanBuiltinPresetRequest, createProtocolLinkStep, createProtocolLinkedDraft, operationForBuiltinCase, protocolOperations } from "./case-protocol-links.mjs";
+import { createProtocolLinkStep, createProtocolLinkedDraft, operationForBuiltinCase, protocolOperations } from "./case-protocol-links.mjs";
 const byId = (id) => document.getElementById(id);
 let transport = "mqtt";
 let rows = [];
@@ -40,9 +40,9 @@ async function jsonResponse(response) {
 
 const jsonCopy = (value) => JSON.parse(JSON.stringify(value));
 
-function mountWhenDialogOpens(dialog, title, attempts = 40) {
-  if (dialog?.open) return mountProtocolLinkEditor(dialog, { title });
-  if (attempts > 0) setTimeout(() => mountWhenDialogOpens(dialog, title, attempts - 1), 25);
+function mountWhenDialogOpens(dialog, title, attempts = 40, options = {}) {
+  if (dialog?.open) return mountProtocolLinkEditor(dialog, { ...options, title });
+  if (attempts > 0) setTimeout(() => mountWhenDialogOpens(dialog, title, attempts - 1, options), 25);
 }
 
 function addTextNode(parent, tag, text, className = "") {
@@ -59,21 +59,31 @@ function renderLinkSteps(editor) {
   editor.state.steps.forEach((step, index) => {
     const card = document.createElement("section");
     card.className = "generated-case-draft-step";
-    addTextNode(card, "strong", `${index + 1}. ${step.label} · ${step.phase}${step.role === "readback" ? " · 回查" : ""}`);
-    addTextNode(card, "small", `${step.protocolLink.featureId} / ${step.protocolLink.operationId} · ${step.protocolLink.source.kind} ${step.protocolLink.source.adapterId} v${step.protocolLink.source.version || "legacy"}`);
+    if (!step.protocolLink) {
+      addTextNode(card, "strong", `${index + 1}. ${step.label || "未命名步骤"} · ${step.phase || "main"}`);
+      addTextNode(card, "small", "待关联：没有显式 protocolLink；未按名称推测协议操作。");
+      list.append(card);
+      return;
+    }
+    const phaseLabel = step.phase === "cleanup" ? "清理" : "主步骤";
+    addTextNode(card, "strong", `${index + 1}. ${step.label} · ${phaseLabel}${step.role === "readback" ? " · 回查" : ""}`);
+    const feature = editor.state.features.find((item) => item.id === step.protocolLink.featureId);
+    const source = step.protocolLink.source || {};
+    const protocolName = source.kind === "builtin" ? "海外锁内置协议"
+      : (protocolCatalog?.catalog?.published || []).find((item) => item.adapterId === source.adapterId
+        && item.transport === editor.state.transport && item.version === source.version)?.metadata?.displayName || "已发布协议";
+    const originalSnapshot = step.protocolLink.protocolSnapshot || {};
+    const topics = [originalSnapshot.requestTopic && `请求 ${originalSnapshot.requestTopic}`, originalSnapshot.responseTopic && `响应 ${originalSnapshot.responseTopic}`].filter(Boolean).join(" · ");
+    addTextNode(card, "small", `${protocolName} · ${feature?.label || "已关联功能"} · ${step.label}${topics ? ` · ${topics}` : ""}`);
     const editable = document.createElement("textarea"); editable.rows = 8; editable.spellcheck = false;
     editable.dataset.linkStepEditor = "";
     editable.setAttribute("aria-label", `编辑步骤 ${index + 1} 的请求和预期`);
     editable.value = JSON.stringify({ request: step.request, expectedResponse: step.expectedResponse }, null, 2);
-    const apply = document.createElement("button"); apply.type = "button"; apply.textContent = "应用参数修改";
-    apply.addEventListener("click", () => {
-      try { captureLinkStepEditors(editor); editor.querySelector("[data-link-status]").textContent = "参数修改已应用；协议原始快照保留，保存后需要重新审核。"; }
-      catch (error) { editor.querySelector("[data-link-status]").textContent = `参数无效：${error.message || error}`; }
-    });
     const snapshot = document.createElement("details");
     addTextNode(snapshot, "summary", "查看已发布协议原始收发快照");
-    addTextNode(snapshot, "pre", JSON.stringify(step.protocolLink.protocolSnapshot, null, 2));
-    card.append(editable, apply, snapshot);
+    addTextNode(snapshot, "pre", JSON.stringify({ featureId: step.protocolLink.featureId, operationId: step.protocolLink.operationId,
+      revisionId: step.protocolLink.revisionId, source, protocolSnapshot: step.protocolLink.protocolSnapshot }, null, 2));
+    card.append(editable, snapshot);
     for (const [direction, delta] of [["上移", -1], ["下移", 1]]) {
       const move = document.createElement("button"); move.type = "button"; move.textContent = direction;
       move.disabled = index + delta < 0 || index + delta >= editor.state.steps.length;
@@ -97,9 +107,20 @@ function renderLinkSteps(editor) {
     card.append(remove);
     list.append(card);
   });
+  syncBuiltinSave(editor);
+}
+
+function syncBuiltinSave(editor) {
+  const state = editor.state;
+  if (!state?.builtinCase) return;
+  const form = byId("builtinCaseForm");
+  if (form.dataset.caseId !== state.builtinCase.id || form.dataset.modelId !== state.modelId || form.dataset.transport !== state.transport) return;
+  const main = state.steps.some((step) => step.phase === "main" && step.protocolLink && step.request && step.expectedResponse);
+  byId("builtinCaseSave").disabled = !main;
 }
 
 function captureLinkStepEditors(editor) {
+  if (editor.state.hasUnlinkedSteps) throw new Error("流程含未关联步骤；保留原步骤并待明确关联，不会按名称猜测");
   const fields = [...editor.querySelectorAll("[data-link-step-editor]")];
   if (fields.length !== editor.state.steps.length) throw new Error("步骤列表已变化，请重新检查");
   editor.state.steps.forEach((step, index) => {
@@ -108,8 +129,8 @@ function captureLinkStepEditors(editor) {
         || !value.expectedResponse || Array.isArray(value.expectedResponse) || typeof value.expectedResponse !== "object") {
       throw new Error(`步骤 ${index + 1} 的 request 和 expectedResponse 都必须是 JSON 对象`);
     }
-    const expectedStatus = value.expectedResponse[transport === "ble" ? "statusHex" : "code"];
-    const validStatus = transport === "ble" ? /^0x[\da-f]{2}$/i.test(String(expectedStatus || "")) : /^\d{6}$/.test(String(expectedStatus || ""));
+    const expectedStatus = value.expectedResponse[editor.state.transport === "ble" ? "statusHex" : "code"];
+    const validStatus = editor.state.transport === "ble" ? /^0x[\da-f]{2}$/i.test(String(expectedStatus || "")) : /^\d{6}$/.test(String(expectedStatus || ""));
     if (!validStatus) throw new Error(`步骤 ${index + 1} 必须有明确格式的预期 code（六位）或 statusHex（0xNN）`);
     step.request = value.request;
     step.expectedResponse = value.expectedResponse;
@@ -118,20 +139,91 @@ function captureLinkStepEditors(editor) {
 }
 
 async function loadLinkFeatures(editor) {
+  const state = editor.state;
+  const { modelId: targetModel, transport: targetTransport } = state;
+  const current = () => editor.state === state;
   const featureSelect = editor.querySelector("[data-link-feature]");
   featureSelect.replaceChildren(new Option("正在读取已生效协议…", ""));
+  populateLinkOperations(editor);
+  editor.querySelector("[data-builtin-link-summary]").textContent = "";
+  editor.querySelector("[data-link-receive]").hidden = true;
+  editor.querySelector("[data-link-status]").textContent = "正在读取当前型号的已生效协议…";
   try {
     const payload = await fetch("/api/protocol-catalog/operations", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ modelId, transport }) }).then(jsonResponse);
+      body: JSON.stringify({ modelId: targetModel, transport: targetTransport }) }).then(jsonResponse);
+    if (!current()) return;
     editor.state.features = (payload.features || []).filter((feature) => feature.definition?.supportStatus === "supported")
-      .map((feature) => ({ ...feature, transport }));
+      .map((feature) => ({ ...feature, transport: targetTransport }));
     featureSelect.replaceChildren(new Option(editor.state.features.length ? "选择已发布协议功能" : "没有已确认支持的操作", ""));
     for (const feature of editor.state.features) featureSelect.add(new Option(feature.label || feature.id, feature.id));
     populateLinkOperations(editor);
-    editor.querySelector("[data-link-status]").textContent = `仅加载型号 ${modelId} 当前已生效的 ${transport.toUpperCase()} 操作；不读取待审核协议。`;
+    editor.querySelector("[data-link-status]").textContent = "";
+    if (state.builtinCase) {
+      const status = byId("builtinCaseStatus");
+      if (status.dataset.caseId === state.builtinCase.id && status.dataset.modelId === targetModel
+          && status.dataset.transport === targetTransport) {
+        status.textContent = state.builtinCase.statusText || "";
+        status.hidden = !status.textContent;
+      }
+      const match = operationForBuiltinCase(editor.state.features, state.builtinCase.id, state.builtinCase.requiredCapabilities || []);
+      state.builtinMatch = match;
+      if (!match) {
+        editor.querySelector("[data-link-add-details]").open = true;
+        editor.querySelector("[data-builtin-link-summary]").textContent = `${targetTransport.toUpperCase()} · 型号 ${targetModel} · 原内置来源：海外锁 ${targetTransport.toUpperCase()} 内置协议；当前协议操作待关联。`;
+        editor.querySelector("[data-link-status]").textContent = "没有唯一匹配的稳定操作编号；未猜测功能或收发参数。";
+      } else {
+        const { feature, operation } = match;
+        if (byId("builtinCaseForm").dataset.caseId === state.builtinCase.id
+            && byId("builtinCaseForm").dataset.modelId === targetModel
+            && byId("builtinCaseForm").dataset.transport === targetTransport) {
+          byId("builtinCaseDialogTitle").textContent = operation.label || state.builtinCase.title;
+          byId("builtinCaseSave").disabled = true;
+        }
+        featureSelect.value = feature.id;
+        populateLinkOperations(editor);
+        editor.querySelector("[data-link-operation]").value = operation.id;
+        renderSelectedLinkOperation(editor);
+        const request = operation.request;
+        const responseTopic = operation.responseTopic || feature.definition?.responseTopic || "";
+        const requestTopic = operation.requestTopic || feature.definition?.requestTopic || "";
+        const protocolName = feature.source?.kind === "builtin"
+          ? (protocolCatalog?.builtins || []).find((item) => item.protocolId === feature.source.adapterId)?.displayName
+          : (protocolCatalog?.catalog?.published || []).find((item) => item.adapterId === feature.source?.adapterId
+            && item.transport === targetTransport && item.version === feature.source?.version)?.metadata?.displayName;
+        const featureNames = [...new Set((match.features || [feature]).map((item) => item.label || item.id))].join("、");
+        editor.querySelector("[data-builtin-link-summary]").textContent = `${protocolName || (feature.source?.kind === "builtin" ? "海外锁内置协议" : feature.source?.adapterId || "当前已发布协议")} · ${targetTransport.toUpperCase()} · ${featureNames} · ${operation.label || operation.id}${requestTopic ? ` · 请求 Topic：${requestTopic}` : ""}${responseTopic ? ` · 响应 Topic：${responseTopic}` : ""}`;
+        editor.querySelector("[data-link-add-details]").open = false;
+        if (request && operation.expectedResponse && !state.steps.length) {
+          const step = createProtocolLinkStep({ feature, operation, transport: targetTransport });
+          if (step.role === "readback" && !operation.role) delete step.role;
+          state.steps = [step];
+          state.title = operation.label || state.title;
+          renderLinkSteps(editor);
+          if (byId("builtinCaseForm").dataset.caseId === state.builtinCase.id
+              && byId("builtinCaseForm").dataset.modelId === targetModel
+              && byId("builtinCaseForm").dataset.transport === targetTransport) byId("builtinCaseDialogTitle").textContent = state.title;
+        } else if (!request) {
+          const receive = editor.querySelector("[data-link-receive]");
+          receive.hidden = false;
+          receive.textContent = JSON.stringify({ responseTopic, expectedResponse: operation.expectedResponse }, null, 2);
+          editor.querySelector("[data-link-status]").textContent = `接收关联${responseTopic ? `：${responseTopic}` : ""}；此只读事件没有发送步骤。`;
+        }
+      }
+    } else {
+      editor.querySelector("[data-link-status]").textContent = state.steps.some((step) => step.protocolLink)
+        ? `仅加载型号 ${targetModel} 当前已生效的 ${targetTransport.toUpperCase()} 操作；保留已保存步骤及原始快照。`
+        : "待关联：当前用例没有显式 protocolLink；不按名称推测协议操作。";
+    }
   } catch (error) {
+    if (!current()) return;
     featureSelect.replaceChildren(new Option("读取已生效协议失败", ""));
+    editor.state.steps = state.draft?.workflowSteps ? jsonCopy(state.draft.workflowSteps) : [];
+    renderLinkSteps(editor);
+    if (state.builtinCase) editor.querySelector("[data-builtin-link-summary]").textContent = `${targetTransport.toUpperCase()} · 型号 ${targetModel} · 原内置来源；当前协议操作待关联。`;
     editor.querySelector("[data-link-status]").textContent = `协议操作加载失败：${error.message || error}`;
+    if (state.builtinCase && byId("builtinCaseForm").dataset.caseId === state.builtinCase.id
+        && byId("builtinCaseForm").dataset.modelId === targetModel
+        && byId("builtinCaseForm").dataset.transport === targetTransport) byId("builtinCaseSave").disabled = true;
   }
 }
 
@@ -139,7 +231,9 @@ function renderSelectedLinkOperation(editor) {
   const operationSelect = editor.querySelector("[data-link-operation]");
   const preview = editor.querySelector("[data-link-operation-preview]");
   const operation = editor.state.operations.find((item) => item.id === operationSelect.value);
-  preview.textContent = operation ? JSON.stringify({ request: operation.request, expectedResponse: operation.expectedResponse }, null, 2)
+  preview.textContent = operation ? JSON.stringify({ featureId: operation.featureId, operationId: operation.id,
+    requestTopic: operation.requestTopic || "", responseTopic: operation.responseTopic || "",
+    request: operation.request, expectedResponse: operation.expectedResponse }, null, 2)
     : "选择操作后显示完整原始请求与预期回复。查询配置字段以具体操作 request 为准。";
 }
 
@@ -162,15 +256,20 @@ function mountProtocolLinkEditor(dialog, { draft = null, title = "", context } =
     editor = document.createElement("section");
     editor.className = "generated-case-draft-card";
     editor.dataset.caseProtocolLinkEditor = "";
-    addTextNode(editor, "h3", "协议操作关联草稿");
-    addTextNode(editor, "p", "关联内容保存为此型号的待审核工作流。保存与审核都不会开放真实设备发送。", "generated-case-unknown");
+    addTextNode(editor, "h3", "关联协议");
+    const builtinSummary = addTextNode(editor, "p", "", "builtin-protocol-summary"); builtinSummary.dataset.builtinLinkSummary = "";
     const feature = document.createElement("select"); feature.dataset.linkFeature = ""; feature.setAttribute("aria-label", "协议功能");
     const operation = document.createElement("select"); operation.dataset.linkOperation = ""; operation.setAttribute("aria-label", "协议操作");
+    const addOperation = document.createElement("details"); addOperation.dataset.linkAddDetails = "";
+    addTextNode(addOperation, "summary", "添加协议操作");
+    const chooser = document.createElement("div"); chooser.className = "protocol-link-operation-chooser";
     const phase = document.createElement("select"); phase.dataset.linkPhase = ""; phase.setAttribute("aria-label", "步骤阶段");
     phase.add(new Option("主步骤", "main")); phase.add(new Option("清理", "cleanup"));
     const preview = document.createElement("pre"); preview.dataset.linkOperationPreview = "";
     const add = document.createElement("button"); add.type = "button"; add.textContent = "加入步骤";
+    add.dataset.linkAddStep = "";
     const list = document.createElement("div"); list.dataset.linkSteps = "";
+    const receive = addTextNode(editor, "pre", ""); receive.dataset.linkReceive = ""; receive.hidden = true;
     const actions = document.createElement("div"); actions.className = "generated-case-draft-actions";
     const save = document.createElement("button"); save.type = "button"; save.textContent = "保存关联草稿"; save.dataset.linkSave = "";
     const review = document.createElement("button"); review.type = "button"; review.textContent = "审核通过"; review.dataset.linkReview = "";
@@ -180,7 +279,9 @@ function mountProtocolLinkEditor(dialog, { draft = null, title = "", context } =
     const mockVariables = document.createElement("textarea"); mockVariables.rows = 3; mockVariables.value = "{}"; mockVariables.dataset.linkMockVariables = ""; varsLabel.append(mockVariables);
     const simulate = document.createElement("button"); simulate.type = "button"; simulate.textContent = "离线模拟"; simulate.dataset.linkSimulate = "";
     const status = addTextNode(editor, "output", ""); status.dataset.linkStatus = "";
-    editor.append(feature, operation, phase, preview, add, list, actions, mockLabel, varsLabel, simulate);
+    chooser.append(feature, operation, phase, preview, add);
+    addOperation.append(chooser);
+    editor.append(builtinSummary, list, receive, status, addOperation, actions, mockLabel, varsLabel, simulate);
     actions.append(save, review);
     feature.addEventListener("change", () => populateLinkOperations(editor));
     operation.addEventListener("change", () => renderSelectedLinkOperation(editor));
@@ -188,17 +289,26 @@ function mountProtocolLinkEditor(dialog, { draft = null, title = "", context } =
       const selectedFeature = editor.state.features.find((item) => item.id === feature.value);
       const selectedOperation = editor.state.operations.find((item) => item.id === operation.value);
       try {
+        if (editor.state.hasUnlinkedSteps) throw new Error("流程含未关联步骤；请先在原用例字段中明确步骤关系");
         if (!selectedFeature || !selectedOperation) throw new Error("请选择协议功能和具体操作");
         captureLinkStepEditors(editor);
-        editor.state.steps.push(createProtocolLinkStep({ feature: selectedFeature, operation: selectedOperation, transport, phase: phase.value }));
+        editor.state.steps.push(createProtocolLinkStep({ feature: selectedFeature, operation: selectedOperation, transport: editor.state.transport, phase: phase.value }));
         renderLinkSteps(editor);
       } catch (error) { status.textContent = error.message || String(error); }
     });
-    save.addEventListener("click", () => saveProtocolLinkDraft(editor, title));
+    save.addEventListener("click", () => saveProtocolLinkDraft(editor));
     review.addEventListener("click", () => reviewProtocolLinkDraft(editor));
     simulate.addEventListener("click", () => simulateProtocolLinkDraft(editor));
   }
-  editor.state = { features: [], operations: [], steps: draft?.workflowSteps ? jsonCopy(draft.workflowSteps) : [], draft };
+  const selectedTransport = context?.transport || transport;
+  const selectedModel = context?.modelId || modelId;
+  editor.state = { features: [], operations: [], steps: draft?.workflowSteps ? jsonCopy(draft.workflowSteps) : [], draft,
+    transport: selectedTransport, modelId: selectedModel, builtinCase: context?.builtinCase || null, title };
+  editor.state.hasUnlinkedSteps = editor.state.steps.some((step) => !step.protocolLink);
+  editor.querySelector("[data-builtin-link-summary]").hidden = !editor.state.builtinCase;
+  editor.querySelector("[data-link-add-details]").open = !editor.state.steps.length || editor.state.hasUnlinkedSteps;
+  editor.querySelector("[data-link-save]").hidden = Boolean(editor.state.builtinCase);
+  editor.querySelector("[data-link-save]").disabled = editor.state.hasUnlinkedSteps;
   renderLinkSteps(editor);
   editor.querySelector("[data-link-review]").hidden = !(draft?.protocolLinks?.length || draft?.reviewRequired);
   editor.querySelector("[data-link-simulate]").hidden = draft?.review?.status !== "confirmed" || Boolean(draft?.reviewRequired);
@@ -207,13 +317,13 @@ function mountProtocolLinkEditor(dialog, { draft = null, title = "", context } =
   return editor;
 }
 
-async function saveProtocolLinkDraft(editor, title) {
+async function saveProtocolLinkDraft(editor) {
   const status = editor.querySelector("[data-link-status]");
   try {
     captureLinkStepEditors(editor);
-    if (modelId === "__unassigned__") throw new Error("先选择已发布型号");
+    if (editor.state.modelId === "__unassigned__") throw new Error("先选择已发布型号");
     const previous = editor.state.draft;
-    let draft = createProtocolLinkedDraft({ modelId, transport, sourceCaseId: previous?.caseId, title: title || previous?.title || "协议关联用例", steps: editor.state.steps });
+    let draft = createProtocolLinkedDraft({ modelId: editor.state.modelId, transport: editor.state.transport, sourceCaseId: previous?.caseId, title: editor.state.title || previous?.title || "协议关联用例", steps: editor.state.steps });
     if (previous?.protocolLinks?.length) {
       if (["adapterId", "protocolVersion", "protocolRevisionId", "sourceReference"].some((key) => draft[key] !== previous[key])) {
         throw new Error("关联协议版本已变化，请保存为新的草稿并重新审核旧用例");
@@ -229,7 +339,7 @@ async function saveProtocolLinkDraft(editor, title) {
     const current = await fetch("/api/generated-case-drafts").then(jsonResponse);
     const result = await fetch("/api/generated-case-drafts/save", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ revision: current.revision, draft }) }).then(jsonResponse);
-    const saved = (result.drafts || []).find((item) => item.caseId === draft.caseId && item.modelId === modelId) || draft;
+    const saved = (result.drafts || []).find((item) => item.caseId === draft.caseId && item.modelId === editor.state.modelId) || draft;
     editor.state.draft = saved;
     editor.state.steps = jsonCopy(saved.workflowSteps || []);
     editor.querySelector("[data-link-review]").hidden = false;
@@ -249,8 +359,8 @@ async function reviewProtocolLinkDraft(editor) {
     if (stableJson(editor.state.steps) !== stableJson(draft.workflowSteps || [])) throw new Error("参数已修改，请保存草稿后再审核");
     const current = await fetch("/api/generated-case-drafts").then(jsonResponse);
     const result = await fetch("/api/generated-case-drafts/review", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ revision: current.revision, modelId, caseId: draft.caseId }) }).then(jsonResponse);
-    editor.state.draft = (result.drafts || []).find((item) => item.caseId === draft.caseId && item.modelId === modelId) || { ...draft, review: { status: "confirmed" } };
+      body: JSON.stringify({ revision: current.revision, modelId: editor.state.modelId, caseId: draft.caseId }) }).then(jsonResponse);
+    editor.state.draft = (result.drafts || []).find((item) => item.caseId === draft.caseId && item.modelId === editor.state.modelId) || { ...draft, review: { status: "confirmed" } };
     editor.querySelector("[data-link-simulate]").hidden = false;
     status.textContent = "审核已记录；草稿仍不可执行，只能离线模拟。";
     await load();
@@ -268,7 +378,7 @@ async function simulateProtocolLinkDraft(editor) {
     const mockVariables = JSON.parse(editor.querySelector("[data-link-mock-variables]").value);
     if (!mockVariables || Array.isArray(mockVariables) || typeof mockVariables !== "object") throw new Error("模拟变量必须是 JSON 对象");
     const result = await fetch("/api/generated-case-drafts/simulate", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ modelId, caseId: draft.caseId, mockReply, mockVariables }) }).then(jsonResponse);
+      body: JSON.stringify({ modelId: editor.state.modelId, caseId: draft.caseId, mockReply, mockVariables }) }).then(jsonResponse);
     status.textContent = `离线模拟 ${result.status || "完成"}：${result.reason || "结果已返回"}；未发送设备命令。`;
   } catch (error) { status.textContent = `离线模拟失败：${error.message || error}`; }
 }
@@ -290,52 +400,26 @@ function openGeneratedDraftEditor(draft) {
 function openEditor(item) {
   const selectedTransport = transport;
   if (item.kind === "builtin") {
-    const draft = overrides.find((entry) => entry.transport === transport && entry.modelId === modelId && entry.caseId === item.id);
-    const source = item.preset && typeof item.preset === "object" && !Array.isArray(item.preset) ? item.preset : null;
-    const request = source ? cleanBuiltinPresetRequest(source) : null;
-    const expected = {};
-    for (const key of ["expectedCode", "expectedData", "expectedStatus", "expectedDataHex", "customExpectedData"]) {
-      if (request && Object.hasOwn(request, key)) { expected[key] = request[key]; delete request[key]; }
-    }
-    if (selectedTransport === "ble") {
-      if (!Object.hasOwn(expected, "expectedStatus")) expected.expectedStatus = "0x00";
-      if (!Object.hasOwn(expected, "expectedDataHex")) expected.expectedDataHex = "";
-    }
-    if (request) for (const key of ["title", "category", "supportedModels", "requiredCapabilities", "dangerous", "internal", "defaultSelected", "offlineOnly"]) delete request[key];
     byId("builtinCaseDialogTitle").textContent = item.title;
     byId("builtinCaseIdentity").textContent = `${transport.toUpperCase()} · 型号 ${modelId} · ${item.id} · ${item.category}`;
-    byId("builtinCaseRaw").textContent = JSON.stringify(item.raw, null, 2);
-    byId("builtinCasePreset").textContent = JSON.stringify(item.preset, null, 2);
-    byId("builtinCaseRaw").closest("details").open = true;
-    byId("builtinCasePreset").closest("details").open = true;
-    const canEdit = Boolean(source && request && Object.keys(request).length && Object.keys(expected).length);
-    byId("builtinCaseRequest").value = canEdit ? JSON.stringify(draft?.request || request, null, 2) : "";
-    byId("builtinCaseExpected").value = canEdit ? JSON.stringify(draft?.expected || expected, null, 2) : "";
-    byId("builtinCaseRequest").disabled = !canEdit;
-    byId("builtinCaseExpected").disabled = !canEdit;
-    byId("builtinCaseSave").disabled = !canEdit;
-    byId("builtinCaseExpectedLabel").textContent = selectedTransport === "ble"
-      ? "预期结果（JSON；未单独定义项沿用 BLE 执行默认值）" : "预期结果（JSON）";
     byId("builtinCaseForm").dataset.caseId = item.id;
     byId("builtinCaseForm").dataset.modelId = modelId;
     byId("builtinCaseForm").dataset.transport = transport;
-    byId("builtinCaseStatus").textContent = item.raw?.needsProtocolReview
+    byId("builtinCaseSave").disabled = true;
+    byId("builtinCaseSave").textContent = "保存关联草稿";
+    const statusText = item.raw?.needsProtocolReview
       ? `协议收发已变更，需重新审核：${item.raw.blockedReason || "请关联并核对新操作"}`
-      : !canEdit ? "缺少原始发送配置或预期，无法编辑。" : draft ? "待审核覆盖 · 不执行" : "当前内置配置";
-    const linkEditor = mountProtocolLinkEditor(byId("builtinCaseDialog"), { title: item.title });
-    linkEditor?.state.loadPromise.then(() => {
-      const form = byId("builtinCaseForm");
-      if (form.dataset.caseId !== item.id || form.dataset.modelId !== modelId || form.dataset.transport !== transport) return;
-      const currentOperation = operationForBuiltinCase(linkEditor.state.features, item.id);
-      if (!currentOperation) return;
-      byId("builtinCaseDialogTitle").textContent = currentOperation.label || item.title;
-      byId("builtinCaseRequest").value = JSON.stringify(currentOperation.request, null, 2);
-      byId("builtinCaseExpected").value = JSON.stringify(currentOperation.expectedResponse, null, 2);
-      byId("builtinCaseRequest").disabled = false;
-      byId("builtinCaseExpected").disabled = false;
-      byId("builtinCaseSave").disabled = false;
-      byId("builtinCaseStatus").textContent = "已载入当前型号已生效协议的原始收发数据；保存为待审核覆盖草稿。";
-    });
+      : overrides.some((entry) => entry.transport === transport && entry.modelId === modelId && entry.caseId === item.id)
+        ? "已有待审核覆盖数据；当前仍只读取生效协议并离线保存或审核。" : "";
+    byId("builtinCaseStatus").dataset.caseId = item.id;
+    byId("builtinCaseStatus").dataset.modelId = modelId;
+    byId("builtinCaseStatus").dataset.transport = transport;
+    byId("builtinCaseStatus").textContent = statusText;
+    byId("builtinCaseStatus").hidden = !statusText;
+    const selectedModel = modelId;
+    const linkEditor = mountProtocolLinkEditor(byId("builtinCaseDialog"), { title: item.title,
+      context: { transport: selectedTransport, modelId: selectedModel,
+        builtinCase: { id: item.id, title: item.title, requiredCapabilities: item.raw?.requiredCapabilities || [], statusText } } });
     byId("builtinCaseDialog").showModal();
     return;
   }
@@ -375,7 +459,9 @@ function openEditor(item) {
     window.dispatchEvent(new CustomEvent("platform-case-management-edit", {
       detail: { transport: selectedTransport, caseId: item.id, modelId },
     }));
-    mountWhenDialogOpens(byId(selectedTransport === "ble" ? "bleCustomCaseDialog" : "mqttCustomCaseDialog"), item.title);
+    const linked = item.raw?.workflowSteps ? item.raw : null;
+    mountWhenDialogOpens(byId(selectedTransport === "ble" ? "bleCustomCaseDialog" : "mqttCustomCaseDialog"), item.title, 40,
+      { draft: linked, context: { transport: selectedTransport, modelId: modelId === "__unassigned__" ? "" : modelId } });
     byId("caseManagementStatus").textContent = `正在加载${selectedTransport.toUpperCase()}手动用例：${item.title}`;
     return;
   }
@@ -624,7 +710,7 @@ async function load() {
     }));
     const manual = (custom.catalog?.cases || []).filter((item) => modelId === "__unassigned__" ? !item.modelId : item.modelId === modelId).map((item) => ({
       id: item.id, title: item.title || item.id, category: item.category || "自定义", detail: `${manualCommand(item, selected)} · 手动`,
-      kind: "custom", status: isCaseHidden(hidden, modelId, item.id) ? "已隐藏" : "已收录",
+      kind: "custom", raw: item, status: isCaseHidden(hidden, modelId, item.id) ? "已隐藏" : "已收录",
     }));
     const drafts = (generated.drafts || []).filter((item) => String(item.transport || "").toLowerCase() === selected && (modelId === "__unassigned__" ? !item.modelId : item.modelId === modelId)).map((item) => ({
       id: item.caseId, title: item.title || item.caseId, category: item.category || "待分类", detail: `${item.adapterId || "待确认协议"} · ${item.protocolVersion || "未知版本"}`,
@@ -711,15 +797,17 @@ byId("builtinCaseClose").addEventListener("click", () => byId("builtinCaseDialog
 byId("builtinCaseCancel").addEventListener("click", () => byId("builtinCaseDialog").close());
 byId("builtinCaseForm").addEventListener("submit", async (event) => {
   event.preventDefault();
-  const status = byId("builtinCaseStatus");
-  try {
-    const request = JSON.parse(byId("builtinCaseRequest").value);
-    const expected = JSON.parse(byId("builtinCaseExpected").value);
-    if (!request || Array.isArray(request) || typeof request !== "object" || !expected || Array.isArray(expected) || typeof expected !== "object") throw new Error("发送参数和预期结果都必须是 JSON 对象");
-    await fetch("/api/builtin-case-overrides/save", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ transport: byId("builtinCaseForm").dataset.transport, modelId: byId("builtinCaseForm").dataset.modelId, caseId: byId("builtinCaseForm").dataset.caseId, request, expected }) }).then(jsonResponse);
-    status.textContent = "待审核覆盖草稿已保存；当前执行仍使用原内置项。";
-    await load();
-  } catch (error) { status.textContent = `保存失败：${error.message || error}`; }
+  const editor = byId("builtinCaseDialog").querySelector("[data-case-protocol-link-editor]");
+  const button = byId("builtinCaseSave");
+  if (!editor || editor.state?.modelId !== byId("builtinCaseForm").dataset.modelId
+      || editor.state?.transport !== byId("builtinCaseForm").dataset.transport
+      || editor.state?.builtinCase?.id !== byId("builtinCaseForm").dataset.caseId) {
+    byId("builtinCaseStatus").textContent = "保存失败：协议关联上下文已切换，请重新打开用例";
+    return;
+  }
+  button.disabled = true;
+  await saveProtocolLinkDraft(editor);
+  syncBuiltinSave(editor);
 });
 byId("generatedCaseEditorClose").addEventListener("click", () => byId("generatedCaseEditorDialog").close());
 byId("generatedCaseEditorCancel").addEventListener("click", () => byId("generatedCaseEditorDialog").close());

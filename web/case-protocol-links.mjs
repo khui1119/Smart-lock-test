@@ -9,12 +9,25 @@ export function protocolOperations(feature) {
     .map((item) => ({ ...item, featureId: feature.id }));
 }
 
-export function operationForBuiltinCase(features, caseId) {
-  for (const feature of features || []) {
-    const operation = protocolOperations(feature).find((item) => item.id === caseId);
-    if (operation) return { request: copy(operation.request), expectedResponse: copy(operation.expectedResponse), label: operation.label || operation.id };
-  }
-  return null;
+export function operationForBuiltinCase(features, caseId, requiredCapabilities = []) {
+  const matches = (features || []).flatMap((feature) => protocolOperations(feature)
+    .filter((operation) => operation.id === caseId).map((operation) => ({ feature, operation })));
+  if (matches.length === 1) return { ...matches[0], features: [matches[0].feature] };
+  if (!matches.length) return null;
+  const canonical = (value) => Array.isArray(value) ? `[${value.map(canonical).join(",")}]`
+    : value && typeof value === "object" ? `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(",")}}`
+      : JSON.stringify(value);
+  const signature = ({ feature, operation }) => ({
+    source: Object.fromEntries(["kind", "adapterId", "version"].map((key) => [key, feature.source?.[key]])),
+    topics: { requestTopic: operation.requestTopic || feature.definition?.requestTopic || "",
+      responseTopic: operation.responseTopic || feature.definition?.responseTopic || "" },
+    operation: Object.fromEntries(Object.entries(operation).filter(([key]) => !["featureId", "label", "description"].includes(key))),
+  });
+  if (matches.some((item) => canonical(signature(item)) !== canonical(signature(matches[0])))) return null;
+  const preferred = matches.filter(({ feature }) => requiredCapabilities.includes(feature.id));
+  if (!preferred.length) return null;
+  const selected = [...preferred].sort((a, b) => requiredCapabilities.indexOf(a.feature.id) - requiredCapabilities.indexOf(b.feature.id))[0];
+  return { ...selected, features: matches.map(({ feature }) => feature) };
 }
 
 export function cleanBuiltinPresetRequest(value) {
