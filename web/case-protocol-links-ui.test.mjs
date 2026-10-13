@@ -7,6 +7,7 @@ class Element {
   add(option) { const first = this.children.length === 0; this.append(option); if (first) this.value = option.value; }
   setAttribute(key, value) { this.attrs[key] = value; }
   addEventListener(name, callback) { (this.listeners[name] ||= []).push(callback); }
+  showModal() { this.open = true; }
   async fire(name, event = {}) { let result; for (const callback of this.listeners[name] || []) result = await callback(event); return result; }
   querySelector(selector) {
     if (selector.startsWith(".")) {
@@ -57,7 +58,7 @@ globalThis.fetch = async (url, options = {}) => {
   return { ok: true, status: 200, async json() { return body; } };
 };
 
-const { mountProtocolLinkEditor } = await import("./case-management.mjs");
+const { mountProtocolLinkEditor, openEditor } = await import("./case-management.mjs");
 const dialog = new Element("dialog");
 const scroll = new Element("div"); scroll.className = "case-dialog-scroll";
 const footer = new Element("footer"); footer.className = "mqtt-case-dialog-foot";
@@ -73,8 +74,9 @@ await operationSelect.fire("change");
 assert.equal(operationSelect.value, "read", "operation change must keep the selected option");
 assert.match(editor.querySelector("[data-link-operation-preview]").textContent, /getConfig/);
 await editor.querySelector("[data-link-add-step]").fire("click");
-const stepEditor = editor.querySelector("[data-link-step-editor]");
-const changed = JSON.parse(stepEditor.value); changed.request.data.field = "sysInfo"; stepEditor.value = JSON.stringify(changed);
+const stepEditor = editor.querySelector("[data-link-step-request]");
+const changed = JSON.parse(stepEditor.value); changed.data.field = "sysInfo"; stepEditor.value = JSON.stringify(changed);
+editor.querySelector("[data-link-step-expected]").value = JSON.stringify({ cmd: "getConfig", code: "000000", data: { field: "sysInfo" } });
 await editor.querySelector("[data-link-save]").fire("click");
 assert.equal(drafts.length, 1);
 assert.equal(drafts[0].workflowSteps[0].request.data.field, "sysInfo", "save captures current textarea without requiring Apply");
@@ -196,8 +198,154 @@ await savedEditor.state.loadPromise;
 assert.deepEqual(savedEditor.state.steps.map((item) => item.label), ["历史步骤名", "历史清理"]);
 assert.equal(savedEditor.state.steps[0].role, "readback", "explicit saved role remains intact");
 assert.deepEqual(savedEditor.state.steps[0].protocolLink.protocolSnapshot, savedStep.protocolLink.protocolSnapshot);
-assert.equal(savedEditor.querySelectorAll("[data-link-step-editor]").length, 2);
+assert.equal(savedEditor.querySelectorAll("[data-link-step-request]").length, 2);
 assert.equal(savedEditor.querySelector("[data-link-review]").hidden, false);
+savedEditor.querySelectorAll("[data-link-step-name]")[0].value = "改名后的回查";
+savedEditor.querySelectorAll("[data-link-step-phase]")[0].value = "readback";
+savedEditor.querySelectorAll("[data-link-step-request]")[0].value = JSON.stringify({ cmd: "edited", data: { field: "door" } });
+savedEditor.querySelectorAll("[data-link-step-expected]")[0].value = JSON.stringify({ code: "123456" });
+await savedEditor.querySelector("[data-link-save]").fire("click");
+assert.equal(savedEditor.state.steps[0].label, "改名后的回查", "editable step name persists on save");
+assert.equal(savedEditor.state.steps[0].phase, "main", "readback serializes using the backend-supported main phase");
+assert.equal(savedEditor.state.steps[0].role, "readback", "readback selection persists in the role field");
+assert.deepEqual(savedEditor.state.steps[0].request, { cmd: "edited", data: { field: "door" } });
+assert.deepEqual(savedEditor.state.steps[0].expectedResponse, { code: "123456" });
+assert.deepEqual(savedEditor.state.steps[0].protocolLink.protocolSnapshot, savedStep.protocolLink.protocolSnapshot,
+  "editing either parameter does not change the published MQTT snapshot");
+assert.equal(savedEditor.querySelectorAll("[data-link-step-request]").length, 2, "all saved workflow steps remain editable after save rerender");
+const mqttReopenedEditor = mountProtocolLinkEditor(savedDialog, { draft: savedEditor.state.draft, context: { transport: "mqtt", modelId: "M1" } });
+await mqttReopenedEditor.state.loadPromise;
+assert.equal(mqttReopenedEditor.querySelectorAll("[data-link-step-request]").length, 2, "multi-step workflow remains editable after close and reopen");
+assert.deepEqual(JSON.parse(mqttReopenedEditor.querySelectorAll("[data-link-step-request]")[0].value), { cmd: "edited", data: { field: "door" } });
+assert.deepEqual(JSON.parse(mqttReopenedEditor.querySelectorAll("[data-link-step-expected]")[0].value), { code: "123456" });
+
+const bleSnapshot = { request: { commandHex: "0x01", dataHex: "00" }, expectedResponse: { statusHex: "0x00" }, requestTopic: "", responseTopic: "" };
+const bleStep = { ...savedStep, request: { commandHex: "0x02", dataHex: "01" }, expectedResponse: { statusHex: "0x01" }, expectedStatus: "0x01",
+  protocolLink: { ...savedStep.protocolLink, transport: "ble", protocolSnapshot: bleSnapshot } };
+const bleDraft = { ...savedDraft, caseId: "linked.ble", transport: "ble", adapterId: "overseas-lock-ble", protocolVersion: "legacy",
+  protocolRevisionId: "builtin", sourceReference: "", protocolLinks: [bleStep.protocolLink], workflowSteps: [bleStep] };
+globalThis.fetch = async (url, options = {}) => {
+  if (url === "/api/protocol-catalog/operations") return { ok: true, status: 200, async json() { return { ok: true, features: [] }; } };
+  if (url === "/api/generated-case-drafts") return { ok: true, status: 200, async json() { return { ok: true, revision: 1, drafts: [] }; } };
+  const draft = JSON.parse(options.body).draft;
+  return { ok: true, status: 200, async json() { return { ok: true, revision: 2, drafts: [draft] }; } };
+};
+const bleSavedDialog = new Element("dialog"); const bleSavedScroll = new Element("div"); bleSavedScroll.className = "case-dialog-scroll"; bleSavedDialog.append(bleSavedScroll);
+const bleSavedEditor = mountProtocolLinkEditor(bleSavedDialog, { draft: bleDraft, context: { transport: "ble", modelId: "M1" } });
+await bleSavedEditor.state.loadPromise;
+bleSavedEditor.querySelector("[data-link-step-request]").value = JSON.stringify({ commandHex: "0x09", dataHex: "FF" });
+bleSavedEditor.querySelector("[data-link-step-expected]").value = JSON.stringify({ statusHex: "0x7F" });
+await bleSavedEditor.querySelector("[data-link-save]").fire("click");
+assert.deepEqual(bleSavedEditor.state.steps[0].protocolLink.protocolSnapshot, bleSnapshot,
+  "editing BLE parameters leaves the original protocol snapshot unchanged");
+
+const flowCaseId = "flow.write";
+const flowOperations = ["read", "write", "extra"].map((id) => ({ id: `flow.${id}`, label: `协议操作 ${id}`,
+  request: { cmd: id, original: true }, expectedResponse: { code: "000000", result: id } }));
+const flowFeature = { id: "flow.feature", label: "配置工作流", transport: "mqtt",
+  source: { kind: "builtin", adapterId: "overseas-lock-mqtt", version: "legacy" },
+  definition: { supportStatus: "supported", requestTopic: "flow/request", responseTopic: "flow/reply", operationVariants: flowOperations } };
+const flowDescriptors = [
+  { operationId: "flow.read", requiredCapabilities: [], phase: "main", role: "readback", label: "读取前状态",
+    request: { cmd: "before", value: 1 }, expectedResponse: { code: "000000", value: 1 } },
+  { operationId: "flow.write", requiredCapabilities: [], phase: "main", label: "写入配置",
+    request: { cmd: "set", value: 2 }, expectedResponse: { code: "000000", value: 2 } },
+];
+let flowSavedDrafts = [];
+let flowRevision = 0;
+const flowFetchCalls = [];
+globalThis.fetch = async (url, options = {}) => {
+  flowFetchCalls.push({ url, options });
+  if (url === "/api/protocol-catalog/operations") return { ok: true, status: 200, async json() { return {
+    ok: true, features: [flowFeature], caseFlows: {
+      [flowCaseId]: { steps: flowDescriptors, pendingFields: [] },
+      "builtin.pending": { steps: [...flowDescriptors, { operationId: "missing.operation", phase: "main", label: "未匹配" }], pendingFields: ["用户意图待确认"] },
+    },
+  }; } };
+  if (url === "/api/generated-case-drafts") return { ok: true, status: 200, async json() { return { ok: true, revision: flowRevision, drafts: flowSavedDrafts }; } };
+  if (url === "/api/generated-case-drafts/save") {
+    const draft = JSON.parse(options.body).draft;
+    flowSavedDrafts = [...flowSavedDrafts.filter((existing) => existing.caseId !== draft.caseId), draft];
+    flowRevision += 1;
+    return { ok: true, status: 200, async json() { return { ok: true, revision: flowRevision, drafts: flowSavedDrafts }; } };
+  }
+  if (url === "/api/device-profiles") return { ok: true, status: 200, async json() { return { ok: true, profiles: [{ modelId: "M1", lifecycleStatus: "published", protocolTypes: ["mqtt"] }] }; } };
+  if (url === "/api/protocol-catalog") return { ok: true, status: 200, async json() { return { ok: true, catalog: { protocolTypes: [] }, builtins: [] }; } };
+  if (url === "/api/builtin-case-overrides") return { ok: true, status: 200, async json() { return { ok: true, drafts: [] }; } };
+  if (url === "/api/custom-cases/load") return { ok: true, status: 200, async json() { return { ok: true, catalog: { cases: [] } }; } };
+  if (url === "/api/presets" || url.startsWith("/api/presets?")) return { ok: true, status: 200, async json() { return { ok: true, cases: [], presets: {} }; } };
+  return { ok: true, status: 200, async json() { return { ok: true, drafts: flowSavedDrafts, revision: flowRevision }; } };
+};
+const flowDialog = new Element("dialog"); const flowScroll = new Element("div"); flowScroll.className = "case-dialog-scroll"; flowDialog.append(flowScroll);
+const flowContext = { transport: "mqtt", modelId: "M1", builtinCase: { id: flowCaseId, title: "配置修改", requiredCapabilities: [] } };
+Object.assign(byId("builtinCaseForm").dataset, { caseId: flowCaseId, modelId: "M1", transport: "mqtt" });
+const flowEditor = mountProtocolLinkEditor(flowDialog, { title: "配置修改", context: flowContext });
+await flowEditor.state.loadPromise;
+assert.equal(flowEditor.state.steps.length, 2, "all caseFlow descriptors populate the builtin workflow");
+assert.equal(byId("builtinCaseSave").disabled, false, "a loaded multi-step builtin flow can be saved after its main operation matches");
+assert.equal(flowEditor.state.steps[0].phase, "main");
+assert.equal(flowEditor.state.steps[0].role, "readback");
+assert.deepEqual(flowEditor.state.steps[0].protocolLink.protocolSnapshot.request, { cmd: "read", original: true },
+  "caseFlow values do not replace the matched operation snapshot");
+assert.deepEqual(flowEditor.state.steps[0].request, { cmd: "before", value: 1 }, "descriptor request supplies editable flow parameters");
+flowEditor.querySelectorAll("[data-link-step-request]")[0].value = JSON.stringify({ cmd: "user-edited", value: 7 });
+flowEditor.querySelectorAll("[data-link-step-expected]")[0].value = JSON.stringify({ code: "000000", value: 7 });
+flowEditor.querySelector("[data-link-feature]").value = flowFeature.id;
+await flowEditor.querySelector("[data-link-feature]").fire("change");
+flowEditor.querySelector("[data-link-operation]").value = "flow.extra";
+await flowEditor.querySelector("[data-link-operation]").fire("change");
+await flowEditor.querySelector("[data-link-add-step]").fire("click");
+assert.equal(flowEditor.state.steps.length, 3, "users can append a third explicitly selected operation");
+await flowEditor.querySelector("[data-link-save]").fire("click");
+const firstFlowDraft = flowSavedDrafts[0];
+assert.ok(firstFlowDraft, "builtin workflow save persists a draft");
+assert.equal(firstFlowDraft.sourceCaseId, flowCaseId, "saved builtin workflow records the stable source case id");
+assert.equal(firstFlowDraft.workflowSteps.length, 3);
+assert.deepEqual(firstFlowDraft.workflowSteps[0].request, { cmd: "user-edited", value: 7 });
+assert.equal(firstFlowDraft.workflowSteps[0].phase, "main", "saved readback phase is backend-compatible");
+assert.equal(firstFlowDraft.workflowSteps[0].role, "readback");
+assert.deepEqual(firstFlowDraft.workflowSteps[0].protocolLink.protocolSnapshot.request, { cmd: "read", original: true });
+const firstFlowDraftId = firstFlowDraft.caseId;
+const reopenedFlowDialog = new Element("dialog"); const reopenedFlowScroll = new Element("div"); reopenedFlowScroll.className = "case-dialog-scroll"; reopenedFlowDialog.append(reopenedFlowScroll);
+const reopenedFlowEditor = mountProtocolLinkEditor(reopenedFlowDialog, { title: "配置修改", context: flowContext });
+await reopenedFlowEditor.state.loadPromise;
+assert.equal(reopenedFlowEditor.state.steps.length, 3, "reopening builtin loads all saved steps instead of the caseFlow template");
+assert.equal(byId("builtinCaseSave").disabled, false, "a reopened builtin override retains an enabled save button");
+assert.deepEqual(JSON.parse(reopenedFlowEditor.querySelectorAll("[data-link-step-request]")[0].value), { cmd: "user-edited", value: 7 });
+assert.deepEqual(reopenedFlowEditor.state.steps[0].protocolLink.protocolSnapshot.request, { cmd: "read", original: true });
+await reopenedFlowEditor.querySelector("[data-link-save]").fire("click");
+assert.equal(flowSavedDrafts.length, 1, "saving reopened builtin updates its sourceCaseId draft rather than creating a duplicate");
+assert.equal(flowSavedDrafts[0].caseId, firstFlowDraftId);
+
+// Exercise the real list entry point with a saved override, not only the mount helper.
+await byId("caseManagementRefresh").fire("click");
+const listDialog = byId("builtinCaseDialog");
+const listScroll = new Element("div"); listScroll.className = "case-dialog-scroll"; listDialog.append(listScroll);
+listScroll.scrollTop = 500;
+assert.doesNotThrow(() => openEditor({ kind: "builtin", id: flowCaseId, title: "配置修改", category: "配置修改", raw: {} }));
+const listEditor = listDialog.querySelector("[data-case-protocol-link-editor]");
+await listEditor.state.loadPromise;
+assert.equal(listDialog.open, true, "reopening the original builtin row shows its dialog");
+assert.equal(listScroll.scrollTop, 0, "reopening begins at the first step");
+assert.equal(listEditor.state.draft.caseId, firstFlowDraftId);
+assert.equal(listEditor.state.steps.length, 3, "the list entry point retains all saved steps");
+assert.deepEqual(JSON.parse(listEditor.querySelectorAll("[data-link-step-request]")[0].value), { cmd: "user-edited", value: 7 });
+assert.equal(byId("builtinCaseSave").disabled, false);
+
+byId("builtinCaseStatus").textContent = "旧审核提示";
+byId("builtinCaseStatus").hidden = false;
+listEditor.querySelector("[data-link-simulate]").hidden = false;
+await byId("builtinCaseForm").fire("submit", { preventDefault() {} });
+assert.equal(byId("builtinCaseStatus").hidden, true, "save clears the stale builtin review message");
+assert.equal(listEditor.querySelector("[data-link-simulate]").hidden, true, "saving parameters requires review again before simulation");
+assert.equal(flowSavedDrafts.length, 1);
+
+const pendingFlowDialog = new Element("dialog"); const pendingFlowScroll = new Element("div"); pendingFlowScroll.className = "case-dialog-scroll"; pendingFlowDialog.append(pendingFlowScroll);
+const pendingFlowEditor = mountProtocolLinkEditor(pendingFlowDialog, { context: { ...flowContext,
+  builtinCase: { ...flowContext.builtinCase, id: "builtin.pending" } } });
+await pendingFlowEditor.state.loadPromise;
+assert.equal(pendingFlowEditor.state.steps.length, 2, "available known steps remain visible when a descriptor cannot be matched");
+assert.equal(pendingFlowEditor.state.hasUnlinkedSteps, true, "unmatched template operations block saving as complete");
 
 const ordinaryDraft = { caseId: "generated.unlinked", modelId: "M1", transport: "mqtt", adapterId: "adapter", protocolVersion: "v1",
   protocolRevisionId: "rev-1", sourceReference: "spec://v1", caseType: "workflow", workflowSteps: [{ order: 1, phase: "main",

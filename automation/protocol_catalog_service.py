@@ -184,7 +184,9 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, mode
             from automation.capability_catalog import CAPABILITIES
             label = result["definition"].get("featureLabel") or (CAPABILITIES[feature_id].label if feature_id in CAPABILITIES else feature_id)
             features.append({"id": feature_id, "label": label, "source": source, "definition": result["definition"], "featureRelease": result.get("featureRelease")})
-        return document, {"ok": True, "revision": document["revision"], "features": features}
+        from automation.builtin_case_flows import configuration_case_flows
+        return document, {"ok": True, "revision": document["revision"], "features": features,
+                          "caseFlows": configuration_case_flows(features, transport) if not binding else {}}
     if action == "feature-definition":
         profile, source = _feature_source(document, catalog, body, model_ids, profiles)
         if source["base"]["kind"] == "builtin":

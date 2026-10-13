@@ -1021,6 +1021,27 @@ span {
   font-family: ui-monospace, Consolas, monospace;
 }
 
+.protocol-link-step-identity,
+.protocol-link-step-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.protocol-link-step-identity input {
+  flex: 1;
+  min-width: 0;
+}
+
+.protocol-link-step-identity select {
+  flex: 0 0 100px;
+  width: 100px;
+}
+
+.protocol-link-step-controls button {
+  flex: 0 0 auto;
+}
+
 .generated-case-draft-actions {
   display: flex;
   gap: 8px;

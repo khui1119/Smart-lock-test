@@ -113,6 +113,7 @@ export function createProtocolLinkedDraft({ modelId, transport, caseId, title, s
   const stableId = String(sourceCaseId || caseId || "case").replace(/[^a-zA-Z0-9._-]/g, "-");
   return {
     caseId: `linked.${transport}.${modelId}.${stableId}.${Date.now().toString(36)}.${(++linkedDraftSequence).toString(36)}`,
+    ...(sourceCaseId ? { sourceCaseId: String(sourceCaseId) } : {}),
     title: String(title || "协议关联用例"),
     caseType: "workflow",
     status: "draft",
