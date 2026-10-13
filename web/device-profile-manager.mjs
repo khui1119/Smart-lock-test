@@ -15,7 +15,7 @@ import {
   sortPublishedProfiles,
 } from "./device-profile-domain.mjs";
 import { readMqttConnection } from "./shared-connection-parameters.mjs";
-import { modelNavigationState, isPublishedProfile, effectiveProtocolTypes, modelProtocolFeatureRows, modelProtocolDraftRows } from "./model-protocol-domain.mjs";
+import { modelNavigationState, isPublishedProfile, effectiveProtocolTypes, modelProtocolFeatureRows, sortModelProtocolFeatureRows, modelProtocolDraftRows } from "./model-protocol-domain.mjs";
 import { decodeWhitelistRequest, encodeWhitelistRequest, parseWhitelistTimestamp, whitelistTimestampLabel, WHITELIST_PASSWORD_ROLES } from "./ble-whitelist-editor.mjs";
 
 const el = (id) => document.getElementById(id);
@@ -297,6 +297,27 @@ export function createDeviceProfileManager({
       featureEditTarget = null;
     });
     el("protocolFeatureEditForm")?.addEventListener("submit", saveFeatureEdit);
+    const featureEditChanged = () => {
+      const target = featureEditTarget;
+      if (!target?.loaded) return;
+      target.dirty = true;
+      el("protocolFeatureEditSave").disabled = globalThis.SMARTLOCK_CLOUD?.role === "user";
+      el("protocolFeatureValidate").disabled = true;
+      target.confirmationId = ""; target.validated = false;
+      el("protocolFeatureConfirmCheck").checked = false;
+      el("protocolFeatureConfirm").disabled = true; el("protocolFeaturePublish").disabled = true;
+      el("protocolFeatureIssues").replaceChildren();
+      void refreshFeatureBlePreview();
+    };
+    for (const id of ["protocolFeatureLabel", "protocolFeatureOperationName", "protocolFeatureRequestTopic", "protocolFeatureResponseTopic", "protocolFeatureRequestParameters", "protocolFeatureResponseParameters", "protocolFeatureBleRequest", "protocolFeatureBleResponse", "protocolFeatureSupportStatus"]) {
+      el(id)?.addEventListener("input", featureEditChanged); el(id)?.addEventListener("change", featureEditChanged);
+    }
+    el("protocolFeatureValidate")?.addEventListener("click", () => void runFeatureAction("validate-feature"));
+    el("protocolFeatureConfirmCheck")?.addEventListener("change", () => { el("protocolFeatureConfirm").disabled = !el("protocolFeatureConfirmCheck").checked || !featureEditTarget?.validated || Boolean(featureEditTarget?.issues?.length); });
+    el("protocolFeatureConfirm")?.addEventListener("click", () => void runFeatureAction("confirm-feature"));
+    el("protocolFeaturePublish")?.addEventListener("click", () => void runFeatureAction("publish-feature"));
+    el("protocolFeatureRollback")?.addEventListener("click", () => void runFeatureAction("rollback-feature"));
+    el("protocolFeatureVersionSelect")?.addEventListener("change", () => { el("protocolFeatureRollback").disabled = !el("protocolFeatureVersionSelect").value; });
     el("protocolFeatureVariant")?.addEventListener("change", (event) => {
       try { showFeatureVariant(Number(event.target.value)); }
       catch (error) {
@@ -307,7 +328,7 @@ export function createDeviceProfileManager({
     for (const id of ["bleWhitelistStart", "bleWhitelistEnd", "bleWhitelistWeekdays", "bleWhitelistCycle", "bleWhitelistCount", "bleWhitelistUsername", "bleWhitelistCredentialType", "bleWhitelistCredentialRole", "bleWhitelistCredentialKind", "bleWhitelistCredentialValue", "bleWhitelistOldCredentialKind", "bleWhitelistOldCredentialRole", "bleWhitelistOldCredentialValue", "bleWhitelistSimpleType", "bleWhitelistIndex", "bleWhitelistSimpleCredentialKind", "bleWhitelistSimpleCredentialRole", "bleWhitelistSimpleCredentialValue", "bleWhitelistPeriod1Start", "bleWhitelistPeriod1End", "bleWhitelistPeriod2Start", "bleWhitelistPeriod2End", "bleWhitelistPeriod3Start", "bleWhitelistPeriod3End"]) {
       el(id)?.addEventListener("change", () => {
         updateWhitelistVisibility();
-        try { syncWhitelistFormToJson(); el("protocolFeatureEditStatus").textContent = ""; }
+        try { syncWhitelistFormToJson(); el("protocolFeatureEditStatus").textContent = ""; featureEditChanged(); }
         catch (error) { el("protocolFeatureEditStatus").textContent = `白名单字段无效：${error.message}`; }
       });
     }
@@ -316,7 +337,7 @@ export function createDeviceProfileManager({
       const unknown = Number(el("bleWhitelistWeekdays").value) & ~known;
       const selected = [...el("bleWhitelistWeekdayChecks").querySelectorAll("input[data-weekday]")].filter((input) => input.checked).reduce((mask, input) => mask | Number(input.dataset.weekday), 0);
       el("bleWhitelistWeekdays").value = unknown | selected;
-      try { syncWhitelistFormToJson(); } catch (error) { el("protocolFeatureEditStatus").textContent = `白名单字段无效：${error.message}`; }
+      try { syncWhitelistFormToJson(); featureEditChanged(); } catch (error) { el("protocolFeatureEditStatus").textContent = `白名单字段无效：${error.message}`; }
     });
     el("bleWhitelistCycleChecks")?.addEventListener("change", () => {
       const known = [...el("bleWhitelistCycleChecks").querySelectorAll("input[data-cycle]")].reduce((mask, input) => mask | Number(input.dataset.cycle), 0);
@@ -324,13 +345,14 @@ export function createDeviceProfileManager({
       const selected = [...el("bleWhitelistCycleChecks").querySelectorAll("input[data-cycle]")].filter((input) => input.checked).reduce((mask, input) => mask | Number(input.dataset.cycle), 0);
       el("bleWhitelistCycle").value = unknown | selected;
       updateWhitelistVisibility();
-      try { syncWhitelistFormToJson(); } catch (error) { el("protocolFeatureEditStatus").textContent = `白名单字段无效：${error.message}`; }
+      try { syncWhitelistFormToJson(); featureEditChanged(); } catch (error) { el("protocolFeatureEditStatus").textContent = `白名单字段无效：${error.message}`; }
     });
     for (const id of ["protocolFeatureBleRequest", "protocolFeatureBleResponse"]) el(id)?.addEventListener("input", () => {
       if (!featureEditTarget?.whitelistDecoded) return;
       featureEditTarget.whitelistDecoded = null;
       el("protocolFeatureBleForm").hidden = true;
       el("protocolFeatureBleRaw").open = true;
+      featureEditChanged();
     });
     window.addEventListener("platform-workspace-change", (event) => {
       if (["model-management", "protocol-management", "model-protocol-management"].includes(event.detail?.workspace)) void load();
@@ -778,9 +800,9 @@ export function createDeviceProfileManager({
     editModel.hidden = !profile;
     editModel.disabled = !profile;
     editModel.textContent = globalThis.SMARTLOCK_CLOUD?.role === "user" ? "查看型号" : "编辑型号";
-    const featureRows = modelProtocolFeatureRows(profile, selectedManagementTransport,
-      protocolCatalog, capabilityCatalog.capabilities || []);
-    const filtered = featureRows.filter((item) => `${item.label} ${item.id} ${item.source} ${item.transport}`
+    const featureRows = sortModelProtocolFeatureRows(modelProtocolFeatureRows(profile, selectedManagementTransport,
+      protocolCatalog, capabilityCatalog.capabilities || []));
+    const filtered = featureRows.filter((item) => `${item.label} ${item.id} ${item.source} ${item.transport} ${item.category || ""} ${(item.operationLabels || []).join(" ")}`
       .toLocaleLowerCase().includes(protocolFeatureQuery));
     const pageCount = Math.max(1, Math.ceil(filtered.length / protocolFeaturePageSize));
     protocolFeaturePage = Math.min(protocolFeaturePage, pageCount);
@@ -789,7 +811,10 @@ export function createDeviceProfileManager({
       const row = document.createElement("li");
       row.className = `management-row protocol-feature-row ${feature.kind}`;
       row.setAttribute("role", "listitem");
-      const title = document.createElement("strong"); title.textContent = feature.label;
+      const title = document.createElement("div"); title.className = "protocol-feature-title";
+      const featureName = document.createElement("strong"); featureName.textContent = feature.label;
+      const category = document.createElement("span"); category.className = "protocol-feature-category"; category.textContent = feature.category || "其他";
+      title.append(featureName, category);
       const source = document.createElement("span"); source.textContent = feature.kind === "builtin"
         ? feature.source : `${feature.source} · v${feature.version}`;
       const featureStatus = document.createElement("span"); featureStatus.className = "management-status";
@@ -892,6 +917,7 @@ export function createDeviceProfileManager({
     const requestId = target.feature.transport === "ble" ? "protocolFeatureBleRequest" : "protocolFeatureRequestParameters";
     const responseId = target.feature.transport === "ble" ? "protocolFeatureBleResponse" : "protocolFeatureResponseParameters";
     if (cacheCurrent && current) {
+      current.label = el("protocolFeatureOperationName").value.trim() || current.label;
       if (target.feature.transport === "ble" && target.whitelistDecoded) syncWhitelistFormToJson();
       const request = JSON.parse(el(requestId).value || "null");
       const expectedResponse = JSON.parse(el(responseId).value || "null");
@@ -908,6 +934,7 @@ export function createDeviceProfileManager({
     target.variantIndex = index;
     const selected = target.operationVariants[index];
     if (!selected) return;
+    el("protocolFeatureOperationName").value = selected.label || selected.id || "";
     el(requestId).value = selected.request == null ? "" : JSON.stringify(selected.request, null, 2);
     el(responseId).value = selected.expectedResponse == null ? "" : JSON.stringify(selected.expectedResponse, null, 2);
     if (target.feature.transport === "mqtt") {
@@ -1012,7 +1039,8 @@ export function createDeviceProfileManager({
 
   async function openFeatureEditor(profile, feature) {
     const loadId = ++featureEditLoadId;
-    featureEditTarget = { profile, feature, revision: null, loadId, legacyBle: false };
+      featureEditTarget = { profile, feature, revision: null, loadId, legacyBle: false };
+      featureEditTarget.dirty = false;
     const mqtt = feature.transport === "mqtt";
     const ble = feature.transport === "ble";
     const editable = globalThis.SMARTLOCK_CLOUD?.role !== "user";
@@ -1033,6 +1061,14 @@ export function createDeviceProfileManager({
     for (const id of bleIds) { const label = el(id).closest?.("label"); if (label) label.hidden = !ble; }
     for (const id of [...topicIds, ...genericIds, ...bleIds, "protocolFeatureResultCodes", "protocolFeatureSupportStatus"]) el(id).disabled = true;
     el("protocolFeatureEditSave").disabled = true;
+    el("protocolFeatureValidate").disabled = true;
+    el("protocolFeatureConfirm").disabled = true;
+    el("protocolFeaturePublish").disabled = true;
+    el("protocolFeatureConfirmCheck").checked = false;
+    el("protocolFeatureIssues").replaceChildren();
+    el("protocolFeatureReviewData")?.removeAttribute("open");
+    el("protocolFeatureRollback").hidden = true;
+    el("protocolFeatureRollback").disabled = true;
     el("protocolFeatureEditTitle").textContent = `编辑功能：${feature.label}`;
     el("protocolFeatureEditContext").textContent = `${profile.displayName || profile.modelId} · ${feature.transport.toUpperCase()} · ${feature.source}${feature.kind === "published" ? ` · ${feature.version}` : ""}`;
     el("protocolFeatureEditStatus").textContent = "正在载入当前协议定义…";
@@ -1049,8 +1085,13 @@ export function createDeviceProfileManager({
       if (featureEditTarget?.loadId !== loadId || !el("protocolFeatureEditDialog").open) return;
       const definition = payload.definition || {};
       featureEditTarget.revision = payload.revision;
+      featureEditTarget.draftId = payload.draftId || "";
+      featureEditTarget.confirmationId = payload.confirmationId || "";
+      featureEditTarget.featureRelease = payload.featureRelease || null;
+      featureEditTarget.featureVersions = payload.featureVersions || [];
+      featureEditTarget.originalDefinition = payload.originalDefinition || definition;
       featureEditTarget.baseStatus = payload.isPending ? "已载入待审核修订。" : [payload.sourceLabel, definition.mappingStatus].filter(Boolean).join("；") || "留空表示待确认。";
-      featureEditTarget.originalDefinition = definition;
+      el("protocolFeatureLabel").value = definition.featureLabel || feature.label || "";
       featureEditTarget.operationVariants = Array.isArray(definition.operationVariants) ? structuredClone(definition.operationVariants) : legacyFeatureVariants(definition, feature.transport);
       featureEditTarget.variantIndex = -1;
       const variantLabel = el("protocolFeatureVariantLabel");
@@ -1063,6 +1104,17 @@ export function createDeviceProfileManager({
         option.textContent = variant.label || variant.id || `操作 ${index + 1}`;
         variantSelect.append(option);
       }
+      el("protocolFeatureOperationName").value = featureEditTarget.operationVariants[0]?.label || "";
+      const versions = el("protocolFeatureVersionSelect"); versions.replaceChildren();
+      if (featureEditTarget.featureVersions.length) {
+        const originalOption = document.createElement("option"); originalOption.value = "builtin"; originalOption.textContent = "原始协议定义"; versions.append(originalOption);
+      }
+      for (const version of featureEditTarget.featureVersions) { const option = document.createElement("option"); option.value = version.revisionId; option.textContent = version.label || version.version || version.revisionId; versions.append(option); }
+      el("protocolFeatureRollback").hidden = !featureEditTarget.featureVersions.length;
+      el("protocolFeatureRollback").disabled = !featureEditTarget.featureVersions.length;
+      el("protocolFeatureReview").hidden = !editable;
+      el("protocolFeatureOriginalDefinition").textContent = JSON.stringify(featureEditTarget.originalDefinition, null, 2);
+      el("protocolFeaturePendingDefinition").textContent = JSON.stringify(definition, null, 2);
       featureEditTarget.legacyBle = ble && !("bleRequest" in definition) && ("requestParameters" in definition || "responseParameters" in definition);
       if (mqtt) {
         el("protocolFeatureRequestTopic").value = definition.requestTopic?.value ?? definition.requestTopic ?? "";
@@ -1095,6 +1147,10 @@ export function createDeviceProfileManager({
       featureEditTarget.loaded = true;
       if (!featureEditTarget.operationVariants.length) el("protocolFeatureEditStatus").textContent = featureEditTarget.whitelistDecoded ? "" : featureEditTarget.baseStatus;
       el("protocolFeatureEditSave").disabled = !editable;
+      el("protocolFeatureValidate").disabled = !editable || !featureEditTarget.draftId;
+      el("protocolFeatureConfirm").disabled = true;
+      el("protocolFeaturePublish").disabled = true;
+      void refreshFeatureBlePreview();
       const firstField = el(featureEditTarget.whitelistDecoded ? (featureEditTarget.whitelistDecoded.mode === "record" ? "bleWhitelistCredentialType" : "bleWhitelistSimpleType") : ble ? "protocolFeatureBleRequest" : mqtt ? "protocolFeatureRequestTopic" : "protocolFeatureRequestParameters");
       firstField.focus();
       firstField.setSelectionRange?.(0, 0);
@@ -1102,6 +1158,69 @@ export function createDeviceProfileManager({
     } catch (error) {
       if (featureEditTarget?.loadId !== loadId) return;
       el("protocolFeatureEditStatus").textContent = `载入失败：${error.message || error}。保存已禁用，请关闭后重试。`;
+    }
+  }
+
+  function featureActionBody(target) {
+    const feature = target.feature;
+    return { revision: target.revision, draftId: target.draftId, confirmationId: target.confirmationId,
+      modelId: target.profile.modelId, transport: feature.transport, featureId: feature.id,
+      source: { kind: feature.kind, adapterId: feature.adapterId || "", version: feature.version || "legacy" },
+      revisionId: el("protocolFeatureVersionSelect").value === "builtin" ? "" : el("protocolFeatureVersionSelect").value,
+      confirmed: el("protocolFeatureConfirmCheck").checked };
+  }
+
+  async function runFeatureAction(action) {
+    const target = featureEditTarget;
+    if (!target || !target.revision || (action !== "rollback-feature" && !target.draftId)
+        || (action === "validate-feature" && target.dirty)) return;
+    const status = el("protocolFeatureEditStatus");
+    for (const id of ["protocolFeatureValidate", "protocolFeatureConfirm", "protocolFeaturePublish", "protocolFeatureRollback"]) el(id).disabled = true;
+    try {
+      const response = await fetch(`/api/protocol-catalog/${action}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(featureActionBody(target)) });
+      const payload = await response.json();
+      if (!response.ok || payload?.ok === false) throw new Error(payload?.error || `HTTP ${response.status}`);
+      protocolCatalog = payload; target.revision = payload.revision ?? target.revision;
+      if (action === "validate-feature") {
+        target.issues = payload.issues || []; target.validated = target.issues.length === 0;
+        el("protocolFeatureIssues").replaceChildren(...target.issues.map((issue) => { const li = document.createElement("li"); li.textContent = typeof issue === "string" ? issue : issue.message || JSON.stringify(issue); return li; }));
+        status.textContent = target.validated ? "校验通过，请核对内容并勾选确认。" : "存在校验问题，请先修改草稿。";
+      } else if (action === "confirm-feature") {
+        target.confirmationId = payload.confirmationId || ""; status.textContent = "审核确认已记录；如继续编辑，需重新校验和确认。";
+      } else if (action === "publish-feature") {
+        const { profile, feature } = target;
+        window.dispatchEvent(new CustomEvent("protocol-catalog-changed"));
+        el("protocolFeatureEditDialog").close();
+        setTimeout(() => void openFeatureEditor(profile, feature), 0);
+      } else {
+        status.textContent = "已回退到所选历史版本。"; window.dispatchEvent(new CustomEvent("protocol-catalog-changed"));
+        el("protocolFeatureEditDialog").close();
+      }
+      el("protocolFeatureConfirm").disabled = !(target.validated && el("protocolFeatureConfirmCheck").checked && !target.issues?.length);
+      el("protocolFeaturePublish").disabled = !target.confirmationId;
+    } catch (error) { status.textContent = `操作失败：${error.message || error}`; }
+    finally { if (featureEditTarget === target) { el("protocolFeatureValidate").disabled = false; el("protocolFeatureRollback").disabled = !el("protocolFeatureVersionSelect").value; } }
+  }
+
+  async function refreshFeatureBlePreview() {
+    const target = featureEditTarget; const preview = el("protocolFeatureBleFrames");
+    if (!target || target.feature.transport !== "ble") { preview.hidden = true; return; }
+    preview.hidden = false;
+    const operation = target.operationVariants?.[target.variantIndex] || {};
+    let request, expectedResponse;
+    try {
+      request = JSON.parse(el("protocolFeatureBleRequest").value || "null");
+      expectedResponse = JSON.parse(el("protocolFeatureBleResponse").value || "null");
+      const response = await fetch("/api/protocol-catalog/preview-ble-frames", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ request, expectedResponse }) });
+      const payload = await response.json();
+      if (!response.ok || payload?.ok === false) throw new Error(payload?.error || `HTTP ${response.status}`);
+      if (featureEditTarget !== target) return;
+      for (const [key, frame] of [["Request", payload.requestFrame], ["Response", payload.responseFrame]]) {
+        el(`protocolFeatureBle${key}Frame`).textContent = frame?.hex || (frame?.pending?.length ? `待确认：${frame.pending.join("、")}` : "无法计算完整帧");
+        el(`protocolFeatureBle${key}FrameNote`).textContent = frame?.pending?.length ? `待确认字段：${frame.pending.join("、")}` : frame?.kind || "";
+      }
+    } catch (error) {
+      if (featureEditTarget === target) { el("protocolFeatureBleRequestFrame").textContent = `预览不可用：${error.message || error}`; el("protocolFeatureBleResponseFrame").textContent = "待确认"; }
     }
   }
 
@@ -1137,7 +1256,9 @@ export function createDeviceProfileManager({
       const hasLegacyBleShape = ["bleRequest", "bleResponse", "requestParameters", "responseParameters", "resultCodes"]
         .some((key) => Object.hasOwn(legacy, key));
       if (operationVariants.length) showFeatureVariant(target.variantIndex);
+      if (operationVariants.length && operationVariants[target.variantIndex] && el("protocolFeatureOperationName").value.trim()) operationVariants[target.variantIndex].label = el("protocolFeatureOperationName").value.trim();
       const definition = feature.transport === "ble" ? {
+        featureLabel: el("protocolFeatureLabel").value.trim(),
         ...(legacy.bleRequest !== undefined ? { bleRequest: hasOperationVariants ? legacy.bleRequest : parseJson("protocolFeatureBleRequest") } :
           !hasOperationVariantsField && !hasLegacyBleShape && !target.legacyBle ? { bleRequest: parseJson("protocolFeatureBleRequest") } : {}),
         ...(legacy.bleResponse !== undefined ? { bleResponse: hasOperationVariants ? legacy.bleResponse : parseJson("protocolFeatureBleResponse") } :
@@ -1155,6 +1276,7 @@ export function createDeviceProfileManager({
         } : {}),
         ...(hasOperationVariantsField ? { operationVariants: variantsToSave } : {}), supportStatus: el("protocolFeatureSupportStatus").value,
       } : {
+        featureLabel: el("protocolFeatureLabel").value.trim(),
         ...(legacy.requestParameters !== undefined ? { requestParameters: operationVariants.length ? legacy.requestParameters : parseJson("protocolFeatureRequestParameters") } : {}),
         ...(legacy.responseParameters !== undefined ? { responseParameters: operationVariants.length ? legacy.responseParameters : parseJson("protocolFeatureResponseParameters") } : {}),
         ...(feature.transport === "mqtt" ? { requestTopic: el("protocolFeatureRequestTopic").value, responseTopic: el("protocolFeatureResponseTopic").value } : {}),
@@ -1173,7 +1295,16 @@ export function createDeviceProfileManager({
       protocolCatalog = payload;
       if (featureEditTarget === target) {
         status.textContent = "单功能修改已保存为待审核草稿，未改动已发布协议或型号能力。";
-        el("protocolFeatureEditDialog").close();
+        target.draftId = payload.draftId || target.draftId;
+        target.revision = payload.revision; target.confirmationId = ""; target.validated = false;
+        target.dirty = false;
+        el("protocolFeatureEditSave").disabled = globalThis.SMARTLOCK_CLOUD?.role === "user";
+        el("protocolFeatureValidate").disabled = !target.draftId;
+        target.definition = definition;
+        el("protocolFeaturePendingDefinition").textContent = JSON.stringify(definition, null, 2);
+        el("protocolFeatureConfirmCheck").checked = false;
+        el("protocolFeatureConfirm").disabled = true; el("protocolFeaturePublish").disabled = true;
+        el("protocolFeatureReview").hidden = false;
       }
       window.dispatchEvent(new CustomEvent("protocol-catalog-changed"));
     } catch (error) {
@@ -1374,16 +1505,22 @@ export function createDeviceProfileManager({
   function evaluateCase(item) {
     const profile = currentExecutionProfile();
     const binding = currentProtocolBinding(profile);
-    if (binding) return {
-      status: "blocked", sendAllowed: false, modelId: profile.modelId,
-      profileVersion: profile.profileVersion, source: "protocol-binding",
+    if (binding || item?.needsProtocolReview) return {
+      status: "blocked", sendAllowed: false, modelId: profile?.modelId || "",
+      profileVersion: profile?.profileVersion || "", source: binding ? "protocol-binding" : "protocol-review",
       protocolReference: binding,
       requiredCapabilities: item?.requiredCapabilities || [], capabilityDecisions: [],
-      resultStatuses: ["blocked"], reasons: ["当前型号绑定的新协议版本尚无适配器，未发送设备命令"],
+      resultStatuses: ["blocked"], reasons: [
+        ...(item?.needsProtocolReview ? ["协议操作定义已变更，请重新审核并回查关联用例后再执行"] : []),
+        ...(binding ? ["当前型号绑定的新协议版本尚无适配器，未发送设备命令"] : []),
+      ],
     };
     return evaluateCaseCapabilities(
       item,
-      profile,
+      profile ? { ...profile, effectiveCapabilities: {
+        ...(profile.effectiveCapabilities || profile.capabilities || {}),
+        ...(item?.protocolCapabilities || {}),
+      } } : null,
       state.protocol === "ble" ? "broadcast" : "manual",
     );
   }

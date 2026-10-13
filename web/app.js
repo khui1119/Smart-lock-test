@@ -323,6 +323,13 @@ function bindActions() {
     deviceProfileManager.updateExecutionUi();
   });
   deviceProfileManager.bindActions();
+  const refreshProtocolCases = async () => {
+    if (state.running) return;
+    try { await loadCases(); renderCases(); }
+    catch (error) { setStatus(`协议用例加载失败：${error.message}`, "bad"); }
+  };
+  el("mqttDeviceProfile")?.addEventListener("change", refreshProtocolCases);
+  window.addEventListener("protocol-catalog-changed", refreshProtocolCases);
   deviceProfileManager.mqttProfileField.addEventListener("change", updateMqttUpgradeUi);
   fields.mqttOpenCustomCaseDialog.addEventListener("click", () => {
     window.DEVICE_TEST_SET_WORKSPACE?.("case-management");
@@ -466,7 +473,7 @@ async function loadCases(selectedBleModelId = state.bleConnectedDevice?.modelId 
   const bleModelId = selectedBleModelId;
   const response = await fetch(protocol === "ble"
     ? bleModelId ? `/api/ble/presets?modelId=${encodeURIComponent(bleModelId)}` : "/api/ble/presets"
-    : "/api/presets");
+    : `/api/presets?modelId=${encodeURIComponent(deviceProfileManager.selectedMqttProfile()?.modelId || "")}`);
   const data = await response.json();
   if (!isCurrent()) return false;
   if (protocol === "mqtt") {
@@ -1762,6 +1769,7 @@ function buildRequest(caseId) {
     }
     return {
       caseId,
+      protocolRevision: preset.protocolRevision || null,
       direction: "ble",
       testPasswords: state.testPasswords,
       modelId: device?.modelId || "",
@@ -1806,6 +1814,8 @@ function buildRequest(caseId) {
   const firmware = cmd === "upgradeFirmware" && !preset.allowInvalid ? firmwareInputsForType(data?.type) : null;
   return {
     caseId,
+    protocolRevision: preset.protocolRevision || null,
+    testPasswords: state.testPasswords,
     modelId: deviceProfileManager.selectedMqttProfile()?.modelId || "",
     uuid: fields.uuid.value.trim(),
     direction: preset.direction || "command",
@@ -2676,7 +2686,8 @@ function addRecord(item, request, built, result) {
     caseId: item?.id || "",
     protocol: state.protocol,
     time: new Date().toLocaleString(),
-    name: item?.title || request.cmd,
+    name: result.protocolRevision?.label || item?.title || request.cmd,
+    protocolRevision: result.protocolRevision || null,
     category: item?.category || "",
     cmd: request.advancedGroup
       ? (result.actualCommands || []).join(" / ") || "未发送设备指令"

@@ -348,6 +348,11 @@ def start_consistency_session(body: dict[str, Any]) -> dict[str, Any]:
     from automation.protocol_catalog_service import explicit_binding_for_model
     if any(explicit_binding_for_model(actual.model_id, transport) for transport in ("ble", "mqtt")):
         raise protocol.ProtocolError("当前型号已关联新协议版本，一致性适配器尚未接入，执行已阻止")
+    from automation.protocol_catalog_service import local_api
+    from automation.feature_execution import changed_operations
+    protocol_document = local_api("list")
+    if any(changed_operations(protocol_document, actual.model_id, transport) for transport in ("ble", "mqtt")):
+        raise protocol.ProtocolError("协议收发已更新；旧一致性流程的双协议回查与清理需重新审核，未发送")
     matched = getattr(ble_session, "connection_metadata", {}).get("matchedDevice") or {}
     body["uuid"] = str(matched.get("sn") or "").strip()
     if not body["uuid"]:

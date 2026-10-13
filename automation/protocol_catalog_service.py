@@ -158,6 +158,33 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, mode
     catalog = ProtocolCatalog.from_dict(document["catalog"])
     if action == "list":
         return document, {"ok": True, **document, "builtins": list(_BUILTIN_PROTOCOLS)}
+    if action == "preview-ble-frames":
+        from automation.ble_frame_preview import preview_frames
+        return document, {"ok": True, **preview_frames(body.get("request"), body.get("expectedResponse"))}
+    if action == "operations":
+        model_id, transport = str(body.get("modelId") or ""), str(body.get("transport") or "")
+        if profiles is None or model_id not in profiles or transport not in {"mqtt", "ble"}:
+            raise CatalogError("请选择已发布型号与协议类型")
+        binding = next((item for item in catalog.bindings if item.model_id == model_id and item.reference.transport == transport), None)
+        if binding:
+            published = next(item for item in catalog.published if (item.adapter_id, item.transport, item.version) == (binding.reference.adapter_id, transport, binding.reference.version))
+            ids = [item["id"] for item in published.metadata.get("features", [])]
+            source = {"kind": "published", "adapterId": published.adapter_id, "version": published.version,
+                      "revisionId": published.revision_id, "sourceReference": published.source_reference}
+        else:
+            ids = list(profiles[model_id].capabilities)
+            source = {"kind": "builtin", "adapterId": f"overseas-lock-{transport}", "version": "legacy"}
+        features = []
+        for feature_id in ids:
+            try:
+                _, result = operate(document, "feature-definition", {"modelId": model_id, "transport": transport, "featureId": feature_id,
+                                                                       "source": source, "publishedOnly": True}, model_ids=model_ids, profiles=profiles)
+            except CatalogError:
+                continue
+            from automation.capability_catalog import CAPABILITIES
+            label = result["definition"].get("featureLabel") or (CAPABILITIES[feature_id].label if feature_id in CAPABILITIES else feature_id)
+            features.append({"id": feature_id, "label": label, "source": source, "definition": result["definition"], "featureRelease": result.get("featureRelease")})
+        return document, {"ok": True, "revision": document["revision"], "features": features}
     if action == "feature-definition":
         profile, source = _feature_source(document, catalog, body, model_ids, profiles)
         if source["base"]["kind"] == "builtin":
@@ -167,13 +194,36 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, mode
         else:
             definition = _published_feature_definition(catalog, profile, source, body["featureId"])
         base = {**source["base"], "modelId": profile.model_id, "transport": source["transport"]}
+        from automation.feature_revisions import active_release
+        release = active_release(catalog, base, body["featureId"])
+        original = definition
+        from copy import deepcopy
+        definition = deepcopy(definition)
+        shared_operations = {}
+        for selection in catalog.feature_selections:
+            if selection["base"] == base:
+                active = active_release(catalog, base, selection["featureId"])
+                shared_operations.update({row["id"]: row for row in active["definition"].get("operationVariants", [])})
+        if shared_operations and "operationVariants" in definition:
+            definition["operationVariants"] = [deepcopy(shared_operations.get(row["id"], row)) for row in definition["operationVariants"]]
+        if release:
+            definition = release["definition"]
         pending = next((item for item in catalog.drafts if item.target_model_id == profile.model_id
                         and item.fields.get("featureEditBase") == base
                         and body["featureId"] in item.fields.get("featureEditIds", [])), None)
-        if pending:
+        if pending and body.get("publishedOnly") is not True:
             definition = pending.fields["featureDefinitions"][body["featureId"]]
-        return document, {"ok": True, "revision": document["revision"], "definition": definition, "isPending": pending is not None,
+        return document, {"ok": True, "revision": document["revision"], "definition": definition, "originalDefinition": original,
+                          "isPending": pending is not None and body.get("publishedOnly") is not True,
+                          "draftId": pending.draft_id if pending else "", "confirmationId": pending.confirmation_id if pending else "",
+                          "featureRelease": release, "featureVersions": [item for item in catalog.feature_releases if item["base"] == base and item["featureId"] == body["featureId"]],
                           "sourceLabel": "当前内置执行定义（操作参数为测试样例）" if source["base"]["kind"] == "builtin" else "当前已发布协议定义"}
+    if action == "validate-feature":
+        _, source = _feature_source(document, catalog, body, model_ids, profiles)
+        _, resolved = operate(document, "feature-definition", {**body, "publishedOnly": True}, model_ids=model_ids, profiles=profiles)
+        from automation.feature_revisions import validate_feature
+        base = {**source["base"], "modelId": body["modelId"], "transport": body["transport"]}
+        return document, {"ok": True, "issues": validate_feature(catalog, body.get("draftId"), body["featureId"], base, resolved["originalDefinition"])}
     if action == "validate":
         return document, {"ok": True, "issues": list(validate_draft(catalog, str(body.get("draftId") or "")))}
     if action == "generate-cases":
@@ -211,12 +261,25 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, mode
         elif not isinstance(content, str) or len(content.encode("utf-8")) > 2 * 1024 * 1024:
             raise CatalogError("协议文档必须是 2 MiB 以内的 UTF-8 文本")
         return document, {"ok": True, "extraction": extract_protocol_document(source, content)}
-    if action not in {"import", "edit", "confirm", "publish", "bind", "unbind", "add-type", "save-feature-draft"}:
+    if action not in {"import", "edit", "confirm", "publish", "bind", "unbind", "add-type", "save-feature-draft", "confirm-feature", "publish-feature", "rollback-feature"}:
         raise CatalogError("协议目录操作无效")
     if type(body.get("revision")) is not int or body["revision"] != document["revision"]:
         raise CatalogError("协议目录已被其他页面修改，请重新加载")
     result: dict[str, Any] = {}
-    if action == "add-type":
+    if action in {"confirm-feature", "publish-feature", "rollback-feature"}:
+        _, source = _feature_source(document, catalog, body, model_ids, profiles)
+        _, resolved = operate(document, "feature-definition", {**body, "publishedOnly": True}, model_ids=model_ids, profiles=profiles)
+        from automation.feature_revisions import confirm_feature, publish_feature, rollback_feature
+        base = {**source["base"], "modelId": body["modelId"], "transport": body["transport"]}
+        if action == "rollback-feature":
+            catalog = rollback_feature(catalog, base, body["featureId"], body.get("revisionId") or "", resolved["originalDefinition"])
+        elif action == "confirm-feature":
+            catalog, token = confirm_feature(catalog, body.get("draftId"), body["featureId"], base, resolved["originalDefinition"], body.get("confirmed"))
+            result["confirmationId"] = token
+        else:
+            catalog, release = publish_feature(catalog, body.get("draftId"), body["featureId"], base, resolved["originalDefinition"], body.get("confirmationId"))
+            result["featureRelease"] = release
+    elif action == "add-type":
         catalog = catalog.add_type(body.get("id"), body.get("displayName"))
     elif action == "save-feature-draft":
         profile, source = _feature_source(document, catalog, body, model_ids, profiles)
@@ -304,7 +367,7 @@ def local_api(action: str, body: dict[str, Any] | None = None, *, path: Path = C
         model_ids = None
         model_protocol_types = None
         profiles = None
-        if action in {"bind", "unbind", "import", "publish", "edit", "save-feature-draft", "feature-definition"}:
+        if action in {"bind", "unbind", "import", "publish", "edit", "save-feature-draft", "feature-definition", "operations", "validate-feature", "confirm-feature", "publish-feature", "rollback-feature"}:
             from automation.device_profiles import load_device_profile_catalog
             profile_list = load_device_profile_catalog(strict=True).list_published()
             profiles = {profile.model_id: profile for profile in profile_list}

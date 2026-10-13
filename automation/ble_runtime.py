@@ -180,7 +180,20 @@ def ble_preset_for_request(case_id: str, request: dict[str, Any]) -> dict[str, A
         preset["tlv"].append({"tag": 0x03, "valueHex": target_data.hex().upper()})
     if preset.get("resourceFlow"):
         return preset
-    return preset
+    from automation.feature_execution import prepare_ble_preset
+    from automation.protocol_catalog_service import local_api
+    document = request.get("_serverFeatureDocument")
+    if document is None:
+        document = request.get("_cloudProtocolCatalog") if request.get("_trustedCloudCatalog") else None
+    if document is None:
+        document = local_api("list")
+    with BLE_SESSIONS_LOCK:
+        session = BLE_SESSIONS.get(request.get("sessionId"))
+    model_id = str(request.get("modelId") or "")
+    if session is not None:
+        resolution = load_device_profile_catalog(strict=True).resolve_manufacturer(getattr(session, "manufacturer_id", None))
+        model_id = resolution.profile.model_id if resolution.profile else ""
+    return prepare_ble_preset(preset, request, document, model_id)
 
 
 def build_ble_net_mqtt_tlv(config: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1477,8 +1490,13 @@ def ble_case_eligibility(request: dict[str, Any]) -> dict[str, Any]:
                         if "error" not in binding else "协议目录读取失败；未发送设备命令"],
             "profileEvidence": resolution.to_dict(),
         }
+    from automation.feature_execution import effective_profile
+    from automation.protocol_catalog_service import local_api
+    document = request.get("_cloudProtocolCatalog") if request.get("_trustedCloudCatalog") else None
+    if document is None:
+        document = local_api("list")
     decision = catalog.evaluate_required_capabilities(
-        resolution.profile,
+        effective_profile(document, resolution.profile, "ble"),
         required,
     )
     status = (
@@ -1502,6 +1520,7 @@ def ble_case_eligibility(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def run_ble_visual_case_with_profile(request: dict[str, Any]) -> dict[str, Any]:
+    request = {key: value for key, value in request.items() if key != "_serverFeatureDocument"}
     eligibility = ble_case_eligibility(request)
     if not eligibility["sendAllowed"]:
         eligibility.setdefault(
@@ -1522,7 +1541,25 @@ def run_ble_visual_case_with_profile(request: dict[str, Any]) -> dict[str, Any]:
             "eligibility": eligibility,
             "profileEvidence": eligibility.get("profileEvidence") or {},
         }
+    from automation.feature_execution import operation_for_case, attach_revision_result, require_builtin_review, pinned_operation
+    from automation.protocol_catalog_service import local_api
+    document = request.get("_cloudProtocolCatalog") if request.get("_trustedCloudCatalog") else None
+    if document is None:
+        document = local_api("list")
+    try:
+        require_builtin_review(document, eligibility["modelId"], "ble", request.get("caseId"))
+    except ValueError as exc:
+        return {"ok": False, "sent": False, "status": "blocked", "error": str(exc), "received": [], "eligibility": eligibility}
+    selected = operation_for_case(document, eligibility["modelId"], "ble", request.get("caseId"))
+    if selected and selected["release"]["definition"].get("supportStatus") != "supported":
+        return {"ok": False, "sent": False, "status": "not-supported", "error": "已发布协议将此功能标为不支持", "received": [], "eligibility": eligibility}
+    try:
+        selected = pinned_operation(document, eligibility["modelId"], "ble", request, selected)
+    except ValueError as exc:
+        return {"ok": False, "sent": False, "status": "blocked", "error": str(exc), "received": [], "eligibility": eligibility}
+    request["_serverFeatureDocument"] = document
     result = run_ble_visual_case(request)
+    attach_revision_result(result, selected, request, "ble")
     result["eligibility"] = eligibility
     result["profileEvidence"] = eligibility.get("profileEvidence") or {}
     return result

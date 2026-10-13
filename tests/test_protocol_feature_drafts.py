@@ -91,7 +91,7 @@ def test_published_feature_drafts_accumulate_are_idempotent_and_do_not_mutate_so
     assert document["catalog"]["published"] == original["published"]
     assert document["catalog"]["bindings"] == original["bindings"]
     assert profile.capabilities["configuration.read"] is CapabilityStatus.SUPPORTED
-    with pytest.raises(CatalogError, match="仅供离线审核"):
+    with pytest.raises(CatalogError, match="不能作为整份协议版本发布"):
         operate(document, "publish", {"revision": 6, "draftId": draft_id, "confirmationId": "anything"}, model_ids={"001"})
     with pytest.raises(CatalogError, match="请从对应功能行"):
         operate(document, "edit", {"revision": 6, "draftId": draft_id, "fields": {}, "fieldEvidence": {}}, model_ids={"001"})
@@ -189,7 +189,7 @@ def test_ble_feature_shape_is_distinct_and_roundtrips_without_publication():
     unchanged, result = operate(updated, "feature-definition", body, model_ids={"001"}, profiles=profiles)
     assert unchanged == updated and result["definition"] == definition and result["isPending"]
     assert not updated["catalog"]["bindings"] and not updated["catalog"]["published"]
-    with pytest.raises(CatalogError, match="仅供离线审核"):
+    with pytest.raises(CatalogError, match="不能作为整份协议版本发布"):
         operate(updated, "confirm", {"revision": 1, "draftId": saved["draftId"], "confirmed": True})
     with pytest.raises(CatalogError, match="BLE 功能不能包含"):
         operate(document, "save-feature-draft", {**body, "revision": 0, "definition": _definition()},
@@ -274,7 +274,7 @@ def test_concrete_operations_roundtrip_and_remain_model_scoped(transport):
     assert not other["isPending"]
     assert other["definition"] != definition
     assert updated["catalog"]["published"] == [] and updated["catalog"]["bindings"] == []
-    with pytest.raises(CatalogError, match="仅供离线审核"):
+    with pytest.raises(CatalogError, match="不能作为整份协议版本发布"):
         operate(updated, "confirm", {"revision": 1, "draftId": result["draftId"], "confirmed": True})
     for invalid in ([{**variants[0], "request": "not-json"}], [variants[0], variants[0]],
                     [{**variants[0], "pendingFields": [None]}], [{**variants[0], "unrecognized": True}], []):

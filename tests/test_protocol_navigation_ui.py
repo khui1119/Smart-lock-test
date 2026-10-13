@@ -16,6 +16,7 @@ let workspaceChange;
 const window={addEventListener:(type,fn)=>{if(type==='platform-workspace-change') workspaceChange=fn;}};
 const pending=[];
 const context=vm.createContext({state,fields,window,fetch:url=>new Promise(resolve=>pending.push({url,resolve})),
+deviceProfileManager:{selectedMqttProfile:()=>({modelId:'001'})},
 loadMqttCaseCatalog:async()=>{},loadBleCaseCatalog:async()=>{},
 applyMqttCaseCatalog:()=>{state.cases=state.mqttSourceCases},applyBleCaseCatalog:()=>{state.cases=state.bleSourceCases},
  updateBleUpgradeUi:noop,updateAutomationModeUi:()=>{fields.pageTitle.textContent=state.protocol.toUpperCase()+' 纯协议自动化';},renderCases:noop,renderSummary:noop,renderDetail:noop,
@@ -26,7 +27,7 @@ vm.runInContext(app.slice(app.indexOf('async function switchProtocol'),app.index
  const mqtt=vm.runInContext("switchProtocol('mqtt')",context);
  assert.equal(state.protocol,'mqtt');assert.equal(state.bleSessionId,'connected');
  const ble=vm.runInContext("switchProtocol('ble')",context);
- assert.equal(pending[0].url,'/api/presets');assert.equal(pending[1].url,'/api/ble/presets');
+ assert.equal(pending[0].url,'/api/presets?modelId=001');assert.equal(pending[1].url,'/api/ble/presets');
  pending[1].resolve({json:async()=>({cases:['ble-case']})});await ble;
  pending[0].resolve({json:async()=>({cases:['mqtt-case']})});await mqtt;
  assert.deepEqual(state.cases,['ble-case']);

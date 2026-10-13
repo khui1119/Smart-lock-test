@@ -46,6 +46,24 @@ def build_message(request: dict[str, Any]) -> protocol.MqttMessage:
     raise protocol.ProtocolError("消息方向必须是 command 或 event")
 
 
+def build_published_message(request: dict[str, Any], document=None) -> protocol.MqttMessage:
+    """Offline preview of the same published operation; this does not authorize sending."""
+    from automation.feature_execution import operation_for_case, materialize
+    from automation.protocol_catalog_service import local_api
+    clean = {key: value for key, value in request.items() if key not in {"_publishedRequestTopic", "_publishedResponseTopic"}}
+    if document is None:
+        document = local_api("list")
+    selected = operation_for_case(document, str(request.get("modelId") or ""), "mqtt", request.get("caseId"))
+    if selected and selected["changed"]:
+        row, definition = selected["operation"], selected["release"]["definition"]
+        payload = row["request"]
+        clean.update(cmd=payload["cmd"], data=materialize(payload.get("data"), clean))
+        message = build_message(clean)
+        topic = materialize(row.get("requestTopic") or definition.get("requestTopic"), clean)
+        return protocol.MqttMessage(topic, message.payload)
+    return build_message(clean)
+
+
 def run_mqtt_case(request: dict[str, Any]) -> dict[str, Any]:
     message = build_message(request)
     return execute_mqtt_case(request, message, import_paho())
@@ -61,6 +79,9 @@ def run_mqtt_concurrent_query(request: dict[str, Any], *, protocol_catalog_docum
     if not isinstance(raw_queries, list) or not raw_queries:
         raise protocol.ProtocolError("并发查询参数无效")
     messages = []
+    from automation.protocol_catalog_service import local_api
+    from automation.feature_execution import require_builtin_review
+    feature_document = protocol_catalog_document if protocol_catalog_document is not None else local_api("list")
     for query in raw_queries:
         if not isinstance(query, dict):
             raise protocol.ProtocolError("并发查询项必须是对象")
@@ -69,6 +90,10 @@ def run_mqtt_concurrent_query(request: dict[str, Any], *, protocol_catalog_docum
                                             profile_catalog=profile_catalog)
         if not eligibility.get("sendAllowed"):
             return {"ok": False, "error": "；".join(eligibility.get("reasons") or []), "eligibility": eligibility}
+        try:
+            require_builtin_review(feature_document, eligibility["modelId"], "mqtt", case_id)
+        except ValueError as exc:
+            return {"ok": False, "sent": False, "status": "blocked", "error": str(exc), "eligibility": eligibility}
         cmd = str(query.get("cmd") or "")
         if cmd not in {"getConfig", "getPermission"}:
             raise protocol.ProtocolError("并发查询只允许 getConfig 或 getPermission")

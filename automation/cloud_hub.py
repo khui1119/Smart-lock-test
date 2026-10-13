@@ -285,6 +285,8 @@ class Hub:
             request_context = {"profiles": self.content.profiles()}
             if path == "/api/ble/run":
                 request_context["bleCases"] = self.content.catalog(user, "ble")["catalog"]
+                from automation.protocol_catalog_service import empty_document
+                request_context["protocolCatalog"] = self.content.get(0, "protocol-catalog", empty_document())
             self.content.put(user, "request-" + job.id, {"id": job.id, "path": path, "created": job.created,
                                                           "request": body, **request_context})
             self._history(job)
@@ -741,7 +743,7 @@ class HubHandler(BaseHTTPRequestHandler):
                 except ValueError as exc:
                     raise HubError(str(exc), 409 if "其他页面修改" in str(exc) else 400) from exc
             if path.startswith("/api/protocol-catalog/") and method == "POST":
-                if path != "/api/protocol-catalog/feature-definition":
+                if path not in {"/api/protocol-catalog/feature-definition", "/api/protocol-catalog/operations", "/api/protocol-catalog/preview-ble-frames"}:
                     self.hub.require_admin(user)
                 if path == "/api/protocol-catalog/preview-document":
                     raise HubError("协议文件只能在本机服务离线导入", 403)
@@ -758,13 +760,19 @@ class HubHandler(BaseHTTPRequestHandler):
                 return browser_configuration({"values": json.loads(read_resource_bytes("config", "default.json")), "environment": "cloud"})
             if method == "GET" and path in {"/api/presets", "/api/ble/presets"}:
                 from automation.cases import COMMAND_PRESETS, BLE_PRESETS, list_cases, list_ble_cases
+                from automation.feature_execution import decorate_cases
+                from automation.protocol_catalog_service import empty_document
+                document = content.get(0, "protocol-catalog", empty_document())
                 if path == "/api/presets":
                     cases = list_cases()
-                    return {"presets": COMMAND_PRESETS, "safeBatch": [case["id"] for case in cases if case["defaultSelected"]], "cases": cases}
+                    model_id = parse_qs(urlsplit(self.path).query).get("modelId", [""])[0]
+                    presets, cases = decorate_cases(document, model_id, "mqtt", COMMAND_PRESETS, cases)
+                    return {"presets": presets, "safeBatch": [case["id"] for case in cases if case["defaultSelected"] and not case.get("needsProtocolReview")], "cases": cases}
                 from automation.ble_profiles import ble_firmware_profiles_payload
                 model_id = parse_qs(urlsplit(self.path).query).get("modelId", ["002"])[0]
                 cases = list_ble_cases(model_id)
-                return {"presets": BLE_PRESETS, "safeBatch": [case["id"] for case in cases if case["defaultSelected"] and case["direction"] != "event"],
+                presets, cases = decorate_cases(document, model_id, "ble", BLE_PRESETS, cases)
+                return {"presets": presets, "safeBatch": [case["id"] for case in cases if case["defaultSelected"] and case["direction"] != "event" and not case.get("needsProtocolReview")],
                         "cases": cases, "firmwareProfiles": ble_firmware_profiles_payload()}
         if path in {"/api/ble/run", "/api/consistency/start", "/api/advanced/run-case"}:
             if path == "/api/ble/run" and str(body.get("caseId") or "").startswith("custom.ble."):
@@ -788,7 +796,8 @@ class HubHandler(BaseHTTPRequestHandler):
         from automation import mqtt_service
         try:
             if path == "/api/build":
-                message = mqtt_service.build_message(body)
+                from automation.protocol_catalog_service import empty_document
+                message = mqtt_service.build_published_message(body, self.hub.content.get(0, "protocol-catalog", empty_document()))
                 return {"ok": True, "topic": message.topic, "payload": message.payload, "json": message.json()}
             if path == "/api/mqtt/session/start":
                 result = mqtt_service.start_mqtt_batch_session(body, mqtt_service.import_paho())

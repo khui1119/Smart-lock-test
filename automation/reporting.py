@@ -383,6 +383,11 @@ def profile_evidence_text(record: dict[str, Any]) -> str:
         parts.append(f"Capability={capability_text}")
     if reasons:
         parts.append(f"原因={'；'.join(str(reason) for reason in reasons if reason)}")
+    revision = record.get("protocolRevision")
+    if isinstance(revision, dict):
+        parts.append(f"协议功能版本={revision.get('version', '-')}")
+        parts.append(f"协议修订={revision.get('revisionId', '-')}")
+        parts.append(f"协议操作={revision.get('label', '-')}")
     return "；".join(parts)
 
 

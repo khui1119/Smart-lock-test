@@ -145,7 +145,7 @@ class CloudContent:
         model_ids = None
         model_protocol_types = None
         profiles = None
-        if action in {"bind", "unbind", "import", "edit", "publish", "save-feature-draft", "feature-definition"}:
+        if action in {"bind", "unbind", "import", "edit", "publish", "save-feature-draft", "feature-definition", "operations", "validate-feature", "confirm-feature", "publish-feature", "rollback-feature"}:
             from automation.device_profiles import DeviceProfileCatalog
             profile_list = DeviceProfileCatalog.from_document(self.profiles(), strict=True).list_published()
             profiles = {profile.model_id: profile for profile in profile_list}
@@ -169,11 +169,13 @@ class CloudContent:
             resolution = profiles.resolve_model(model_id or ((body or {}).get("draft") or {}).get("modelId", ""))
             if resolution.blocked or resolution.profile is None:
                 raise ValueError("型号必须是已发布型号")
-        protocol_document = (self.get(0, "protocol-catalog", empty_protocol_document())
-                             if action in {"generate", "review", "simulate"} else None)
+        from automation.device_profiles import DeviceProfileCatalog
+        published_profiles = {profile.model_id: profile for profile in DeviceProfileCatalog.from_document(self.profiles(), strict=True).list_published()}
+        protocol_document = self.get(0, "protocol-catalog", empty_protocol_document())
         updated, response = operate(
             document, action, body, protocol_document=protocol_document,
             reviewer=f"user:{int(user)}" if action == "review" else None,
+            profiles=published_profiles,
         )
         if updated["revision"] != document["revision"]:
             self.put(user, "generated-case-drafts", updated)

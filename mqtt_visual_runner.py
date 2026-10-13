@@ -172,14 +172,21 @@ class Handler(BaseHTTPRequestHandler):
             return
         if parsed.path == "/api/presets":
             cases = list_cases()
-            safe_batch = [item["id"] for item in cases if item["defaultSelected"]]
-            self.write_json({"presets": COMMAND_PRESETS, "safeBatch": safe_batch, "cases": cases})
+            from automation.feature_execution import decorate_cases
+            from automation.protocol_catalog_service import local_api
+            model_id = parse_qs(parsed.query).get("modelId", [""])[0]
+            presets, cases = decorate_cases(local_api("list"), model_id, "mqtt", COMMAND_PRESETS, cases)
+            safe_batch = [item["id"] for item in cases if item["defaultSelected"] and not item.get("needsProtocolReview")]
+            self.write_json({"presets": presets, "safeBatch": safe_batch, "cases": cases})
             return
         if parsed.path == "/api/ble/presets":
             presets = BLE_PRESETS
             model_id = parse_qs(parsed.query).get("modelId", ["002"])[0]
             cases = list_ble_cases(model_id)
-            safe_batch = [item["id"] for item in cases if item["defaultSelected"] and item["direction"] != "event"]
+            from automation.feature_execution import decorate_cases
+            from automation.protocol_catalog_service import local_api
+            presets, cases = decorate_cases(local_api("list"), model_id, "ble", presets, cases)
+            safe_batch = [item["id"] for item in cases if item["defaultSelected"] and item["direction"] != "event" and not item.get("needsProtocolReview")]
             self.write_json({
                 "presets": presets,
                 "safeBatch": safe_batch,
@@ -202,7 +209,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             body = self.read_json()
             if self.path == "/api/build":
-                message = build_message(body)
+                from automation.mqtt_service import build_published_message
+                message = build_published_message(body)
                 self.write_json({"ok": True, "topic": message.topic, "payload": message.payload, "json": message.json()})
                 return
             if self.path == "/api/ble/build":

@@ -2978,8 +2978,26 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
 .protocol-feature-list { list-style: none; margin: 0; padding: 0; }
 .protocol-feature-row { min-height: 44px; padding: 9px 16px; }
 .protocol-feature-row strong { font-size: 13px; font-weight: 400; }
+.protocol-feature-title { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+.protocol-feature-category { border: 1px solid var(--line); border-radius: 999px; padding: 2px 7px; color: var(--muted); font-size: 11px; white-space: nowrap; }
 .protocol-feature-row .management-actions { justify-content: flex-start; }
 .protocol-feature-row .management-actions button { white-space: nowrap; }
+.protocol-feature-edit-form > header { position: relative; padding-right: 64px; }
+.protocol-feature-edit-form > header .dialog-close { position: fixed; z-index: 2; top: max(18px, calc((100vh - min(88vh, 920px)) / 2 + 12px)); right: max(18px, calc((100vw - min(1040px, 100vw - 32px)) / 2 + 12px)); }
+.protocol-feature-edit-fields > label:has(#protocolFeatureLabel), .protocol-feature-edit-fields > #protocolFeatureReview,
+.protocol-feature-edit-fields > .protocol-ble-frame-preview { grid-column: 1 / -1; }
+.protocol-feature-edit-fields > .protocol-ble-frame-preview[hidden] { display: none !important; }
+.protocol-feature-review { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.protocol-feature-review-diff { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.protocol-feature-review-data { grid-column: 1 / -1; }
+.protocol-feature-review-data > summary { cursor: pointer; color: var(--muted); }
+.protocol-feature-review pre, .protocol-ble-frame-preview pre { max-height: 260px; overflow: auto; padding: 10px; border: 1px solid var(--line); border-radius: 7px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.protocol-feature-confirm { display: flex !important; grid-template-columns: auto 1fr; align-items: center; }
+.protocol-ble-frame-preview { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.protocol-ble-frame-preview > h3 { grid-column: 1 / -1; margin: 0; }
+.protocol-ble-frame-preview > div { min-width: 0; }
+.protocol-ble-frame-preview small { color: var(--muted); }
+@media (max-width: 680px) { .protocol-feature-review-diff, .protocol-ble-frame-preview { grid-template-columns: minmax(0, 1fr); } }
 .protocol-draft-features { margin-top: 18px; }
 .protocol-draft-features h3 { margin: 0 28px 8px; font-size: 15px; }
 .protocol-feature-list-head #modelProtocolEditFeatures { min-height: 32px; padding: 5px 10px; white-space: nowrap; }

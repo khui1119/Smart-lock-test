@@ -66,6 +66,8 @@ def execute_job(job: dict, local_url: str, local_token: str, report_root: Path, 
                 snapshot.save(profile_path)
             if job.get("path") == "/api/ble/run" and isinstance(context.get("bleCases"), dict):
                 request_body["_cloudCustomCaseCatalog"] = context["bleCases"]
+                if isinstance(context.get("protocolCatalog"), dict):
+                    request_body["_cloudProtocolCatalog"] = context["protocolCatalog"]
         status, body = request_json(local_url + job["path"], request_body if job["method"] == "POST" else None,
                                     executor_token=local_token, timeout=3600)
         files = []

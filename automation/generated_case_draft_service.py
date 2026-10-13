@@ -149,9 +149,13 @@ def _validate_local_model(model_id: str) -> None:
         raise CatalogError("型号必须是已发布型号")
 
 
-def _validate_review(draft: dict[str, Any], protocol_document: dict[str, Any] | None) -> None:
+def _validate_review(draft: dict[str, Any], protocol_document: dict[str, Any] | None, profiles=None) -> None:
     if protocol_document is None:
         raise CatalogError("审核时必须校验已发布协议版本")
+    from automation.linked_case_review import is_linked, validate_links
+    if is_linked(draft):
+        validate_links(draft, protocol_document, profiles)
+        return
     try:
         protocol = ProtocolCatalog.from_dict(protocol_document.get("catalog"))
     except (AttributeError, TypeError) as exc:
@@ -175,13 +179,18 @@ def _validate_review(draft: dict[str, Any], protocol_document: dict[str, Any] | 
         raise CatalogError("流程审核需要明确的失败策略和超时策略")
 
 
-def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, protocol_document: dict[str, Any] | None = None, reviewer: str | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
+def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, protocol_document: dict[str, Any] | None = None, reviewer: str | None = None, profiles=None) -> tuple[dict[str, Any], dict[str, Any]]:
     document = normalize_document(document)
     if action == "list":
-        return document, {"ok": True, **document}
+        from automation.linked_case_review import review_state
+        return document, {"ok": True, **document, "drafts": [review_state(draft, protocol_document, profiles) for draft in document["drafts"]]}
     if action == "simulate":
         if protocol_document is None:
             raise CatalogError("缺少协议目录，无法模拟")
+        from automation.linked_case_review import is_linked, simulate_linked_case
+        selected = next((draft for draft in document["drafts"] if draft["caseId"] == body.get("caseId") and draft["modelId"] == body.get("modelId")), None)
+        if selected and is_linked(selected):
+            return document, simulate_linked_case(selected, protocol_document, profiles, body.get("mockReply"), body.get("mockVariables"))
         from automation.generated_case_execution import simulate_generated_case
         return document, simulate_generated_case(
             protocol_document, document,
@@ -213,6 +222,8 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, prot
         if not isinstance(raw_draft, dict) or _REVIEW_FIELDS.intersection(raw_draft):
             raise CatalogError("审核元数据由服务端管理，不能随草稿提交")
         updated = _draft(raw_draft)
+        updated.pop("reviewRequired", None)
+        updated.pop("blockedReason", None)
         index = next((index for index, item in enumerate(drafts)
                       if (item.get("modelId", ""), item["caseId"]) == (updated["modelId"], updated["caseId"])), None)
         assigning_legacy = False
@@ -221,7 +232,12 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, prot
                           if not item.get("modelId") and item["caseId"] == updated["caseId"]), None)
             assigning_legacy = index is not None
         if index is None:
-            raise CatalogError("用例草稿不存在；请先从已发布协议生成")
+            from automation.linked_case_review import is_linked, validate_links
+            if not is_linked(updated):
+                raise CatalogError("用例草稿不存在；请先从已发布协议生成")
+            validate_links(updated, protocol_document, profiles)
+            drafts.append(updated)
+            index = len(drafts) - 1
         if any(drafts[index][key] != updated[key] for key in _IDENTITY if key != "modelId") or (
             drafts[index].get("modelId", "") != updated.get("modelId", "") and not assigning_legacy
         ):
@@ -241,7 +257,7 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, prot
         actor = str(reviewer or "").strip()
         if not actor:
             raise CatalogError("缺少服务端审核人身份")
-        _validate_review(drafts[index], protocol_document)
+        _validate_review(drafts[index], protocol_document, profiles)
         drafts[index] = {
             **drafts[index],
             _REVIEW_FIELD: {
@@ -270,7 +286,7 @@ def local_api(action: str, body: dict[str, Any] | None = None, *, path: Path = D
             document = empty_document()
         except (OSError, ValueError) as exc:
             raise CatalogError(f"用例草稿目录读取失败：{exc}") from exc
-        if action in {"generate", "review", "simulate"} and protocol_document is None:
+        if action in {"generate", "review", "simulate", "save", "list"} and protocol_document is None:
             from automation.protocol_catalog_service import local_api as protocol_api
             protocol_document = protocol_api("list")
         if action in {"generate", "simulate", "review"} and body and body.get("modelId"):
@@ -279,8 +295,10 @@ def local_api(action: str, body: dict[str, Any] | None = None, *, path: Path = D
             raw_draft = body["draft"]
             if raw_draft.get("modelId"):
                 _validate_local_model(str(raw_draft["modelId"]))
+        from automation.device_profiles import load_device_profile_catalog
+        profiles = {profile.model_id: profile for profile in load_device_profile_catalog(strict=True).list_published()}
         updated, response = operate(document, action, body or {}, protocol_document=protocol_document,
-                                    reviewer="local" if action == "review" else None)
+                                    reviewer="local" if action == "review" else None, profiles=profiles)
         if updated["revision"] != document["revision"]:
             path.parent.mkdir(parents=True, exist_ok=True)
             temporary = path.with_suffix(".tmp")

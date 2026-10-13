@@ -5,6 +5,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def test_protocol_link_domain_and_dialog_regressions():
+    import subprocess
+
+    for path in ("web/case-protocol-links.test.mjs", "web/case-protocol-links-ui.test.mjs"):
+        result = subprocess.run(["node", path], cwd=ROOT, text=True, encoding="utf-8", capture_output=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_case_management_tree_is_model_scoped_and_keeps_legacy_entry():
     html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
     script = (ROOT / "web" / "case-management.mjs").read_text(encoding="utf-8")

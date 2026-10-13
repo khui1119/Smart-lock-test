@@ -174,12 +174,16 @@ class ProtocolCatalog:
     published: tuple[PublishedProtocol, ...] = ()
     bindings: tuple[ProtocolBinding, ...] = ()
     protocol_types: tuple[dict[str, str], ...] = _BUILTIN_TYPES
+    feature_releases: tuple[dict[str, Any], ...] = ()
+    feature_selections: tuple[dict[str, Any], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {"drafts": [draft.to_dict() for draft in self.drafts],
                 "published": [item.to_dict() for item in self.published],
                 "bindings": [item.to_dict() for item in self.bindings],
-                "protocolTypes": [dict(item) for item in self.protocol_types]}
+                "protocolTypes": [dict(item) for item in self.protocol_types],
+                **({"featureReleases": list(self.feature_releases), "featureSelections": list(self.feature_selections)}
+                   if self.feature_releases or self.feature_selections else {})}
 
     @classmethod
     def from_dict(cls, value: dict[str, Any]) -> ProtocolCatalog:
@@ -215,7 +219,9 @@ class ProtocolCatalog:
         if any((binding.reference.transport, binding.reference.adapter_id, binding.reference.version) not in published_ids
                or binding.reference.kind != "published" for binding in bindings):
             raise CatalogError("型号绑定指向未发布协议")
-        return cls(drafts, published, bindings, protocol_types)
+        from automation.feature_revisions import normalize_releases
+        releases, selections = normalize_releases(value.get("featureReleases", []), value.get("featureSelections", []))
+        return cls(drafts, published, bindings, protocol_types, releases, selections)
 
     def add_type(self, type_id: str, display_name: str) -> ProtocolCatalog:
         item = {"id": _type_id(type_id), "displayName": _id(display_name, "protocolType.displayName")}
@@ -304,7 +310,7 @@ def save_feature_draft(catalog: ProtocolCatalog, *, profile: Any, source: dict[s
     allowed_keys = FEATURE_EDIT_KEYS if legacy_ble else expected_keys
     if not isinstance(definition, dict):
         raise CatalogError("单功能修订字段无效")
-    keys = set(definition) - {"operationVariants"}
+    keys = set(definition) - {"operationVariants", "featureLabel"}
     if (has_variants and (keys - allowed_keys or "supportStatus" not in keys)
             or not has_variants and keys != allowed_keys):
         raise CatalogError("单功能修订字段无效")
@@ -313,6 +319,10 @@ def save_feature_draft(catalog: ProtocolCatalog, *, profile: Any, source: dict[s
     if not isinstance(support, str) or support not in {"supported", "unsupported", "unknown"}:
         raise CatalogError("型号功能支持状态无效")
     cleaned: dict[str, Any] = {"supportStatus": support}
+    if "featureLabel" in definition:
+        if not isinstance(definition["featureLabel"], str):
+            raise CatalogError("功能名称必须是字符串")
+        cleaned["featureLabel"] = _id(definition["featureLabel"], "功能名称")
     if has_variants:
         cleaned["operationVariants"] = _clean_operation_variants(definition["operationVariants"], transport)
     for key in (("requestTopic", "responseTopic") if transport != "ble" or legacy_ble else ()):
@@ -562,7 +572,7 @@ def _mqtt_detail_errors(details: Any) -> list[str]:
 def validate_draft(catalog: ProtocolCatalog, draft_id: str) -> tuple[str, ...]:
     draft = _draft(catalog, draft_id)
     if draft.source_reference.startswith(FEATURE_EDIT_SOURCE_PREFIX) or "featureEditBase" in draft.fields:
-        return ("单功能内容修订仅供离线审核；逐功能内容尚未接入执行适配器，禁止发布。",)
+        return ("单功能草稿请从对应功能编辑器校验、审核和发布，不能作为整份协议版本发布。",)
     fields, evidence = draft.fields, draft.evidence
     errors = []
     for key, item in evidence.items():
@@ -659,7 +669,7 @@ def confirm_for_publication(catalog: ProtocolCatalog, draft_id: str, *, confirme
 def publish_draft(catalog: ProtocolCatalog, draft_id: str, *, confirmation_id: str) -> tuple[ProtocolCatalog, ProtocolReference]:
     draft = _draft(catalog, draft_id)
     if draft.source_reference.startswith(FEATURE_EDIT_SOURCE_PREFIX) or "featureEditBase" in draft.fields:
-        raise CatalogError("单功能内容修订仅供离线审核；逐功能内容尚未接入执行适配器，禁止发布。")
+        raise CatalogError("单功能草稿请从对应功能编辑器校验、审核和发布，不能作为整份协议版本发布。")
     if not confirmation_id or draft.confirmation_id != confirmation_id:
         raise CatalogError("缺少有效的发布确认")
     errors = validate_draft(catalog, draft_id)

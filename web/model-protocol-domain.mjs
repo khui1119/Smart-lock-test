@@ -75,6 +75,27 @@ export function modelProtocolFeatureRows(profile, transport, payload = {}, capab
   if (!isPublishedProfile(profile) || !transport) return [];
   const catalog = payload.catalog || payload;
   const builtins = payload.builtins || catalog.builtins || [];
+  const groups = new Map((payload.capabilityCatalog?.groups || []).map((item) => [item.id, item.label]));
+  const definitions = new Map(capabilityCatalog.map((item) => [item.id, item]));
+  const activeDefinition = (id, kind, adapterId, version) => {
+    const base = { kind, modelId: profile.modelId, transport, adapterId, version };
+    const selection = (catalog.featureSelections || []).find((item) => item.base && item.base.kind === base.kind
+      && item.base.modelId === base.modelId && item.base.transport === base.transport
+      && item.base.adapterId === base.adapterId && item.base.version === base.version && item.featureId === id);
+    return (catalog.featureReleases || []).find((item) => item.revisionId === selection?.revisionId
+      && item.featureId === id && item.base?.modelId === profile.modelId)?.definition || null;
+  };
+  const classification = (id, feature, definition) => {
+    const capability = definitions.get(id);
+    const groupId = capability?.groupId || feature?.groupId || feature?.categoryId || "";
+    const groupLabel = groups.get(groupId) || ({ device_info: "设备信息", network: "网络与配网", firmware_resource: "固件与资源",
+      device_recovery: "设备恢复", remote_control: "远程控制" })[groupId] || feature?.category || feature?.categoryLabel || "";
+    if (groupId === "configuration") return /(?:\.read|\.query|read|query)/i.test(id) ? "配置查询" : "配置修改";
+    if (groupId === "credentials") return "权限";
+    if (groupId === "events") return "事件";
+    if (groupId === "access_records") return "通行记录";
+    return groupLabel || definition?.category || "其他";
+  };
   const binding = (catalog.bindings || []).find((item) => item.modelId === profile.modelId
     && item.reference?.transport === transport);
   if (binding) {
@@ -87,23 +108,35 @@ export function modelProtocolFeatureRows(profile, transport, payload = {}, capab
       if (typeof id !== "string" || !id.trim()) return [];
       const status = binding.supportedFeatures?.[id] || "unknown";
       if (status === "unsupported") return [];
-      return [{ kind: "published", id, label: feature?.label || feature?.name || id,
+      const definition = activeDefinition(id, "published", protocol.adapterId, protocol.version);
+      const operationVariants = Array.isArray(definition?.operationVariants) ? definition.operationVariants : [];
+      return [{ kind: "published", id, label: definition?.featureLabel || feature?.label || feature?.name || id,
         source: protocol.metadata?.displayName || protocol.adapterId, transport,
-        version: protocol.version, adapterId: protocol.adapterId, status: ["supported", "unknown"].includes(status) ? status : "unknown" }];
+        version: protocol.version, adapterId: protocol.adapterId, status: ["supported", "unknown"].includes(status) ? status : "unknown",
+        category: classification(id, feature, definition), operationLabels: operationVariants.map((item) => item.label || item.id).filter(Boolean) }];
     });
   }
   const builtinEntry = modelProtocolRows(catalog, builtins, profile)
     .find(({ kind, item }) => kind === "builtin" && item.transport === transport);
   if (!builtinEntry) return [];
-  const definitions = new Map(capabilityCatalog.map((item) => [item.id, item]));
   return Object.entries(profile.capabilities || {}).flatMap(([id, value]) => {
     const definition = definitions.get(id);
     if (definition && definition.scope !== "shared" && definition.scope !== transport) return [];
     if (value === "unsupported") return [];
-    return [{ kind: "builtin", id, label: definition?.label || id, adapterId: builtinEntry.item.protocolId, version: "legacy",
+    const active = activeDefinition(id, "builtin", builtinEntry.item.protocolId, "legacy");
+    const operationVariants = Array.isArray(active?.operationVariants) ? active.operationVariants : [];
+    return [{ kind: "builtin", id, label: active?.featureLabel || definition?.label || id, adapterId: builtinEntry.item.protocolId, version: "legacy",
       source: "内置协议功能", transport,
-      status: !definition || !["supported", "unknown"].includes(value) ? "unknown" : value }];
+      status: !definition || !["supported", "unknown"].includes(value) ? "unknown" : value,
+      category: classification(id, definition, active), operationLabels: operationVariants.map((item) => item.label || item.id).filter(Boolean) }];
   });
+}
+
+export function sortModelProtocolFeatureRows(rows = []) {
+  const order = new Map([["配置查询", 0], ["配置修改", 1], ["权限", 2]]);
+  return rows.map((row, index) => ({ row, index }))
+    .sort((a, b) => (order.get(a.row.category) ?? 3) - (order.get(b.row.category) ?? 3) || a.index - b.index)
+    .map(({ row }) => row);
 }
 
 export function modelProtocolDraftRows(modelId, transport, drafts = []) {

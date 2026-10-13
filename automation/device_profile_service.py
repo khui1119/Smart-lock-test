@@ -483,8 +483,11 @@ def mqtt_case_eligibility(request: dict[str, Any], *, protocol_catalog_document:
             "reasons": ["型号已关联新的 MQTT 协议版本，但对应适配器尚未接入；未发送设备命令"
                         if "error" not in binding else "协议目录读取失败；未发送设备命令"],
         }
+    from automation.feature_execution import effective_profile
+    from automation.protocol_catalog_service import local_api
+    document = protocol_catalog_document if protocol_catalog_document is not None else local_api("list")
     decision = catalog.evaluate_required_capabilities(
-        resolution.profile,
+        effective_profile(document, resolution.profile, "mqtt"),
         required,
     )
     status = (
@@ -540,7 +543,16 @@ def run_mqtt_case_with_profile(
                                         custom_case_catalog=custom_case_catalog, profile_catalog=profile_catalog)
     if not eligibility["sendAllowed"]:
         return profile_blocked_result(eligibility)
-    result = execute_case(request)
+    from automation.feature_execution import prepare_mqtt, attach_revision_result
+    from automation.protocol_catalog_service import local_api
+    document = protocol_catalog_document if protocol_catalog_document is not None else local_api("list")
+    clean_request = {key: value for key, value in request.items() if key not in {"_publishedRequestTopic", "_publishedResponseTopic"}}
+    try:
+        effective_request, selected = prepare_mqtt(clean_request, document, eligibility["modelId"])
+    except ValueError as exc:
+        return {"ok": False, "sent": False, "status": "blocked", "error": str(exc), "received": [], "eligibility": eligibility}
+    result = execute_case(effective_request)
+    attach_revision_result(result, selected, effective_request, "mqtt")
     result["eligibility"] = eligibility
     result["profileEvidence"] = (
         eligibility.get("profileEvidence") or {}
