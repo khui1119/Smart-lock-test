@@ -852,7 +852,7 @@ export function createDeviceProfileManager({
       const featureStatus = document.createElement("span"); featureStatus.className = "management-status"; featureStatus.textContent = "待审核";
       const actions = document.createElement("div"); actions.className = "management-actions";
       const edit = document.createElement("button"); edit.type = "button"; edit.textContent = globalThis.SMARTLOCK_CLOUD?.role === "user" ? "查看草稿" : "编辑草稿";
-      edit.setAttribute("aria-label", `${edit.textContent} ${draft.source}`);
+      edit.setAttribute("aria-label", `${edit.textContent} ${draft.label || draft.source}`);
       edit.addEventListener("click", () => window.dispatchEvent(new CustomEvent("protocol-open-draft", { detail: { draftId: draft.draftId } })));
       actions.append(edit); row.append(title, source, featureStatus, actions); draftRoot.append(row);
     }

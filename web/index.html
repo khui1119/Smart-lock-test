@@ -1325,7 +1325,46 @@
             <label>协议类型<select id="protocolSourceTransport" required></select></label>
             <button type="button" id="protocolGoToModels">还没有型号？先去型号管理</button>
             <label id="protocolSourceFileLabel">选择协议文档（.md、.txt 或 .docx）<input id="protocolSourceFile" type="file" accept=".md,.txt,.docx,text/markdown,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" aria-describedby="protocolSourceStatus" /></label>
-            <div id="protocolManualSourceFields"><label>来源引用<input id="protocolSourceReference" maxlength="160" autocomplete="off" placeholder="如：文档名或章节" /></label><button type="button" id="protocolCreateDraftSubmit" class="primary">创建空白草稿</button></div>
+            <section id="protocolManualSourceFields" class="manual-protocol-form">
+              <p>来源：手工创建。字段可以留空并保存为待确认草稿；内容需补齐并明确勾选复核后，才能进入审核。</p>
+              <input id="protocolManualAdapterId" type="hidden" />
+              <label>协议名称<input id="protocolManualDisplayName" maxlength="80" autocomplete="off" placeholder="例如：智能门锁 MQTT 协议" /></label>
+              <label>协议版本<input id="protocolManualVersion" maxlength="40" autocomplete="off" placeholder="例如：v1" /></label>
+              <section id="protocolManualMqttFields" aria-label="MQTT 协议参数">
+                <h3>MQTT 默认 Topic</h3>
+                <label>命令请求 Topic<input id="protocolManualCommandRequestTopic" autocomplete="off" /></label>
+                <label>命令响应 Topic<input id="protocolManualCommandResponseTopic" autocomplete="off" /></label>
+                <fieldset><legend>事件请求 Topic</legend>
+                  <label>状态<select id="protocolManualEventRequestStatus"><option value="unknown">待确认</option><option value="confirmed">已确认</option><option value="not_applicable">无此 Topic / 不适用</option></select></label>
+                  <label>Topic<input id="protocolManualEventRequestTopic" autocomplete="off" /></label>
+                </fieldset>
+                <fieldset><legend>事件响应 Topic</legend>
+                  <label>状态<select id="protocolManualEventResponseStatus"><option value="unknown">待确认</option><option value="confirmed">已确认</option><option value="not_applicable">无此 Topic / 不适用</option></select></label>
+                  <label>Topic<input id="protocolManualEventResponseTopic" autocomplete="off" /></label>
+                </fieldset>
+              </section>
+              <section><header><h3>协议功能</h3><button id="protocolManualAddFeature" type="button">添加功能</button></header><div id="protocolManualFeatures"></div></section>
+              <template id="protocolManualFeatureTemplate">
+                <fieldset class="manual-protocol-feature">
+                  <legend>功能</legend>
+                  <button type="button" data-manual-remove-feature>移除功能</button>
+                  <label>功能 / 操作名称<input data-manual-label maxlength="100" autocomplete="off" /></label>
+                  <label><span data-manual-request-label>发送 JSON</span><textarea data-manual-request rows="5" spellcheck="false" placeholder="待确认；填写 JSON 对象"></textarea></label>
+                  <label><span data-manual-response-label>预期响应 JSON</span><textarea data-manual-response rows="5" spellcheck="false" placeholder="待确认；MQTT 应包含结果码，BLE 应包含状态码"></textarea></label>
+                  <label data-manual-result-meaning-field>结果码 / 状态码含义<input data-manual-result-meaning autocomplete="off" placeholder="待确认；按协议填写，不确定时留空" /></label>
+                  <div data-manual-mqtt-feature>
+                    <label>请求 Topic（可留空，使用默认）<input data-manual-request-topic autocomplete="off" /></label>
+                    <label>响应 Topic（可留空，使用默认）<input data-manual-response-topic autocomplete="off" /></label>
+                  </div>
+                </fieldset>
+              </template>
+              <label class="manual-protocol-confirm"><input id="protocolManualConfirmed" type="checkbox" />我已逐项核对名称、版本、Topic 和各功能的发送与预期响应</label>
+              <output id="protocolManualStatus" role="status" aria-live="polite"></output>
+              <button type="button" id="protocolCreateDraftSubmit" class="primary">创建协议草稿</button>
+              <button type="button" id="protocolManualSaveDraft" class="primary" hidden>保存草稿</button>
+              <button type="button" id="protocolManualEnterReview" hidden>进入审核</button>
+            </section>
+            <input id="protocolSourceReference" type="hidden" />
             <p id="protocolSourcePrivacy">本地服务离线提取文档；正文只传至本机服务用于本次解析，不保存原文。云端页面不提供文件导入。</p>
             <output id="protocolSourceStatus" role="status" aria-live="polite">未选择文档。</output>
             <details id="protocolLocalPreviewPanel" class="protocol-local-preview" hidden>

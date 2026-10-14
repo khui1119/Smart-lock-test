@@ -1,4 +1,6 @@
 import { modelProtocolRows, isPublishedProfile, protocolTargetForProfile, effectiveProtocolTypes } from "./model-protocol-domain.mjs";
+import { buildManualProtocolDraft, manualProtocolComplete, manualFeatureTopicInput } from "./manual-protocol-draft.mjs";
+import { addManualFeature as appendManualFeature, renderManualTransportForm as updateManualTransportForm } from "./manual-protocol-form.mjs";
 const byId = (id) => document.getElementById(id);
 const FIELD_KEYS = ["adapterId", "transport", "displayName", "version", "requestSchema", "responseSchema"];
 const FIELD_LABELS = {
@@ -252,10 +254,10 @@ function renderLists() {
       transport.textContent = fields.transport || "传输未定";
       status.textContent = "待审核";
       button.textContent = readOnly ? "查看草稿" : "编辑草稿";
+      button.setAttribute("aria-label", `${button.textContent} ${fields.displayName || "未命名协议"}`);
       button.addEventListener("click", () => {
         if (readOnly) { showProtocolDetail(kind, item); return; }
-        selectDraft(item.draftId);
-        byId("protocolEditorDialog").showModal();
+        openDraft(item.draftId);
       });
     } else {
       title.textContent = item.metadata?.displayName || "已发布协议";
@@ -323,8 +325,7 @@ window.addEventListener("protocol-open-draft", (event) => {
   if (!draft) return;
   if (draft.fields?.featureEditBase || String(draft.sourceReference || "").startsWith("feature-edit:")) return;
   if (readOnly) { showProtocolDetail("draft", draft); return; }
-  selectDraft(draft.draftId);
-  byId("protocolEditorDialog").showModal();
+  openDraft(draft.draftId);
 });
 window.addEventListener("model-protocol-refresh", () => void loadCatalog());
 window.addEventListener("profile-catalog-changed", () => void loadCatalog());
@@ -518,6 +519,59 @@ function selectDraft(draftId) {
   setStatus(byId("protocolEditorMessage"), state.confirmationId ? "草稿已确认；发布前请重新校验。" : "正在编辑草稿。", "info");
 }
 
+function openDraft(draftId) {
+  const draft = state.catalog.drafts.find((item) => item.draftId === draftId);
+  if (!draft) return;
+  if (draft.fields?.manualEntry) {
+    loadManualDraft(draft);
+    byId("protocolSourceDialog").showModal();
+    return;
+  }
+  selectDraft(draftId);
+  byId("protocolEditorDialog").showModal();
+}
+
+function loadManualDraft(draft) {
+  importIntoDraftId = draft.draftId;
+  byId("protocolSourceTitle").textContent = "编辑手工协议草稿";
+  byId("protocolSourceFileLabel").hidden = true;
+  byId("protocolManualSourceFields").hidden = false;
+  byId("protocolManualSaveDraft").hidden = false;
+  byId("protocolManualEnterReview").hidden = false;
+  byId("protocolCreateDraftSubmit").hidden = true;
+  byId("protocolSourcePrivacy").hidden = true;
+  byId("protocolSourceStatus").hidden = true;
+  byId("protocolSourceModel").value = draft.targetModelId || "";
+  byId("protocolSourceTransport").value = draft.fields.transport || "";
+  byId("protocolManualAdapterId").value = draft.fields.adapterId || "";
+  byId("protocolManualDisplayName").value = draft.fields.displayName || "";
+  byId("protocolManualVersion").value = draft.fields.version || "";
+  const topics = draft.fields.mqttDetails?.topics || {};
+  for (const key of ["commandRequest", "commandResponse"]) byId(`protocolManual${key[0].toUpperCase()}${key.slice(1)}Topic`).value = topics[key]?.value || "";
+  for (const key of ["eventRequest", "eventResponse"]) {
+    byId(`protocolManual${key[0].toUpperCase()}${key.slice(1)}Status`).value = topics[key]?.status || "unknown";
+    byId(`protocolManual${key[0].toUpperCase()}${key.slice(1)}Topic`).value = topics[key]?.value || "";
+  }
+  byId("protocolManualFeatures").replaceChildren();
+  for (const feature of draft.fields.features || []) {
+    const operation = feature.operationVariants?.[0] || feature;
+    const row = addManualFeature();
+    row.dataset.manualFeatureId = feature.id || "";
+    row.dataset.manualOperationId = operation.id || "";
+    row.querySelector("[data-manual-label]").value = operation.label || feature.label || "";
+    row.querySelector("[data-manual-request]").value = operation.request && typeof operation.request === "object" ? JSON.stringify(operation.request, null, 2) : "";
+    row.querySelector("[data-manual-response]").value = operation.expectedResponse && typeof operation.expectedResponse === "object" ? JSON.stringify(operation.expectedResponse, null, 2) : "";
+    const topicInputs = manualFeatureTopicInput(feature, operation);
+    row.querySelector("[data-manual-request-topic]").value = topicInputs.requestTopic;
+    row.querySelector("[data-manual-response-topic]").value = topicInputs.responseTopic;
+    row.querySelector("[data-manual-result-meaning]").value = operation.resultCodes?.[0]?.meaning || feature.resultCodes?.[0]?.meaning || draft.fields.mqttDetails?.resultCodes?.find((item) => item.scope === feature.id)?.meaning || "";
+  }
+  if (!draft.fields.features?.length) addManualFeature();
+  byId("protocolManualConfirmed").checked = draft.fieldEvidence?.displayName?.status === "confirmed";
+  byId("protocolManualStatus").textContent = "正在编辑手工草稿；保存不会更改草稿 ID。";
+  renderManualTransportForm();
+}
+
 function editorValue() {
   let fields;
   try {
@@ -612,21 +666,117 @@ async function mutate(action, body) {
   }
 }
 
-async function createDraft(sourceReference) {
-  const reference = String(sourceReference || "").trim();
-  if (!reference) throw new Error("请填写来源引用");
-  const targetModelId = byId("protocolSourceModel").value;
+const randomStableId = () => globalThis.crypto?.randomUUID?.()
+  || `manual-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+
+function manualJson(text, label) {
+  if (!text.trim()) return null;
+  let value;
+  try { value = JSON.parse(text); }
+  catch (error) { throw new Error(`${label} JSON 无效：${error.message}`); }
+  if (!value || Array.isArray(value) || typeof value !== "object") throw new Error(`${label} 必须是 JSON 对象`);
+  return value;
+}
+
+function renderManualTransportForm() {
   const transport = byId("protocolSourceTransport").value;
-  if (!targetModelId) throw new Error("请先选择已发布型号；没有型号时，请先到型号管理新增并发布。");
-  if (!transport) throw new Error("请选择协议类型");
-  const fields = { adapterId: "", transport, displayName: "", version: "", requestSchema: {}, responseSchema: {} };
-  const fieldEvidence = Object.fromEntries(FIELD_KEYS.map((key) => [key, { status: "unknown", source: "" }]));
-  const result = await mutate("import", { targetModelId, sourceReference: reference, fields, fieldEvidence, examples: [] });
+  byId("protocolManualMqttFields").hidden = transport !== "mqtt";
+  updateManualTransportForm(byId("protocolManualFeatures"), transport);
+}
+
+function addManualFeature() {
+  const row = appendManualFeature(byId("protocolManualFeatureTemplate"), byId("protocolManualFeatures"), byId("protocolSourceTransport").value, randomStableId,
+    (feature) => { feature.remove(); byId("protocolManualConfirmed").checked = false; });
+  byId("protocolManualConfirmed").checked = false;
+  return row;
+}
+
+function resetManualProtocolForm() {
+  byId("protocolManualAdapterId").value = randomStableId();
+  byId("protocolManualDisplayName").value = "";
+  byId("protocolManualVersion").value = "";
+  byId("protocolManualCommandRequestTopic").value = "";
+  byId("protocolManualCommandResponseTopic").value = "";
+  byId("protocolManualEventRequestTopic").value = "";
+  byId("protocolManualEventResponseTopic").value = "";
+  byId("protocolManualEventRequestStatus").value = "unknown";
+  byId("protocolManualEventResponseStatus").value = "unknown";
+  byId("protocolManualConfirmed").checked = false;
+  byId("protocolManualFeatures").replaceChildren();
+  byId("protocolManualStatus").textContent = "";
+  addManualFeature();
+}
+
+function manualDraftInput() {
+  const transport = byId("protocolSourceTransport").value;
+  const functions = [...byId("protocolManualFeatures").children].map((row, index) => ({
+    featureId: row.dataset.manualFeatureId,
+    operationId: row.dataset.manualOperationId,
+    label: row.querySelector("[data-manual-label]").value.trim(),
+    request: manualJson(row.querySelector("[data-manual-request]").value, `功能 ${index + 1} 发送`),
+    expectedResponse: manualJson(row.querySelector("[data-manual-response]").value, `功能 ${index + 1} 预期响应`),
+    ...(transport === "mqtt" ? {
+      requestTopic: row.querySelector("[data-manual-request-topic]").value.trim(),
+      responseTopic: row.querySelector("[data-manual-response-topic]").value.trim(),
+    } : {}),
+    resultCodeMeaning: row.querySelector("[data-manual-result-meaning]").value.trim(),
+  }));
+  return {
+    modelId: byId("protocolSourceModel").value,
+    transport,
+    displayName: byId("protocolManualDisplayName").value.trim(),
+    version: byId("protocolManualVersion").value.trim(),
+    adapterId: byId("protocolManualAdapterId").value,
+    confirmed: byId("protocolManualConfirmed").checked,
+    topics: transport === "mqtt" ? {
+      commandRequest: byId("protocolManualCommandRequestTopic").value.trim(),
+      commandResponse: byId("protocolManualCommandResponseTopic").value.trim(),
+      eventRequest: { status: byId("protocolManualEventRequestStatus").value, value: byId("protocolManualEventRequestTopic").value.trim() },
+      eventResponse: { status: byId("protocolManualEventResponseStatus").value, value: byId("protocolManualEventResponseTopic").value.trim() },
+    } : {},
+    functions,
+  };
+}
+
+async function createDraft(input) {
+  if (!input.modelId) throw new Error("请先选择已发布型号；没有型号时，请先到型号管理新增并发布。");
+  if (!input.transport) throw new Error("请选择协议类型");
+  const payload = buildManualProtocolDraft(input);
+  const result = await mutate("import", payload);
   state.selectedDraftId = result.draftId;
-  renderLists(); selectDraft(result.draftId);
-  if (byId("protocolSourceDialog").open) byId("protocolSourceDialog").close();
-  byId("protocolEditorDialog").showModal();
-  setStatus(byId("protocolEditorMessage"), "已创建空白草稿。未从文档提取或推测协议字段。", "info");
+  renderLists();
+  loadManualDraft(state.catalog.drafts.find((item) => item.draftId === result.draftId));
+  byId("protocolManualStatus").textContent = input.confirmed && manualProtocolComplete(input)
+    ? "手工填写内容已标记为已确认；仍需进入审核、离线校验并发布。"
+    : "手工协议草稿已创建；未明确确认或内容不完整的字段仍待核对。";
+}
+
+async function saveManualDraft() {
+  if (!importIntoDraftId) return false;
+  try {
+    const input = manualDraftInput();
+    if (!input.modelId) throw new Error("请选择所属型号");
+    if (!input.transport) throw new Error("请选择协议类型");
+    const payload = buildManualProtocolDraft(input);
+    await mutate("edit", { draftId: importIntoDraftId, ...payload });
+    renderLists();
+    loadManualDraft(state.catalog.drafts.find((item) => item.draftId === importIntoDraftId));
+    byId("protocolManualStatus").textContent = "草稿已保存；草稿 ID 保持不变。可以继续编辑或进入审核。";
+    return true;
+  } catch (error) { setStatus(byId("protocolManualStatus"), error.message, "error"); return false; }
+}
+
+function enterManualDraftReview() {
+  if (!importIntoDraftId) return;
+  const draftId = importIntoDraftId;
+  void (async () => {
+    if (!await saveManualDraft()) return;
+    const draft = state.catalog.drafts.find((item) => item.draftId === draftId);
+    if (!draft) return;
+    byId("protocolSourceDialog").close();
+    selectDraft(draftId);
+    byId("protocolEditorDialog").showModal();
+  })();
 }
 
 function importErrorMessage(error) {
@@ -794,7 +944,7 @@ byId("protocolImportButton").disabled = true;
 byId("protocolCreateDraft").disabled = true;
 byId("protocolSourceFile").disabled = true;
 byId("protocolSourceReference").disabled = readOnly;
-byId("protocolSourceTransport").addEventListener("change", renderModelOptions);
+byId("protocolSourceTransport").addEventListener("change", () => { renderModelOptions(); renderManualTransportForm(); });
 byId("protocolGoToModels").addEventListener("click", () => {
   byId("protocolSourceDialog").close();
   window.DEVICE_TEST_SET_WORKSPACE?.("model-management");
@@ -809,6 +959,8 @@ byId("protocolImportButton").addEventListener("click", () => {
   byId("protocolSourceTitle").textContent = "导入协议文档";
   byId("protocolSourceFileLabel").hidden = false;
   byId("protocolManualSourceFields").hidden = true;
+  byId("protocolSourcePrivacy").hidden = false;
+  byId("protocolSourceStatus").hidden = false;
   byId("protocolSourceDialog").showModal();
   byId("protocolSourceModel").value = protocolTargetForProfile(selected, sharedMode);
   if (selectedTransport && [...byId("protocolSourceTransport").options].some((option) => option.value === selectedTransport)) byId("protocolSourceTransport").value = selectedTransport;
@@ -823,6 +975,8 @@ byId("protocolImportIntoDraft").addEventListener("click", () => {
   byId("protocolSourceTitle").textContent = "导入文档到当前草稿";
   byId("protocolSourceFileLabel").hidden = false;
   byId("protocolManualSourceFields").hidden = true;
+  byId("protocolSourcePrivacy").hidden = false;
+  byId("protocolSourceStatus").hidden = false;
   byId("protocolSourceDialog").showModal();
   byId("protocolSourceModel").value = draft.targetModelId || "";
   byId("protocolSourceTransport").value = draft.fields.transport || "";
@@ -834,13 +988,20 @@ byId("protocolCreateDraft").addEventListener("click", () => {
   const selected = state.models.find((item) => item.modelId === selectedModelId);
   if (!isPublishedProfile(selected)) return;
   byId("protocolSourceTitle").textContent = "新建协议草稿";
+  byId("protocolManualSaveDraft").hidden = true;
+  byId("protocolManualEnterReview").hidden = true;
+  byId("protocolCreateDraftSubmit").hidden = false;
   byId("protocolSourceFileLabel").hidden = true;
   byId("protocolManualSourceFields").hidden = false;
+  byId("protocolSourcePrivacy").hidden = true;
+  byId("protocolSourceStatus").hidden = true;
+  byId("protocolLocalPreviewPanel").hidden = true;
   byId("protocolSourceDialog").showModal();
   byId("protocolSourceModel").value = protocolTargetForProfile(selected, sharedMode);
   if (selectedTransport && [...byId("protocolSourceTransport").options].some((option) => option.value === selectedTransport)) byId("protocolSourceTransport").value = selectedTransport;
   renderModelOptions();
-  byId("protocolSourceReference").focus();
+  resetManualProtocolForm();
+  byId("protocolManualDisplayName").focus();
 });
 window.addEventListener("protocol-create-for-model", async (event) => {
   window.DEVICE_TEST_SET_WORKSPACE?.("protocol-management");
@@ -851,9 +1012,17 @@ window.addEventListener("protocol-create-for-model", async (event) => {
   byId("protocolCreateDraft").click();
 });
 byId("protocolCreateDraftSubmit").addEventListener("click", async () => {
-  try { await createDraft(byId("protocolSourceReference").value || "手工创建"); }
-  catch (error) { setStatus(byId("protocolSourceStatus"), importErrorMessage(error), "error"); }
+  try {
+    const input = manualDraftInput();
+    await createDraft(input);
+  } catch (error) { setStatus(byId("protocolManualStatus"), importErrorMessage(error), "error"); }
 });
+byId("protocolManualSaveDraft").addEventListener("click", saveManualDraft);
+byId("protocolManualEnterReview").addEventListener("click", enterManualDraftReview);
+for (const type of ["input", "change"]) byId("protocolManualSourceFields").addEventListener(type, (event) => {
+  if (event.target.id !== "protocolManualConfirmed") byId("protocolManualConfirmed").checked = false;
+});
+byId("protocolManualAddFeature").addEventListener("click", addManualFeature);
 byId("protocolSourceFile").addEventListener("change", (event) => readSourceFile(event.target.files?.[0]));
 byId("protocolEditorForm").addEventListener("submit", saveDraft);
 byId("protocolEditorForm").addEventListener("input", onEditorChange);
