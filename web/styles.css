@@ -2924,7 +2924,7 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
 .manual-protocol-feature > button[data-manual-remove-feature] { position: absolute; top: 6px; right: 8px; }
 .manual-protocol-feature textarea { width: 100%; font-family: ui-monospace, Consolas, monospace; }
 .manual-protocol-confirm { display: flex; align-items: flex-start; gap: 8px; }
-.manual-protocol-confirm input { flex: 0 0 auto; margin-top: 3px; }
+.manual-protocol-confirm input[type="checkbox"] { flex: 0 0 18px; width: 18px; height: 18px; min-height: 0; padding: 0; margin: 3px 0 0; }
 #protocolSourceDialog #protocolSourcePrivacy,
 #protocolSourceDialog #protocolSourceStatus { color: var(--muted); }
 #protocolManagementWorkspace .protocol-list { margin: 0; padding: 0; list-style: none; }
