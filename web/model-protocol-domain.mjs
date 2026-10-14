@@ -52,6 +52,18 @@ export function isPublishedProfile(profile) {
   ));
 }
 
+export function filterModelNavigationGroups(groups, query = "", catalog = {}, builtins = []) {
+  const keyword = query.trim().toLocaleLowerCase();
+  if (!keyword) return groups;
+  return groups.map((group) => ({ ...group, entries: group.entries.filter((entry) => {
+    const protocols = modelProtocolRows(catalog, builtins, entry.published || entry.editable)
+      .filter(({ item }) => (item.transport || item.fields?.transport) === group.id)
+      .flatMap(({ item }) => [item.metadata?.displayName, item.displayName, item.fields?.displayName, item.adapterId]);
+    return [group.id, group.displayName, entry.modelId, entry.editable?.displayName, entry.published?.displayName, ...protocols]
+      .filter(Boolean).join(" ").toLocaleLowerCase().includes(keyword);
+  }) })).filter((group) => group.entries.length);
+}
+
 export function canCreateProtocolForProfile(profile) {
   return isPublishedProfile(profile);
 }
