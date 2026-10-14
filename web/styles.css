@@ -1028,7 +1028,7 @@ span {
   gap: 8px;
 }
 
-.protocol-link-step-identity select:first-child {
+.protocol-link-step-identity > .searchable-select {
   flex: 1 1 auto;
   min-width: 0;
 }
@@ -1040,6 +1040,107 @@ span {
 
 .protocol-link-step-controls button {
   flex: 0 0 auto;
+}
+
+.searchable-select {
+  position: relative;
+  min-width: 0;
+  font: inherit;
+}
+
+.searchable-select-native[hidden] {
+  display: none !important;
+}
+
+.searchable-select-toggle {
+  display: block;
+  width: 100%;
+  min-height: 36px;
+  padding: 7px 30px 7px 10px;
+  border: 1px solid var(--border, #aaa);
+  border-radius: 6px;
+  background: var(--surface, #fff);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.searchable-select-toggle::after {
+  content: "▾";
+  position: absolute;
+  right: 10px;
+  top: 8px;
+}
+
+.searchable-select-toggle:disabled {
+  cursor: not-allowed;
+  opacity: .6;
+}
+
+.searchable-select-panel {
+  z-index: 10000;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--border, #aaa);
+  border-radius: 6px;
+  background: var(--surface, #fff);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 20%);
+  overflow: hidden;
+}
+
+.searchable-select-panel[hidden] {
+  display: none;
+}
+
+.searchable-select-search {
+  flex: 0 0 auto;
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid var(--border, #aaa);
+  border-radius: 5px;
+  font: inherit;
+}
+
+.searchable-select-results {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  overflow: auto;
+}
+
+.searchable-select-option {
+  flex: 0 0 auto;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.searchable-select-option:hover,
+.searchable-select-option[data-active] {
+  background: var(--hover, #eee);
+}
+
+.searchable-select-empty {
+  padding: 8px 9px;
+  color: var(--muted, #666);
+}
+
+.builtin-case-dialog .protocol-link-operation-chooser .searchable-select {
+  width: 100%;
 }
 
 .generated-case-draft-actions {

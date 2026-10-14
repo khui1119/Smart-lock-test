@@ -1,6 +1,7 @@
 import { isCaseHidden } from "./case-ownership.mjs";
 import { effectiveProtocolTypes } from "./model-protocol-domain.mjs";
 import { createProtocolLinkStep, createProtocolLinkedDraft, operationForBuiltinCase, protocolOperations } from "./case-protocol-links.mjs";
+import { createSearchableSelect } from "./searchable-protocol-select.mjs";
 const byId = (id) => document.getElementById(id);
 let transport = "mqtt";
 let rows = [];
@@ -105,6 +106,8 @@ function renderLinkSteps(editor) {
     if (matchingCandidate) operationSelect.value = JSON.stringify([matchingCandidate.feature.id, matchingCandidate.operation.id]);
     else operationSelect.value = "";
     operationSelect.disabled = !editor.state.featuresLoaded;
+    const operationPicker = createSearchableSelect(operationSelect, { label: `步骤 ${index + 1} 协议操作`,
+      onChange: () => list.children[index]?.querySelector("[data-search-select-toggle]")?.focus() });
     operationSelect.addEventListener("change", () => {
       try {
         captureLinkStepEditors(editor, index);
@@ -136,7 +139,7 @@ function renderLinkSteps(editor) {
     const expected = document.createElement("textarea"); expected.rows = 5; expected.spellcheck = false;
     expected.dataset.linkStepExpected = ""; expected.setAttribute("aria-label", `步骤 ${index + 1} 预期返回 JSON`);
     expected.value = JSON.stringify(step.expectedResponse, null, 2); expectedLabel.append(expected);
-    identity.append(operationSelect, phase);
+    identity.append(operationPicker.element, phase);
     const snapshot = document.createElement("details");
     addTextNode(snapshot, "summary", "查看已发布协议原始收发快照");
     addTextNode(snapshot, "pre", JSON.stringify({ featureId: step.protocolLink.featureId, operationId: step.protocolLink.operationId,
@@ -216,6 +219,9 @@ async function loadLinkFeatures(editor) {
   const current = () => editor.state === state;
   const featureSelect = editor.querySelector("[data-link-feature]");
   featureSelect.replaceChildren(new Option("正在读取已生效协议…", ""));
+  featureSelect.disabled = true;
+  editor.state.featurePicker?.sync();
+  editor.state.operationPicker?.sync();
   populateLinkOperations(editor);
   editor.querySelector("[data-builtin-link-summary]").textContent = "";
   editor.querySelector("[data-link-receive]").hidden = true;
@@ -227,8 +233,10 @@ async function loadLinkFeatures(editor) {
     editor.state.features = (payload.features || []).filter((feature) => feature.definition?.supportStatus === "supported")
       .map((feature) => ({ ...feature, transport: targetTransport }));
     state.featuresLoaded = true;
+    featureSelect.disabled = false;
     featureSelect.replaceChildren(new Option(editor.state.features.length ? "选择已发布协议功能" : "没有已确认支持的操作", ""));
     for (const feature of editor.state.features) featureSelect.add(new Option(feature.label || feature.id, feature.id));
+    editor.state.featurePicker?.sync();
     populateLinkOperations(editor);
     renderLinkSteps(editor);
     editor.querySelector("[data-link-status]").textContent = "";
@@ -326,6 +334,10 @@ async function loadLinkFeatures(editor) {
   } catch (error) {
     if (!current()) return;
     featureSelect.replaceChildren(new Option("读取已生效协议失败", ""));
+    featureSelect.disabled = true;
+    editor.querySelector("[data-link-operation]").disabled = true;
+    editor.state.featurePicker?.sync();
+    editor.state.operationPicker?.sync();
     editor.state.steps = state.draft?.workflowSteps ? jsonCopy(state.draft.workflowSteps) : [];
     renderLinkSteps(editor);
     if (state.builtinCase) editor.querySelector("[data-builtin-link-summary]").textContent = `${targetTransport.toUpperCase()} · 型号 ${targetModel} · 原内置来源；当前协议操作待关联。`;
@@ -337,6 +349,8 @@ async function loadLinkFeatures(editor) {
 }
 
 function renderSelectedLinkOperation(editor) {
+  editor.state.featurePicker?.sync();
+  editor.state.operationPicker?.sync();
   const operationSelect = editor.querySelector("[data-link-operation]");
   const preview = editor.querySelector("[data-link-operation-preview]");
   const operation = editor.state.operations.find((item) => item.id === operationSelect.value);
@@ -352,6 +366,7 @@ function populateLinkOperations(editor) {
   operationSelect.replaceChildren(new Option(feature ? "选择具体操作" : "先选择协议功能", ""));
   editor.state.operations = feature ? protocolOperations(feature) : [];
   for (const operation of editor.state.operations) operationSelect.add(new Option(operation.label || operation.id, operation.id));
+  operationSelect.disabled = !editor.state.featuresLoaded;
   renderSelectedLinkOperation(editor);
 }
 
@@ -363,6 +378,8 @@ function mountProtocolLinkEditor(dialog, { draft = null, title = "", context } =
   if (!draft && context?.builtinCase?.id) draft = generatedDrafts.find((item) => item.sourceCaseId === context.builtinCase.id
     && item.modelId === (context.modelId || modelId) && String(item.transport || "").toLowerCase() === (context.transport || transport));
   let editor = dialog.querySelector("[data-case-protocol-link-editor]");
+  let featurePicker;
+  let operationPicker;
   if (!editor) {
     editor = document.createElement("section");
     editor.className = "generated-case-draft-card";
@@ -371,6 +388,10 @@ function mountProtocolLinkEditor(dialog, { draft = null, title = "", context } =
     const builtinSummary = addTextNode(editor, "p", "", "builtin-protocol-summary"); builtinSummary.dataset.builtinLinkSummary = "";
     const feature = document.createElement("select"); feature.dataset.linkFeature = ""; feature.setAttribute("aria-label", "协议功能");
     const operation = document.createElement("select"); operation.dataset.linkOperation = ""; operation.setAttribute("aria-label", "协议操作");
+    featurePicker = createSearchableSelect(feature, { label: "协议功能" });
+    operationPicker = createSearchableSelect(operation, { label: "协议操作" });
+    editor._featurePicker = featurePicker;
+    editor._operationPicker = operationPicker;
     const addOperation = document.createElement("details"); addOperation.dataset.linkAddDetails = "";
     addTextNode(addOperation, "summary", "添加协议操作");
     const chooser = document.createElement("div"); chooser.className = "protocol-link-operation-chooser";
@@ -390,13 +411,13 @@ function mountProtocolLinkEditor(dialog, { draft = null, title = "", context } =
     const mockVariables = document.createElement("textarea"); mockVariables.rows = 3; mockVariables.value = "{}"; mockVariables.dataset.linkMockVariables = ""; varsLabel.append(mockVariables);
     const simulate = document.createElement("button"); simulate.type = "button"; simulate.textContent = "离线模拟"; simulate.dataset.linkSimulate = "";
     const status = addTextNode(editor, "output", ""); status.dataset.linkStatus = "";
-    chooser.append(feature, operation, phase, preview, add);
+    chooser.append(featurePicker.element, operationPicker.element, phase, preview, add);
     addOperation.append(chooser);
     const simulation = document.createElement("details"); simulation.dataset.linkSimulation = "";
     addTextNode(simulation, "summary", "离线模拟"); simulation.append(mockLabel, varsLabel, simulate);
     editor.append(builtinSummary, list, receive, status, addOperation, actions, simulation);
     actions.append(save, review);
-    feature.addEventListener("change", () => populateLinkOperations(editor));
+    feature.addEventListener("change", () => { populateLinkOperations(editor); featurePicker.sync(); });
     operation.addEventListener("change", () => renderSelectedLinkOperation(editor));
     add.addEventListener("click", () => {
       const selectedFeature = editor.state.features.find((item) => item.id === feature.value);
@@ -420,7 +441,8 @@ function mountProtocolLinkEditor(dialog, { draft = null, title = "", context } =
   const selectedTransport = context?.transport || transport;
   const selectedModel = context?.modelId || modelId;
   editor.state = { features: [], operations: [], featuresLoaded: false, steps: draft?.workflowSteps ? jsonCopy(draft.workflowSteps) : [], draft,
-    transport: selectedTransport, modelId: selectedModel, builtinCase: context?.builtinCase || null, title };
+    transport: selectedTransport, modelId: selectedModel, builtinCase: context?.builtinCase || null, title,
+    featurePicker: featurePicker || editor._featurePicker, operationPicker: operationPicker || editor._operationPicker };
   editor.state.hasUnlinkedSteps = editor.state.steps.some((step) => !step.protocolLink);
   editor.querySelector("[data-builtin-link-summary]").hidden = !editor.state.builtinCase;
   editor.querySelector("[data-link-add-details]").open = !editor.state.steps.length || editor.state.hasUnlinkedSteps;

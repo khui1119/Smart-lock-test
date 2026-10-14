@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
 
 class Element {
-  constructor(tag = "div") { this.tagName = tag; this.children = []; this.dataset = {}; this.listeners = {}; this.attrs = {}; this.classList = { toggle() {}, add() {}, remove() {} }; this.value = ""; this.textContent = ""; this.hidden = false; this.disabled = false; this.open = false; }
+  constructor(tag = "div") { this.tagName = tag; this.children = []; this.dataset = {}; this.listeners = {}; this.attrs = {}; this.style = {}; this.classList = { toggle() {}, add() {}, remove() {} }; this.value = ""; this.textContent = ""; this.hidden = false; this.disabled = false; this.open = false; }
   append(...nodes) { for (const node of nodes) { this.children.push(node); node.parentElement = this; } }
   replaceChildren(...nodes) { this.children = []; this.append(...nodes); if (this.tagName === "select") this.value = nodes[0]?.value || ""; }
   add(option) { const first = this.children.length === 0; this.append(option); if (first) this.value = option.value; }
   setAttribute(key, value) { this.attrs[key] = value; }
   addEventListener(name, callback) { (this.listeners[name] ||= []).push(callback); }
+  dispatchEvent(event) { for (const callback of this.listeners[event.type] || []) callback(event); return true; }
+  focus() { document.activeElement = this; }
+  contains(node) { return node === this || this.children.some((child) => child.contains?.(node)); }
+  getBoundingClientRect() { return { left: 20, top: 100, bottom: 136, width: 240 }; }
   showModal() { this.open = true; }
   async fire(name, event = {}) { let result; for (const callback of this.listeners[name] || []) result = await callback(event); return result; }
   querySelector(selector) {
@@ -31,9 +35,20 @@ class Element {
 
 const nodes = new Map();
 const byId = (id) => { if (!nodes.has(id)) nodes.set(id, new Element()); return nodes.get(id); };
-globalThis.document = { getElementById: byId, createElement: (tag) => new Element(tag) };
-globalThis.window = { addEventListener() {}, confirm: () => true };
+globalThis.document = { getElementById: byId, createElement: (tag) => new Element(tag), documentElement: { clientHeight: 800, clientWidth: 1200 } };
+globalThis.window = { addEventListener() {}, confirm: () => true, innerHeight: 800, innerWidth: 1200 };
 globalThis.Option = class extends Element { constructor(text, value) { super("option"); this.textContent = text; this.value = value; } };
+
+async function chooseSearchOption(picker, value, query = "") {
+  const toggle = picker.querySelector("[data-search-select-toggle]");
+  await toggle.fire("click");
+  const search = picker.querySelector("[data-search-select-input]");
+  search.value = query;
+  await search.fire("input");
+  const option = picker.querySelectorAll("[data-search-select-option]").find((item) => item.dataset.searchSelectOption === value);
+  assert.ok(option, `search should expose ${value}; visible: ${picker.querySelectorAll("[data-search-select-option]").map((item) => item.dataset.searchSelectOption).join(", ")}`);
+  await option.fire("click");
+}
 
 const feature = { id: "cfg", label: "配置", source: { kind: "published", adapterId: "adapter", version: "v1", revisionId: "proto-r1", sourceReference: "spec://v1" },
   definition: { supportStatus: "supported", requestTopic: "request/topic", responseTopic: "reply/topic", operationVariants: [
@@ -66,11 +81,10 @@ dialog.append(scroll, footer);
 const editor = mountProtocolLinkEditor(dialog, { title: "查看门配置", context: { transport: "mqtt", modelId: "M1" } });
 await editor.state.loadPromise;
 assert.equal(editor.parentElement, scroll, "关联面板 must be inside scrolling body before footer");
-editor.querySelector("[data-link-feature]").value = "cfg";
-await editor.querySelector("[data-link-feature]").fire("change");
+const initialPickers = editor.querySelectorAll("[data-searchable-select]");
+await chooseSearchOption(initialPickers[0], "cfg", "配");
 const operationSelect = editor.querySelector("[data-link-operation]");
-operationSelect.value = "read";
-await operationSelect.fire("change");
+await chooseSearchOption(initialPickers[1], "read", "读取");
 assert.equal(operationSelect.value, "read", "operation change must keep the selected option");
 assert.match(editor.querySelector("[data-link-operation-preview]").textContent, /getConfig/);
 await editor.querySelector("[data-link-add-step]").fire("click");
@@ -110,6 +124,10 @@ for (const transport of ["mqtt", "ble"]) {
   assert.equal(builtinEditor.state.steps.length, 1, `${transport} stable case ID auto-links a single exact operation`);
   assert.equal(builtinEditor.state.steps[0].protocolLink.operationId, caseId);
   assert.equal(builtinEditor.state.steps[0].phase, "main");
+  assert.equal(builtinEditor.state.featurePicker.element.querySelector("[data-search-select-toggle]").textContent, exact.label,
+    "automatic feature selection updates the visible searchable control");
+  assert.equal(builtinEditor.state.operationPicker.element.querySelector("[data-search-select-toggle]").textContent,
+    exact.definition.operationVariants[0].label, "automatic operation selection updates the visible searchable control");
   assert.equal(builtinEditor.state.steps[0].role, undefined, "automatic main operation is not relabeled as a readback step");
   assert.match(builtinEditor.querySelector("[data-link-steps]").children[0].children[0].textContent, /主步骤/);
   assert.doesNotMatch(builtinEditor.querySelector("[data-link-steps]").children[0].children[0].textContent, /回查/);
@@ -307,19 +325,19 @@ flowEditor.querySelectorAll("[data-link-step-expected]")[0].value = JSON.stringi
 flowEditor.querySelectorAll("[data-link-step-request]")[1].value = JSON.stringify({ cmd: "second-unsaved", value: 8 });
 flowEditor.querySelectorAll("[data-link-step-expected]")[1].value = JSON.stringify({ code: "000000", value: 8 });
 flowEditor.querySelectorAll("[data-link-step-phase]")[0].value = "cleanup";
-const readOperationSelector = flowEditor.querySelectorAll("[data-link-step-operation]")[0];
-readOperationSelector.value = JSON.stringify([flowFeature.id, "flow.extra"]);
-await readOperationSelector.fire("change");
+const readOperationSelector = flowEditor.querySelector("[data-link-steps]").querySelectorAll("[data-searchable-select]")[0];
+await chooseSearchOption(readOperationSelector, JSON.stringify([flowFeature.id, "flow.extra"]), "extra");
+assert.equal(document.activeElement, flowEditor.querySelector("[data-link-steps]").children[0].querySelector("[data-search-select-toggle]"),
+  "redrawing a step after selection restores focus to its new searchable control");
 assert.equal(flowEditor.state.steps[0].protocolLink.operationId, "flow.extra", "step selector replaces the protocol reference");
 assert.equal(flowEditor.state.steps[0].label, "协议操作 extra", "an explicit operation switch updates the step label");
 assert.deepEqual(flowEditor.state.steps[0].request, { cmd: "extra", original: true }, "selection replaces sent JSON with the protocol original");
 assert.deepEqual(flowEditor.state.steps[0].expectedResponse, { code: "000000", result: "extra" }, "selection replaces expected JSON with the protocol original");
 assert.equal(flowEditor.state.steps[0].phase, "cleanup", "operation selection preserves the chosen phase");
 assert.deepEqual(flowEditor.state.steps[1].request, { cmd: "second-unsaved", value: 8 }, "switching one operation captures other unsaved step edits");
-flowEditor.querySelector("[data-link-feature]").value = flowFeature.id;
-await flowEditor.querySelector("[data-link-feature]").fire("change");
-flowEditor.querySelector("[data-link-operation]").value = "flow.extra";
-await flowEditor.querySelector("[data-link-operation]").fire("change");
+const flowAddPickers = flowEditor.querySelector("[data-link-add-details]").querySelectorAll("[data-searchable-select]");
+await chooseSearchOption(flowAddPickers[0], flowFeature.id, "配置");
+await chooseSearchOption(flowAddPickers[1], "flow.extra", "extra");
 await flowEditor.querySelector("[data-link-add-step]").fire("click");
 assert.equal(flowEditor.state.steps.length, 3, "users can append a third explicitly selected operation");
 await flowEditor.querySelector("[data-link-save]").fire("click");
