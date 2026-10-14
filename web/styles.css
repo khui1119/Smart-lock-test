@@ -1028,12 +1028,12 @@ span {
   gap: 8px;
 }
 
-.protocol-link-step-identity input {
-  flex: 1;
+.protocol-link-step-identity select:first-child {
+  flex: 1 1 auto;
   min-width: 0;
 }
 
-.protocol-link-step-identity select {
+.protocol-link-step-identity select:last-child {
   flex: 0 0 100px;
   width: 100px;
 }

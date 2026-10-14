@@ -77,9 +77,55 @@ function renderLinkSteps(editor) {
     const topics = [originalSnapshot.requestTopic && `请求 ${originalSnapshot.requestTopic}`, originalSnapshot.responseTopic && `响应 ${originalSnapshot.responseTopic}`].filter(Boolean).join(" · ");
     addTextNode(card, "small", `${protocolName} · ${feature?.label || "已关联功能"} · ${step.label}${topics ? ` · ${topics}` : ""}`);
     const identity = document.createElement("div"); identity.className = "protocol-link-step-identity";
-    const label = document.createElement("input"); label.type = "text"; label.dataset.linkStepName = "";
-    label.setAttribute("aria-label", `步骤 ${index + 1} 名称`); label.value = step.label || "";
+    const operationSelect = document.createElement("select"); operationSelect.dataset.linkStepOperation = "";
+    operationSelect.setAttribute("aria-label", `步骤 ${index + 1} 协议操作`);
+    const candidates = editor.state.features.flatMap((candidateFeature) => {
+      const candidateSource = candidateFeature.source || {};
+      const sameProtocol = candidateFeature.transport === step.protocolLink.transport
+        && ["kind", "adapterId", "version", "revisionId", "protocolRevisionId", "sourceReference"]
+          .every((key) => (candidateSource[key] || "") === (source[key] || ""));
+      return sameProtocol ? protocolOperations(candidateFeature).flatMap((candidate) => {
+        try {
+          createProtocolLinkStep({ feature: candidateFeature, operation: candidate, transport: editor.state.transport });
+          return [{ feature: candidateFeature, operation: candidate }];
+        } catch { return []; }
+      }) : [];
+    });
+    const matchingCandidate = candidates.find(({ feature: item, operation }) => item.id === step.protocolLink.featureId
+      && operation.id === step.protocolLink.operationId);
+    if (!matchingCandidate) {
+      const unavailable = new Option(`当前关联需重新关联：${feature?.label || step.label || step.protocolLink.operationId}`, "");
+      unavailable.disabled = true;
+      operationSelect.add(unavailable);
+    }
+    for (const candidate of candidates) {
+      const key = JSON.stringify([candidate.feature.id, candidate.operation.id]);
+      operationSelect.add(new Option(`${candidate.feature.label || candidate.feature.id} · ${candidate.operation.label || candidate.operation.id}`, key));
+    }
+    if (matchingCandidate) operationSelect.value = JSON.stringify([matchingCandidate.feature.id, matchingCandidate.operation.id]);
+    else operationSelect.value = "";
+    operationSelect.disabled = !editor.state.featuresLoaded;
+    operationSelect.addEventListener("change", () => {
+      try {
+        captureLinkStepEditors(editor, index);
+        const [featureId, operationId] = JSON.parse(operationSelect.value);
+        const selectedFeature = editor.state.features.find((item) => item.id === featureId);
+        const operation = selectedFeature && protocolOperations(selectedFeature).find((item) => item.id === operationId);
+        if (!selectedFeature || !operation) throw new Error("所选操作不在当前型号已生效目录中");
+        const phaseValue = phase.value;
+        const replacement = createProtocolLinkStep({ feature: selectedFeature, operation, transport: editor.state.transport,
+          phase: phaseValue === "cleanup" ? "cleanup" : "main" });
+        if (phaseValue === "readback") replacement.role = "readback";
+        else if (!operation.role) delete replacement.role;
+        editor.state.steps[index] = replacement;
+        renderLinkSteps(editor);
+      } catch (error) {
+        operationSelect.value = matchingCandidate ? JSON.stringify([step.protocolLink.featureId, step.protocolLink.operationId]) : "";
+        editor.querySelector("[data-link-status]").textContent = `切换协议操作失败：${error.message || error}`;
+      }
+    });
     const phase = document.createElement("select"); phase.dataset.linkStepPhase = "";
+    phase.setAttribute("aria-label", `步骤 ${index + 1} 阶段`);
     for (const [text, value] of [["主步骤", "main"], ["回查", "readback"], ["清理", "cleanup"]]) phase.add(new Option(text, value));
     phase.value = step.phase === "cleanup" ? "cleanup" : step.role === "readback" ? "readback" : "main";
     const requestLabel = document.createElement("label"); requestLabel.textContent = "实际发送 JSON";
@@ -90,7 +136,7 @@ function renderLinkSteps(editor) {
     const expected = document.createElement("textarea"); expected.rows = 5; expected.spellcheck = false;
     expected.dataset.linkStepExpected = ""; expected.setAttribute("aria-label", `步骤 ${index + 1} 预期返回 JSON`);
     expected.value = JSON.stringify(step.expectedResponse, null, 2); expectedLabel.append(expected);
-    identity.append(label, phase);
+    identity.append(operationSelect, phase);
     const snapshot = document.createElement("details");
     addTextNode(snapshot, "summary", "查看已发布协议原始收发快照");
     addTextNode(snapshot, "pre", JSON.stringify({ featureId: step.protocolLink.featureId, operationId: step.protocolLink.operationId,
@@ -137,14 +183,15 @@ function syncBuiltinSave(editor, statusText) {
   byId("builtinCaseSave").disabled = !main || state.hasUnlinkedSteps;
 }
 
-function captureLinkStepEditors(editor) {
+function captureLinkStepEditors(editor, skipIndex = -1) {
   if (editor.state.hasUnlinkedSteps) throw new Error("流程含未关联步骤；保留原步骤并待明确关联，不会按名称猜测");
   const requests = [...editor.querySelectorAll("[data-link-step-request]")];
   const expectedFields = [...editor.querySelectorAll("[data-link-step-expected]")];
-  const names = [...editor.querySelectorAll("[data-link-step-name]")];
   const phases = [...editor.querySelectorAll("[data-link-step-phase]")];
-  if ([requests, expectedFields, names, phases].some((fields) => fields.length !== editor.state.steps.length)) throw new Error("步骤列表已变化，请重新检查");
+  const operationSelects = [...editor.querySelectorAll("[data-link-step-operation]")];
+  if ([requests, expectedFields, operationSelects, phases].some((fields) => fields.length !== editor.state.steps.length)) throw new Error("步骤列表已变化，请重新检查");
   editor.state.steps.forEach((step, index) => {
+    if (index === skipIndex) return;
     const request = JSON.parse(requests[index].value);
     const expectedResponse = JSON.parse(expectedFields[index].value);
     if (!request || Array.isArray(request) || typeof request !== "object"
@@ -154,7 +201,6 @@ function captureLinkStepEditors(editor) {
     const expectedStatus = expectedResponse[editor.state.transport === "ble" ? "statusHex" : "code"];
     const validStatus = editor.state.transport === "ble" ? /^0x[\da-f]{2}$/i.test(String(expectedStatus || "")) : /^\d{6}$/.test(String(expectedStatus || ""));
     if (!validStatus) throw new Error(`步骤 ${index + 1} 必须有明确格式的预期 code（六位）或 statusHex（0xNN）`);
-    step.label = names[index].value.trim() || `步骤 ${index + 1}`;
     step.phase = phases[index].value === "cleanup" ? "cleanup" : "main";
     if (phases[index].value === "readback") step.role = "readback";
     else if (step.role === "readback") delete step.role;
@@ -180,9 +226,11 @@ async function loadLinkFeatures(editor) {
     if (!current()) return;
     editor.state.features = (payload.features || []).filter((feature) => feature.definition?.supportStatus === "supported")
       .map((feature) => ({ ...feature, transport: targetTransport }));
+    state.featuresLoaded = true;
     featureSelect.replaceChildren(new Option(editor.state.features.length ? "选择已发布协议功能" : "没有已确认支持的操作", ""));
     for (const feature of editor.state.features) featureSelect.add(new Option(feature.label || feature.id, feature.id));
     populateLinkOperations(editor);
+    renderLinkSteps(editor);
     editor.querySelector("[data-link-status]").textContent = "";
     if (state.builtinCase) {
       const status = byId("builtinCaseStatus");
@@ -371,7 +419,7 @@ function mountProtocolLinkEditor(dialog, { draft = null, title = "", context } =
   }
   const selectedTransport = context?.transport || transport;
   const selectedModel = context?.modelId || modelId;
-  editor.state = { features: [], operations: [], steps: draft?.workflowSteps ? jsonCopy(draft.workflowSteps) : [], draft,
+  editor.state = { features: [], operations: [], featuresLoaded: false, steps: draft?.workflowSteps ? jsonCopy(draft.workflowSteps) : [], draft,
     transport: selectedTransport, modelId: selectedModel, builtinCase: context?.builtinCase || null, title };
   editor.state.hasUnlinkedSteps = editor.state.steps.some((step) => !step.protocolLink);
   editor.querySelector("[data-builtin-link-summary]").hidden = !editor.state.builtinCase;

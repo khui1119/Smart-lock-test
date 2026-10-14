@@ -200,12 +200,13 @@ assert.equal(savedEditor.state.steps[0].role, "readback", "explicit saved role r
 assert.deepEqual(savedEditor.state.steps[0].protocolLink.protocolSnapshot, savedStep.protocolLink.protocolSnapshot);
 assert.equal(savedEditor.querySelectorAll("[data-link-step-request]").length, 2);
 assert.equal(savedEditor.querySelector("[data-link-review]").hidden, false);
-savedEditor.querySelectorAll("[data-link-step-name]")[0].value = "改名后的回查";
+assert.equal(savedEditor.querySelectorAll("[data-link-step-operation]")[0].attrs["aria-label"], "步骤 1 协议操作");
+assert.equal(savedEditor.querySelectorAll("[data-link-step-phase]")[0].attrs["aria-label"], "步骤 1 阶段");
 savedEditor.querySelectorAll("[data-link-step-phase]")[0].value = "readback";
 savedEditor.querySelectorAll("[data-link-step-request]")[0].value = JSON.stringify({ cmd: "edited", data: { field: "door" } });
 savedEditor.querySelectorAll("[data-link-step-expected]")[0].value = JSON.stringify({ code: "123456" });
 await savedEditor.querySelector("[data-link-save]").fire("click");
-assert.equal(savedEditor.state.steps[0].label, "改名后的回查", "editable step name persists on save");
+assert.equal(savedEditor.state.steps[0].label, "历史步骤名", "loading and saving preserves the historical custom step label");
 assert.equal(savedEditor.state.steps[0].phase, "main", "readback serializes using the backend-supported main phase");
 assert.equal(savedEditor.state.steps[0].role, "readback", "readback selection persists in the role field");
 assert.deepEqual(savedEditor.state.steps[0].request, { cmd: "edited", data: { field: "door" } });
@@ -220,12 +221,18 @@ assert.deepEqual(JSON.parse(mqttReopenedEditor.querySelectorAll("[data-link-step
 assert.deepEqual(JSON.parse(mqttReopenedEditor.querySelectorAll("[data-link-step-expected]")[0].value), { code: "123456" });
 
 const bleSnapshot = { request: { commandHex: "0x01", dataHex: "00" }, expectedResponse: { statusHex: "0x00" }, requestTopic: "", responseTopic: "" };
+const bleFeature = { id: "ble.link", label: "BLE功能", transport: "ble", source: { kind: "builtin", adapterId: "overseas-lock-ble", version: "legacy" },
+  definition: { supportStatus: "supported", operationVariants: [
+    { id: "ble.old", label: "旧读取", request: { commandHex: "0x01", dataHex: "00" }, expectedResponse: { statusHex: "0x00" } },
+    { id: "ble.new", label: "新读取", request: { commandHex: "0x09", dataHex: "FF" }, expectedResponse: { statusHex: "0x7F" } },
+  ] } };
 const bleStep = { ...savedStep, request: { commandHex: "0x02", dataHex: "01" }, expectedResponse: { statusHex: "0x01" }, expectedStatus: "0x01",
-  protocolLink: { ...savedStep.protocolLink, transport: "ble", protocolSnapshot: bleSnapshot } };
+  label: "历史 BLE 步骤", protocolLink: { ...savedStep.protocolLink, featureId: bleFeature.id, operationId: "ble.old", transport: "ble",
+    source: bleFeature.source, revisionId: "builtin", protocolSnapshot: bleSnapshot } };
 const bleDraft = { ...savedDraft, caseId: "linked.ble", transport: "ble", adapterId: "overseas-lock-ble", protocolVersion: "legacy",
   protocolRevisionId: "builtin", sourceReference: "", protocolLinks: [bleStep.protocolLink], workflowSteps: [bleStep] };
 globalThis.fetch = async (url, options = {}) => {
-  if (url === "/api/protocol-catalog/operations") return { ok: true, status: 200, async json() { return { ok: true, features: [] }; } };
+  if (url === "/api/protocol-catalog/operations") return { ok: true, status: 200, async json() { return { ok: true, features: [bleFeature] }; } };
   if (url === "/api/generated-case-drafts") return { ok: true, status: 200, async json() { return { ok: true, revision: 1, drafts: [] }; } };
   const draft = JSON.parse(options.body).draft;
   return { ok: true, status: 200, async json() { return { ok: true, revision: 2, drafts: [draft] }; } };
@@ -233,11 +240,18 @@ globalThis.fetch = async (url, options = {}) => {
 const bleSavedDialog = new Element("dialog"); const bleSavedScroll = new Element("div"); bleSavedScroll.className = "case-dialog-scroll"; bleSavedDialog.append(bleSavedScroll);
 const bleSavedEditor = mountProtocolLinkEditor(bleSavedDialog, { draft: bleDraft, context: { transport: "ble", modelId: "M1" } });
 await bleSavedEditor.state.loadPromise;
-bleSavedEditor.querySelector("[data-link-step-request]").value = JSON.stringify({ commandHex: "0x09", dataHex: "FF" });
-bleSavedEditor.querySelector("[data-link-step-expected]").value = JSON.stringify({ statusHex: "0x7F" });
+const bleOperationSelector = bleSavedEditor.querySelector("[data-link-step-operation]");
+bleOperationSelector.value = JSON.stringify([bleFeature.id, "ble.new"]);
+await bleOperationSelector.fire("change");
+assert.deepEqual(bleSavedEditor.state.steps[0].request, { commandHex: "0x09", dataHex: "FF" }, "BLE operation switch updates the actual send frame");
+assert.deepEqual(bleSavedEditor.state.steps[0].expectedResponse, { statusHex: "0x7F" }, "BLE operation switch updates the expected response");
+assert.equal(bleSavedEditor.state.steps[0].protocolLink.operationId, "ble.new", "BLE operation switch updates the stable reference");
+bleSavedEditor.querySelector("[data-link-step-request]").value = JSON.stringify({ commandHex: "0x08", dataHex: "AB" });
+bleSavedEditor.querySelector("[data-link-step-expected]").value = JSON.stringify({ statusHex: "0x06" });
 await bleSavedEditor.querySelector("[data-link-save]").fire("click");
-assert.deepEqual(bleSavedEditor.state.steps[0].protocolLink.protocolSnapshot, bleSnapshot,
-  "editing BLE parameters leaves the original protocol snapshot unchanged");
+assert.deepEqual(bleSavedEditor.state.steps[0].request, { commandHex: "0x08", dataHex: "AB" });
+assert.deepEqual(bleSavedEditor.state.steps[0].protocolLink.protocolSnapshot.request, { commandHex: "0x09", dataHex: "FF" },
+  "editing BLE parameters after operation switch leaves the refreshed snapshot unchanged");
 
 const flowCaseId = "flow.write";
 const flowOperations = ["read", "write", "extra"].map((id) => ({ id: `flow.${id}`, label: `协议操作 ${id}`,
@@ -290,6 +304,18 @@ assert.deepEqual(flowEditor.state.steps[0].protocolLink.protocolSnapshot.request
 assert.deepEqual(flowEditor.state.steps[0].request, { cmd: "before", value: 1 }, "descriptor request supplies editable flow parameters");
 flowEditor.querySelectorAll("[data-link-step-request]")[0].value = JSON.stringify({ cmd: "user-edited", value: 7 });
 flowEditor.querySelectorAll("[data-link-step-expected]")[0].value = JSON.stringify({ code: "000000", value: 7 });
+flowEditor.querySelectorAll("[data-link-step-request]")[1].value = JSON.stringify({ cmd: "second-unsaved", value: 8 });
+flowEditor.querySelectorAll("[data-link-step-expected]")[1].value = JSON.stringify({ code: "000000", value: 8 });
+flowEditor.querySelectorAll("[data-link-step-phase]")[0].value = "cleanup";
+const readOperationSelector = flowEditor.querySelectorAll("[data-link-step-operation]")[0];
+readOperationSelector.value = JSON.stringify([flowFeature.id, "flow.extra"]);
+await readOperationSelector.fire("change");
+assert.equal(flowEditor.state.steps[0].protocolLink.operationId, "flow.extra", "step selector replaces the protocol reference");
+assert.equal(flowEditor.state.steps[0].label, "协议操作 extra", "an explicit operation switch updates the step label");
+assert.deepEqual(flowEditor.state.steps[0].request, { cmd: "extra", original: true }, "selection replaces sent JSON with the protocol original");
+assert.deepEqual(flowEditor.state.steps[0].expectedResponse, { code: "000000", result: "extra" }, "selection replaces expected JSON with the protocol original");
+assert.equal(flowEditor.state.steps[0].phase, "cleanup", "operation selection preserves the chosen phase");
+assert.deepEqual(flowEditor.state.steps[1].request, { cmd: "second-unsaved", value: 8 }, "switching one operation captures other unsaved step edits");
 flowEditor.querySelector("[data-link-feature]").value = flowFeature.id;
 await flowEditor.querySelector("[data-link-feature]").fire("change");
 flowEditor.querySelector("[data-link-operation]").value = "flow.extra";
@@ -301,18 +327,18 @@ const firstFlowDraft = flowSavedDrafts[0];
 assert.ok(firstFlowDraft, "builtin workflow save persists a draft");
 assert.equal(firstFlowDraft.sourceCaseId, flowCaseId, "saved builtin workflow records the stable source case id");
 assert.equal(firstFlowDraft.workflowSteps.length, 3);
-assert.deepEqual(firstFlowDraft.workflowSteps[0].request, { cmd: "user-edited", value: 7 });
-assert.equal(firstFlowDraft.workflowSteps[0].phase, "main", "saved readback phase is backend-compatible");
-assert.equal(firstFlowDraft.workflowSteps[0].role, "readback");
-assert.deepEqual(firstFlowDraft.workflowSteps[0].protocolLink.protocolSnapshot.request, { cmd: "read", original: true });
+assert.deepEqual(firstFlowDraft.workflowSteps[0].request, { cmd: "extra", original: true }, "selected operation keeps its original request on save");
+assert.equal(firstFlowDraft.workflowSteps[0].phase, "cleanup", "selected cleanup phase persists on save");
+assert.equal(firstFlowDraft.workflowSteps[0].role, undefined, "changing to cleanup clears the old readback role");
+assert.deepEqual(firstFlowDraft.workflowSteps[0].protocolLink.protocolSnapshot.request, { cmd: "extra", original: true });
 const firstFlowDraftId = firstFlowDraft.caseId;
 const reopenedFlowDialog = new Element("dialog"); const reopenedFlowScroll = new Element("div"); reopenedFlowScroll.className = "case-dialog-scroll"; reopenedFlowDialog.append(reopenedFlowScroll);
 const reopenedFlowEditor = mountProtocolLinkEditor(reopenedFlowDialog, { title: "配置修改", context: flowContext });
 await reopenedFlowEditor.state.loadPromise;
 assert.equal(reopenedFlowEditor.state.steps.length, 3, "reopening builtin loads all saved steps instead of the caseFlow template");
 assert.equal(byId("builtinCaseSave").disabled, false, "a reopened builtin override retains an enabled save button");
-assert.deepEqual(JSON.parse(reopenedFlowEditor.querySelectorAll("[data-link-step-request]")[0].value), { cmd: "user-edited", value: 7 });
-assert.deepEqual(reopenedFlowEditor.state.steps[0].protocolLink.protocolSnapshot.request, { cmd: "read", original: true });
+assert.deepEqual(JSON.parse(reopenedFlowEditor.querySelectorAll("[data-link-step-request]")[0].value), { cmd: "extra", original: true });
+assert.deepEqual(reopenedFlowEditor.state.steps[0].protocolLink.protocolSnapshot.request, { cmd: "extra", original: true });
 await reopenedFlowEditor.querySelector("[data-link-save]").fire("click");
 assert.equal(flowSavedDrafts.length, 1, "saving reopened builtin updates its sourceCaseId draft rather than creating a duplicate");
 assert.equal(flowSavedDrafts[0].caseId, firstFlowDraftId);
@@ -329,7 +355,7 @@ assert.equal(listDialog.open, true, "reopening the original builtin row shows it
 assert.equal(listScroll.scrollTop, 0, "reopening begins at the first step");
 assert.equal(listEditor.state.draft.caseId, firstFlowDraftId);
 assert.equal(listEditor.state.steps.length, 3, "the list entry point retains all saved steps");
-assert.deepEqual(JSON.parse(listEditor.querySelectorAll("[data-link-step-request]")[0].value), { cmd: "user-edited", value: 7 });
+assert.deepEqual(JSON.parse(listEditor.querySelectorAll("[data-link-step-request]")[0].value), { cmd: "extra", original: true });
 assert.equal(byId("builtinCaseSave").disabled, false);
 
 byId("builtinCaseStatus").textContent = "旧审核提示";
