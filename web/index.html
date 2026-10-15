@@ -1205,7 +1205,6 @@
         <div class="case-management-layout protocol-management-layout">
         <aside class="panel case-management-tree protocol-management-tree" aria-label="协议与型号导航">
           <h2>协议 &amp; 型号列表</h2>
-          <label class="model-protocol-search">搜索型号与协议<input id="modelManagementSearch" type="search" placeholder="型号、协议名称或类型" autocomplete="off" aria-controls="modelManagementList" /></label>
           <div id="modelManagementList" class="model-protocol-nav-list" aria-label="协议与型号列表"></div>
           <p id="modelManagementMessage" class="cloud-list-message" role="status" aria-live="polite"></p>
           <button type="button" id="modelProtocolShared" class="case-tree-unassigned" aria-pressed="false">未关联型号的协议</button>
@@ -1224,9 +1223,9 @@
               <div class="protocol-catalog-controls">
                 <button type="button" id="protocolImportButton" class="primary" aria-describedby="protocolSourceStatus">导入协议文档</button>
                 <button type="button" id="protocolCreateDraft">手动新增协议</button>
-                <label>查找功能<input id="modelProtocolFeatureSearch" type="search" placeholder="功能名称、来源或类型" autocomplete="off" /></label>
               </div>
             </div>
+            <div class="model-protocol-feature-search" role="search" aria-label="协议功能列表搜索"><label>搜索协议功能<input id="modelProtocolFeatureSearch" type="search" placeholder="功能名称、分类或协议来源" autocomplete="off" aria-controls="modelProtocolFeatureList" /></label></div>
             <p id="modelProtocolFeatureSummary" class="cloud-list-message" role="status" aria-live="polite"></p>
             <div class="management-list-head protocol-feature-list-head"><span>功能</span><span>协议来源</span><span>状态</span><span><button type="button" id="modelProtocolEditFeatures" class="model-protocol-edit" hidden>编辑型号</button></span></div>
             <ul id="modelProtocolFeatureList" class="management-list protocol-feature-list" role="list" aria-label="型号协议功能"></ul>

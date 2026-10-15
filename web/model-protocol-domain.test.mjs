@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
-import { canCreateProtocolForProfile, effectiveProtocolTypes, filterModelNavigationGroups, modelNavigationState, modelProtocolRows, protocolTargetForProfile } from "./model-protocol-domain.mjs";
+import { canCreateProtocolForProfile, effectiveProtocolTypes, modelNavigationState, modelProtocolRows, protocolTargetForProfile } from "./model-protocol-domain.mjs";
 
 const profiles = [
   { modelId: "A", lifecycleStatus: "published" },
@@ -38,33 +38,6 @@ assert.deepEqual(modelProtocolRows(catalog, [], profiles[0]).map(({ kind, item }
 assert.deepEqual(modelProtocolRows(catalog, [], profiles[1]).map(({ kind, item }) => item.draftId), ["B"]);
 const legacy001 = { modelId: "001", lifecycleStatus: "published", protocolTypes: ["mqtt"] };
 assert.deepEqual(modelProtocolRows(catalog, [{ protocolId: "builtin-mqtt", transport: "mqtt" }], legacy001).map(({ kind }) => kind), ["builtin"]);
-
-const searchCatalog = {
-  drafts: [{ targetModelId: "X", fields: { transport: "ble", displayName: "新锁蓝牙草稿" } }],
-  published: [
-    { adapterId: "new-lock", transport: "mqtt", version: "1", metadata: { displayName: "新锁消息协议" } },
-    { adapterId: "unused", transport: "mqtt", version: "1", metadata: { displayName: "未绑定协议" } },
-  ],
-  bindings: [{ modelId: "X", reference: { adapterId: "new-lock", transport: "mqtt", version: "1" } }],
-};
-const searchNav = modelNavigationState([
-  { modelId: "001", displayName: "海外锁", lifecycleStatus: "published" },
-  { modelId: "X", displayName: "新设备", lifecycleStatus: "published", protocolTypes: ["mqtt", "ble"] },
-], "001", false, searchCatalog);
-const searchBuiltins = [{ protocolId: "overseas-lock-mqtt", displayName: "海外锁 MQTT 协议", transport: "mqtt" }];
-const matches = (query) => filterModelNavigationGroups(searchNav.groups, query, searchCatalog, searchBuiltins)
-  .map((group) => [group.id, group.entries.map((entry) => entry.modelId)]);
-assert.deepEqual(matches("  MQTT  "), [["mqtt", ["001", "X"]]]);
-assert.deepEqual(matches("001"), [["mqtt", ["001"]], ["ble", ["001"]]]);
-assert.deepEqual(matches("新设备"), [["mqtt", ["X"]], ["ble", ["X"]]]);
-assert.deepEqual(matches("新锁消息协议"), [["mqtt", ["X"]]]);
-assert.deepEqual(matches("蓝牙草稿"), [["ble", ["X"]]]);
-assert.deepEqual(matches("海外锁 MQTT 协议"), [["mqtt", ["001"]]]);
-assert.deepEqual(matches("未绑定协议"), []);
-assert.deepEqual(matches("无匹配"), []);
-assert.equal(filterModelNavigationGroups(searchNav.groups, " "), searchNav.groups);
-assert.equal(searchNav.selectedModelId, "001");
-assert.equal(searchNav.groups.length, 2);
 
 // Run the real shell controller against a small DOM and verify both legacy routes.
 const ids = ["protocolWorkspace", "consistencyWorkspace", "protocolManagementWorkspace", "caseManagementWorkspace", "wifiPerformanceWorkspace", "blePerformanceWorkspace", "reportAggregateWorkspace", "embeddedBrokerWorkspace", "userManagementWorkspace", "pageTitle", "subtitle", "protocolCaseNavigation"];

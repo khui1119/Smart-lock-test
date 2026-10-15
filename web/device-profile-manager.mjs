@@ -15,7 +15,7 @@ import {
   sortPublishedProfiles,
 } from "./device-profile-domain.mjs";
 import { readMqttConnection } from "./shared-connection-parameters.mjs";
-import { modelNavigationState, filterModelNavigationGroups, isPublishedProfile, effectiveProtocolTypes, modelProtocolFeatureRows, sortModelProtocolFeatureRows, modelProtocolDraftRows } from "./model-protocol-domain.mjs";
+import { modelNavigationState, isPublishedProfile, effectiveProtocolTypes, modelProtocolFeatureRows, sortModelProtocolFeatureRows, modelProtocolDraftRows } from "./model-protocol-domain.mjs";
 import { decodeWhitelistRequest, encodeWhitelistRequest, parseWhitelistTimestamp, whitelistTimestampLabel, WHITELIST_PASSWORD_ROLES } from "./ble-whitelist-editor.mjs";
 
 const el = (id) => document.getElementById(id);
@@ -110,7 +110,6 @@ export function createDeviceProfileManager({
   let protocolFeaturePage = 1;
   let protocolFeaturePageSize = 20;
   let protocolFeatureQuery = "";
-  let managementQuery = "";
   let featureEditTarget = null;
   let featureEditLoadId = 0;
 
@@ -277,10 +276,6 @@ export function createDeviceProfileManager({
     fields.openDialog.addEventListener("click", () => window.DEVICE_TEST_SET_WORKSPACE?.("model-management"));
     el("modelProtocolEditFeatures")?.addEventListener("click", () => openManager(selectedManagementModelId));
     el("modelProtocolShared")?.addEventListener("click", () => selectManagementModel(""));
-    el("modelManagementSearch")?.addEventListener("input", (event) => {
-      managementQuery = event.target.value.trim().toLocaleLowerCase();
-      renderManagementList();
-    });
     fields.retryProtocolPlans.addEventListener("click", () => void processProtocolPlans(protocolPlanTargetId, true));
     el("modelProtocolFeatureSearch")?.addEventListener("input", (event) => {
       protocolFeatureQuery = event.target.value.trim().toLocaleLowerCase();
@@ -701,15 +696,14 @@ export function createDeviceProfileManager({
       selectedManagementTransport = nav.groups.find((group) => group.entries.some((entry) => entry.modelId === selectedManagementModelId))?.id || "";
     }
     const entries = nav.entries;
-    const visibleGroups = filterModelNavigationGroups(nav.groups, managementQuery, protocolCatalog.catalog || {}, protocolCatalog.builtins || []);
-    fields.pageMessage.textContent = loadError || (!entries.length ? "暂无型号" : !visibleGroups.length ? "没有匹配的型号或协议，请调整或清空搜索。" : "");
+    fields.pageMessage.textContent = loadError || (!entries.length ? "暂无型号" : "");
     const managementSelection = `${selectedManagementTransport}:${selectedManagementModelId}:${sharedManagementMode}`;
     if (managementSelection !== lastExpandedManagementSelection && !sharedManagementMode && selectedManagementModelId) {
       const selectedGroup = nav.groups.find((group) => group.id === selectedManagementTransport && group.entries.some((entry) => entry.modelId === selectedManagementModelId));
       if (selectedGroup) collapsedManagementGroups.delete(selectedGroup.id);
     }
     lastExpandedManagementSelection = managementSelection;
-    for (const group of visibleGroups) {
+    for (const group of nav.groups) {
       if (!group.entries.length) continue;
       const branch = document.createElement("div");
       branch.className = "case-tree-branch";
@@ -720,7 +714,7 @@ export function createDeviceProfileManager({
       const activeGroup = !sharedManagementMode && selectedManagementTransport === group.id;
       parent.classList.toggle("active", activeGroup);
       parent.setAttribute("aria-pressed", String(activeGroup));
-      const expanded = Boolean(managementQuery) || !collapsedManagementGroups.has(group.id);
+      const expanded = !collapsedManagementGroups.has(group.id);
       parent.setAttribute("aria-expanded", String(expanded));
       const children = document.createElement("div");
       children.className = "case-tree-children";
