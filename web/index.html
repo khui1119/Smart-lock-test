@@ -1138,7 +1138,7 @@
       <section id="modelManagementWorkspace" class="cloud-admin-workspace hidden" aria-labelledby="pageTitle">
       </section>
 
-      <section id="caseManagementWorkspace" class="cloud-admin-workspace hidden" aria-labelledby="pageTitle">
+      <section id="caseManagementWorkspace" class="cloud-admin-workspace management-workspace hidden" aria-labelledby="pageTitle">
         <div class="case-management-layout">
         <aside id="caseManagementTree" class="panel case-management-tree" aria-label="用例型号导航">
           <h2>用例</h2>
@@ -1147,14 +1147,14 @@
         </aside>
         <article class="panel cloud-user-panel case-management-content">
           <header class="cloud-user-header">
-            <div><span class="section-kicker">CASE MANAGEMENT</span><h2>用例管理</h2></div>
+            <div class="model-protocol-current"><span id="caseManagementContext">当前型号</span><h2 id="caseManagementHeading">用例管理</h2></div>
             <div class="cloud-user-header-actions">
-              <button type="button" id="caseManagementAdd" class="primary">新增 MQTT 用例</button>
               <button type="button" id="caseManagementRefresh">刷新</button>
+              <button type="button" id="caseManagementAdd" class="primary">新增 MQTT 用例</button>
             </div>
           </header>
-          <div class="case-management-filters">
-            <label>查找用例<input id="caseManagementSearch" type="search" placeholder="名称、分类或指令" autocomplete="off" /></label>
+          <div class="case-management-filters management-search" role="search" aria-label="用例列表搜索">
+            <label>搜索用例<input id="caseManagementSearch" type="search" placeholder="用例名称、分类或指令" autocomplete="off" aria-controls="caseManagementList" /></label>
           </div>
           <section class="case-management-generate" aria-label="生成协议用例草稿">
             <label>当前型号已绑定协议<select id="caseManagementGenerateProtocol" disabled><option value="">读取协议绑定中…</option></select></label>
@@ -1201,7 +1201,7 @@
         </form>
       </dialog>
 
-      <section id="protocolManagementWorkspace" class="cloud-admin-workspace hidden" aria-labelledby="pageTitle">
+      <section id="protocolManagementWorkspace" class="cloud-admin-workspace management-workspace hidden" aria-labelledby="pageTitle">
         <div class="case-management-layout protocol-management-layout">
         <aside class="panel case-management-tree protocol-management-tree" aria-label="协议与型号导航">
           <h2>协议 &amp; 型号列表</h2>
@@ -1218,6 +1218,7 @@
             </div>
           </header>
           <section id="modelProtocolFeatureSection">
+            <div class="model-protocol-feature-search management-search" role="search" aria-label="协议功能列表搜索"><label>搜索协议功能<input id="modelProtocolFeatureSearch" type="search" placeholder="功能名称、分类或协议来源" autocomplete="off" aria-controls="modelProtocolFeatureList" /></label></div>
             <div id="modelProtocolFeatureActions" class="protocol-list-toolbar">
               <h3>协议功能</h3>
               <div class="protocol-catalog-controls">
@@ -1225,23 +1226,22 @@
                 <button type="button" id="protocolCreateDraft">手动新增协议</button>
               </div>
             </div>
-            <div class="model-protocol-feature-search" role="search" aria-label="协议功能列表搜索"><label>搜索协议功能<input id="modelProtocolFeatureSearch" type="search" placeholder="功能名称、分类或协议来源" autocomplete="off" aria-controls="modelProtocolFeatureList" /></label></div>
             <p id="modelProtocolFeatureSummary" class="cloud-list-message" role="status" aria-live="polite"></p>
             <div class="management-list-head protocol-feature-list-head"><span>功能</span><span>协议来源</span><span>状态</span><span><button type="button" id="modelProtocolEditFeatures" class="model-protocol-edit" hidden>编辑型号</button></span></div>
             <ul id="modelProtocolFeatureList" class="management-list protocol-feature-list" role="list" aria-label="型号协议功能"></ul>
             <nav id="modelProtocolFeaturePagination" class="case-management-pagination" aria-label="协议功能列表分页">
-              <label class="case-management-page-size">每页<select id="modelProtocolFeaturePageSize" aria-label="协议功能每页条数"><option value="5">5</option><option value="10">10</option><option value="20" selected>20</option><option value="100">100</option></select></label>
-              <span id="modelProtocolFeaturePageSummary">共 0 项</span>
+              <label class="case-management-page-size"><select id="modelProtocolFeaturePageSize" aria-label="协议功能每页条数"><option value="5">5条/页</option><option value="10">10条/页</option><option value="20" selected>20条/页</option><option value="100">100条/页</option></select></label>
+              <span id="modelProtocolFeaturePageSummary">共 0 条</span>
               <div><button type="button" id="modelProtocolFeaturePrevious" disabled>上一页</button><span id="modelProtocolFeaturePageNumber">第 1 / 1 页</span><button type="button" id="modelProtocolFeatureNext" disabled>下一页</button></div>
             </nav>
             <section class="protocol-draft-features"><h3>协议草稿</h3><ul id="modelProtocolDraftList" class="management-list protocol-feature-list" role="list" aria-label="待审核协议草稿"></ul></section>
           </section>
           <section id="modelProtocolProtocols" hidden>
             <div class="protocol-list-toolbar"><h3 id="protocolCatalogTitle">未关联型号的协议</h3><div class="protocol-catalog-controls"><label id="protocolTypeFilterLabel" hidden>协议类型<select id="protocolTypeFilter" aria-label="协议类型"><option value="all">全部类型</option></select></label><label id="protocolNameFilterLabel" hidden>协议名称<select id="protocolNameFilter" aria-label="协议名称"><option value="all">全部名称</option></select></label></div></div>
-            <div class="case-management-filters"><label>查找协议<input id="protocolCatalogSearch" type="search" placeholder="名称、来源或协议类型" autocomplete="off" /></label></div>
+            <div class="case-management-filters management-search" role="search" aria-label="协议列表搜索"><label>搜索协议<input id="protocolCatalogSearch" type="search" placeholder="名称、来源或协议类型" autocomplete="off" aria-controls="protocolCatalogList" /></label></div>
             <div class="management-list-head protocol-list-head" aria-hidden="true"><span>协议名称</span><span>协议类型</span><span>状态</span><span>操作</span></div>
             <ul id="protocolCatalogList" class="management-list protocol-list" role="list" aria-label="协议目录"></ul>
-            <nav id="protocolCatalogPagination" class="case-management-pagination" aria-label="协议列表分页"><label class="case-management-page-size">每页<select id="protocolCatalogPageSize" aria-label="协议每页条数"><option value="5">5</option><option value="10">10</option><option value="20" selected>20</option><option value="100">100</option></select></label><span id="protocolCatalogPageSummary">共 0 项</span><div><button type="button" id="protocolCatalogPrevious" disabled>上一页</button><span id="protocolCatalogPageNumber">第 1 / 1 页</span><button type="button" id="protocolCatalogNext" disabled>下一页</button></div></nav>
+            <nav id="protocolCatalogPagination" class="case-management-pagination" aria-label="协议列表分页"><label class="case-management-page-size"><select id="protocolCatalogPageSize" aria-label="协议每页条数"><option value="5">5条/页</option><option value="10">10条/页</option><option value="20" selected>20条/页</option><option value="100">100条/页</option></select></label><span id="protocolCatalogPageSummary">共 0 条</span><div><button type="button" id="protocolCatalogPrevious" disabled>上一页</button><span id="protocolCatalogPageNumber">第 1 / 1 页</span><button type="button" id="protocolCatalogNext" disabled>下一页</button></div></nav>
             <p id="protocolCatalogMessage" class="cloud-list-message" role="status" aria-live="polite" aria-atomic="true"></p>
           </section>
         </article>

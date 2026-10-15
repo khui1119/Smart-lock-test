@@ -146,6 +146,14 @@ assert.equal(elements.get("caseManagementSearch").value,"item 2");
 assert.match(elements.get("caseManagementPageSummary").textContent,/11/);
 assert.match(elements.get("caseManagementPageNumber").textContent,/1 \/ 3/);
 assert.equal(elements.get("caseManagementList").children.length,5);
+context.rows=[{id:"read",title:"读取设备信息",detail:"getConfig",category:"配置查询",status:"已收录"},
+  {id:"write",title:"设置设备信息",detail:"setConfig",category:"配置修改",status:"已收录"}];
+elements.get("caseManagementSearch").value="配置查询";
+vm.runInContext("render()",context);
+assert.match(elements.get("caseManagementPageSummary").textContent,/共 1 条/);
+elements.get("caseManagementSearch").value="配置修改";
+vm.runInContext("render()",context);
+assert.match(elements.get("caseManagementPageSummary").textContent,/共 1 条/);
 ''')
     assert result.returncode == 0, result.stdout + result.stderr
 

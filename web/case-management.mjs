@@ -637,8 +637,8 @@ function render() {
     return "其他";
   };
   const categoryOrder = ["配置查询", "配置修改", "权限管理"];
-  const filtered = rows.filter((row) => !query || `${row.title} ${row.detail} ${row.id}`.toLocaleLowerCase().includes(query))
-    .map((row, index) => ({ ...row, displayCategory: categoryFor(row), originalIndex: index }))
+  const filtered = rows.map((row, index) => ({ ...row, displayCategory: categoryFor(row), originalIndex: index }))
+    .filter((row) => !query || `${row.title} ${row.detail} ${row.id} ${row.displayCategory}`.toLocaleLowerCase().includes(query))
     .sort((left, right) => {
       const a = categoryOrder.indexOf(left.displayCategory), b = categoryOrder.indexOf(right.displayCategory);
       return (a < 0 ? categoryOrder.length : a) - (b < 0 ? categoryOrder.length : b) || left.originalIndex - right.originalIndex;
@@ -742,6 +742,9 @@ function renderModelTree() {
 
 function updateModelTreeState() {
   renderModelTree();
+  const selected = profiles.find((profile) => profile.modelId === modelId);
+  byId("caseManagementContext").textContent = `${protocolLabels[transport] || transport.toUpperCase()} 用例`;
+  byId("caseManagementHeading").textContent = modelId === "__unassigned__" ? "待分配（旧用例）" : selected?.displayName || selected?.modelId || "用例管理";
   const add = byId("caseManagementAdd");
   const editableProtocol = ["mqtt", "ble"].includes(transport);
   add.disabled = !editableProtocol;

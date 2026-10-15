@@ -272,7 +272,7 @@ function renderLists() {
     row.append(identity, transport, status, actions);
     list.append(row);
   }
-  byId("protocolCatalogPageSummary").textContent = `共 ${filteredEntries.length} 项`;
+  byId("protocolCatalogPageSummary").textContent = `共 ${filteredEntries.length} 条`;
   byId("protocolCatalogPageNumber").textContent = `第 ${protocolPage} / ${pageCount} 页`;
   byId("protocolCatalogPrevious").disabled = protocolPage <= 1;
   byId("protocolCatalogNext").disabled = protocolPage >= pageCount;

@@ -859,7 +859,7 @@ export function createDeviceProfileManager({
     }
     const summary = el("modelProtocolFeatureSummary");
     summary.textContent = filtered.length ? "" : protocolFeatureQuery ? "没有匹配的协议功能。" : profile ? "当前类型暂无可展示的协议功能。" : "暂无型号，请新增型号。";
-    const count = el("modelProtocolFeaturePageSummary"); if (count) count.textContent = `共 ${filtered.length} 项`;
+    const count = el("modelProtocolFeaturePageSummary"); if (count) count.textContent = `共 ${filtered.length} 条`;
     const number = el("modelProtocolFeaturePageNumber"); if (number) number.textContent = `第 ${protocolFeaturePage} / ${pageCount} 页`;
     const previous = el("modelProtocolFeaturePrevious"); if (previous) previous.disabled = protocolFeaturePage <= 1;
     const next = el("modelProtocolFeatureNext"); if (next) next.disabled = protocolFeaturePage >= pageCount;
