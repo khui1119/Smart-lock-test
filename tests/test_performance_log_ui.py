@@ -9,6 +9,58 @@ import pytest
 ROOT = Path(__file__).parents[1]
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is required")
+def test_ble_diagnostic_download_without_completed_record():
+    source = (ROOT / "web/performance.mjs").read_text(encoding="utf-8")
+    function = source.split("function exportBleTaskLog(task)", 1)[1].split("function renderBleTasks", 1)[0]
+    module = (ROOT / "web/ble-parallel-state.mjs").as_uri()
+    script = r'''
+import assert from 'node:assert/strict';
+const {projectBleTask} = await import(%MODULE%);
+let blob, clicked = false, removed = false, revoked = false;
+const URL = {createObjectURL: (value) => {blob = value; return 'blob:test';}, revokeObjectURL: () => {revoked = true;}};
+const link = {click: () => {clicked = true;}, remove: () => {removed = true;}};
+const document = {createElement: () => link, body:{append: () => {}}};
+const setTimeout = (fn) => fn();
+%FUNCTION%
+exportBleTaskLog({key:'k',id:'2RH7S5',state:'failed',log:'错误：连接超时',authKey:'secret',record:null});
+const result = JSON.parse(await blob.text());
+assert.equal(result.kind, 'ble-performance-diagnostic');
+assert.equal(result.state, 'failed');
+assert.equal(result.log, '错误：连接超时');
+assert.equal('authKey' in result, false);
+assert.equal(link.download, 'BLE诊断日志_2RH7S5.json');
+assert.ok(clicked && removed && revoked);
+'''.replace("%MODULE%", json.dumps(module)).replace("%FUNCTION%", "function exportBleTaskLog(task)" + function)
+    subprocess.run([shutil.which("node"), "--input-type=module", "-e", script], check=True, capture_output=True, text=True)
+    assert 'logButton.textContent = "导出日志"' in source
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is required")
+def test_ble_task_poll_displays_backend_failure_without_error_event():
+    source = (ROOT / "web/performance.mjs").read_text(encoding="utf-8")
+    function = source.split("async function pollBleTask(key)", 1)[1].split("function saveBleTasks", 1)[0]
+    script = r'''
+import assert from 'node:assert/strict';
+const task = {id:'test', mode:'single', panel:{}, active:true, log:'[样本 1] 总时长 2972 ms'};
+const bleTasks = new Map([['test', task]]);
+const postJson = async () => ({state:'failed', error:'ESP32 未确认连接发射功率', events:[], transmitted:[], record:{error:'ESP32 未确认连接发射功率'}});
+const saveBleTasks = () => {}, renderBleTasks = () => {}, setBleRunning = () => {};
+const stateLabel = (state) => state, control = {state:{}}, bleControls = () => control;
+const bleEventLines = () => [], formatBleLine = () => '';
+const appendBoundedText = (text, lines) => [text, ...lines].join('\n');
+let output;
+const bleOutput = {}, updateOutput = (_, text) => {output = text;};
+%FUNCTION%
+await pollBleTask('test');
+assert.equal(task.state, 'failed');
+assert.ok(output.includes('错误：ESP32 未确认连接发射功率'));
+assert.ok(output.includes('[样本 1]'));
+assert.equal(task.record.error, 'ESP32 未确认连接发射功率');
+'''.replace("%FUNCTION%", "async function pollBleTask(key)" + function)
+    subprocess.run([shutil.which("node"), "--input-type=module", "-e", script], check=True, capture_output=True, text=True)
+
+
 def test_performance_header_keeps_all_ble_actions_on_one_row():
     script = (ROOT / "web/performance.mjs").read_text(encoding="utf-8")
     styles = (ROOT / "web/styles.css").read_text(encoding="utf-8")
