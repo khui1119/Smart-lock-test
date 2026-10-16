@@ -23,7 +23,7 @@ function changed() {
 }
 export async function recycleItem(target) {
   if (!allowed()) throw new Error("当前账号无权删除公共目录，请联系管理员");
-  const impact = target.kind === "model" ? "该型号及其专属协议功能、用例将一起停用。共享协议和历史报告保留。" : "该项目将从列表移除并停止执行。";
+  const impact = target.kind === "model" ? "该型号及其专属协议功能、用例将一起停用。共享协议和历史报告保留。" : target.kind === "draft" ? "仅移除这份协议草稿，已发布协议、型号绑定和历史报告不受影响。恢复后需重新确认发布。" : "该项目将从列表移除并停止执行。";
   if (!window.confirm(`将“${target.label}”移入回收站？\n${impact}\n可在回收站恢复。`)) return false;
   const current = await api("");
   await api("/recycle", { ...target, revision: current.revision, confirmed: true });
@@ -65,7 +65,7 @@ export async function openRecycleBin() {
     for (const item of rows) {
       const row = document.createElement("div"); row.className = "management-row";
       const name = document.createElement("span"); name.textContent = item.label;
-      const type = document.createElement("span"); type.textContent = `${item.modelId} · ${{ model: "型号", feature: "协议功能", case: "用例" }[item.kind]}`;
+      const type = document.createElement("span"); type.textContent = `${item.modelId || "共享"} · ${{ model: "型号", feature: "协议功能", case: "用例", draft: "协议草稿" }[item.kind]}`;
       const time = document.createElement("span"); time.textContent = new Date(item.deletedAt).toLocaleString();
       const restore = document.createElement("button"); restore.type = "button"; restore.textContent = "恢复";
       restore.disabled = !allowed() || item.kind !== "model" && isRecycled(current, item.modelId);

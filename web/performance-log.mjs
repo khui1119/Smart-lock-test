@@ -1,3 +1,4 @@
+import { timestampLogLines } from "./log-time.mjs";
 export const MAX_OUTPUT_LINES = 400;
 const MAX_LINE_LENGTH = 600;
 const BOTTOM_THRESHOLD_PX = 24;
@@ -15,10 +16,12 @@ export function uniqueSerialPorts(ports) {
 }
 
 export function appendBoundedText(currentText, lines, maxLines = MAX_OUTPUT_LINES) {
+  const receivedAt = new Date();
   const incoming = (lines || [])
     .map((line) => String(line ?? "").replaceAll("\r", ""))
     .flatMap((line) => line.split("\n"))
     .filter(Boolean)
+    .map((line) => timestampLogLines(line, receivedAt))
     .map((line) => line.length > MAX_LINE_LENGTH ? `${line.slice(0, MAX_LINE_LENGTH)}…` : line);
   if (!incoming.length) return currentText;
   const initial = ["等待开始测试", "正在启动…"].includes(currentText) ? [] : String(currentText || "").split("\n").filter(Boolean);

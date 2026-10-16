@@ -1,3 +1,4 @@
+import { formatLogTime } from "./log-time.mjs";
 import { bleEmptyQueryMessage } from "./ble-domain.mjs";
 import { blePlainText, formatBleStructuredPlain } from "./ble-plain-format.mjs";
 
@@ -43,12 +44,14 @@ export function renderProtocolLog(container, entries) {
   }
   const labels = { ok: "完成", bad: "失败", warn: "进行中", info: "信息" };
   for (const entry of entries) {
-    const row = document.createElement("div"); row.className = `event-log-entry ${entry.kind || "info"}`;
-    const stamp = document.createElement("time");
-    stamp.textContent = entry.time ? new Date(entry.time).toLocaleTimeString([], { hour12: false }) : "--:--:--";
-    const level = document.createElement("strong"); level.textContent = labels[entry.kind] || "信息";
-    const message = document.createElement("span"); message.textContent = entry.message;
-    row.append(stamp, level, message); container.append(row);
+    for (const line of String(entry.message ?? "").replaceAll("\r", "").split("\n")) {
+      const row = document.createElement("div"); row.className = `event-log-entry ${entry.kind || "info"}`;
+      const stamp = document.createElement("time");
+      stamp.textContent = `[${formatLogTime(entry.time || new Date())}]`;
+      const level = document.createElement("strong"); level.textContent = labels[entry.kind] || "信息";
+      const message = document.createElement("span"); message.textContent = line;
+      row.append(stamp, level, message); container.append(row);
+    }
   }
   container.scrollTop = container.scrollHeight;
 }

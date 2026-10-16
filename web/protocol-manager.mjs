@@ -1,3 +1,4 @@
+import { recycleButton } from "./catalog-recycle.mjs";
 import { modelProtocolRows, isPublishedProfile, protocolTargetForProfile, effectiveProtocolTypes } from "./model-protocol-domain.mjs";
 import { buildManualProtocolDraft, manualProtocolComplete, manualFeatureTopicInput } from "./manual-protocol-draft.mjs";
 import { addManualFeature as appendManualFeature, renderManualTransportForm as updateManualTransportForm } from "./manual-protocol-form.mjs";
@@ -269,6 +270,9 @@ function renderLists() {
     }
     identity.append(title, detail);
     if (kind !== "builtin") actions.append(button);
+    if (kind === "draft") actions.append(recycleButton({ kind: "draft", itemId: item.draftId,
+      label: item.fields?.displayName || "未命名协议草稿" },
+      message => setStatus(byId("protocolCatalogMessage"), message, "error")));
     row.append(identity, transport, status, actions);
     list.append(row);
   }

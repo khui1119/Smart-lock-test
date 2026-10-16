@@ -74,3 +74,44 @@ def test_model_restore_keeps_individually_deleted_children_deleted(profiles):
         operate(document, "restore", {"revision": document["revision"], "id": child["id"], "confirmed": True})
     document, _ = operate(document, "restore", {"revision": document["revision"], "id": document["catalog"]["recycleBin"][1]["id"], "confirmed": True})
     assert document["catalog"]["recycleBin"] == [child]
+
+
+@pytest.mark.parametrize("model_id", ["001", ""])
+def test_draft_delete_restore_preserves_content_and_revokes_confirmation(profiles, model_id):
+    from automation.protocol_catalog import ProtocolCatalog, import_draft
+    catalog, draft_id = import_draft(ProtocolCatalog(), source_reference="manual:test",
+        fields={"displayName": "离线草稿", "transport": "mqtt"}, field_evidence={}, target_model_id=model_id)
+    original = empty_document()
+    original["catalog"] = catalog.to_dict()
+    original["catalog"]["drafts"][0]["confirmationId"] = "old-confirmation"
+    before = copy.deepcopy(original)
+    deleted = recycle(original, profiles, kind="draft", itemId=draft_id, modelId="wrong-client-model")
+    assert original == before
+    assert deleted["catalog"]["drafts"] == []
+    assert deleted["catalog"]["published"] == before["catalog"]["published"]
+    assert deleted["catalog"]["bindings"] == before["catalog"]["bindings"]
+    entry = deleted["catalog"]["recycleBin"][0]
+    assert entry["modelId"] == model_id
+    for action in ("validate", "edit", "confirm", "publish"):
+        with pytest.raises(CatalogError, match="草稿不存在"):
+            operate(deleted, action, {"draftId": draft_id, "revision": deleted["revision"], "confirmed": True,
+                "fields": {}, "fieldEvidence": {}, "confirmationId": "old-confirmation"}, profiles=profiles)
+    with pytest.raises(CatalogError, match="其他页面"):
+        operate(deleted, "restore", {"revision": 0, "confirmed": True, "id": entry["id"]})
+    restored, _ = operate(deleted, "restore", {"revision": deleted["revision"], "confirmed": True, "id": entry["id"]})
+    expected = copy.deepcopy(before["catalog"]["drafts"][0]); expected["confirmationId"] = ""
+    assert restored["catalog"]["drafts"] == [expected]
+    assert not restored["catalog"].get("recycleBin")
+    with pytest.raises(CatalogError, match="不存在"):
+        recycle(restored, profiles, kind="draft", itemId="published-or-missing-id")
+
+
+def test_restoring_draft_does_not_overwrite_new_draft(profiles):
+    from automation.protocol_catalog import ProtocolCatalog, import_draft
+    catalog, draft_id = import_draft(ProtocolCatalog(), source_reference="manual:test", fields={}, field_evidence={})
+    document = empty_document(); document["catalog"] = catalog.to_dict()
+    deleted = recycle(document, profiles, kind="draft", itemId=draft_id)
+    newer, _ = import_draft(ProtocolCatalog.from_dict(deleted["catalog"]), source_reference="manual:test", fields={}, field_evidence={})
+    deleted["catalog"] = newer.to_dict()
+    with pytest.raises(CatalogError, match="不能覆盖"):
+        operate(deleted, "restore", {"revision": deleted["revision"], "confirmed": True, "id": newer.recycle_bin[0]["id"]})

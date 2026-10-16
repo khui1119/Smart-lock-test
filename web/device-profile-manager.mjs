@@ -865,7 +865,9 @@ export function createDeviceProfileManager({
       const edit = document.createElement("button"); edit.type = "button"; edit.textContent = globalThis.SMARTLOCK_CLOUD?.role === "user" ? "查看草稿" : "编辑草稿";
       edit.setAttribute("aria-label", `${edit.textContent} ${draft.label || draft.source}`);
       edit.addEventListener("click", () => window.dispatchEvent(new CustomEvent("protocol-open-draft", { detail: { draftId: draft.draftId } })));
-      actions.append(edit); row.append(title, source, featureStatus, actions); draftRoot.append(row);
+      actions.append(edit, recycleButton({ kind: "draft", itemId: draft.draftId, label: draft.label },
+        message => { el("modelProtocolFeatureSummary").textContent = message; }));
+      row.append(title, source, featureStatus, actions); draftRoot.append(row);
     }
     const summary = el("modelProtocolFeatureSummary");
     summary.textContent = filtered.length ? "" : protocolFeatureQuery ? "没有匹配的协议功能。" : profile ? "当前类型暂无可展示的协议功能。" : "暂无型号，请新增型号。";

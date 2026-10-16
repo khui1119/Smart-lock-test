@@ -158,8 +158,8 @@ let text = '等待开始测试';
 for (let i = 0; i < 1000; i += 1) text = appendBoundedText(text, [`line-${i}`]);
 const output = text.split('\n');
 assert.equal(output.length, MAX_OUTPUT_LINES);
-assert.equal(output[0], 'line-600');
-assert.equal(output.at(-1), 'line-999');
+assert.match(output[0], /^\[\d{2}:\d{2}:\d{2}\.\d{3}\] line-600$/);
+assert.match(output.at(-1), /^\[\d{2}:\d{2}:\d{2}\.\d{3}\] line-999$/);
 assert.ok(appendBoundedText('', ['x'.repeat(1000)]).length < 700);
 """.replace("%MODULE%", json.dumps(module))
     result = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True)

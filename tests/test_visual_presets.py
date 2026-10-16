@@ -1484,7 +1484,8 @@ def test_wifi_start_failure_is_visible_and_validates_rssi_ssid_before_request():
     performance = (root / "web" / "performance.mjs").read_text(encoding="utf-8")
 
     assert 'const message = `启动失败：${error}`' in performance
-    assert "wifiOutput.textContent = message" in performance
+    assert 'wifiOutput.textContent = appendBoundedText("", [message])' in performance
+    assert 'wifiOutput.textContent = appendBoundedText("", [startupMessages[type] || `$ ${payload.command}`])' in performance
     assert "if (controls.message) controls.message.textContent = message" in performance
     assert 'if (!useMultiDevice && config.bleSessionId && !String(config.lockWifiSsid || "").trim())' in performance
     assert 'showWifiStartError(panel, "请填写锁端 WiFi SSID，用于 BLE 扫描采集 RSSI")' in performance

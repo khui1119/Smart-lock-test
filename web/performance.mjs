@@ -160,7 +160,7 @@ function showWifiStartError(panel, error) {
   const controls = wifiControls(panel);
   controls.state.textContent = "未启动";
   if (controls.message) controls.message.textContent = message;
-  wifiOutput.textContent = message;
+  wifiOutput.textContent = appendBoundedText("", [message]);
   setWifiRunning(panel, false);
 }
 async function startWifiTest(type, panel) {
@@ -189,7 +189,7 @@ async function startWifiTest(type, panel) {
       "mqtt-blocking": "正在启动；实时日志将按 MQTT发送、MQTT接收、TCP（电脑端/设备端）、Ping 分类显示",
       "mqtt-concurrency": "正在启动；实时日志将按并发档位、客户端、MQTT发送、MQTT接收分类显示",
     };
-    wifiOutput.textContent = startupMessages[type] || `$ ${payload.command}`;
+    wifiOutput.textContent = appendBoundedText("", [startupMessages[type] || `$ ${payload.command}`]);
     pollWifiSession();
   } catch (error) {
     showWifiStartError(panel, error.message);
@@ -210,7 +210,7 @@ async function startBleTask(type, panel) {
   if (bleMultiController?.hasConfiguredDevices()) return startBleTest(type, panel); if (!bleConnected) { bleControls(panel).state.textContent = "请先连接ESP32"; return; }
   bleTasks.forEach((item) => { item.active = false; }); setBleRunning(panel, true); const key = `${type}-${Date.now()}-${Math.random().toString(16).slice(2)}`; const task = { key, active: true, id: "", cursor: 0, transmittedCursor: 0, record: null, panel, mode: "single", state: "starting", log: "正在启动…", label: type, type, port: byId("blePerformancePort").value, target: byId("blePerformanceTarget").value };
   bleTasks.set(key, task); renderBleTasks();
-  try { const payload = await postJson("/api/performance/ble/start", bleConfig(type)); task.id = payload.sessionId; task.state = "running"; saveBleTasks(); pollBleTask(key); } catch (error) { task.state = "failed"; task.log = error.message; bleControls(panel).state.textContent = error.message; setBleRunning(panel, false); saveBleTasks(); renderBleTasks(); }
+  try { const payload = await postJson("/api/performance/ble/start", bleConfig(type)); task.id = payload.sessionId; task.state = "running"; saveBleTasks(); pollBleTask(key); } catch (error) { task.state = "failed"; task.log = appendBoundedText("", [error.message]); bleControls(panel).state.textContent = error.message; setBleRunning(panel, false); saveBleTasks(); renderBleTasks(); }
 }
 async function pollBleTask(key) {
   const task = bleTasks.get(key); if (!task?.id) return;
@@ -334,7 +334,7 @@ async function startBleConcurrency() {
   const config = bleConcurrencyConfig(); const panel = byId("bleConcurrencyPanel");
   bleTasks.forEach((item) => { item.active = false; });
   const key = `ble-concurrency-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-  const task = { key, active: true, id: "", cursor: 0, transmittedCursor: 0, record: null, panel, mode: "concurrency", state: "starting", log: "正在启动 BLE 多客户端并发测试…", type: "ble-concurrency", ports: config.ports, port: config.ports.join("、"), baudrate: config.baudrate, target: config.target };
+  const task = { key, active: true, id: "", cursor: 0, transmittedCursor: 0, record: null, panel, mode: "concurrency", state: "starting", log: appendBoundedText("", ["正在启动 BLE 多客户端并发测试…"]), type: "ble-concurrency", ports: config.ports, port: config.ports.join("、"), baudrate: config.baudrate, target: config.target };
   bleTasks.set(key, task); Object.assign(bleConcurrencySession, { key, id: "", cursor: 0, record: null });
   updateOutput(bleOutput, task.log); setBleConcurrencyRunning(true); savePerformanceForm(); renderBleTasks();
   try { const payload = await postJson("/api/performance/ble-concurrency/start", config); task.id = payload.sessionId; task.state = "running"; Object.assign(bleConcurrencySession, { id: task.id }); saveBleTasks(); pollBleConcurrency(key); }
@@ -342,7 +342,7 @@ async function startBleConcurrency() {
 }
 async function stopBleConcurrency() { const task = selectBleTask(bleTasks.values(), byId("bleConcurrencyPanel"), (item) => !isBleTerminal(item.state)); if (task) await stopBleTask(task); }
 async function pollBleSession() { if (!bleSession.id || bleSession.stopped) return; try { const p = await postJson("/api/performance/ble/poll", { sessionId: bleSession.id, cursor: bleSession.cursor, transmittedCursor: bleSession.transmittedCursor }); bleSession.cursor = p.cursor; bleSession.transmittedCursor = p.transmittedCursor; saveBleSessionState(); p.transmitted.forEach((command) => appendLines(bleOutput, [formatBleLine("→ 发送 ESP32", command)])); p.events.forEach(renderBleEvent); const c = bleControls(bleSession.panel); c.state.textContent = stateLabel(p.state); if (["completed", "failed", "stopped"].includes(p.state)) { bleSession.record = p.record || null; saveBleSessionState(); setBleRunning(bleSession.panel, false); c.state.textContent = p.state === "completed" ? (bleSession.record?.evaluation?.message || "测试完成") : (p.error || stateLabel(p.state)); if (p.error) appendLines(bleOutput, [`错误：${p.error}`]); return; } setTimeout(pollBleSession, 300); } catch (e) { appendLines(bleOutput, [`错误：${e.message}`]); bleControls(bleSession.panel).state.textContent = e.message; setBleRunning(bleSession.panel, false); } }
-async function startBleTest(type, panel) { const useMultiDevice = Boolean(bleMultiController?.hasConfiguredDevices()); if (!useMultiDevice && !bleConnected) { const message = "请先连接ESP32"; bleControls(panel).state.textContent = message; updateOutput(bleOutput, message); return; } if (bleSession.id && !bleSession.record) return; Object.assign(bleSession, { id: "", cursor: 0, transmittedCursor: 0, record: null, panel, stopped: false, mode: useMultiDevice ? "multi" : "single" }); renderBleMultiResult(panel, null); updateOutput(bleOutput, "正在启动…"); setBleRunning(panel, true); try { if (useMultiDevice) { const p = await bleMultiController.start(bleConfig(type)); bleSession.id = p.sessionId; return; } const p = await postJson("/api/performance/ble/start", bleConfig(type)); bleSession.id = p.sessionId; saveBleSessionState(); pollBleSession(); } catch (e) { updateOutput(bleOutput, e.message); bleControls(panel).state.textContent = e.message; setBleRunning(panel, false); } }
+async function startBleTest(type, panel) { const useMultiDevice = Boolean(bleMultiController?.hasConfiguredDevices()); if (!useMultiDevice && !bleConnected) { const message = "请先连接ESP32"; bleControls(panel).state.textContent = message; updateOutput(bleOutput, appendBoundedText("", [message])); return; } if (bleSession.id && !bleSession.record) return; Object.assign(bleSession, { id: "", cursor: 0, transmittedCursor: 0, record: null, panel, stopped: false, mode: useMultiDevice ? "multi" : "single" }); renderBleMultiResult(panel, null); updateOutput(bleOutput, "正在启动…"); setBleRunning(panel, true); try { if (useMultiDevice) { const p = await bleMultiController.start(bleConfig(type)); bleSession.id = p.sessionId; return; } const p = await postJson("/api/performance/ble/start", bleConfig(type)); bleSession.id = p.sessionId; saveBleSessionState(); pollBleSession(); } catch (e) { updateOutput(bleOutput, appendBoundedText("", [e.message])); bleControls(panel).state.textContent = e.message; setBleRunning(panel, false); } }
 async function stopBleTest() { if (!bleSession.id) return; if (bleSession.mode === "multi") { await bleMultiController.stop(); return; } await postJson("/api/performance/ble/stop", { sessionId: bleSession.id }); bleSession.stopped = false; pollBleSession(); }
 async function refreshPorts() { const button = byId("refreshBlePorts"); button.disabled = true; try { const p = await postJson("/api/performance/ports"); const saved = savedPerformanceForm(); const ports = uniqueSerialPorts(p.ports); const selects = [byId("blePerformancePort"), ...document.querySelectorAll("[data-ble-concurrency-port]")]; selects.forEach((select) => { const previous = select.value || saved[select.id] || ""; select.replaceChildren(new Option(select.id === "blePerformancePort" ? "请选择串口" : "可选", "")); ports.forEach((port) => select.add(new Option(`${port.device} — ${port.description || port.hwid}`, port.device))); if (previous && ![...select.options].some((o) => o.value === previous)) select.add(new Option(`${previous} — 当前不可用`, previous)); if (previous) select.value = previous; }); } finally { button.disabled = false; } }
 async function connectBlePort() { const state = byId("blePerformanceConnectionState"); state.textContent = "正在连接ESP32…"; try { const p = await postJson("/api/performance/ble/connect", { port: byId("blePerformancePort").value, baudrate: Number(byId("blePerformanceBaudrate").value) || 115200 }); bleConnected = true; state.textContent = `ESP32已连接：${p.port} @ ${p.baudrate}`; byId("connectBlePerformance").disabled = true; byId("disconnectBlePerformance").disabled = false; } catch (e) { bleConnected = false; state.textContent = e.message; } }

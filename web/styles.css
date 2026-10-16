@@ -2816,12 +2816,14 @@ button:disabled {
 
 .event-log-entry {
   display: grid;
-  grid-template-columns: 76px 52px minmax(0, 1fr);
+  grid-template-columns: 112px 52px minmax(0, 1fr);
   gap: 8px;
   padding: 3px 0;
 }
 
 .event-log-entry time {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
   color: #91a0af;
 }
 
@@ -3695,7 +3697,7 @@ pre {
   }
 
   .event-log-entry {
-    grid-template-columns: 68px minmax(0, 1fr);
+    grid-template-columns: 112px minmax(0, 1fr);
   }
 
   .event-log-entry span {

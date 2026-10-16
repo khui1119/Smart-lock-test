@@ -2,7 +2,7 @@
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from automation.protocol_catalog import CatalogError
+from automation.protocol_catalog import CatalogError, ProtocolDraft
 
 
 def normalize_entries(entries):
@@ -10,12 +10,20 @@ def normalize_entries(entries):
         raise CatalogError("回收站必须是数组")
     result = []
     for row in entries:
-        if (not isinstance(row, dict) or row.get("kind") not in {"model", "feature", "case"}
+        if (not isinstance(row, dict) or row.get("kind") not in {"model", "feature", "case", "draft"}
                 or any(not isinstance(row.get(key), str) or not row[key].strip()
-                       for key in ("id", "modelId", "label", "deletedAt"))
-                or row["kind"] != "model" and any(not isinstance(row.get(key), str) or not row[key].strip()
+                       for key in ("id", "label", "deletedAt"))
+                or not isinstance(row.get("modelId"), str)
+                or row["kind"] != "draft" and not row["modelId"].strip()
+                or row["kind"] not in {"model", "draft"} and any(not isinstance(row.get(key), str) or not row[key].strip()
                                                   for key in ("transport", "itemId"))):
             raise CatalogError("回收站记录无效")
+        if row["kind"] == "draft":
+            if not isinstance(row.get("draft"), dict):
+                raise CatalogError("回收站草稿无效")
+            draft = ProtocolDraft.from_dict(row.get("draft") or {})
+            if draft.draft_id != row.get("itemId") or draft.target_model_id != row["modelId"]:
+                raise CatalogError("回收站草稿与目标不一致")
         result.append(dict(row))
     if len({row["id"] for row in result}) != len(result):
         raise CatalogError("回收站记录重复")
@@ -45,9 +53,30 @@ def mutate(catalog, action, body, profiles):
         selected = next((row for row in catalog.recycle_bin if row["id"] == body.get("id")), None)
         if selected is None:
             raise CatalogError("回收站项目不存在或已恢复")
-        if selected["kind"] != "model":
+        if selected["kind"] != "model" and selected["modelId"]:
             require_active(catalog.to_dict(), selected["modelId"])
+        if selected["kind"] == "draft":
+            draft = replace(ProtocolDraft.from_dict(selected["draft"]), confirmation_id="")
+            if any(item.draft_id == draft.draft_id or
+                   item.source_reference == draft.source_reference and
+                   all(item.fields.get(key) == draft.fields.get(key) for key in ("adapterId", "transport", "version"))
+                   for item in catalog.drafts):
+                raise CatalogError("同标识或同来源版本的草稿已存在，不能覆盖恢复")
+            catalog = replace(catalog, drafts=catalog.drafts + (draft,))
         return replace(catalog, recycle_bin=tuple(row for row in catalog.recycle_bin if row["id"] != selected["id"]))
+    if body.get("kind") == "draft":
+        draft = next((item for item in catalog.drafts if item.draft_id == body.get("itemId")), None)
+        if draft is None:
+            raise CatalogError("协议草稿不存在或已移入回收站")
+        if draft.target_model_id:
+            require_active(catalog.to_dict(), draft.target_model_id)
+        row = {"id": uuid4().hex, "kind": "draft", "modelId": draft.target_model_id,
+               "transport": str(draft.fields.get("transport") or ""), "itemId": draft.draft_id,
+               "label": str(draft.fields.get("displayName") or draft.source_reference)[:200],
+               "deletedAt": datetime.now(timezone.utc).isoformat(),
+               "draft": replace(draft, confirmation_id="").to_dict()}
+        return replace(catalog, drafts=tuple(item for item in catalog.drafts if item.draft_id != draft.draft_id),
+                       recycle_bin=catalog.recycle_bin + (row,))
     kind, model_id = body.get("kind"), str(body.get("modelId") or "")
     if kind not in {"model", "feature", "case"} or profiles is None or model_id not in profiles:
         raise CatalogError("请选择现有型号及有效项目")
