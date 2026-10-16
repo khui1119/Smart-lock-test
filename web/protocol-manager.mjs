@@ -1,3 +1,4 @@
+import { renderProtocolReviewForms, describeReviewIssue, focusReviewField } from "./protocol-review-editor.mjs";
 import { recycleButton } from "./catalog-recycle.mjs";
 import { modelProtocolRows, isPublishedProfile, protocolTargetForProfile, effectiveProtocolTypes } from "./model-protocol-domain.mjs";
 import { buildManualProtocolDraft, manualProtocolComplete, manualFeatureTopicInput } from "./manual-protocol-draft.mjs";
@@ -6,7 +7,7 @@ const byId = (id) => document.getElementById(id);
 const FIELD_KEYS = ["adapterId", "transport", "displayName", "version", "requestSchema", "responseSchema"];
 const FIELD_LABELS = {
   adapterId: "适配器 ID", transport: "传输类型", displayName: "显示名称", version: "协议版本",
-  requestSchema: "请求 Schema", responseSchema: "响应 Schema",
+  requestSchema: "发送报文字段规则", responseSchema: "回复报文字段规则",
 };
 const state = { revision: 0, catalog: { drafts: [], published: [], bindings: [], protocolTypes: [] }, builtins: [], models: [], profiles: [], selectedDraftId: "", issues: [], confirmationId: "", hasValidation: false, loaded: false, busy: false, filterTransport: "all", filterName: "all" };
 const readOnly = globalThis.SMARTLOCK_CLOUD?.role === "user";
@@ -535,6 +536,7 @@ function selectDraft(draftId) {
     byId("protocolEvidenceFields").querySelector(`[data-evidence-source="${key}"]`).value = draft.fieldEvidence?.[key]?.source || "";
     byId("protocolEvidenceFields").querySelector(`[data-evidence-conflict="${key}"]`).value = draft.fieldEvidence?.[key]?.conflictDetails || "";
   }
+  refreshReviewForms();
   byId("protocolFields").disabled = readOnly;
   byId("protocolImportIntoDraft").hidden = readOnly || Boolean(globalThis.SMARTLOCK_CLOUD);
   byId("protocolImportIntoDraft").disabled = state.busy;
@@ -602,6 +604,12 @@ function loadManualDraft(draft) {
 }
 
 function editorValue() {
+  const form = byId("protocolEditorForm");
+  if (form.checkValidity && !form.checkValidity()) {
+    const invalid = form.querySelector(":invalid");
+    for (let parent = invalid?.parentElement; parent; parent = parent.parentElement) if (parent.tagName === "DETAILS") parent.open = true;
+    form.reportValidity(); throw new Error("请先修正表单中标出的无效输入。");
+  }
   let fields;
   try {
     fields = {
@@ -687,7 +695,13 @@ function showIssues(issues) {
   list.replaceChildren();
   for (const issue of issues) {
     const li = document.createElement("li");
-    li.textContent = typeof issue === "string" ? issue : `${issue.message || "待确认"}（${issue.source || "来源未明"}）`;
+    const draft = state.catalog.drafts.find(item => item.draftId === state.selectedDraftId);
+    const detail = describeReviewIssue(issue, draft?.fieldEvidence || {});
+    li.textContent = detail.text;
+    if (detail.key) {
+      const link = document.createElement("button"); link.type = "button"; link.textContent = "前往处理";
+      link.addEventListener("click", () => focusReviewField(byId, detail.key)); li.append(link);
+    }
     list.append(li);
   }
   section.hidden = issues.length === 0;
@@ -1088,3 +1102,11 @@ byId("protocolPublishDraft").addEventListener("click", publishDraft);
 window.addEventListener("platform-workspace-change", (event) => {
   if (["protocol-management", "model-management", "model-protocol-management"].includes(event.detail?.workspace)) void loadCatalog();
 });
+
+function refreshReviewForms() {
+  try { renderProtocolReviewForms({ byId, onChange: onEditorChange }); }
+  catch (error) { setStatus(byId("protocolEditorMessage"), `表单暂时无法显示，请检查原始数据：${error.message}`, "error"); }
+}
+for (const id of ["protocolRequestSchema", "protocolResponseSchema", "protocolFeatures", "protocolExamples", "protocolAdditionalEvidence"]) {
+  byId(id).addEventListener("change", refreshReviewForms);
+}

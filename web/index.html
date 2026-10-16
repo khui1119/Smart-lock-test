@@ -1404,7 +1404,23 @@
                   <p>导入提取的原文依据会随草稿保存；存在冲突或待确认内容时需人工核对后才能发布。</p>
                   <div id="protocolEvidenceFields"></div>
                 </details>
-                <details><summary>高级协议数据</summary>
+                <section class="protocol-review-forms" aria-labelledby="protocolDocumentReviewTitle">
+                  <h3 id="protocolDocumentReviewTitle">1. 处理文档待确认项</h3>
+                  <p>这里显示导入时发现的具体问题和原文位置。先核对、补齐下面的协议内容，再逐项确认。</p>
+                  <div id="protocolDocumentReview"></div>
+                  <h3>2. 核对发送与回复字段</h3>
+                  <p>字段规则告诉平台“报文应包含什么”。示例则是“一次具体发送及对应回复”，两者都要与原文一致。</p>
+                  <details><summary>发送报文字段规则</summary><div id="protocolRequestSchemaForm"></div></details>
+                  <details><summary>回复报文字段规则</summary><div id="protocolResponseSchemaForm"></div></details>
+                  <h3>3. 核对功能与报文示例</h3>
+                  <p>展开功能或示例即可逐字段填写；文字、数字、是/否分别选择对应格式。缺失的回复请依据原文补齐，不要填写猜测值。</p>
+                  <details><summary>协议功能清单</summary><div id="protocolFeaturesForm"></div></details>
+                  <details><summary>从原文示例中选择请求与回复</summary><div id="protocolExamplePairing"></div></details>
+                  <details><summary>请求与回复示例</summary><div id="protocolExamplesForm"></div></details>
+                  <p>完成后点击“保存草稿”和“校验草稿”。通过校验后，再审核确认发布。</p>
+                </section>
+                <details id="protocolRawData"><summary>原始数据（供技术人员使用，通常无需展开）</summary>
+                  <p>此处与上方表单同步。直接修改后离开输入框，表单会更新；不会自动确认审核状态。</p>
                   <label>请求 JSON Schema<textarea id="protocolRequestSchema" rows="7" spellcheck="false" required></textarea></label>
                   <label>响应 JSON Schema<textarea id="protocolResponseSchema" rows="7" spellcheck="false" required></textarea></label>
                   <label>协议功能（JSON 数组；每项含 id、label、source）<textarea id="protocolFeatures" rows="6" spellcheck="false"></textarea></label>

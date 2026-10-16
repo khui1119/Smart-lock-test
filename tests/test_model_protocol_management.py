@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
     "web/model-protocol-domain.test.mjs",
     "web/model-protocol-managers.test.mjs",
     "web/ble-whitelist-editor.test.mjs",
+    "web/protocol-review-editor.test.mjs",
 ])
 def test_model_protocol_management_navigation_and_catalog_scope(script):
     result = subprocess.run(
