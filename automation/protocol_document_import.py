@@ -417,6 +417,12 @@ def extract_protocol_document(source_reference: str, text: str | bytes) -> dict[
         raise ValueError("DOCX 文档内容无效；请使用 .docx 文件导入")
     if not isinstance(text, str) or "MQTT" not in text[:500].upper():
         raise ValueError("首版只支持含 MQTT 标识的 Markdown 协议文档")
+    from automation.protocol_interface_import import extract_interfaces
+    structured = extract_interfaces(source, text)
+    if structured is not None:
+        if preview is not None:
+            structured["documentPreview"] = preview
+        return structured
     overseas = "海外锁" in text[:500]
     blocks = _json_blocks(text)
     commands = list(dict.fromkeys(match.group(1) for match in _COMMAND.finditer(text)))

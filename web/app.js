@@ -1,3 +1,4 @@
+import { recycleItem, refreshRecycleState, isCaseRecycled } from "./catalog-recycle.mjs";
 import { createMqttTestPasswords, materializeMqttTestData } from "./mqtt-test-passwords.mjs";
 import { createBleTestPasswords } from "./test-passwords.mjs";
 import { formatMqttExchange, renderProtocolLog } from "./protocol-flow-format.mjs";
@@ -471,9 +472,9 @@ async function loadCases(selectedBleModelId = state.bleConnectedDevice?.modelId 
   const protocol = state.protocol;
   const isCurrent = () => version === caseLoadVersion && protocol === state.protocol;
   const bleModelId = selectedBleModelId;
-  const response = await fetch(protocol === "ble"
+  const [response] = await Promise.all([fetch(protocol === "ble"
     ? bleModelId ? `/api/ble/presets?modelId=${encodeURIComponent(bleModelId)}` : "/api/ble/presets"
-    : `/api/presets?modelId=${encodeURIComponent(deviceProfileManager.selectedMqttProfile()?.modelId || "")}`);
+    : `/api/presets?modelId=${encodeURIComponent(deviceProfileManager.selectedMqttProfile()?.modelId || "")}`), refreshRecycleState()]);
   const data = await response.json();
   if (!isCurrent()) return false;
   if (protocol === "mqtt") {
@@ -501,6 +502,7 @@ function applyBleCaseCatalog() {
   const customPresets = Object.fromEntries(catalog.cases.map((record) => [record.id, customBlePreset(record)]));
   state.presets = { ...state.bleSourcePresets, ...customPresets };
   state.cases = [...state.bleSourceCases, ...customCases]
+    .filter((item) => !isCaseRecycled(modelId, "ble", item.id))
     .filter((item) => !isCaseHidden(catalog.hiddenCaseIds, modelId, item.id))
     .map((item) => ({ ...item }));
   bleCaseManager?.setSourceCases(state.bleSourceCases);
@@ -664,6 +666,7 @@ function applyMqttCaseCatalog() {
   const customPresets = Object.fromEntries(catalog.cases.map((record) => [record.id, customMqttPreset(record)]));
   state.presets = { ...state.mqttSourcePresets, ...customPresets };
   state.cases = [...state.mqttSourceCases, ...customCases]
+    .filter((item) => !isCaseRecycled(modelId, "mqtt", item.id))
     .filter((item) => !isCaseHidden(catalog.hiddenCaseIds, modelId, item.id))
     .map((item) => ({ ...item }));
   renderMqttCaseManager();
@@ -822,14 +825,9 @@ async function deleteSelectedMqttCase() {
   const catalog = readMqttCaseCatalog();
   const customCase = catalog.cases.find((item) => item.id === caseId);
   const modelId = fields.mqttCustomModelId.value || deviceProfileManager.selectedMqttProfile()?.modelId || "";
-  if (customCase) {
-    catalog.cases = catalog.cases.filter((item) => item.id !== caseId);
-    catalog.hiddenCaseIds = catalog.hiddenCaseIds.filter((id) => id !== caseId);
-  } else if (modelId && !isCaseHidden(catalog.hiddenCaseIds, modelId, caseId)) {
-    catalog.hiddenCaseIds.push(hiddenCaseKey(modelId, caseId));
-  }
   try {
-    await saveMqttCaseCatalog(catalog);
+    if (!await recycleItem({ kind: "case", modelId, transport: "mqtt", itemId: caseId, label: customCase?.title || caseId })) return;
+    await refreshRecycleState();
   } catch (error) {
     setStatus(error?.message || String(error), "bad");
     await loadMqttCaseCatalog();
@@ -840,7 +838,7 @@ async function deleteSelectedMqttCase() {
   renderCases();
   updateAutomationModeUi();
   setStatus(
-    customCase ? "自定义用例已从本机永久删除" : "内置用例已从本机测试列表隐藏，可在用例管理中恢复",
+    "用例已移入回收站，可在用例管理中恢复",
     "ok",
   );
 }

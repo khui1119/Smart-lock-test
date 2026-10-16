@@ -52,6 +52,8 @@ def normalize_document(document: Any) -> dict[str, Any]:
 def _feature_source(document, catalog, body, model_ids, profiles):
     """Resolve the same model and protocol origin for reading and editing."""
     model_id = str(body.get("modelId") or "").strip()
+    from automation.catalog_recycle import require_active
+    require_active(document, model_id, "feature", body.get("transport"), body.get("featureId"))
     if model_ids is None or model_id not in model_ids or profiles is None or model_id not in profiles:
         raise CatalogError("只能为当前已发布型号读取或保存功能修订")
     profile = profiles[model_id]
@@ -157,6 +159,14 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, mode
     """Return updated document and API result; caller controls durable storage."""
     document = normalize_document(document)
     catalog = ProtocolCatalog.from_dict(document["catalog"])
+    from automation.catalog_recycle import require_active
+    if action not in {"list", "recycle", "restore"}:
+        target = body.get("modelId") or body.get("targetModelId")
+        if target:
+            require_active(document, target)
+        draft = next((row for row in catalog.drafts if row.draft_id == body.get("draftId")), None)
+        if draft:
+            require_active(document, draft.target_model_id)
     if action == "list":
         return document, {"ok": True, **document, "builtins": list(_BUILTIN_PROTOCOLS)}
     if action == "preview-ble-frames":
@@ -189,6 +199,7 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, mode
         return document, {"ok": True, "revision": document["revision"], "features": features,
                           "caseFlows": configuration_case_flows(features, transport) if not binding else {}}
     if action == "feature-definition":
+        require_active(document, body.get("modelId"), "feature", body.get("transport"), body.get("featureId"))
         profile, source = _feature_source(document, catalog, body, model_ids, profiles)
         if source["base"]["kind"] == "builtin":
             from automation.feature_protocol_definitions import builtin_feature_definition
@@ -264,12 +275,21 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, mode
         elif not isinstance(content, str) or len(content.encode("utf-8")) > 2 * 1024 * 1024:
             raise CatalogError("协议文档必须是 2 MiB 以内的 UTF-8 文本")
         return document, {"ok": True, "extraction": extract_protocol_document(source, content)}
-    if action not in {"import", "edit", "confirm", "publish", "bind", "unbind", "add-type", "save-feature-draft", "confirm-feature", "publish-feature", "rollback-feature"}:
+    if action not in {"import", "edit", "confirm", "publish", "bind", "unbind", "add-type", "save-feature-draft", "confirm-feature", "publish-feature", "rollback-feature", "recycle", "restore"}:
         raise CatalogError("协议目录操作无效")
     if type(body.get("revision")) is not int or body["revision"] != document["revision"]:
         raise CatalogError("协议目录已被其他页面修改，请重新加载")
     result: dict[str, Any] = {}
-    if action in {"confirm-feature", "publish-feature", "rollback-feature"}:
+    if action in {"recycle", "restore"}:
+        from automation.catalog_recycle import mutate
+        operation_ids = []
+        if action == "recycle" and body.get("kind") == "feature":
+            _, resolved = operate(document, "feature-definition", {**body, "featureId": body.get("itemId"), "publishedOnly": True}, model_ids=model_ids, profiles=profiles)
+            operation_ids = [row["id"] for row in resolved["definition"].get("operationVariants", [])]
+        catalog = mutate(catalog, action, body, profiles)
+        if operation_ids:
+            catalog.recycle_bin[-1]["operationIds"] = operation_ids
+    elif action in {"confirm-feature", "publish-feature", "rollback-feature"}:
         _, source = _feature_source(document, catalog, body, model_ids, profiles)
         _, resolved = operate(document, "feature-definition", {**body, "publishedOnly": True}, model_ids=model_ids, profiles=profiles)
         from automation.feature_revisions import confirm_feature, publish_feature, rollback_feature
@@ -370,7 +390,7 @@ def local_api(action: str, body: dict[str, Any] | None = None, *, path: Path = C
         model_ids = None
         model_protocol_types = None
         profiles = None
-        if action in {"bind", "unbind", "import", "publish", "edit", "save-feature-draft", "feature-definition", "operations", "validate-feature", "confirm-feature", "publish-feature", "rollback-feature"}:
+        if action in {"bind", "unbind", "import", "publish", "edit", "save-feature-draft", "feature-definition", "operations", "validate-feature", "confirm-feature", "publish-feature", "rollback-feature", "recycle", "restore"}:
             from automation.device_profiles import load_device_profile_catalog
             profile_list = load_device_profile_catalog(strict=True).list_published()
             profiles = {profile.model_id: profile for profile in profile_list}

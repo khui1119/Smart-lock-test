@@ -40,7 +40,8 @@ def test_generated_drafts_have_separate_mqtt_and_ble_managers():
     assert 'data-generated-case-draft-panel="ble"' in html
     assert '"/api/generated-case-drafts/generate"' in module
     assert '"/api/generated-case-drafts/save"' in module
-    assert '"/api/generated-case-drafts/delete"' in module
+    assert '"/api/generated-case-drafts/delete"' not in module
+    assert 'recycleItem({' in module
     assert '"/api/generated-case-drafts/review"' in module
     assert "window.confirm(" in module
     assert "模拟不发送设备命令" in html

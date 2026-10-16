@@ -29,8 +29,9 @@ def test_generate_edit_and_delete_drafts_without_making_them_executable():
     document, repeated = operate(document, "generate", {"revision": 2, "reference": selected, "modelId": "001"}, protocol_document=protocol)
     assert repeated["generatedCount"] == 0
     assert repeated["drafts"][0]["title"] == "读取配置 · 参数 1"
-    document, deleted = operate(document, "delete", {"revision": 3, "caseId": draft["caseId"], "modelId": "001"})
-    assert deleted["drafts"] == []
+    with pytest.raises(CatalogError, match="回收站"):
+        operate(document, "delete", {"revision": 3, "caseId": draft["caseId"], "modelId": "001"})
+    assert document["drafts"][0]["caseId"] == draft["caseId"]
 
 
 def test_local_generated_drafts_persist_separately_from_protocol_catalog(tmp_path):

@@ -1,4 +1,5 @@
 import { isCaseHidden } from "./case-ownership.mjs";
+import { isRecycled, recycleButton } from "./catalog-recycle.mjs";
 import { effectiveProtocolTypes } from "./model-protocol-domain.mjs";
 import { createProtocolLinkStep, createProtocolLinkedDraft, operationForBuiltinCase, protocolOperations } from "./case-protocol-links.mjs";
 import { createSearchableSelect } from "./searchable-protocol-select.mjs";
@@ -638,6 +639,7 @@ function render() {
   };
   const categoryOrder = ["配置查询", "配置修改", "权限管理"];
   const filtered = rows.map((row, index) => ({ ...row, displayCategory: categoryFor(row), originalIndex: index }))
+    .filter((row) => !isRecycled(protocolCatalog, modelId, "case", transport, row.id))
     .filter((row) => !query || `${row.title} ${row.detail} ${row.id} ${row.displayCategory}`.toLocaleLowerCase().includes(query))
     .sort((left, right) => {
       const a = categoryOrder.indexOf(left.displayCategory), b = categoryOrder.indexOf(right.displayCategory);
@@ -668,7 +670,11 @@ function render() {
     action.textContent = "查看 / 编辑";
     action.setAttribute("aria-label", `查看或编辑 ${item.title}`);
     action.addEventListener("click", () => openEditor(item));
-    row.append(info, kindCell, status, action);
+    const actions = document.createElement("div"); actions.className = "management-actions";
+    actions.append(action);
+    if (modelId && modelId !== "__unassigned__") actions.append(recycleButton({ kind: "case", modelId, transport, itemId: item.id, label: item.title },
+      (message) => { byId("caseManagementStatus").textContent = message; }));
+    row.append(info, kindCell, status, actions);
     root.append(row);
   }
   if (!visible.length) {
@@ -897,6 +903,7 @@ function setTransport(value) {
 byId("caseManagementUnassigned").addEventListener("click", () => selectModel(transport, "__unassigned__"));
 byId("caseManagementAdd").addEventListener("click", () => window.dispatchEvent(new CustomEvent("platform-case-management-create", { detail: { transport, modelId: modelId === "__unassigned__" ? "" : modelId } })));
 byId("caseManagementRefresh").addEventListener("click", load);
+window.addEventListener("protocol-catalog-changed", () => void load());
 byId("caseManagementGenerateProtocol").addEventListener("change", (event) => {
   byId("caseManagementGenerate").disabled = !event.target.value || modelId === "__unassigned__";
 });

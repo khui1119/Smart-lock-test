@@ -49,7 +49,12 @@ def device_profile_catalog_payload(
     protocol_catalog_document: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     selected = catalog or load_device_profile_catalog()
-    profiles = [device_profile_payload(profile, protocol_catalog_document) for profile in selected.list_all()]
+    if protocol_catalog_document is None:
+        from automation.protocol_catalog_service import local_api
+        protocol_catalog_document = local_api("list")
+    from automation.catalog_recycle import is_deleted
+    profiles = [device_profile_payload(profile, protocol_catalog_document) for profile in selected.list_all()
+                if not is_deleted(protocol_catalog_document, profile.model_id)]
     templates = [{
             "profileId": BLANK_TEMPLATE_ID,
             "modelId": BLANK_TEMPLATE_ID,
@@ -62,6 +67,8 @@ def device_profile_catalog_payload(
             "effectiveCapabilities": {},
         }]
     for profile in selected.list_published():
+        if is_deleted(protocol_catalog_document, profile.model_id):
+            continue
         capabilities = {
             capability: status.value
             for capability, status in sorted(profile.capabilities.items())
@@ -218,6 +225,9 @@ def normalize_device_profile_draft(
         from automation.protocol_catalog_service import local_api
         protocol_catalog_document = local_api("list")
     protocol_catalog = ProtocolCatalog.from_dict(protocol_catalog_document.get("catalog", protocol_catalog_document))
+    from automation.catalog_recycle import require_active
+    require_active(protocol_catalog_document, model_id)
+    require_active(protocol_catalog_document, template_id)
     registered_types = {item["id"] for item in protocol_catalog.protocol_types}
     if "protocolTypes" in raw:
         if not isinstance(raw_protocol_types, list) or not raw_protocol_types:

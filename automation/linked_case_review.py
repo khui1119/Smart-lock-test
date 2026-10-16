@@ -13,6 +13,10 @@ def is_linked(draft):
 def validate_links(draft, protocol_document, profiles):
     if not protocol_document or not profiles or draft.get("modelId") not in profiles:
         raise CatalogError("协议关联需要当前已发布型号与服务端协议目录")
+    from automation.catalog_recycle import require_active
+    require_active(protocol_document, draft["modelId"], "case", draft["transport"], draft["caseId"])
+    if draft.get("sourceCaseId"):
+        require_active(protocol_document, draft["modelId"], "case", draft["transport"], draft["sourceCaseId"])
     steps = draft.get("workflowSteps")
     if draft.get("caseType") != "workflow" or not isinstance(steps, list) or not steps or len(steps) > 100:
         raise CatalogError("协议关联流程必须包含 1~100 个明确步骤")

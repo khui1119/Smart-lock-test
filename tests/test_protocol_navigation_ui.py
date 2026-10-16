@@ -17,7 +17,7 @@ const window={addEventListener:(type,fn)=>{if(type==='platform-workspace-change'
 const pending=[];
 const context=vm.createContext({state,fields,window,fetch:url=>new Promise(resolve=>pending.push({url,resolve})),
 deviceProfileManager:{selectedMqttProfile:()=>({modelId:'001'})},
-loadMqttCaseCatalog:async()=>{},loadBleCaseCatalog:async()=>{},
+loadMqttCaseCatalog:async()=>{},loadBleCaseCatalog:async()=>{},refreshRecycleState:async()=>{},
 applyMqttCaseCatalog:()=>{state.cases=state.mqttSourceCases},applyBleCaseCatalog:()=>{state.cases=state.bleSourceCases},
  updateBleUpgradeUi:noop,updateAutomationModeUi:()=>{fields.pageTitle.textContent=state.protocol.toUpperCase()+' 纯协议自动化';},renderCases:noop,renderSummary:noop,renderDetail:noop,
 renderExecutionLog:noop,setStatus:noop,updateBleConnectionUi:noop,suiteLabel:()=>state.protocol});

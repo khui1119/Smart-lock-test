@@ -67,6 +67,9 @@ def simulate_generated_case(
                   and item.get("caseId") == case_id and item.get("modelId", "") == model_id), None)
     if draft is None:
         return _blocked("找不到指定用例草稿", snapshot)
+    from automation.catalog_recycle import is_deleted
+    if is_deleted(protocol_document, model_id, "case", draft.get("transport"), case_id):
+        return _blocked("型号或用例已移入回收站", snapshot)
     snapshot.update({"draftRevision": draft_document.get("revision"),
                      "protocolVersion": draft.get("protocolVersion"),
                      "protocolRevisionId": draft.get("protocolRevisionId")})

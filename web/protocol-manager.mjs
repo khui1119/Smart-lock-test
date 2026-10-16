@@ -160,7 +160,7 @@ function showProtocolDetail(kind, item) {
     const fields = item.fields || {};
     title.textContent = published ? item.metadata?.displayName || "已发布协议" : fields.displayName || "协议草稿";
     const transport = published ? item.transport : fields.transport;
-    metadata.textContent = `${String(transport || "未知").toUpperCase()} · ${published ? `版本 ${item.version}` : "草稿"}`;
+    metadata.textContent = `${String(transport || "未知").toUpperCase()} · ${published ? "已发布" : "草稿"}`;
     if (published) {
       for (const [label, value] of [["来源", item.sourceReference], ["字段证据", item.fieldEvidence], ["示例", item.examples]]) {
         const section = document.createElement("section");
@@ -261,7 +261,7 @@ function renderLists() {
       });
     } else {
       title.textContent = item.metadata?.displayName || "已发布协议";
-      detail.textContent = `${item.sourceReference || "已发布协议"} · v${item.version}`;
+      detail.textContent = item.sourceReference || "已发布协议";
       transport.textContent = String(item.transport || "未知").toUpperCase();
       status.textContent = "已发布";
       button.textContent = "查看详情";
@@ -343,6 +343,7 @@ function makeEvidenceRows() {
   root.replaceChildren();
   for (const key of FIELD_KEYS) {
     const row = document.createElement("fieldset");
+    row.hidden = key === "version";
     const legend = document.createElement("legend"); legend.textContent = FIELD_LABELS[key];
     const statusLabel = document.createElement("label"); statusLabel.textContent = "证据状态";
     const select = document.createElement("select"); select.dataset.evidenceStatus = key;
@@ -368,13 +369,37 @@ function renderMqttDetails(details) {
   const topics = details?.topics || {};
   const topicRoot = byId("protocolMqttTopics");
   topicRoot.replaceChildren();
-  for (const [key, label] of [["commandRequest", "指令下发"], ["commandResponse", "指令应答"],
-    ["eventRequest", "事件上报"], ["eventResponse", "事件应答"]]) {
+  let topicFeature = "";
+  if (details?.topicMode === "per_operation") {
+    const label = document.createElement("label"); label.textContent = "协议功能";
+    const select = document.createElement("select"); select.setAttribute("aria-label", "选择 Topic 所属协议功能");
+    const seen = new Set();
+    for (const item of Object.values(topics)) {
+      if (seen.has(item.featureId)) continue;
+      seen.add(item.featureId);
+      const option = document.createElement("option"); option.value = item.featureId;
+      option.textContent = item.label?.split(" · ")[0] || item.featureId;
+      select.append(option);
+    }
+    topicFeature = select.value;
+    select.addEventListener("change", () => {
+      for (const row of topicRoot.querySelectorAll("[data-topic-feature]")) row.hidden = row.dataset.topicFeature !== select.value;
+    });
+    label.append(select); topicRoot.append(label);
+  }
+  const topicEntries = details?.topicMode === "per_operation"
+    ? Object.entries(topics).map(([key, item]) => [key, item.label || key])
+    : [["commandRequest", "指令下发"], ["commandResponse", "指令应答"], ["eventRequest", "事件上报"], ["eventResponse", "事件应答"]];
+  for (const [key, label] of topicEntries) {
     const item = topics[key] || {};
-    const optional = key === "eventRequest" || key === "eventResponse";
+    const optional = key === "eventRequest" || key === "eventResponse" || item.direction === "response";
     const status = optional ? item.status || (item.value?.trim() && item.source?.trim() ? "confirmed" : "unknown") : "confirmed";
     const row = document.createElement("div");
     row.className = "protocol-mqtt-topic";
+    if (details?.topicMode === "per_operation") {
+      row.dataset.topicFeature = item.featureId;
+      row.hidden = item.featureId !== topicFeature;
+    }
     const name = document.createElement("strong"); name.textContent = label;
     const valueLabel = document.createElement("label");
     valueLabel.textContent = "Topic 值";
@@ -481,7 +506,7 @@ function selectDraft(draftId) {
   byId("protocolAdapterId").value = draft.fields.adapterId || "";
   byId("protocolTransport").value = draft.fields.transport || "";
   byId("protocolDisplayName").value = draft.fields.displayName || "";
-  byId("protocolVersion").value = draft.fields.version || "";
+  byId("protocolVersion").value = draft.fields.version && draft.fields.version !== "unknown" ? draft.fields.version : "1";
   byId("protocolMqttDetails").value = JSON.stringify(draft.fields.mqttDetails ?? {}, null, 2);
   renderMqttDetails(draft.fields.mqttDetails);
   byId("protocolRequestSchema").value = JSON.stringify(draft.fields.requestSchema ?? {}, null, 2);
@@ -605,6 +630,21 @@ function editorValue() {
   } catch (error) {
     throw new Error(`声明示例 JSON 无效：${error.message}`);
   }
+  if (fields.mqttDetails?.topicMode === "per_operation") {
+    const topics = fields.mqttDetails.topics || {};
+    for (const feature of fields.features) {
+      const requestTopic = topics[`${feature.id}.request`]?.value ?? "";
+      const responseTopic = topics[`${feature.id}.response`]?.value ?? "";
+      for (const operation of feature.operationVariants || []) {
+        operation.requestTopic = feature.interfaceType === "主动上报" ? "" : requestTopic;
+        operation.responseTopic = feature.interfaceType === "主动上报" ? requestTopic : responseTopic;
+      }
+      for (const example of examples.filter((item) => item.featureId === feature.id)) {
+        example.requestTopic = requestTopic;
+        example.responseTopic = responseTopic;
+      }
+    }
+  }
   const fieldEvidence = {};
   const additionalEvidence = JSON.parse(byId("protocolAdditionalEvidence").value || "{}");
   if (!additionalEvidence || typeof additionalEvidence !== "object" || Array.isArray(additionalEvidence)) {
@@ -617,6 +657,7 @@ function editorValue() {
       conflictDetails: byId("protocolEvidenceFields").querySelector(`[data-evidence-conflict="${key}"]`).value.trim(),
     };
   }
+  fieldEvidence.version = { status: "confirmed", source: "平台内部修订标识" };
   const targetModelId = byId("protocolTargetModel").value;
   if (!targetModelId) throw new Error("请选择所属型号；如尚无型号，请先在型号管理中新增并发布。");
   return { targetModelId, fields, fieldEvidence: { ...additionalEvidence, ...fieldEvidence }, examples };
@@ -694,7 +735,7 @@ function addManualFeature() {
 function resetManualProtocolForm() {
   byId("protocolManualAdapterId").value = randomStableId();
   byId("protocolManualDisplayName").value = "";
-  byId("protocolManualVersion").value = "";
+  byId("protocolManualVersion").value = "1";
   byId("protocolManualCommandRequestTopic").value = "";
   byId("protocolManualCommandResponseTopic").value = "";
   byId("protocolManualEventRequestTopic").value = "";
@@ -819,7 +860,7 @@ async function validateSelected() {
 
 async function reviewDraft() {
   if (!await validateSelected()) return;
-  byId("protocolReviewSummary").textContent = `即将确认：${byId("protocolDisplayName").value.trim()} · ${byId("protocolTransport").value.trim()} · v${byId("protocolVersion").value.trim()}。请检查下方内容，再勾选确认。`;
+  byId("protocolReviewSummary").textContent = `即将确认：${byId("protocolDisplayName").value.trim()} · ${byId("protocolTransport").value.trim()}。请检查下方内容，再勾选确认。`;
   byId("protocolReviewPanel").hidden = false;
   byId("protocolReviewTitle").focus();
 }

@@ -1354,7 +1354,8 @@ def test_mqtt_case_manager_uses_modal_and_supports_single_or_workflow_cases():
     assert "readCustomMqttWorkflowSteps" in app
     assert "deleteSelectedMqttCase" in app
     assert "restoreSelectedMqttCase" in app
-    assert "catalog.cases = catalog.cases.filter((item) => item.id !== caseId)" in app
+    assert "catalog.cases = catalog.cases.filter((item) => item.id !== caseId)" not in app
+    assert 'recycleItem({ kind: "case", modelId, transport: "mqtt"' in app
     assert "robotOpenTimeoutTestSeconds" not in app
 
 

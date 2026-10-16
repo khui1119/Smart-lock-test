@@ -285,8 +285,8 @@
               <div class="profile-step-head">
                 <span class="profile-step-number" data-profile-step-number></span>
                 <div>
-                  <h3>协议版本绑定</h3>
-                  <p>仅已发布型号可绑定。选择较早版本可回滚；解绑后恢复旧协议路径。</p>
+                  <h3>协议关联</h3>
+                  <p>选择当前型号使用的已审核协议。</p>
                 </div>
               </div>
               <p class="profile-info-note" id="deviceProtocolBindingNotice">发布的协议资料不代表适配器已安装或可执行。</p>
@@ -1150,6 +1150,7 @@
             <div class="model-protocol-current"><span id="caseManagementContext">当前型号</span><h2 id="caseManagementHeading">用例管理</h2></div>
             <div class="cloud-user-header-actions">
               <button type="button" id="caseManagementRefresh">刷新</button>
+              <button type="button" id="caseRecycleBin">回收站</button>
               <button type="button" id="caseManagementAdd" class="primary">新增 MQTT 用例</button>
             </div>
           </header>
@@ -1215,6 +1216,7 @@
             <div class="cloud-user-header-actions">
               <button type="button" id="protocolCatalogRefresh">刷新</button>
               <button type="button" id="openDeviceProfilePageDialog" class="primary">新增型号</button>
+              <button type="button" id="modelRecycleBin">回收站</button>
             </div>
           </header>
           <section id="modelProtocolFeatureSection">
@@ -1329,7 +1331,7 @@
               <p>来源：手工创建。字段可以留空并保存为待确认草稿；内容需补齐并明确勾选复核后，才能进入审核。</p>
               <input id="protocolManualAdapterId" type="hidden" />
               <label>协议名称<input id="protocolManualDisplayName" maxlength="80" autocomplete="off" placeholder="例如：智能门锁 MQTT 协议" /></label>
-              <label>协议版本<input id="protocolManualVersion" maxlength="40" autocomplete="off" placeholder="例如：v1" /></label>
+              <input id="protocolManualVersion" type="hidden" value="1" />
               <section id="protocolManualMqttFields" aria-label="MQTT 协议参数">
                 <h3>MQTT 默认 Topic</h3>
                 <label>命令请求 Topic<input id="protocolManualCommandRequestTopic" autocomplete="off" /></label>
@@ -1386,7 +1388,7 @@
                 <label>适配器 ID<input id="protocolAdapterId" autocomplete="off" required /></label>
                 <label>传输类型（下拉选择）<select id="protocolTransport" aria-label="传输类型（下拉选择）" required></select></label>
                 <label>显示名称<input id="protocolDisplayName" autocomplete="off" required /></label>
-                <label>协议版本<input id="protocolVersion" autocomplete="off" required /></label>
+                <input id="protocolVersion" type="hidden" value="1" />
                 <section id="protocolMqttDetailsPreview" class="protocol-mqtt-preview" hidden aria-label="MQTT 协议内容">
                   <h3>MQTT 协议内容</h3>
                   <p id="protocolMqttDetailsStatus"></p>

@@ -181,9 +181,18 @@ def _validate_review(draft: dict[str, Any], protocol_document: dict[str, Any] | 
 
 def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, protocol_document: dict[str, Any] | None = None, reviewer: str | None = None, profiles=None) -> tuple[dict[str, Any], dict[str, Any]]:
     document = normalize_document(document)
+    from automation.catalog_recycle import require_active, is_deleted
+    if action != "list" and protocol_document:
+        target = body.get("draft") if isinstance(body.get("draft"), dict) else body
+        stored = next((row for row in document["drafts"] if row["caseId"] == target.get("caseId") and row["modelId"] == target.get("modelId")), {})
+        require_active(protocol_document, target.get("modelId"), "case", target.get("transport", stored.get("transport")), target.get("caseId"))
+        if stored.get("sourceCaseId"):
+            require_active(protocol_document, stored["modelId"], "case", stored["transport"], stored["sourceCaseId"])
     if action == "list":
         from automation.linked_case_review import review_state
-        return document, {"ok": True, **document, "drafts": [review_state(draft, protocol_document, profiles) for draft in document["drafts"]]}
+        return document, {"ok": True, **document, "drafts": [review_state(draft, protocol_document, profiles) for draft in document["drafts"]
+            if not is_deleted(protocol_document or {}, draft["modelId"], "case", draft["transport"], draft["caseId"])
+            and not is_deleted(protocol_document or {}, draft["modelId"], "case", draft["transport"], draft.get("sourceCaseId"))]}
     if action == "simulate":
         if protocol_document is None:
             raise CatalogError("缺少协议目录，无法模拟")
@@ -197,7 +206,9 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, prot
             model_id=str(body.get("modelId") or ""), case_id=str(body.get("caseId") or ""),
             mock_reply=body.get("mockReply"),
         )
-    if action not in {"generate", "save", "review", "delete"}:
+    if action == "delete":
+        raise CatalogError("请通过回收站删除用例，原永久删除接口已停用")
+    if action not in {"generate", "save", "review"}:
         raise CatalogError("用例草稿操作无效")
     if type(body.get("revision")) is not int or body["revision"] != document["revision"]:
         raise CatalogError("用例草稿已被其他页面修改，请重新加载")
@@ -266,12 +277,6 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, prot
                 "reviewedAt": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
             },
         }
-        count = 0
-    else:
-        case_id, model_id = str(body.get("caseId") or ""), str(body.get("modelId") or "").strip()
-        if not any(item["caseId"] == case_id and item.get("modelId", "") == model_id for item in drafts):
-            raise CatalogError("用例草稿不存在")
-        drafts = [item for item in drafts if not (item["caseId"] == case_id and item.get("modelId", "") == model_id)]
         count = 0
     updated = normalize_document({"schemaVersion": 1, "revision": document["revision"] + 1, "drafts": drafts})
     return updated, {"ok": True, **updated, "generatedCount": count}

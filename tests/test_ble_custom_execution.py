@@ -53,7 +53,7 @@ def test_browser_catalog_preserves_commands_in_single_and_workflow_round_trips()
       const source=fs.readFileSync('web/app.js','utf8');
       const start=source.indexOf('function applyBleCaseCatalog(');
       const end=source.indexOf('\\nfunction ',start+1);
-      const context=vm.createContext({...catalog,...ownership,state:{bleSourceCases:[{id:'builtin.hidden'},{id:'builtin.visible'}],bleSourcePresets:{}},bleCaseManager:{setSourceCases:()=>{}}});
+      const context=vm.createContext({...catalog,...ownership,isCaseRecycled:()=>false,state:{bleSourceCases:[{id:'builtin.hidden'},{id:'builtin.visible'}],bleSourcePresets:{}},bleCaseManager:{setSourceCases:()=>{}}});
       vm.runInContext(source.slice(start,end)+';applyBleCaseCatalog();',context);
       console.log(JSON.stringify({stored,visible:context.state.cases.map(item=>item.id),preset:context.state.presets['custom.ble.164']}));
     """

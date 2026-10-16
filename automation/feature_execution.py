@@ -9,7 +9,10 @@ from automation.feature_revisions import active_release
 
 def changed_operations(document, model_id, transport):
     catalog = ProtocolCatalog.from_dict(document["catalog"])
-    return {operation_id for selection in catalog.feature_selections
+    deleted = {operation_id for row in catalog.recycle_bin if row["modelId"] == model_id
+               and row.get("transport") == transport and row["kind"] == "feature"
+               for operation_id in row.get("operationIds", [])}
+    return deleted | {operation_id for selection in catalog.feature_selections
             if selection["base"].get("modelId") == model_id and selection["base"].get("transport") == transport
             for operation_id in _blocked_operation_ids(active_release(catalog, selection["base"], selection["featureId"]))}
 
@@ -32,6 +35,11 @@ def effective_profile(document, profile, transport):
     from dataclasses import replace
     from automation.device_profiles import CapabilityStatus
     overrides = published_capabilities(document, profile.model_id, transport)
+    from automation.catalog_recycle import entries, is_deleted
+    if is_deleted(document, profile.model_id):
+        overrides.update({key: "unsupported" for key in profile.capabilities})
+    overrides.update({row["itemId"]: "unsupported" for row in entries(document)
+                      if row["kind"] == "feature" and row["modelId"] == profile.model_id and row["transport"] == transport})
     if not overrides:
         return profile
     return replace(profile, capabilities={**profile.capabilities, **{key: CapabilityStatus(value) for key, value in overrides.items()}})
@@ -50,6 +58,8 @@ def requires_review(document, model_id, transport, case_id):
 
 
 def require_builtin_review(document, model_id, transport, case_id):
+    from automation.catalog_recycle import require_active
+    require_active(document, model_id, "case", transport, case_id)
     if requires_review(document, model_id, transport, case_id):
         raise CatalogError("协议收发已更新；该用例及关联回查/清理需重新审核，未发送。请在用例管理关联新操作后离线模拟")
 
@@ -158,6 +168,9 @@ def attach_revision_result(result, selected, request, transport):
 
 def decorate_cases(document, model_id, transport, presets, cases):
     presets, cases = deepcopy(presets), deepcopy(cases)
+    from automation.catalog_recycle import is_deleted
+    cases = [case for case in cases if not is_deleted(document, model_id, "case", transport, case["id"])]
+    presets = {key: value for key, value in presets.items() if not is_deleted(document, model_id, "case", transport, key)}
     capabilities = published_capabilities(document, model_id, transport)
     for case in cases:
         case["protocolCapabilities"] = deepcopy(capabilities)

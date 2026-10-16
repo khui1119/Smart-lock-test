@@ -1,3 +1,4 @@
+import { recycleItem } from "./catalog-recycle.mjs";
 import {
   bleCaseInput,
   customBleCaseMetadata,
@@ -239,12 +240,10 @@ export function createBleCaseManager({ isBusy, notify, onChanged, getModelId = (
     const catalog = readBleCaseCatalog();
     const custom = catalog.cases.some((item) => item.id === caseId);
     const modelId = byId("bleCustomModelId").value || getModelId();
-    if (custom) catalog.cases = catalog.cases.filter((item) => item.id !== caseId);
-    else if (modelId && !isCaseHidden(catalog.hiddenCaseIds, modelId, caseId)) catalog.hiddenCaseIds.push(hiddenCaseKey(modelId, caseId));
     try {
-      await saveBleCaseCatalog(catalog);
+      if (!await recycleItem({ kind: "case", modelId, transport: "ble", itemId: caseId, label: catalog.cases.find((item) => item.id === caseId)?.title || caseId })) return;
       await onChanged();
-      notify(custom ? "BLE 自定义用例已从平台目录永久删除" : "BLE 内置用例已隐藏，可随时恢复", "ok");
+      notify("BLE 用例已移入回收站，可在用例管理中恢复", "ok");
     } catch (error) { notify(error?.message || String(error), "bad"); }
   }
 

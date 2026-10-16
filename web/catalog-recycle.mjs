@@ -1,0 +1,84 @@
+const allowed = () => globalThis.SMARTLOCK_CLOUD?.role !== "user";
+let activeCatalog = {};
+export async function refreshRecycleState() {
+  const latest = await api("");
+  if ((latest.revision ?? 0) >= (activeCatalog.revision ?? 0)) activeCatalog = latest;
+}
+export function isCaseRecycled(modelId, transport, caseId) { return isRecycled(activeCatalog, modelId, "case", transport, caseId); }
+export function isRecycled(document, modelId, kind = "model", transport = "", itemId = "") {
+  return (document?.catalog?.recycleBin || document?.recycleBin || []).some((row) => row.modelId === modelId
+    && (row.kind === "model" || row.kind === kind && row.transport === transport && row.itemId === itemId));
+}
+async function api(path, body) {
+  const response = await fetch(`/api/protocol-catalog${path}`, body ? { method: "POST",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+  const value = await response.json();
+  if (!response.ok || value.ok === false) throw new Error(value.error || `HTTP ${response.status}`);
+  return value;
+}
+function changed() {
+  window.dispatchEvent(new CustomEvent("profile-catalog-changed"));
+  window.dispatchEvent(new CustomEvent("protocol-catalog-changed"));
+  window.dispatchEvent(new CustomEvent("model-protocol-refresh"));
+}
+export async function recycleItem(target) {
+  if (!allowed()) throw new Error("当前账号无权删除公共目录，请联系管理员");
+  const impact = target.kind === "model" ? "该型号及其专属协议功能、用例将一起停用。共享协议和历史报告保留。" : "该项目将从列表移除并停止执行。";
+  if (!window.confirm(`将“${target.label}”移入回收站？\n${impact}\n可在回收站恢复。`)) return false;
+  const current = await api("");
+  await api("/recycle", { ...target, revision: current.revision, confirmed: true });
+  changed();
+  return true;
+}
+export function recycleButton(target, onError) {
+  const button = document.createElement("button");
+  button.type = "button"; button.textContent = "删除";
+  button.setAttribute("aria-label", `删除 ${target.label}`);
+  button.hidden = !allowed();
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    try { await recycleItem(target); } catch (error) { onError(error.message); }
+    finally { button.disabled = false; }
+  });
+  return button;
+}
+export async function openRecycleBin() {
+  let dialog = document.getElementById("catalogRecycleDialog");
+  if (!dialog) {
+    dialog = document.createElement("dialog"); dialog.id = "catalogRecycleDialog";
+    dialog.className = "mqtt-case-dialog";
+    const header = document.createElement("header"); header.className = "mqtt-case-dialog-head";
+    const title = document.createElement("h2"); title.textContent = "回收站";
+    const close = document.createElement("button"); close.type = "button"; close.textContent = "×";
+    close.setAttribute("aria-label", "关闭回收站"); close.addEventListener("click", () => dialog.close());
+    header.append(title, close);
+    const body = document.createElement("div"); body.className = "mqtt-case-dialog-body";
+    body.id = "catalogRecycleList";
+    dialog.append(header, body); document.body.append(dialog);
+  }
+  if (!dialog.open) dialog.showModal();
+  const root = dialog.querySelector("#catalogRecycleList"); root.replaceChildren();
+  try {
+    const current = await api("");
+    const rows = current.catalog.recycleBin || [];
+    if (!rows.length) root.textContent = "回收站为空";
+    for (const item of rows) {
+      const row = document.createElement("div"); row.className = "management-row";
+      const name = document.createElement("span"); name.textContent = item.label;
+      const type = document.createElement("span"); type.textContent = `${item.modelId} · ${{ model: "型号", feature: "协议功能", case: "用例" }[item.kind]}`;
+      const time = document.createElement("span"); time.textContent = new Date(item.deletedAt).toLocaleString();
+      const restore = document.createElement("button"); restore.type = "button"; restore.textContent = "恢复";
+      restore.disabled = !allowed() || item.kind !== "model" && isRecycled(current, item.modelId);
+      restore.addEventListener("click", async () => {
+        if (!window.confirm(`恢复“${item.label}”及原关联？恢复后仍需满足原审核规则。`)) return;
+        restore.disabled = true;
+        try { await api("/restore", { revision: current.revision, id: item.id, confirmed: true }); changed(); await openRecycleBin(); }
+        catch (error) { const message = document.createElement("p"); message.textContent = error.message; root.append(message); }
+      });
+      row.append(name, type, time, restore); root.append(row);
+    }
+  } catch (error) { root.textContent = `回收站加载失败：${error.message}`; }
+}
+for (const id of ["modelRecycleBin", "caseRecycleBin"]) {
+  if (typeof document !== "undefined") document.getElementById(id)?.addEventListener("click", openRecycleBin);
+}

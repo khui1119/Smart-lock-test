@@ -1,3 +1,4 @@
+import { isRecycled, recycleButton } from "./catalog-recycle.mjs";
 import {
   applyCapabilityGroupAction,
   buildProfileDraft,
@@ -530,17 +531,17 @@ export function createDeviceProfileManager({
       legend.textContent = protocolTypes().find((type) => type.id === transport)?.displayName || transport.toUpperCase();
       const action = document.createElement("select");
       action.setAttribute("aria-label", `${legend.textContent}协议计划`);
-      for (const [value, label] of [["later", "稍后设置"], ["bind", "选择已发布协议版本"], ["create", "新建协议草稿"]]) {
+      for (const [value, label] of [["later", "稍后设置"], ["bind", "选择已发布协议"], ["create", "新建协议草稿"]]) {
         const option = document.createElement("option"); option.value = value; option.textContent = label; action.append(option);
       }
       action.value = plan.action;
       const existing = document.createElement("select");
-      existing.setAttribute("aria-label", `${legend.textContent}已发布协议版本`);
-      const empty = document.createElement("option"); empty.value = ""; empty.textContent = "请选择已发布版本"; existing.append(empty);
+      existing.setAttribute("aria-label", `${legend.textContent}已发布协议`);
+      const empty = document.createElement("option"); empty.value = ""; empty.textContent = "请选择已发布协议"; existing.append(empty);
       (protocolCatalog.catalog?.published || []).filter((item) => item.transport === transport).forEach((item) => {
         const option = document.createElement("option");
         option.value = JSON.stringify({ kind: "published", transport: item.transport, adapterId: item.adapterId, version: item.version });
-        option.textContent = `${item.metadata?.displayName || item.adapterId} · v${item.version}`;
+        option.textContent = `${item.metadata?.displayName || item.adapterId}`;
         existing.append(option);
       });
       existing.value = plan.reference || "";
@@ -549,10 +550,10 @@ export function createDeviceProfileManager({
       newFields.className = "profile-field-grid";
       newFields.hidden = plan.action !== "create";
       const name = document.createElement("input"); name.maxLength = 80; name.value = plan.displayName || ""; name.placeholder = "协议名称（可选）"; name.setAttribute("aria-label", `${legend.textContent}协议名称`);
-      const version = document.createElement("input"); version.maxLength = 40; version.value = plan.version || ""; version.placeholder = "版本（可选）"; version.setAttribute("aria-label", `${legend.textContent}协议版本`);
+      const version = document.createElement("input"); version.maxLength = 40; version.value = plan.version || ""; version.placeholder = "版本（可选）"; version.setAttribute("aria-label", `${legend.textContent}协议`);
       const nameLabel = document.createElement("label"); nameLabel.textContent = "协议名称（可选）"; nameLabel.append(name);
-      const versionLabel = document.createElement("label"); versionLabel.textContent = "协议版本（可选）"; versionLabel.append(version);
-      newFields.append(nameLabel, versionLabel);
+      version.value = plan.version || "1";
+      newFields.append(nameLabel);
       const builtin = (protocolCatalog.builtins || []).filter((item) => item.transport === transport);
       group.append(legend, action, existing, newFields);
       if (builtin.length) {
@@ -636,7 +637,7 @@ export function createDeviceProfileManager({
             const reference = JSON.parse(plan.reference || "null");
             const valid = (protocolCatalog.catalog?.published || []).some((item) => item.transport === plan.transport
               && item.adapterId === reference?.adapterId && item.version === reference?.version);
-            if (reference?.kind !== "published" || !valid) throw new Error("所选协议版本已不在已发布目录中，请刷新后重新选择");
+            if (reference?.kind !== "published" || !valid) throw new Error("所选协议已不在已发布目录中，请刷新后重新选择");
             try {
               await protocolCatalogMutation("bind", { modelId: targetModelId, transport: plan.transport, reference });
               plan.status = "done";
@@ -801,9 +802,16 @@ export function createDeviceProfileManager({
     editModel.hidden = !profile;
     editModel.disabled = !profile;
     editModel.textContent = globalThis.SMARTLOCK_CLOUD?.role === "user" ? "查看型号" : "编辑型号";
+    el("modelProtocolDeleteModel")?.remove();
+    if (profile) {
+      const remove = recycleButton({ kind: "model", modelId: profile.modelId, label: profile.displayName || profile.modelId },
+        (message) => { el("modelProtocolStatus").textContent = message; });
+      remove.id = "modelProtocolDeleteModel"; editModel.after(remove);
+    }
     const featureRows = sortModelProtocolFeatureRows(modelProtocolFeatureRows(profile, selectedManagementTransport,
       protocolCatalog, capabilityCatalog.capabilities || []));
-    const filtered = featureRows.filter((item) => `${item.label} ${item.id} ${item.source} ${item.transport} ${item.category || ""} ${(item.operationLabels || []).join(" ")}`
+    const filtered = featureRows.filter((item) => !isRecycled(protocolCatalog, profile?.modelId, "feature", item.transport, item.id))
+      .filter((item) => `${item.label} ${item.id} ${item.source} ${item.transport} ${item.category || ""} ${(item.operationLabels || []).join(" ")}`
       .toLocaleLowerCase().includes(protocolFeatureQuery));
     const pageCount = Math.max(1, Math.ceil(filtered.length / protocolFeaturePageSize));
     protocolFeaturePage = Math.min(protocolFeaturePage, pageCount);
@@ -816,8 +824,7 @@ export function createDeviceProfileManager({
       const featureName = document.createElement("strong"); featureName.textContent = feature.label;
       const category = document.createElement("span"); category.className = "protocol-feature-category"; category.textContent = feature.category || "其他";
       title.append(featureName, category);
-      const source = document.createElement("span"); source.textContent = feature.kind === "builtin"
-        ? feature.source : `${feature.source} · v${feature.version}`;
+      const source = document.createElement("span"); source.textContent = feature.source;
       const featureStatus = document.createElement("span"); featureStatus.className = "management-status";
       const featureDraft = findFeatureEditDraft(profile, selectedManagementTransport, feature);
       const isPending = featureDraft?.fields?.featureEditIds?.includes(feature.id);
@@ -838,6 +845,9 @@ export function createDeviceProfileManager({
       edit.setAttribute("aria-label", `编辑功能 ${feature.label}`);
       edit.addEventListener("click", () => openFeatureEditor(profile, feature, featureDraft));
       actions.append(edit);
+      actions.append(recycleButton({ kind: "feature", modelId: profile.modelId, transport: feature.transport,
+        itemId: feature.id, label: feature.label, source: { kind: feature.kind, adapterId: feature.adapterId || "", version: feature.version || "legacy" } },
+        (message) => { el("modelProtocolStatus").textContent = message; }));
       row.append(title, source, featureStatus, actions);
       root.append(row);
     }
@@ -1318,7 +1328,7 @@ export function createDeviceProfileManager({
   function renderProtocolBindings() {
     if (!fields.protocolBindings) return;
     fields.protocolBindings.replaceChildren();
-    fields.protocolBindingNotice.textContent = "协议版本与功能状态保存在平台目录；未接入适配器的版本会阻止设备测试。";
+    fields.protocolBindingNotice.textContent = "协议与功能状态保存在平台目录；未接入适配器的版本会阻止设备测试。";
     const profile = publishedProfiles().find((item) => item.modelId === fields.modelId.value);
     const entry = profileEditorEntries(profiles)
       .find((item) => item.modelId === fields.modelId.value);
@@ -1348,13 +1358,13 @@ export function createDeviceProfileManager({
       const row = document.createElement("div");
       row.className = "profile-field-grid";
       const label = document.createElement("label");
-      label.textContent = `${displayName} 协议版本`;
+      label.textContent = `${displayName} 协议`;
       const select = document.createElement("select");
-      select.setAttribute("aria-label", `${displayName} 协议版本`);
+      select.setAttribute("aria-label", `${displayName} 协议`);
       const compatible = published.filter((item) => item.transport === transport);
       const empty = document.createElement("option");
       empty.value = "";
-      empty.textContent = compatible.length ? "选择已发布版本" : "暂无已发布版本";
+      empty.textContent = compatible.length ? "选择已发布协议" : "暂无已发布协议";
       select.append(empty);
       compatible.forEach((item) => {
         const option = document.createElement("option");
@@ -1379,12 +1389,12 @@ export function createDeviceProfileManager({
         const savedStatuses = sameBinding ? currentBinding?.supportedFeatures || {} : {};
         if (!features.length) {
           const note = document.createElement("p");
-          note.textContent = "该协议版本未声明功能列表。";
+          note.textContent = "该协议未声明功能列表。";
           featureControls.append(note);
           return;
         }
         const heading = document.createElement("p");
-        heading.textContent = "该协议版本的功能支持状态";
+        heading.textContent = "该协议的功能支持状态";
         featureControls.append(heading);
         features.forEach((feature) => {
           if (!feature?.id) return;
@@ -1436,7 +1446,7 @@ export function createDeviceProfileManager({
 
   async function changeProtocolBinding(action, modelId, transport, referenceValue = "", supportedFeatures = {}) {
     try {
-      if (action === "bind" && !referenceValue) throw new Error("请选择已发布协议版本");
+      if (action === "bind" && !referenceValue) throw new Error("请选择已发布协议");
       const body = { modelId, transport, revision: protocolCatalog.revision };
       if (action === "bind") {
         body.reference = JSON.parse(referenceValue);
@@ -1448,7 +1458,7 @@ export function createDeviceProfileManager({
       const payload = await response.json();
       if (!response.ok || payload?.ok === false) throw new Error(payload?.error || `HTTP ${response.status}`);
       protocolCatalog = payload;
-      fields.protocolBindingStatus.textContent = action === "bind" ? "协议版本绑定已保存。" : "已解绑，恢复旧协议路径。";
+      fields.protocolBindingStatus.textContent = action === "bind" ? "协议绑定已保存。" : "已解绑，恢复旧协议路径。";
       renderProtocolBindings();
       renderManagementList();
       renderCases();
@@ -1456,7 +1466,7 @@ export function createDeviceProfileManager({
       updateExecutionUi();
       window.dispatchEvent(new CustomEvent("protocol-binding-changed"));
     } catch (error) {
-      fields.protocolBindingStatus.textContent = `协议版本操作失败：${error.message || error}`;
+      fields.protocolBindingStatus.textContent = `协议操作失败：${error.message || error}`;
     }
   }
 
@@ -1513,7 +1523,7 @@ export function createDeviceProfileManager({
       requiredCapabilities: item?.requiredCapabilities || [], capabilityDecisions: [],
       resultStatuses: ["blocked"], reasons: [
         ...(item?.needsProtocolReview ? ["协议操作定义已变更，请重新审核并回查关联用例后再执行"] : []),
-        ...(binding ? ["当前型号绑定的新协议版本尚无适配器，未发送设备命令"] : []),
+        ...(binding ? ["当前型号绑定的新协议尚无适配器，未发送设备命令"] : []),
       ],
     };
     return evaluateCaseCapabilities(
@@ -1530,7 +1540,7 @@ export function createDeviceProfileManager({
     if (currentExecutionProfile() && !currentProtocolBinding()) return true;
     setStatus(
       currentProtocolBinding()
-        ? "当前型号绑定的新协议版本尚无适配器，执行已阻止"
+        ? "当前型号绑定的新协议尚无适配器，执行已阻止"
         : state.protocol === "mqtt"
         ? "请先选择有效的已发布型号"
         : "广播未唯一识别到有效的已发布型号，执行已阻止",
@@ -1939,9 +1949,9 @@ export function createDeviceProfileManager({
       "",
       "发布后的协议计划：",
       ...protocolPlanSummary().map((plan) => plan.action === "bind"
-        ? `  ${plan.transport.toUpperCase()}：绑定 ${plan.displayName} v${plan.reference.version}`
+        ? `  ${plan.transport.toUpperCase()}：绑定 ${plan.displayName}`
         : plan.action === "create"
-          ? `  ${plan.transport.toUpperCase()}：新建协议草稿 ${plan.displayName || "（未命名）"}${plan.version ? ` v${plan.version}` : ""}`
+          ? `  ${plan.transport.toUpperCase()}：新建协议草稿 ${plan.displayName || "（未命名）"}`
           : `  ${plan.transport.toUpperCase()}：稍后设置`),
       ...differences.map((capability) => (
         `    ${capability.label}：${capabilityStatusLabel(capability.effectiveStatus)}`
@@ -1989,7 +1999,7 @@ export function createDeviceProfileManager({
   function invalidatePublishReview() {
     pendingPublishSignature = "";
     fields.reviewSection.classList.add("hidden");
-    fields.publish.textContent = "检查并发布";
+    fields.publish.textContent = creatingModelFlow && selectedTemplate()?.modelId === BLANK_TEMPLATE_ID ? "创建型号" : "检查并发布";
   }
 
   async function requestApi(path, body = {}) {
@@ -2046,7 +2056,9 @@ export function createDeviceProfileManager({
       const signature = JSON.stringify({ draft, protocolPlans: protocolPlanSummary() });
       const preview = await requestApi("/api/device-profiles/preview", { draft });
       renderPreview(preview.preview || preview, draft);
-      if (pendingPublishSignature !== signature) {
+      const newBlankModel = creatingModelFlow && draft.templateId === BLANK_TEMPLATE_ID;
+      if (newBlankModel) pendingPublishSignature = signature;
+      if (!newBlankModel && pendingPublishSignature !== signature) {
         pendingPublishSignature = signature;
         fields.reviewSection.classList.remove("hidden");
         fields.publish.textContent = "确认发布";

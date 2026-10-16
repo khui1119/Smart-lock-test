@@ -67,6 +67,8 @@ class Element {
   append(...items) { this.children.push(...items); this.options.push(...items.filter((item) => item.tagName === "OPTION")); }
   appendChild(item) { this.children.push(item); if (item.tagName === "OPTION") this.options.push(item); return item; }
   add(item) { this.appendChild(item); }
+  after(item) { this.nextSibling = item; }
+  remove() { this.removed = true; }
   replaceChildren(...items) { this.children = items; this.options = items.filter((item) => item.tagName === "OPTION"); }
   addEventListener(name, callback) { this.listeners[name] = callback; }
   setAttribute(name, value) { this.attributes[name] = value; }
@@ -276,7 +278,7 @@ await manager.load();
 managementRow("Alpha", "mqtt").listeners.click();
 const boundRows = nodes.get("modelProtocolFeatureList").children;
 assert.equal(boundRows.length, 1);
-assert.deepEqual(boundRows.map((row) => [row.children[0].children[0].textContent, ...row.children.slice(1).map((cell) => cell.textContent)]), [["MQTT feature", "mqtt-a · v1", "支持", ""]]);
+assert.deepEqual(boundRows.map((row) => [row.children[0].children[0].textContent, ...row.children.slice(1).map((cell) => cell.textContent)]), [["MQTT feature", "mqtt-a", "支持", ""]]);
 const editButton = () => nodes.get("modelProtocolFeatureList").children[0].children[3].children[1];
 editButton().listeners.click();
 await new Promise((resolve) => setTimeout(resolve, 0));

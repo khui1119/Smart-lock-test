@@ -1,3 +1,4 @@
+import { recycleItem } from "./catalog-recycle.mjs";
 const byData = (root, name) => root.querySelector(`[data-${name}]`);
 const pretty = (value) => JSON.stringify(value, null, 2);
 
@@ -255,7 +256,11 @@ export function createGeneratedCaseDraftManager({ getTransport }) {
             setStatus(panel, `JSON 无效：${error.message || error}`);
           }
         } else if (event.target.closest("[data-generated-case-delete]")) {
-          mutate(panel, "/api/generated-case-drafts/delete", { modelId: card.dataset.modelId, caseId: card.dataset.caseId }, "草稿已删除。");
+          const selected = drafts.find((item) => item.caseId === card.dataset.caseId && item.modelId === card.dataset.modelId);
+          recycleItem({ kind: "case", modelId: card.dataset.modelId, transport: selected?.transport,
+            itemId: card.dataset.caseId, label: selected?.title || card.dataset.caseId })
+            .then((deleted) => deleted && loadForTransport(selected.transport))
+            .catch((error) => setStatus(panel, error.message));
         } else if (event.target.closest("[data-generated-case-simulate]")) {
           try {
             const modelId = byData(panel, "generated-model-select").value;

@@ -147,10 +147,13 @@ def generate_case_drafts(source: PublishedProtocol | dict[str, Any]) -> list[dic
             "expectedResponse": response,
             "expectedStatus": status if has_response else "unknown",
             "passOnReceipt": False,
+            **{key: _json_copy(example[key]) for key in ("featureId", "requestTopic", "responseTopic") if key in example},
         })
-    covered = {item.get("request", {}).get("cmd") for item in protocol["examples"]
+    covered = {item.get("featureId") or item.get("request", {}).get("cmd") for item in protocol["examples"]
                if isinstance(item, dict) and isinstance(item.get("request"), dict)}
     for index, candidate in enumerate(protocol["metadata"].get("testCandidates", []), 1):
+        if protocol["metadata"].get("mqttDetails", {}).get("topicMode") == "per_operation":
+            continue
         if not isinstance(candidate, dict):
             continue
         command = candidate.get("command")

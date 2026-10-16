@@ -149,7 +149,9 @@ export function modelProtocolDraftRows(modelId, transport, drafts = []) {
 }
 
 export function modelProtocolRows(catalog = {}, builtins = [], profile = null, sharedMode = false) {
+  const deletedModels = new Set((catalog.recycleBin || []).filter((row) => row.kind === "model").map((row) => row.modelId));
   const drafts = (catalog.drafts || []).filter((draft) => !draft.fields?.featureEditBase
+    && !deletedModels.has(draft.targetModelId)
     && !String(draft.sourceReference || "").startsWith("feature-edit:"));
   const published = catalog.published || [];
   const bindings = catalog.bindings || [];

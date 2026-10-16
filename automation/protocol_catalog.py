@@ -176,6 +176,7 @@ class ProtocolCatalog:
     protocol_types: tuple[dict[str, str], ...] = _BUILTIN_TYPES
     feature_releases: tuple[dict[str, Any], ...] = ()
     feature_selections: tuple[dict[str, Any], ...] = ()
+    recycle_bin: tuple[dict[str, Any], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {"drafts": [draft.to_dict() for draft in self.drafts],
@@ -183,7 +184,8 @@ class ProtocolCatalog:
                 "bindings": [item.to_dict() for item in self.bindings],
                 "protocolTypes": [dict(item) for item in self.protocol_types],
                 **({"featureReleases": list(self.feature_releases), "featureSelections": list(self.feature_selections)}
-                   if self.feature_releases or self.feature_selections else {})}
+                   if self.feature_releases or self.feature_selections else {}),
+                **({"recycleBin": list(self.recycle_bin)} if self.recycle_bin else {})}
 
     @classmethod
     def from_dict(cls, value: dict[str, Any]) -> ProtocolCatalog:
@@ -221,7 +223,9 @@ class ProtocolCatalog:
             raise CatalogError("型号绑定指向未发布协议")
         from automation.feature_revisions import normalize_releases
         releases, selections = normalize_releases(value.get("featureReleases", []), value.get("featureSelections", []))
-        return cls(drafts, published, bindings, protocol_types, releases, selections)
+        from automation.catalog_recycle import normalize_entries
+        return cls(drafts, published, bindings, protocol_types, releases, selections,
+                   normalize_entries(value.get("recycleBin", [])))
 
     def add_type(self, type_id: str, display_name: str) -> ProtocolCatalog:
         item = {"id": _type_id(type_id), "displayName": _id(display_name, "protocolType.displayName")}
@@ -523,13 +527,28 @@ def _mqtt_detail_errors(details: Any) -> list[str]:
     if not isinstance(topics, dict):
         errors.append("MQTT Topic 必须是对象")
         topics = {}
-    for key in ("commandRequest", "commandResponse"):
+    if details.get("topicMode") == "per_operation":
+        if not topics:
+            errors.append("MQTT 按功能定义的 Topic 不能为空")
+        for key, item in topics.items():
+            if not isinstance(item, dict):
+                errors.append(f"MQTT Topic {key} 必须是对象")
+                continue
+            if (item.get("direction") not in {"request", "response"}
+                    or not item.get("featureId") or not item.get("source")):
+                errors.append(f"MQTT Topic {key} 缺少功能、方向或来源")
+            if item.get("status") == "not_applicable" and item.get("direction") == "response" and item.get("value") == "":
+                continue
+            if item.get("status") != "confirmed" or not str(item.get("value") or "").strip():
+                errors.append(f"MQTT Topic {key} 尚未确认")
+    per_operation = details.get("topicMode") == "per_operation"
+    for key in (() if per_operation else ("commandRequest", "commandResponse")):
         item = topics.get(key)
         if isinstance(item, dict) and item.get("status") == "not_applicable":
             errors.append(f"MQTT 必填 Topic {key} 不能标为不适用")
         if not isinstance(item, dict) or not str(item.get("value") or "").strip() or not str(item.get("source") or "").strip():
             errors.append(f"MQTT Topic {key} 缺少原文值或来源")
-    for key in ("eventRequest", "eventResponse"):
+    for key in (() if per_operation else ("eventRequest", "eventResponse")):
         item = topics.get(key)
         if not isinstance(item, dict):
             errors.append(f"MQTT 可选 Topic {key} 状态未确认")
@@ -548,7 +567,7 @@ def _mqtt_detail_errors(details: Any) -> list[str]:
             errors.append(f"MQTT 可选 Topic {key} 状态未确认")
         elif not str(item.get("value") or "").strip() or not str(item.get("source") or "").strip():
             errors.append(f"MQTT 可选 Topic {key} 已确认但缺少原文值或来源")
-    for key, item in topics.items():
+    for key, item in (() if per_operation else topics.items()):
         if key in {"commandRequest", "commandResponse", "eventRequest", "eventResponse"}:
             continue
         if not isinstance(item, dict) or not str(item.get("value") or "").strip() or not str(item.get("source") or "").strip():
