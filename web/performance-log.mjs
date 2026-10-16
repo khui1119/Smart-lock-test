@@ -37,20 +37,28 @@ function eventFailureLine(event) {
 export function bleEventLines(event) {
   if (!event || typeof event !== "object") return [];
   if (["query-result", "actuator-result"].includes(event.type)) {
-    return event.success === false ? [eventFailureLine(event)] : [];
+    if (event.success === false) return [eventFailureLine(event)];
+    // Show the first workload cycle and periodic evidence of continued traffic.
+    if (event.type === "query-result" && event.success === true &&
+        (event.sequence <= 8 || event.sequence % 100 === 0)) {
+      return [`[业务 #${event.sequence}] ${event.operation || "查询"} 成功，RTT ${Number(event.rttMs).toFixed(1)} ms`];
+    }
+    return [];
   }
   if (event.type === "rssi" || event.type === "tx-power" || event.type === "metric") return [];
   if (event.type === "progress") return [`[进度] ${event.message || event.stage || "测试进行中"}`];
   if (event.type === "sample") {
     const metrics = event.metrics || {};
     const total = Number(metrics.totalMs);
-    return [`[样本 ${event.sample ?? "-"}]${Number.isFinite(total) ? ` 总时长 ${total.toFixed(0)} ms` : " 已完成"}`];
+    return [`[样本 ${event.sample ?? "-"}]${Number.isFinite(total) ? ` 总时长 ${total.toFixed(0)} ms，扫描 ${metrics.scanMs ?? "未记录"} ms${event.manufacturerId == null ? "" : `，型号 0x${Number(event.manufacturerId).toString(16).padStart(4, "0")}`}` : " 已完成"}`];
   }
   if (event.type === "result") {
     const summary = event.summary || {};
     const succeeded = summary.querySucceeded ?? summary.succeeded;
     const failed = summary.queryFailed ?? summary.failed;
     const parts = [`状态 ${event.status || "完成"}`];
+    if (summary.manufacturerId != null) parts.push(`型号 0x${Number(summary.manufacturerId).toString(16).padStart(4, "0")}`);
+    if (summary.workloadMode) parts.push(({ "all-config-read-only": "只读配置查询", "mixed-business": "混合业务" }[summary.workloadMode] || `负载 ${summary.workloadMode}`));
     if (succeeded != null) parts.push(`成功 ${succeeded}`);
     if (failed != null) parts.push(`失败 ${failed}`);
     if (summary.averageRttMs != null) parts.push(`平均 RTT ${Number(summary.averageRttMs).toFixed(0)} ms`);

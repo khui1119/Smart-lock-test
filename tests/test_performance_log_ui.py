@@ -31,6 +31,11 @@ assert.equal(result.log, '错误：连接超时');
 assert.equal('authKey' in result, false);
 assert.equal(link.download, 'BLE诊断日志_2RH7S5.json');
 assert.ok(clicked && removed && revoked);
+exportBleTaskLog({id:'done',state:'completed',record:{status:'completed',summary:{manufacturerId:21,queryFailed:0},evaluation:{passed:true},config:{authKey:'secret'}}});
+const completed = JSON.parse(await blob.text());
+assert.equal(completed.result.summary.manufacturerId, 21);
+assert.equal(completed.result.evaluation.passed, true);
+assert.equal(JSON.stringify(completed).includes('secret'), false);
 '''.replace("%MODULE%", json.dumps(module)).replace("%FUNCTION%", "function exportBleTaskLog(task)" + function)
     subprocess.run([shutil.which("node"), "--input-type=module", "-e", script], check=True, capture_output=True, text=True)
     assert 'logButton.textContent = "导出日志"' in source
@@ -115,9 +120,13 @@ for (let i = 0; i < 10000; i += 1) {
   lines.push(...bleEventLines({type:'query-result', sequence:i, operation:'all-config', success:true, rttMs:100}));
   lines.push(...bleEventLines({type:'actuator-result', sequence:i, action:'unlock', success:true, rttMs:80}));
 }
-assert.deepEqual(lines, []);
+assert.equal(lines.length, 108);
 assert.deepEqual(bleEventLines({type:'rssi', value:-70}), []);
 assert.ok(bleEventLines({type:'query-result', sequence:3, operation:'all-config', success:false, error:'timeout'})[0].includes('timeout'));
+assert.ok(bleEventLines({type:'query-result',sequence:1,operation:'all-config',success:true,rttMs:123.4})[0].includes('all-config'));
+assert.ok(bleEventLines({type:'query-result',sequence:100,success:true,rttMs:10})[0].includes('#100'));
+assert.deepEqual(bleEventLines({type:'query-result',sequence:99,success:true,rttMs:10}), []);
+assert.ok(bleEventLines({type:'sample',sample:1,manufacturerId:3,metrics:{totalMs:400,scanMs:123}})[0].includes('扫描 123 ms，型号 0x0003'));
 assert.ok(bleEventLines({type:'progress', stage:'scan', message:'开始扫描目标锁'})[0].includes('开始扫描目标锁'));
 assert.ok(bleEventLines({type:'result', status:'completed', summary:{querySucceeded:99, queryFailed:1, averageRttMs:123.4}})[0].includes('成功 99'));
 assert.deepEqual(bleConcurrencyEventLines({type:'client-receive',port:'COM3',event:{type:'rssi',value:-66}}), []);

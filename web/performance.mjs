@@ -242,7 +242,7 @@ function deleteBleTask(task) {
   saveBleTasks(); renderBleTasks();
 }
 function exportBleTaskLog(task) {
-  const diagnostic = { kind: "ble-performance-diagnostic", exportedAt: new Date().toISOString(), ...projectBleTask(task), note: "诊断日志；没有完整测试结果时不能替代测试报告。" };
+  const diagnostic = { kind: "ble-performance-diagnostic", exportedAt: new Date().toISOString(), ...projectBleTask(task), result: task.record ? { status: task.record.status, summary: task.record.summary, evaluation: task.record.evaluation, error: task.record.error } : null, note: "诊断日志；没有完整测试结果时不能替代测试报告。" };
   const url = URL.createObjectURL(new Blob([JSON.stringify(diagnostic, null, 2)], { type: "application/json;charset=utf-8" }));
   const link = document.createElement("a");
   link.href = url; link.download = `BLE诊断日志_${String(task.id || task.key || "task").replace(/[^a-zA-Z0-9_-]/g, "_")}.json`;
