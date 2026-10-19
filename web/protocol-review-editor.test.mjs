@@ -181,3 +181,55 @@ test("message JSON is directly editable without nested disclosures and clearing 
   assert.equal(f.read("protocolExamples")[0].expectedResponse, null);
   assert.equal(editors[1].error, "");
 });
+
+
+function addFeature(f, id, label = "手动查询", kind = "指令") {
+  const root = f.byId("protocolFeaturesForm");
+  click(root, "添加协议功能");
+  f.fill("功能名称（例如：查询配置）", label);
+  f.fill("功能标识（例如：getConfig，不可重复）", id);
+  all(root).find(node => node.tagName === "SELECT").value = kind;
+  click(root, "添加并填写内容");
+}
+
+test("manual function adds from empty list and round trips its topics, JSON and codes", () => {
+  const f = fixture([]); addFeature(f, "lookup");
+  assert.equal(f.read("protocolFeatures")[0].id, "lookup");
+  assert.equal(f.read("protocolExamples")[0].expectedResponse, null);
+  f.fill("发送 Topic（发到哪里）", "demo/request");
+  f.fill("接收 Topic（从哪里收回复）", "demo/reply");
+  f.json({ cmd: "lookup", data: [1, false] }); f.json({ code: "000000" }, 1);
+  click(f.byId("protocolFeaturesForm"), "添加结果码");
+  f.fill("结果码", "000000"); f.fill("含义（例如：成功、参数错误）", "成功");
+  const saved = f.read("protocolFeatures"), mqtt = f.read("protocolMqttDetails"), examples = f.read("protocolExamples");
+  assert.deepEqual(examples[0].request, { cmd: "lookup", data: [1, false] });
+  assert.equal(examples[0].responseTopic, "demo/reply");
+  assert.equal(mqtt.topics["lookup.request"].featureId, "lookup");
+  assert.equal(mqtt.topics["lookup.request"].direction, "request");
+  assert.equal(mqtt.topics["lookup.request"].status, "confirmed");
+  const reopened = fixture(saved, mqtt, examples);
+  assert.deepEqual(reopened.read("protocolFeatures"), saved);
+  assert.equal(all(reopened.byId("protocolFeaturesForm")).filter(node => node.tagName === "TEXTAREA").length, 2);
+});
+
+test("manual addition rejects missing and duplicate identity without losing unsaved invalid JSON", () => {
+  const f = fixture([{ id: "existing", operationVariants: [{ id: "existing", request: { x: 1 }, expectedResponse: {} }] }]);
+  const raw = all(f.byId("protocolFeaturesForm")).find(node => node.tagName === "TEXTAREA");
+  raw.value = "{"; raw.listeners.input();
+  addFeature(f, "existing"); assert.equal(f.read("protocolFeatures").length, 1);
+  addFeature(f, ""); assert.equal(f.read("protocolFeatures").length, 1);
+  addFeature(f, "new"); assert.equal(f.read("protocolFeatures").length, 2);
+  assert.ok(all(f.byId("protocolFeaturesForm")).includes(raw)); assert.equal(raw.value, "{"); assert.ok(raw.error);
+});
+
+test("manual events stay receive only and shared topics are inherited without replacement", () => {
+  const f = fixture([]); addFeature(f, "alarm", "告警上报", "主动上报");
+  f.fill("接收 Topic（设备上报到哪里）", "demo/alarm"); f.json({ alarm: 1 });
+  assert.deepEqual(f.read("protocolExamples"), []);
+  assert.equal(f.read("protocolFeatures")[0].operationVariants[0].request, null);
+  assert.equal(f.read("protocolMqttDetails").topics["alarm.response"].status, "not_applicable");
+  const topics = { commandRequest: { value: "shared/request", source: "doc" }, commandResponse: { value: "shared/reply", source: "doc" } };
+  const shared = fixture([], { topics }); addFeature(shared, "read");
+  assert.deepEqual(shared.read("protocolMqttDetails").topics, topics);
+  assert.equal(shared.read("protocolExamples")[0].requestTopic, "shared/request");
+});

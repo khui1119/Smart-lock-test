@@ -36,8 +36,44 @@ export function renderFunctionEditor({ byId, onChange }) {
     for (const [id, value] of [['protocolFeatures', features], ['protocolMqttDetails', mqtt], ['protocolExamples', examples]]) byId(id).value = JSON.stringify(value, null, 2);
     onChange();
   };
-  if (!features.length) root.append(node('p', '尚未提取到协议功能，请导入包含功能和收发示例的文档。'));
-  for (const feature of features) {
+  const empty = node('p', '尚无协议功能，可以手动添加，或导入协议文档。');
+  empty.hidden = features.length > 0; root.append(empty);
+  const composer = node('section'); composer.hidden = true;
+  action(root, '添加协议功能', () => { composer.hidden = false; name.focus(); });
+  root.append(composer);
+  const name = control(composer, '功能名称（例如：查询配置）', '', () => {});
+  const identifier = control(composer, '功能标识（例如：getConfig，不可重复）', '', () => {});
+  const typeLabel = node('label', '功能类型'), kind = node('select');
+  for (const text of ['指令', '主动上报']) { const option = node('option', text === '主动上报' ? '主动上报（无需平台回复）' : '指令（发送并接收回复）'); option.value = text; kind.append(option); }
+  kind.value = '指令'; typeLabel.append(kind); composer.append(typeLabel);
+  const error = node('p'); error.setAttribute('role', 'alert'); composer.append(error);
+  action(composer, '添加并填写内容', () => {
+    const id = identifier.value.trim(), label = name.value.trim();
+    if (!label || !id) { error.textContent = '请填写功能名称和功能标识。'; return; }
+    if (['__proto__', 'constructor', 'prototype'].includes(id) || /[\s\x00-\x1f]/.test(id)) { error.textContent = '功能标识不能包含空白或保留名称。'; return; }
+    if (features.some(feature => feature.id === id)) { error.textContent = '这个功能标识已经存在，请使用其他标识。'; return; }
+    const source = '人工补充协议功能';
+    const event = kind.value === '主动上报';
+    const feature = { id, label, source, interfaceType: kind.value, operationVariants: [{ id, label, source, request: null, expectedResponse: null, requestTopic: '', responseTopic: '' }], resultCodes: [] };
+    const operation = feature.operationVariants[0];
+    if (byId('protocolTransport').value.toLowerCase() === 'mqtt') {
+      mqtt.topics ||= {};
+      if (mqtt.topicMode === 'per_operation') {
+        for (const direction of ['request', 'response']) mqtt.topics[`${id}.${direction}`] = { featureId: id, direction, label, value: '', source, status: event && direction === 'response' ? 'not_applicable' : 'unknown' };
+      } else {
+        // Shared topics are inherited; adding a function must not replace existing routing.
+        operation.requestTopic = event ? '' : mqtt.topics.commandRequest?.value || '';
+        operation.responseTopic = mqtt.topics[event ? 'eventRequest' : 'commandResponse']?.value || '';
+      }
+    }
+    features.push(feature);
+    if (!event) examples.push({ ...operation, featureId: id, title: label, expectedStatus: 'unknown', executable: false });
+    commit(); empty.hidden = true; composer.hidden = true;
+    name.value = ''; identifier.value = ''; error.textContent = '';
+    const group = renderFeature(feature); group.open = true; group.scrollIntoView?.({ block: 'nearest' });
+  });
+  action(composer, '取消添加', () => { composer.hidden = true; error.textContent = ''; });
+  function renderFeature(feature) {
     const group = node('details'); group.id = `protocol-feature-editor-${encodeURIComponent(feature.id)}`; group.className = 'protocol-function-card';
     const unresolved = Object.values(evidence).some(item => item.status !== 'confirmed' && item.conflictDetails?.startsWith(`${feature.id} `));
     group.append(node('summary', `${feature.label || feature.id} · ${feature.id}${feature.interfaceType === '主动上报' ? ' · 主动上报' : ''}${unresolved ? ' · 待补充' : ''}`)); root.append(group);
@@ -119,5 +155,7 @@ export function renderFunctionEditor({ byId, onChange }) {
       });
     };
     action(codes, '添加结果码', () => { resultCodes.push({ code: '', meaning: '', source: feature.source || '人工填写' }); saveCodes(); drawCodes(); }); drawCodes();
+    return group;
   }
+  features.forEach(renderFeature);
 }
