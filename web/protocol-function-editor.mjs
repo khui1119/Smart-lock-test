@@ -6,46 +6,24 @@ function control(root, label, value, change) {
 }
 function action(root, label, run) { const button = node('button', label); button.type = 'button'; button.addEventListener('click', run); root.append(button); }
 
-function message(root, value, change, parameters = []) {
-  const body = node('div'); root.append(body);
-  const render = () => {
-    body.replaceChildren();
-    const walk = (parent, current, path, save) => {
-      if (current && typeof current === 'object') {
-        for (const [key, item] of Object.entries(current)) {
-          const name = path ? `${path}.${key}` : key;
-          walk(parent, item, name, next => { current[key] = next; save(current); });
-        }
-      } else {
-        const description = parameters.find(item => item.name === path.split('.').at(-1))?.description;
-        const label = `${path || '内容'}${description ? ` · ${description}` : ''}`;
-        if (typeof current === 'boolean' || current === null) {
-          const row = node('label', label), select = node('select');
-          for (const [key, text] of current === null ? [['null', '空值']] : [['true', '是'], ['false', '否']]) {
-            const option = node('option', text); option.value = key; select.append(option);
-          }
-          select.value = String(current); select.addEventListener('change', () => save(select.value === 'null' ? null : select.value === 'true')); row.append(select); parent.append(row);
-        } else {
-          const input = control(parent, label, current, next => {
-            const valid = typeof current !== 'number' || (next.trim() !== '' && Number.isFinite(Number(next)));
-            input.setCustomValidity(valid ? '' : '请填写数字');
-            if (valid) save(typeof current === 'number' ? Number(next) : next);
-          });
-          if (typeof current === 'number') { input.type = 'number'; input.step = 'any'; }
-        }
-      }
-    };
-    if (value == null) body.append(node('p', '待补充：文档没有明确内容，请在“编辑完整报文”中填写。'));
-    else if (typeof value === 'object' && !Object.keys(value).length) body.append(node('p', '当前内容为空。'));
-    else walk(body, value, '', next => { value = next; raw.value = JSON.stringify(value, null, 2); change(value); });
-  };
-  const advanced = node('details'); advanced.append(node('summary', '编辑完整报文（添加或删除字段）'));
-  const raw = node('textarea'); raw.rows = 7; raw.value = value == null ? '' : JSON.stringify(value, null, 2);
-  raw.setAttribute('aria-label', '完整报文 JSON');
+function message(root, value, change, title) {
+  const raw = node('textarea');
+  raw.rows = 16;
+  raw.spellcheck = false;
+  raw.value = value == null ? '' : JSON.stringify(value, null, 2);
+  raw.placeholder = '待补充：请填写文档中的完整 JSON 报文';
+  raw.setAttribute('aria-label', `${title} JSON`);
+  const error = node('p'); error.className = 'protocol-form-error'; error.setAttribute('role', 'alert');
   raw.addEventListener('input', () => {
-    try { const next = JSON.parse(raw.value); raw.setCustomValidity(''); value = next; change(value); render(); }
-    catch { raw.setCustomValidity('报文格式不完整，请检查引号、逗号和括号'); }
-  }); advanced.append(raw); root.append(advanced); render();
+    try {
+      const next = raw.value.trim() ? JSON.parse(raw.value) : null;
+      raw.setCustomValidity(''); error.textContent = ''; change(next);
+    } catch {
+      const hint = 'JSON 格式有误，请检查引号、逗号和括号。';
+      raw.setCustomValidity(hint); error.textContent = hint;
+    }
+  });
+  root.append(raw, error);
 }
 
 export function renderFunctionEditor({ byId, onChange }) {
@@ -107,7 +85,7 @@ export function renderFunctionEditor({ byId, onChange }) {
       const block = node('section'); group.append(block);
       if (operations.length > 1) block.append(node('h4', `${index + 1}. ${operation.label || '收发组合'}`));
       const columns = node('div'); columns.className = 'protocol-pair-overview'; block.append(columns);
-      for (const [key, title, parameters] of [['request', '发送内容', mqtt.requestParameters], ['expectedResponse', event ? '接收内容' : '接收内容（预期回复）', mqtt.responseParameters]]) {
+      for (const [key, title] of [['request', '发送内容'], ['expectedResponse', event ? '接收内容' : '接收内容（预期回复）']]) {
         if (event && key === 'request') continue;
         const panel = node('section'); panel.append(node('h4', title)); columns.append(panel);
         const options = feature.documentExamples?.[key === 'request' ? 'request' : event ? 'request' : 'response'] || [];
@@ -115,11 +93,11 @@ export function renderFunctionEditor({ byId, onChange }) {
           const choice = node('select'), empty = node('option', '从文档示例选择对应内容'); empty.value = ''; choice.append(empty);
           options.forEach((item, number) => { const option = node('option', `示例 ${number + 1} · ${item.source || '原文'}`); option.value = String(number); choice.append(option); });
           choice.setAttribute('aria-label', `选择${title}`);
-          choice.addEventListener('change', () => { if (choice.value === '') return; operation[key] = structuredClone(options[Number(choice.value)].value); sync(operation); editor.replaceChildren(); message(editor, operation[key], next => { operation[key] = next; sync(operation); }, parameters); });
+          choice.addEventListener('change', () => { if (choice.value === '') return; operation[key] = structuredClone(options[Number(choice.value)].value); sync(operation); editor.replaceChildren(); message(editor, operation[key], next => { operation[key] = next; sync(operation); }, title); });
           panel.append(choice);
         }
         const editor = node('div'); panel.append(editor);
-        const draw = () => { editor.replaceChildren(); message(editor, operation[key], next => { operation[key] = next; sync(operation); }, parameters); }; draw();
+        const draw = () => { editor.replaceChildren(); message(editor, operation[key], next => { operation[key] = next; sync(operation); }, title); }; draw();
       }
     }
     const codes = node('section'); codes.append(node('h4', '结果码（收到这个值代表什么）')); group.append(codes);
