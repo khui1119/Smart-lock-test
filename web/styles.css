@@ -3870,3 +3870,9 @@ pre {
 .protocol-form-error { color: var(--danger, #b42318); }
 
 .protocol-pair-preview { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto; }
+
+.protocol-pair-overview { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 12px 0; }
+.protocol-pair-overview > section { border: 1px solid var(--line, #d8dee8); border-radius: 8px; padding: 14px; min-width: 0; }
+.protocol-pair-overview h4 { margin: 0 0 10px; font-size: 15px; }
+.protocol-pair-status { padding: 12px; border-left: 3px solid var(--accent, #3267d6); background: color-mix(in srgb, var(--accent, #3267d6) 5%, transparent); }
+@media (max-width: 700px) { .protocol-pair-overview { grid-template-columns: 1fr; } }

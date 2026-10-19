@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { describeReviewIssue, resolveEvidence, renderSchemaEditor, renderValueEditor, renderProtocolReviewForms } from "./protocol-review-editor.mjs";
+import { describeReviewIssue, resolveEvidence, renderSchemaEditor, renderValueEditor, renderProtocolReviewForms, renderExamplePairing, summarizeExample } from "./protocol-review-editor.mjs";
 
 class Element {
   constructor(tag) { this.tagName = tag.toUpperCase(); this.children = []; this.listeners = {}; this.value = ""; }
@@ -72,21 +72,35 @@ test("confirmation requires explanation and forms write full evidence without da
   assert.equal(JSON.parse(byId("protocolAdditionalEvidence").value)["documentIssue.0"].status, "unknown");
 });
 
-test("pairing requires explicit selection, keeps source data and does not confirm issues", () => {
-  const nodes = new Map(); const byId = id => { if (!nodes.has(id)) nodes.set(id, new Element("div")); return nodes.get(id); };
-  for (const side of ["Request", "Response"]) byId(`protocol${side}Schema`).value = '{"type":"object"}';
-  const feature = { id: "query", label: "查询", documentExamples: { request: [{ source: "doc:1", value: { id: 3 } }], response: [{ source: "doc:2", value: { ok: true } }] } };
-  byId("protocolFeatures").value = JSON.stringify([feature]); byId("protocolExamples").value = "[]";
-  byId("protocolAdditionalEvidence").value = '{"documentIssue.0":{"status":"unknown","source":"doc:1","conflictDetails":"需配对"}}';
-  renderProtocolReviewForms({ byId, onChange() {} });
-  const root = byId("protocolExamplePairing");
-  click(root, "添加这组请求与回复"); assert.equal(byId("protocolExamples").value, "[]");
-  for (const node of all(root).filter(node => node.tagName === "SELECT")) { node.value = "0"; node.listeners.change(); }
-  click(root, "添加这组请求与回复"); click(root, "添加这组请求与回复");
-  const examples = JSON.parse(byId("protocolExamples").value);
-  assert.equal(examples.length, 1); assert.deepEqual(examples[0].request, { id: 3 });
-  assert.deepEqual(examples[0].expectedResponse, { ok: true }); assert.equal(examples[0].source, "doc:1 / doc:2");
-  assert.equal(examples[0].executable, false);
-  assert.deepEqual(JSON.parse(byId("protocolFeatures").value), [feature]);
-  assert.equal(JSON.parse(byId("protocolAdditionalEvidence").value)["documentIssue.0"].status, "unknown");
+test("one request and reply are shown directly without selecting or changing evidence", () => {
+  const root = new Element("div"); let saved = [];
+  const feature = { id: "getConfig", label: "配置查询", documentExamples: { request: [{ source: "doc:1", value: { data: ["mqtt", "sys"] } }], response: [{ source: "doc:2", value: { data: { mqtt: {}, sys: {} }, code: "000000" } }] } };
+  const evidence = { test: { status: "unknown" } };
+  renderExamplePairing(root, [feature], evidence, () => saved, next => { saved = next; });
+  assert.equal(all(root).filter(node => node.tagName === "SELECT").length, 0);
+  assert.equal(saved.length, 0);
+  assert.equal(summarizeExample(feature, feature.documentExamples.request[0].value), "查询MQTT 连接配置、系统信息");
+  click(root, "将这组内容加入测试示例");
+  assert.equal(saved.length, 1); assert.equal(saved[0].executable, false); assert.equal(saved[0].expectedStatus, "unknown");
+  assert.deepEqual(evidence, { test: { status: "unknown" } });
+  renderExamplePairing(root, [feature], evidence, () => saved, next => { saved = next; });
+  const add = all(root).find(node => node.tagName === "BUTTON");
+  assert.equal(add.disabled, true); assert.equal(add.textContent, "已在草稿中，无需重复添加");
+});
+
+test("multiple replies require explicit selection and reject missing or incomplete examples", () => {
+  const root = new Element("div"); let saved = [];
+  const feature = { id: "query", label: "查询", documentExamples: { request: [{ source: "doc:1", value: { id: 3 } }], response: [{ source: "doc:2", value: { ok: true } }, { source: "doc:3", value: { ok: false } }] } };
+  const original = structuredClone(feature);
+  renderExamplePairing(root, [feature], {}, () => saved, next => { saved = next; });
+  click(root, "将这组内容加入测试示例"); assert.equal(saved.length, 0);
+  const choice = all(root).find(node => node.tagName === "SELECT"); choice.value = "1"; choice.listeners.change();
+  click(root, "将这组内容加入测试示例"); assert.deepEqual(saved[0].expectedResponse, { ok: false });
+  assert.equal(saved[0].source, "doc:1 / doc:3"); assert.deepEqual(feature, original);
+  for (const broken of [ { ...feature, documentExamples: { ...feature.documentExamples, response: [] } }, feature ]) {
+    saved = [];
+    renderExamplePairing(root, [broken], { issue: { status: "unknown", conflictDetails: "query 示例含省略内容" } }, () => saved, next => { saved = next; });
+    const add = all(root).find(node => node.tagName === "BUTTON"); assert.equal(add.disabled, true);
+    add.listeners.click(); assert.equal(saved.length, 0);
+  }
 });

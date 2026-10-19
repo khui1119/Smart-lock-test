@@ -19,6 +19,70 @@ function readableValues(value, indent = "") {
   return Object.entries(value).map(([key, item]) => `${indent}${Array.isArray(value) ? `第 ${Number(key) + 1} 项` : labels[key] || key}：${item !== null && typeof item === "object" ? `\n${readableValues(item, indent + "  ")}` : readableValues(item)}`).join("\n");
 }
 
+const configNames = { mqtt: "MQTT 连接配置", sys: "系统信息", wifi: "WiFi 配置", lock: "门锁配置" };
+export function summarizeExample(feature, value, response = false) {
+  if (value == null) return response ? "原文未提供回复内容" : "原文未提供发送内容";
+  const data = value.data;
+  const names = keys => keys.map(key => Object.hasOwn(configNames, key) ? configNames[key] : key).join("、");
+  if (!response && feature.id === "getConfig" && Array.isArray(data) && data.every(key => typeof key === "string")) return `查询${data.length ? names(data) : "配置（具体范围请核对原文）"}`;
+  if (response) {
+    const fields = data && typeof data === "object" ? (Array.isArray(data) ? `包含 ${data.length} 条数据` : `包含${names(Object.keys(data)) || "空数据"}`) : "请查看原文回复中的字段";
+    return `${fields}${Object.hasOwn(value, "code") ? `；结果码 ${String(value.code)}（含义以协议为准）` : ""}`;
+  }
+  const fields = data && typeof data === "object" && !Array.isArray(data) ? Object.keys(data) : [];
+  return `${feature.label || feature.id}${fields.length ? `；填写${names(fields)}` : "；具体参数可展开原文报文查看"}`;
+}
+
+export function renderExamplePairing(root, features, evidence, readExamples, saveExamples) {
+  root.replaceChildren();
+  root.append(el("p", "这里整理测试用的发送与回复示例，不会连接或操作设备。只有多组内容需要你选择；已经导入的组合无需重复添加。"));
+  for (const feature of features.filter(item => item.interfaceType !== "主动上报" && item.documentExamples)) {
+    const requests = feature.documentExamples.request || [], responses = feature.documentExamples.response || [];
+    const single = requests.length === 1 && responses.length === 1;
+    const issues = Object.values(evidence).filter(item => item.status !== "confirmed" && item.conflictDetails?.startsWith(`${feature.id} `));
+    const incomplete = !requests.length || !responses.length || issues.some(item => /省略|缺少完整/.test(item.conflictDetails));
+    const group = disclosure(root, `${feature.label || feature.id} · ${incomplete ? "需补充内容" : single ? "一组示例，直接核对" : "多组示例，需选择对应关系"}`);
+    group.id = `protocol-pair-${feature.id}`;
+    group.className = "protocol-pair-card";
+    const cards = el("div"); cards.className = "protocol-pair-overview"; group.append(cards);
+    const raw = disclosure(group, "查看原文报文与位置（可选）");
+    let refresh;
+    const side = (items, response) => {
+      const card = el("section"); cards.append(card);
+      card.append(el("h4", response ? "应返回什么" : feature.id === "getConfig" ? "查询什么" : "要做什么"));
+      const summary = el("p"); card.append(summary);
+      const source = el("p"); const view = el("pre"); view.className = "protocol-pair-preview";
+      raw.append(el("h4", response ? "回复原文" : "发送原文"), source, view);
+      let choice = items.length === 1 ? 0 : -1;
+      const update = () => {
+        const chosen = items[choice];
+        summary.textContent = chosen ? summarizeExample(feature, chosen.value, response) : items.length ? "请从下方选择要核对的示例。" : "原文没有提取到完整示例，需要补充。";
+        source.textContent = chosen?.source || "尚无原文位置";
+        view.textContent = chosen ? readableValues(chosen.value) : "尚未选择示例";
+      };
+      if (items.length > 1) field(card, response ? "选择对应回复" : "选择发送内容", select("", [["", "请选择"], ...items.map((item, index) => [String(index), `${index + 1}. ${summarizeExample(feature, item.value, response)} · ${item.source || "来源未明"}`])], index => { choice = index === "" ? -1 : Number(index); update(); refresh?.(); }));
+      update(); return () => items[choice];
+    };
+    const request = side(requests, false), response = side(responses, true);
+    const status = el("p"); status.className = "protocol-pair-status"; status.setAttribute("role", "status"); group.append(status);
+    const existing = () => request() && response() && readExamples().some(item => item.featureId === feature.id && JSON.stringify(item.request) === JSON.stringify(request().value) && JSON.stringify(item.expectedResponse) === JSON.stringify(response().value));
+    const add = button(group, "将这组内容加入测试示例", () => {
+      if (incomplete || !request() || !response() || existing()) return;
+      saveExamples([...readExamples(), { featureId: feature.id, title: feature.label || feature.id, request: request().value, expectedResponse: response().value, source: `${request().source || ""} / ${response().source || ""}`, expectedStatus: "unknown", executable: false }]);
+      refresh();
+    });
+    refresh = () => {
+      const exists = existing(); add.disabled = incomplete || !request() || !response() || exists;
+      add.textContent = exists ? "已在草稿中，无需重复添加" : "将这组内容加入测试示例";
+      status.textContent = incomplete ? `还需补充：${issues.map(item => item.conflictDetails).join("；") || "完整发送内容及对应回复"}。请先修正下方的功能与报文示例。`
+        : exists ? "这组示例已经在草稿中。接下来处理其余待确认项，完成后保存并校验草稿。"
+        : single ? "文档各有一条发送和回复，已为你展示。核对无误后可添加；这不代表整份协议已审核通过。"
+        : request() && response() ? "已选好一组内容。请确认它们在原文中对应，再加入测试示例。" : "还需确认：多组示例的对应关系，请先选择发送内容和回复。";
+    };
+    refresh();
+  }
+}
+
 export function describeReviewIssue(issue, evidence = {}) {
   const text = typeof issue === "string" ? issue : `${issue.message || "待确认"}（${issue.source || "来源未明"}）`;
   const key = text.match(/^字段(?:尚未确认|存在冲突):\s*(.+)$/)?.[1];
@@ -114,29 +178,11 @@ export function renderProtocolReviewForms({ byId, onChange }) {
   }
   const pairing = byId("protocolExamplePairing"); pairing.replaceChildren();
   const features = JSON.parse(byId("protocolFeatures").value || "[]");
-  for (const feature of features.filter(item => item.interfaceType !== "主动上报" && item.documentExamples)) {
-    const requests = feature.documentExamples.request || [], responses = feature.documentExamples.response || [];
-    const group = disclosure(pairing, `${feature.label || feature.id}：选择对应的发送与回复`);
-    group.id = `protocol-pair-${feature.id}`;
-    group.append(el("p", "按原文选择一组对应报文，预览核对后添加。这里不会自动配对，也不会自动确认文档问题。"));
-    const preview = (items, name) => {
-      const view = el("pre"); view.className = "protocol-pair-preview";
-      const control = select("", [["", "请选择"], ...items.map((item, index) => [String(index), `${name} ${index + 1} · ${item.source || "来源未明"}`])], index => { view.textContent = index === "" ? "" : readableValues(items[Number(index)].value); });
-      field(group, name, control); group.append(view); return control;
-    };
-    const req = preview(requests, "发送示例"), res = preview(responses, "回复示例");
-    const message = el("p"); message.setAttribute("role", "status");
-    button(group, "添加这组请求与回复", () => {
-      if (req.value === "" || res.value === "") { message.textContent = "请分别选择发送和回复示例；原文没有完整报文时，请在下方手工补充。"; return; }
-      const examples = JSON.parse(byId("protocolExamples").value || "[]");
-      const request = requests[Number(req.value)], response = responses[Number(res.value)];
-      if (examples.some(item => item.featureId === feature.id && JSON.stringify(item.request) === JSON.stringify(request.value) && JSON.stringify(item.expectedResponse) === JSON.stringify(response.value))) { message.textContent = "这组示例已经存在，请在下方编辑。"; return; }
-      const entry = { featureId: feature.id, title: feature.label || feature.id, request: request.value, expectedResponse: response.value, source: `${request.source || ""} / ${response.source || ""}`, expectedStatus: "unknown", executable: false };
-      examples.push(entry); write("protocolExamples", examples);
+  renderExamplePairing(pairing, features, JSON.parse(byId("protocolAdditionalEvidence").value || "{}"),
+    () => JSON.parse(byId("protocolExamples").value || "[]"), examples => {
+      write("protocolExamples", examples);
       renderValueEditor(byId("protocolExamplesForm"), examples, value => write("protocolExamples", value), "请求与回复示例", true);
-      message.textContent = "已添加到下方示例，请核对预期状态和功能操作后保存。";
-    }); group.append(message);
-  }
+    });
   const evidence = JSON.parse(byId("protocolAdditionalEvidence").value || "{}");
   const root = byId("protocolDocumentReview"); root.replaceChildren();
   const entries = Object.entries(evidence).sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }));
