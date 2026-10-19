@@ -84,8 +84,9 @@ test("one request and reply are shown directly without selecting or changing evi
   assert.equal(saved.length, 1); assert.equal(saved[0].executable, false); assert.equal(saved[0].expectedStatus, "unknown");
   assert.deepEqual(evidence, { test: { status: "unknown" } });
   renderExamplePairing(root, [feature], evidence, () => saved, next => { saved = next; });
-  const add = all(root).find(node => node.tagName === "BUTTON");
-  assert.equal(add.disabled, true); assert.equal(add.textContent, "已在草稿中，无需重复添加");
+  const add = all(root).find(node => node.tagName === "BUTTON" && node.textContent !== "编辑该条协议");
+  assert.equal(add.disabled, true); assert.equal(add.hidden, true);
+  assert.ok(all(root).some(node => node.tagName === "SUMMARY" && node.textContent === "配置查询 · 识别成功"));
 });
 
 test("multiple replies require explicit selection and reject missing or incomplete examples", () => {
@@ -100,7 +101,18 @@ test("multiple replies require explicit selection and reject missing or incomple
   for (const broken of [ { ...feature, documentExamples: { ...feature.documentExamples, response: [] } }, feature ]) {
     saved = [];
     renderExamplePairing(root, [broken], { issue: { status: "unknown", conflictDetails: "query 示例含省略内容" } }, () => saved, next => { saved = next; });
-    const add = all(root).find(node => node.tagName === "BUTTON"); assert.equal(add.disabled, true);
+    const add = all(root).find(node => node.tagName === "BUTTON" && node.textContent !== "编辑该条协议"); assert.equal(add.disabled, true);
     add.listeners.click(); assert.equal(saved.length, 0);
   }
+});
+
+test("each result opens only its own feature editor and unresolved evidence is not success", () => {
+  const root = new Element("div"); const ids = [];
+  const feature = { id: "control", label: "控制", documentExamples: { request: [{ value: { action: 1 } }], response: [{ value: { code: 0 } }] } };
+  const examples = [{ featureId: "control", request: { action: 1 }, expectedResponse: { code: 0 } }];
+  const evidence = { issue: { status: "unknown", conflictDetails: "control 示例含省略内容" } };
+  renderExamplePairing(root, [feature], evidence, () => examples, () => assert.fail("viewing must not mutate data"), id => ids.push(id));
+  assert.ok(all(root).some(node => node.tagName === "SUMMARY" && node.textContent === "控制 · 需补充"));
+  click(root, "编辑该条协议"); assert.deepEqual(ids, ["control"]);
+  assert.equal(evidence.issue.status, "unknown");
 });

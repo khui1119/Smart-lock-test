@@ -1,5 +1,5 @@
 // Form views keep the complete imported objects, including unrecognized fields.
-const labels = { requestSchema: "发送报文字段规则", responseSchema: "回复报文字段规则", features: "协议功能", mqttDetails: "MQTT 通信说明", adapterId: "协议标识", displayName: "协议名称", transport: "通信方式", version: "修订版本", request: "发送内容", expectedResponse: "预期回复", title: "示例名称", featureId: "所属功能标识", id: "标识", label: "名称", source: "原文位置", command: "命令", requestTopic: "发送 Topic", responseTopic: "回复 Topic", operationVariants: "功能操作", pendingFields: "仍需补充的内容", expectedStatus: "预期状态", executable: "允许执行", workflowSteps: "执行步骤", checks: "检查规则", properties: "字段", required: "必填字段", type: "数据类型", items: "列表元素规则", enum: "允许值", description: "说明", minimum: "最小值", maximum: "最大值", additionalProperties: "允许额外字段" };
+const labels = { documentExamples: "原文示例（参考）", interfaceType: "接口类型", resultCodes: "结果码说明", requestSchema: "发送报文字段规则", responseSchema: "回复报文字段规则", features: "协议功能", mqttDetails: "MQTT 通信说明", adapterId: "协议标识", displayName: "协议名称", transport: "通信方式", version: "修订版本", request: "发送内容", expectedResponse: "预期回复", title: "示例名称", featureId: "所属功能标识", id: "标识", label: "名称", source: "原文位置", command: "命令", requestTopic: "发送 Topic", responseTopic: "回复 Topic", operationVariants: "功能操作", pendingFields: "仍需补充的内容", expectedStatus: "预期状态", executable: "允许执行", workflowSteps: "执行步骤", checks: "检查规则", properties: "字段", required: "必填字段", type: "数据类型", items: "列表元素规则", enum: "允许值", description: "说明", minimum: "最小值", maximum: "最大值", additionalProperties: "允许额外字段" };
 const types = [["string", "文字"], ["number", "数字"], ["integer", "整数"], ["boolean", "是 / 否"], ["object", "分组"], ["array", "列表"], ["null", "空值"]];
 const el = (tag, text) => { const node = document.createElement(tag); if (text != null) node.textContent = text; return node; };
 function field(parent, title, control) { const label = el("label", title); label.append(control); parent.append(label); return control; }
@@ -11,7 +11,13 @@ function select(value, options, action) {
   node.value = value; node.addEventListener("change", () => action(node.value)); return node;
 }
 function disclosure(parent, title, open = false) { const node = el("details"); node.open = open; node.append(el("summary", title)); parent.append(node); return node; }
-function onExpand(group, render) { let rendered = false; group.addEventListener("toggle", () => { if (group.open && !rendered) { rendered = true; render(); } }); }
+const expandInitializers = new WeakMap();
+function onExpand(group, render) {
+  let rendered = false;
+  const initialize = () => { if (!rendered) { rendered = true; render(); } };
+  expandInitializers.set(group, initialize);
+  group.addEventListener("toggle", () => { if (group.open) initialize(); });
+}
 const typeOf = value => value === null ? "null" : Array.isArray(value) ? "array" : typeof value;
 const emptyValue = type => ({ object: {}, array: [], number: 0, boolean: false, null: null, string: "" })[type];
 function readableValues(value, indent = "") {
@@ -33,17 +39,22 @@ export function summarizeExample(feature, value, response = false) {
   return `${feature.label || feature.id}${fields.length ? `；填写${names(fields)}` : "；具体参数可展开原文报文查看"}`;
 }
 
-export function renderExamplePairing(root, features, evidence, readExamples, saveExamples) {
+export function renderExamplePairing(root, features, evidence, readExamples, saveExamples, editFeature = () => {}) {
   root.replaceChildren();
-  root.append(el("p", "这里整理测试用的发送与回复示例，不会连接或操作设备。只有多组内容需要你选择；已经导入的组合无需重复添加。"));
+  root.append(el("p", "完整且对应明确的内容已自动识别，无需再次确认。有问题时点击“编辑该条协议”修改。识别结果不代表真机测试结果。"));
   for (const feature of features.filter(item => item.interfaceType !== "主动上报" && item.documentExamples)) {
     const requests = feature.documentExamples.request || [], responses = feature.documentExamples.response || [];
     const single = requests.length === 1 && responses.length === 1;
     const issues = Object.values(evidence).filter(item => item.status !== "confirmed" && item.conflictDetails?.startsWith(`${feature.id} `));
     const incomplete = !requests.length || !responses.length || issues.some(item => /省略|缺少完整/.test(item.conflictDetails));
-    const group = disclosure(root, `${feature.label || feature.id} · ${incomplete ? "需补充内容" : single ? "一组示例，直接核对" : "多组示例，需选择对应关系"}`);
+    const recognized = !incomplete && !issues.length && single && readExamples().some(item => item.featureId === feature.id
+      && item.request != null && item.expectedResponse != null
+      && JSON.stringify(item.request) === JSON.stringify(requests[0].value)
+      && JSON.stringify(item.expectedResponse) === JSON.stringify(responses[0].value));
+    const group = disclosure(root, `${feature.label || feature.id} · ${recognized ? "识别成功" : "需补充"}`);
     group.id = `protocol-pair-${feature.id}`;
     group.className = "protocol-pair-card";
+    button(group, "编辑该条协议", () => editFeature(feature.id));
     const cards = el("div"); cards.className = "protocol-pair-overview"; group.append(cards);
     const raw = disclosure(group, "查看原文报文与位置（可选）");
     let refresh;
@@ -73,9 +84,11 @@ export function renderExamplePairing(root, features, evidence, readExamples, sav
     });
     refresh = () => {
       const exists = existing(); add.disabled = incomplete || !request() || !response() || exists;
+      add.hidden = Boolean(exists);
       add.textContent = exists ? "已在草稿中，无需重复添加" : "将这组内容加入测试示例";
       status.textContent = incomplete ? `还需补充：${issues.map(item => item.conflictDetails).join("；") || "完整发送内容及对应回复"}。请先修正下方的功能与报文示例。`
-        : exists ? "这组示例已经在草稿中。接下来处理其余待确认项，完成后保存并校验草稿。"
+        : recognized ? "识别成功：请求和对应回复已自动保存，无需重复确认或添加。如内容有误，可直接编辑该条协议。"
+        : exists ? "这组对应关系已保存；该条仍有未解决问题，请编辑该条协议补充。"
         : single ? "文档各有一条发送和回复，已为你展示。核对无误后可添加；这不代表整份协议已审核通过。"
         : request() && response() ? "已选好一组内容。请确认它们在原文中对应，再加入测试示例。" : "还需确认：多组示例的对应关系，请先选择发送内容和回复。";
     };
@@ -107,6 +120,7 @@ export function renderValueEditor(root, value, changed, title = "内容", fixedT
     for (const [key, child] of Object.entries(value)) {
       const name = kind === "array" ? `${Number(key) + 1}. ${child?.title || child?.label || child?.id || "内容"}` : labels[key] || key;
       const group = disclosure(rows, name, false); const body = el("div"); group.append(body);
+      if (title === "协议功能" && child?.id) group.id = `protocol-feature-editor-${encodeURIComponent(child.id)}`;
       onExpand(group, () => renderValueEditor(body, child, next => { value[key] = next; changed(value); }, name));
       button(group, `移除${name}`, () => { if (kind === "array") value.splice(Number(key), 1); else delete value[key]; changed(value); renderValueEditor(root, value, changed, title, fixedType); });
     }
@@ -182,6 +196,13 @@ export function renderProtocolReviewForms({ byId, onChange }) {
     () => JSON.parse(byId("protocolExamples").value || "[]"), examples => {
       write("protocolExamples", examples);
       renderValueEditor(byId("protocolExamplesForm"), examples, value => write("protocolExamples", value), "请求与回复示例", true);
+    }, featureId => {
+      const target = byId(`protocol-feature-editor-${encodeURIComponent(featureId)}`);
+      if (target) {
+        reveal(target);
+        const operations = [...target.querySelectorAll("details")].find(group => group.querySelector("summary")?.textContent === "功能操作");
+        if (operations) reveal(operations);
+      }
     });
   const evidence = JSON.parse(byId("protocolAdditionalEvidence").value || "{}");
   const root = byId("protocolDocumentReview"); root.replaceChildren();
@@ -193,7 +214,7 @@ export function renderProtocolReviewForms({ byId, onChange }) {
     const card = disclosure(root, `${item.status === "confirmed" ? "已核对" : "待处理"} · ${item.conflictDetails || labels[key] || key}`); card.id = `protocol-review-${key.replaceAll(".", "-")}`;
     card.append(el("p", item.conflictDetails || "请对照原文核对该项内容。"));
     const feature = features.find(candidate => item.conflictDetails?.startsWith(`${candidate.id} `) && candidate.documentExamples && candidate.interfaceType !== "主动上报");
-    if (feature) button(card, "查看并配对原文示例", () => reveal(byId(`protocol-pair-${feature.id}`)));
+    if (feature) button(card, "查看识别结果 / 编辑协议", () => reveal(byId(`protocol-pair-${feature.id}`)));
     const source = field(card, "原文位置", input(item.source || "", () => {}));
     const note = el("textarea"); note.rows = 2; note.value = item.resolution || "";
     field(card, "处理说明（例如：已补齐回复字段，并核对请求与回复对应关系）", note);
@@ -217,5 +238,6 @@ export function focusReviewField(byId, key) {
 }
 function reveal(target) {
   for (let parent = target; parent; parent = parent.parentElement) if (parent.tagName === "DETAILS") parent.open = true;
+  expandInitializers.get(target)?.();
   target.tabIndex = -1; target.focus(); target.scrollIntoView({ block: "center" });
 }
