@@ -38,6 +38,7 @@ export function renderFunctionEditor({ byId, onChange }) {
   };
   const empty = node('p', '尚无协议功能，可以手动添加，或导入协议文档。');
   empty.hidden = features.length > 0; root.append(empty);
+  const list = node('div'); root.append(list);
   const composer = node('section'); composer.hidden = true;
   action(root, '添加协议功能', () => { composer.hidden = false; name.focus(); });
   root.append(composer);
@@ -76,7 +77,36 @@ export function renderFunctionEditor({ byId, onChange }) {
   function renderFeature(feature) {
     const group = node('details'); group.id = `protocol-feature-editor-${encodeURIComponent(feature.id)}`; group.className = 'protocol-function-card';
     const unresolved = Object.values(evidence).some(item => item.status !== 'confirmed' && item.conflictDetails?.startsWith(`${feature.id} `));
-    group.append(node('summary', `${feature.label || feature.id} · ${feature.id}${feature.interfaceType === '主动上报' ? ' · 主动上报' : ''}${unresolved ? ' · 待补充' : ''}`)); root.append(group);
+    group.append(node('summary', `${feature.label || feature.id} · ${feature.id}${feature.interfaceType === '主动上报' ? ' · 主动上报' : ''}${unresolved ? ' · 待补充' : ''}`)); list.append(group);
+    const removal = node('div'); group.append(removal);
+    const confirm = node('div'); confirm.hidden = true;
+    action(removal, '删除功能', () => { confirm.hidden = false; });
+    confirm.append(node('p', '删除此功能及其专属 Topic、收发示例和结果码，保存草稿后生效。'));
+    action(confirm, '确认删除', () => {
+      const index = features.indexOf(feature); if (index < 0) return;
+      features.splice(index, 1);
+      const operationIds = new Set((feature.operationVariants || []).map(item => item.id));
+      examples = examples.filter(item => item.featureId !== feature.id && (item.featureId || !operationIds.has(item.id)));
+      if (mqtt.topicMode === 'per_operation') {
+        for (const [key, item] of Object.entries(mqtt.topics || {})) {
+          if (item.featureId === feature.id || key === `${feature.id}.request` || key === `${feature.id}.response`) delete mqtt.topics[key];
+        }
+      }
+      for (const key of ['requestParameters', 'responseParameters', 'resultCodes']) {
+        if (Array.isArray(mqtt[key])) mqtt[key] = mqtt[key].filter(item => item.scope !== feature.id);
+      }
+      // Read current evidence, since other cards may have been edited since rendering.
+      const currentEvidence = read('protocolAdditionalEvidence', '{}');
+      for (const [key, item] of Object.entries(currentEvidence)) {
+        if (item.featureId === feature.id || item.conflictDetails?.startsWith(`${feature.id} `)) {
+          delete currentEvidence[key];
+          byId(`protocol-review-${key.replaceAll('.', '-')}`)?.remove?.();
+        }
+      }
+      byId('protocolAdditionalEvidence').value = JSON.stringify(currentEvidence, null, 2);
+      commit(); group.remove(); empty.hidden = features.length > 0;
+    });
+    action(confirm, '取消删除', () => { confirm.hidden = true; }); removal.append(confirm);
     const event = feature.interfaceType === '主动上报';
     const issues = node('div'); issues.id = `protocol-feature-issues-${encodeURIComponent(feature.id)}`; group.append(issues);
     const operations = feature.operationVariants?.length ? feature.operationVariants : [{ id: feature.id, label: feature.label, request: event ? null : feature.documentExamples?.request?.[0]?.value ?? null, expectedResponse: event ? feature.documentExamples?.request?.[0]?.value ?? null : feature.documentExamples?.response?.length === 1 ? feature.documentExamples.response[0].value : null }];

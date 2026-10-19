@@ -11,6 +11,7 @@ class Element {
   setAttribute() {}
   setCustomValidity(message) { this.error = message; }
   focus() {}
+  remove() { if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(node => node !== this); }
 }
 globalThis.document = { createElement: tag => new Element(tag) };
 const all = root => [root, ...root.children.flatMap(all)];
@@ -232,4 +233,38 @@ test("manual events stay receive only and shared topics are inherited without re
   const shared = fixture([], { topics }); addFeature(shared, "read");
   assert.deepEqual(shared.read("protocolMqttDetails").topics, topics);
   assert.equal(shared.read("protocolExamples")[0].requestTopic, "shared/request");
+});
+
+
+test("add button stays below functions, including newly added ones", () => {
+  const f = fixture([]); addFeature(f, "first"); addFeature(f, "second");
+  const nodes = all(f.byId("protocolFeaturesForm"));
+  const add = nodes.findIndex(node => node.tagName === "BUTTON" && node.textContent === "添加协议功能");
+  assert.ok(nodes.filter(node => node.className === "protocol-function-card").every(node => nodes.indexOf(node) < add));
+});
+
+test("delete removes only the selected function and its dependencies, retaining other unsaved edits", () => {
+  const features = ["one", "two"].map(id => ({ id, operationVariants: [{ id, request: { cmd: id }, expectedResponse: {} }] }));
+  const mqtt = { topicMode: "per_operation", topics: { "one.request": { featureId: "one" }, "two.request": { featureId: "two" } }, resultCodes: [{ scope: "one" }, { scope: "two" }, { scope: "common" }], requestParameters: [{ scope: "one" }, { scope: "two" }] };
+  const f = fixture(features, mqtt, features.map(item => ({ featureId: item.id, request: { cmd: item.id } })));
+  f.byId("protocolAdditionalEvidence").value = JSON.stringify({ one: { conflictDetails: "one 缺少回复" }, two: { conflictDetails: "two 缺少回复" } });
+  const root = f.byId("protocolFeaturesForm");
+  const cards = all(root).filter(node => node.className === "protocol-function-card");
+  const raw = all(cards[1]).find(node => node.tagName === "TEXTAREA"); raw.value = "{"; raw.listeners.input();
+  click(cards[0], "删除功能"); click(cards[0], "取消删除"); assert.equal(f.read("protocolFeatures").length, 2);
+  click(cards[0], "删除功能"); click(cards[0], "确认删除");
+  assert.deepEqual(f.read("protocolFeatures").map(item => item.id), ["two"]);
+  assert.deepEqual(f.read("protocolExamples").map(item => item.featureId), ["two"]);
+  assert.deepEqual(Object.keys(f.read("protocolMqttDetails").topics), ["two.request"]);
+  assert.deepEqual(f.read("protocolMqttDetails").resultCodes.map(item => item.scope), ["two", "common"]);
+  assert.deepEqual(Object.keys(f.read("protocolAdditionalEvidence")), ["two"]);
+  assert.ok(all(root).includes(raw)); assert.equal(raw.value, "{"); assert.ok(raw.error);
+});
+
+test("deleting the final feature keeps shared topics and allows adding again", () => {
+  const topics = { commandRequest: { value: "shared" } };
+  const f = fixture([{ id: "last" }], { topics });
+  click(f.byId("protocolFeaturesForm"), "确认删除");
+  assert.deepEqual(f.read("protocolFeatures"), []); assert.deepEqual(f.read("protocolMqttDetails").topics, topics);
+  addFeature(f, "last"); assert.equal(f.read("protocolFeatures").length, 1);
 });

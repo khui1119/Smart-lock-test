@@ -628,6 +628,7 @@ function editorValue() {
       throw new Error("请求和响应 Schema 必须是 JSON 对象");
     }
     if (!Array.isArray(fields.features)) throw new Error("协议功能必须是 JSON 数组");
+    if (Array.isArray(fields.commands)) fields.commands = fields.features.map((feature) => feature.command || feature.id);
     fields.testCandidates = fields.features.map((feature) => ({
       title: feature.label, command: feature.command || feature.id, source: feature.source,
       status: "review_required", executable: false,

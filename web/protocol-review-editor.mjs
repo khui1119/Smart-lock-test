@@ -183,7 +183,13 @@ export function renderSchemaEditor(root, schema, changed) {
 }
 
 export function renderProtocolReviewForms({ byId, onChange }) {
-  const write = (id, value) => { byId(id).value = JSON.stringify(value, null, 2); onChange(); };
+  const write = (id, value) => {
+    if (id === "protocolAdditionalEvidence") {
+      const current = JSON.parse(byId(id).value || "{}");
+      value = Object.fromEntries(Object.entries(value).filter(([key]) => Object.hasOwn(current, key)));
+    }
+    byId(id).value = JSON.stringify(value, null, 2); onChange();
+  };
   renderFunctionEditor({ byId, onChange });
   const features = JSON.parse(byId("protocolFeatures").value || "[]");
   const evidence = JSON.parse(byId("protocolAdditionalEvidence").value || "{}");
