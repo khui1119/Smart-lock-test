@@ -513,7 +513,7 @@ function selectDraft(draftId) {
   byId("protocolDisplayName").value = draft.fields.displayName || "";
   byId("protocolVersion").value = draft.fields.version && draft.fields.version !== "unknown" ? draft.fields.version : "1";
   byId("protocolMqttDetails").value = JSON.stringify(draft.fields.mqttDetails ?? {}, null, 2);
-  renderMqttDetails(draft.fields.mqttDetails);
+  byId("protocolMqttTopics").replaceChildren();
   byId("protocolRequestSchema").value = JSON.stringify(draft.fields.requestSchema ?? {}, null, 2);
   byId("protocolResponseSchema").value = JSON.stringify(draft.fields.responseSchema ?? {}, null, 2);
   byId("protocolFeatures").value = JSON.stringify(draft.fields.features ?? [], null, 2);
@@ -1086,14 +1086,8 @@ byId("protocolSourceFile").addEventListener("change", (event) => readSourceFile(
 byId("protocolEditorForm").addEventListener("submit", saveDraft);
 byId("protocolEditorForm").addEventListener("input", onEditorChange);
 byId("protocolEditorForm").addEventListener("change", onEditorChange);
-byId("protocolMqttDetails").addEventListener("input", () => {
-  try { renderMqttDetails(JSON.parse(byId("protocolMqttDetails").value || "{}")); }
-  catch { byId("protocolMqttDetailsStatus").textContent = "明细 JSON 格式有误，保存前请修正。"; }
-});
-byId("protocolTransport").addEventListener("input", () => {
-  try { renderMqttDetails(JSON.parse(byId("protocolMqttDetails").value || "{}")); }
-  catch { renderMqttDetails({}); }
-});
+byId("protocolMqttDetails").addEventListener("change", refreshReviewForms);
+byId("protocolTransport").addEventListener("change", refreshReviewForms);
 byId("protocolValidateDraft").addEventListener("click", validateSelected);
 byId("protocolReviewDraft").addEventListener("click", reviewDraft);
 byId("protocolConfirmCheckbox").addEventListener("change", syncActionButtons);

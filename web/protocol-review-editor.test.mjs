@@ -1,9 +1,10 @@
+import { renderFunctionEditor } from "./protocol-function-editor.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { describeReviewIssue, resolveEvidence, renderSchemaEditor, renderValueEditor, renderProtocolReviewForms, renderExamplePairing, summarizeExample } from "./protocol-review-editor.mjs";
 
 class Element {
-  constructor(tag) { this.tagName = tag.toUpperCase(); this.children = []; this.listeners = {}; this.value = ""; }
+  constructor(tag) { this.tagName = tag.toUpperCase(); this.children = []; this.listeners = {}; this.dataset = {}; this.value = ""; }
   append(...nodes) { for (const node of nodes) { node.parentElement = this; this.children.push(node); } }
   replaceChildren() { this.children = []; }
   addEventListener(name, action) { this.listeners[name] = action; }
@@ -115,4 +116,53 @@ test("each result opens only its own feature editor and unresolved evidence is n
   assert.ok(all(root).some(node => node.tagName === "SUMMARY" && node.textContent === "控制 · 需补充"));
   click(root, "编辑该条协议"); assert.deepEqual(ids, ["control"]);
   assert.equal(evidence.issue.status, "unknown");
+});
+
+function fixture(features, mqtt = { topicMode: "per_operation", topics: {} }, examples = []) {
+  const nodes = new Map();
+  const byId = id => { if (!nodes.has(id)) nodes.set(id, new Element("div")); return nodes.get(id); };
+  for (const [id, value] of [["protocolFeatures", features], ["protocolMqttDetails", mqtt], ["protocolExamples", examples]]) byId(id).value = JSON.stringify(value);
+  byId("protocolTransport").value = "mqtt";
+  renderFunctionEditor({ byId, onChange() {} });
+  const fill = (label, value, index = 0) => { const row = all(byId("protocolFeaturesForm")).filter(node => node.tagName === "LABEL" && node.textContent === label)[index]; assert.ok(row, label); const input = row.children[0]; input.value = value; input.listeners.input(); };
+  return { byId, fill, read: id => JSON.parse(byId(id).value) };
+}
+
+test("simple function editor saves typed payloads, topics and result codes to operations and examples", () => {
+  const feature = { id: "query", label: "查询", source: "doc:1", extension: { keep: true }, operationVariants: [{ id: "query", request: { count: 2, enabled: true }, expectedResponse: { code: "000000" }, extra: 3 }], resultCodes: [{ code: "000000", meaning: "成功", source: "doc:2" }] };
+  const f = fixture([feature], { topicMode: "per_operation", topics: { "query.request": { value: "old", source: "doc:1", extra: 7 } } }, [{ id: "query", featureId: "query", request: { count: 2, enabled: true }, expectedResponse: { code: "000000" }, executable: false }]);
+  f.fill("count", "4"); f.fill("发送 Topic（发到哪里）", "new"); f.fill("含义（例如：成功、参数错误）", "执行成功");
+  const saved = f.read("protocolFeatures")[0], example = f.read("protocolExamples")[0];
+  assert.equal(saved.operationVariants[0].request.count, 4); assert.equal(saved.operationVariants[0].request.enabled, true);
+  assert.equal(example.request.count, 4); assert.equal(example.requestTopic, "new"); assert.equal(example.resultCodes[0].meaning, "执行成功");
+  assert.equal(f.read("protocolExamples").length, 1); assert.deepEqual(saved.extension, { keep: true }); assert.equal(saved.operationVariants[0].extra, 3);
+  assert.equal(f.read("protocolMqttDetails").topics["query.request"].extra, 7);
+  assert.equal(f.read("protocolMqttDetails").resultCodes[0].meaning, "执行成功");
+});
+
+test("events remain receive-only and viewing never changes serialized data", () => {
+  const features = [{ id: "event", interfaceType: "主动上报", operationVariants: [{ id: "event", request: null, expectedResponse: { code: 1 } }] }];
+  const f = fixture(features); assert.deepEqual(f.read("protocolFeatures"), features);
+  assert.ok(!all(f.byId("protocolFeaturesForm")).some(node => node.textContent === "发送内容"));
+  f.fill("code", "2"); f.fill("接收 Topic（设备上报到哪里）", "event/new");
+  assert.equal(f.read("protocolFeatures")[0].operationVariants[0].request, null);
+  assert.equal(f.read("protocolFeatures")[0].operationVariants[0].responseTopic, "event/new");
+  assert.deepEqual(f.read("protocolExamples"), []);
+});
+
+test("multiple operations retain their own replies and update existing examples without duplicates", () => {
+  const operations = [1, 2].map(count => ({ id: `query.${count}`, request: { count }, expectedResponse: { code: count } }));
+  const examples = operations.map(({ request, expectedResponse }) => ({ featureId: "query", request, expectedResponse, extra: "keep" }));
+  const f = fixture([{ id: "query", operationVariants: operations }], {}, examples);
+  f.fill("count", "8", 1);
+  const saved = f.read("protocolExamples"); assert.equal(saved.length, 2); assert.equal(saved[0].request.count, 1); assert.equal(saved[1].request.count, 8); assert.equal(saved[1].expectedResponse.code, 2); assert.equal(saved[1].extra, "keep");
+});
+
+test("invalid complete JSON prevents submission and never overwrites the last valid payload", () => {
+  const f = fixture([{ id: "query", operationVariants: [{ id: "query", request: { x: 1 }, expectedResponse: null }] }]);
+  const raw = all(f.byId("protocolFeaturesForm")).find(node => node.tagName === "TEXTAREA");
+  raw.value = "{"; raw.listeners.input(); assert.ok(raw.error); assert.equal(f.read("protocolFeatures")[0].operationVariants[0].request.x, 1);
+  raw.value = '{"x":false,"nested":[null,2]}'; raw.listeners.input(); assert.equal(raw.error, "");
+  assert.deepEqual(f.read("protocolExamples")[0].request, { x: false, nested: [null, 2] });
+  assert.equal(f.read("protocolExamples")[0].expectedResponse, null);
 });

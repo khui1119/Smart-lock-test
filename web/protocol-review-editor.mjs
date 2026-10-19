@@ -1,3 +1,4 @@
+import { renderFunctionEditor } from "./protocol-function-editor.mjs";
 // Form views keep the complete imported objects, including unrecognized fields.
 const labels = { documentExamples: "原文示例（参考）", interfaceType: "接口类型", resultCodes: "结果码说明", requestSchema: "发送报文字段规则", responseSchema: "回复报文字段规则", features: "协议功能", mqttDetails: "MQTT 通信说明", adapterId: "协议标识", displayName: "协议名称", transport: "通信方式", version: "修订版本", request: "发送内容", expectedResponse: "预期回复", title: "示例名称", featureId: "所属功能标识", id: "标识", label: "名称", source: "原文位置", command: "命令", requestTopic: "发送 Topic", responseTopic: "回复 Topic", operationVariants: "功能操作", pendingFields: "仍需补充的内容", expectedStatus: "预期状态", executable: "允许执行", workflowSteps: "执行步骤", checks: "检查规则", properties: "字段", required: "必填字段", type: "数据类型", items: "列表元素规则", enum: "允许值", description: "说明", minimum: "最小值", maximum: "最大值", additionalProperties: "允许额外字段" };
 const types = [["string", "文字"], ["number", "数字"], ["integer", "整数"], ["boolean", "是 / 否"], ["object", "分组"], ["array", "列表"], ["null", "空值"]];
@@ -183,43 +184,22 @@ export function renderSchemaEditor(root, schema, changed) {
 
 export function renderProtocolReviewForms({ byId, onChange }) {
   const write = (id, value) => { byId(id).value = JSON.stringify(value, null, 2); onChange(); };
-  for (const side of ["Request", "Response"]) {
-    const id = `protocol${side}Schema`;
-    renderSchemaEditor(byId(`${id}Form`), JSON.parse(byId(id).value || "{}"), value => write(id, value));
-  }
-  for (const [id, title] of [["protocolFeatures", "协议功能"], ["protocolExamples", "请求与回复示例"]]) {
-    renderValueEditor(byId(`${id}Form`), JSON.parse(byId(id).value || "[]"), value => write(id, value), title, true);
-  }
-  const pairing = byId("protocolExamplePairing"); pairing.replaceChildren();
+  renderFunctionEditor({ byId, onChange });
   const features = JSON.parse(byId("protocolFeatures").value || "[]");
-  renderExamplePairing(pairing, features, JSON.parse(byId("protocolAdditionalEvidence").value || "{}"),
-    () => JSON.parse(byId("protocolExamples").value || "[]"), examples => {
-      write("protocolExamples", examples);
-      renderValueEditor(byId("protocolExamplesForm"), examples, value => write("protocolExamples", value), "请求与回复示例", true);
-    }, featureId => {
-      const target = byId(`protocol-feature-editor-${encodeURIComponent(featureId)}`);
-      if (target) {
-        reveal(target);
-        const operations = [...target.querySelectorAll("details")].find(group => group.querySelector("summary")?.textContent === "功能操作");
-        if (operations) reveal(operations);
-      }
-    });
   const evidence = JSON.parse(byId("protocolAdditionalEvidence").value || "{}");
   const root = byId("protocolDocumentReview"); root.replaceChildren();
-  const entries = Object.entries(evidence).sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }));
-  const count = el("p"); root.append(count);
-  const updateCount = () => { count.textContent = entries.length ? `共 ${entries.length} 项，${Object.values(evidence).filter(item => item.status !== "confirmed").length} 项待处理。先补充对应数据，再填写处理说明并确认；确认不会自动补齐报文。` : "没有额外文档问题，请继续核对报文字段规则。"; };
-  updateCount();
+  const entries = Object.entries(evidence).filter(([, item]) => item.status !== "confirmed").sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }));
+  root.hidden = !entries.length;
   for (const [key, item] of entries) {
-    const card = disclosure(root, `${item.status === "confirmed" ? "已核对" : "待处理"} · ${item.conflictDetails || labels[key] || key}`); card.id = `protocol-review-${key.replaceAll(".", "-")}`;
+    const featureRoot = features.find(feature => item.conflictDetails?.startsWith(`${feature.id} `));
+    const parent = featureRoot ? byId(`protocol-feature-issues-${encodeURIComponent(featureRoot.id)}`) : root;
+    const card = disclosure(parent || root, `${item.status === "confirmed" ? "已核对" : "待处理"} · ${item.conflictDetails || labels[key] || key}`); card.id = `protocol-review-${key.replaceAll(".", "-")}`;
     card.append(el("p", item.conflictDetails || "请对照原文核对该项内容。"));
-    const feature = features.find(candidate => item.conflictDetails?.startsWith(`${candidate.id} `) && candidate.documentExamples && candidate.interfaceType !== "主动上报");
-    if (feature) button(card, "查看识别结果 / 编辑协议", () => reveal(byId(`protocol-pair-${feature.id}`)));
     const source = field(card, "原文位置", input(item.source || "", () => {}));
     const note = el("textarea"); note.rows = 2; note.value = item.resolution || "";
     field(card, "处理说明（例如：已补齐回复字段，并核对请求与回复对应关系）", note);
     const state = el("p", item.status === "confirmed" ? "已核对解决" : item.status === "conflict" ? "存在冲突，待处理" : "待核对"); state.setAttribute("role", "status");
-    const update = () => { card.children[0].textContent = `${evidence[key].status === "confirmed" ? "已核对" : "待处理"} · ${item.conflictDetails || labels[key] || key}`; updateCount(); };
+    const update = () => { card.children[0].textContent = `${evidence[key].status === "confirmed" ? "已核对" : "待处理"} · ${item.conflictDetails || labels[key] || key}`; };
     const save = status => {
       try { evidence[key] = resolveEvidence(item, status, note.value, source.value); write("protocolAdditionalEvidence", evidence); update(); state.textContent = status === "confirmed" ? "已核对解决，请保存草稿" : "已设为待核对，请保存草稿"; }
       catch (error) { state.textContent = error.message; note.focus(); }
@@ -228,10 +208,35 @@ export function renderProtocolReviewForms({ byId, onChange }) {
     button(card, "已核对并解决", () => save("confirmed")); button(card, "保留待确认", () => save("unknown"));
     card.append(state);
   }
+  const common = byId("protocolCommonQuestions"); common.replaceChildren();
+  for (const key of ["adapterId", "transport", "displayName", "requestSchema", "responseSchema"]) {
+    const stored = byId("protocolEvidenceFields").querySelector?.(`[data-evidence-status="${key}"]`);
+    if (!stored || stored.value === "confirmed") continue;
+    const source = byId("protocolEvidenceFields").querySelector(`[data-evidence-source="${key}"]`);
+    const conflict = byId("protocolEvidenceFields").querySelector(`[data-evidence-conflict="${key}"]`);
+    const schema = key.endsWith("Schema");
+    const title = schema ? (key === "requestSchema" ? "通用发送要求" : "通用接收要求") : labels[key];
+    const card = disclosure(common, `待确认 · ${title}`); card.id = `protocol-review-${key}`;
+    card.append(el("p", conflict.value || "文档未明确，请核对后补充。"));
+    if (schema) {
+      const id = key === "requestSchema" ? "protocolRequestSchema" : "protocolResponseSchema";
+      const value = JSON.parse(byId(id).value || "{}");
+      card.append(el("p", `文档要求每条报文包含：${value.required?.join("、") || "没有统一必填字段"}。如果存在例外，可以调整。`));
+      const extra = disclosure(card, "调整通用要求（存在例外时）"); const body = el("div"); extra.append(body);
+      onExpand(extra, () => renderSchemaEditor(body, value, next => { stored.value = "unknown"; write(id, next); }));
+    }
+    field(card, "依据（文档位置或你的补充说明）", input(source.value, next => { source.value = next; stored.value = "unknown"; onChange(); }));
+    const state = el("p"); card.append(state);
+    button(card, "内容已核对", () => {
+      if (!source.value.trim()) { state.textContent = "请补充核对依据。"; return; }
+      stored.value = "confirmed"; card.children[0].textContent = `已核对 · ${title}`; state.textContent = "请保存草稿。"; onChange();
+    });
+  }
+
 }
 
 export function focusReviewField(byId, key) {
-  let target = key.startsWith("documentIssue.") ? byId(`protocol-review-${key.replaceAll(".", "-")}`) : null;
+  let target = byId(`protocol-review-${key.replaceAll(".", "-")}`);
   if (!target) target = byId("protocolEvidenceFields").querySelector(`[data-evidence-status="${key}"]`);
   if (!target) target = byId("protocolDocumentReview");
   reveal(target);

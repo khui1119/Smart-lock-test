@@ -3880,3 +3880,10 @@ pre {
 #modelProtocolModelActions[hidden], #modelProtocolFeatureHead[hidden], #modelProtocolFeatureList[hidden] { display: none !important; }
 #protocolManagementWorkspace .cloud-user-header-actions { flex-wrap: wrap; }
 #modelProtocolFeatureSummary:not(:empty) { margin: 0 20px 20px; padding: 24px 16px; border: 1px dashed var(--line); border-radius: 10px; text-align: center; }
+
+.protocol-function-card { border: 1px solid var(--line, #d8dee8); border-radius: 10px; }
+.protocol-result-row { display: grid; grid-template-columns: minmax(100px, 1fr) minmax(140px, 2fr) auto; gap: 12px; align-items: end; }
+.protocol-function-card textarea { font-family: monospace; resize: vertical; }
+@media (max-width: 700px) { .protocol-result-row { grid-template-columns: 1fr; } }
+
+#protocolEditorDialog [hidden] { display: none !important; }
