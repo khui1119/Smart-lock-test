@@ -1217,6 +1217,7 @@
               <button type="button" id="protocolCatalogRefresh">刷新</button>
               <button type="button" id="openDeviceProfilePageDialog" class="primary">新增型号</button>
               <button type="button" id="modelRecycleBin">回收站</button>
+              <span id="modelProtocolModelActions" class="model-protocol-model-actions" hidden><button type="button" id="modelProtocolEditFeatures" class="model-protocol-edit" hidden>编辑型号</button></span>
             </div>
           </header>
           <section id="modelProtocolFeatureSection">
@@ -1229,7 +1230,7 @@
               </div>
             </div>
             <p id="modelProtocolFeatureSummary" class="cloud-list-message" role="status" aria-live="polite"></p>
-            <div class="management-list-head protocol-feature-list-head"><span>功能</span><span>协议来源</span><span>状态</span><span><button type="button" id="modelProtocolEditFeatures" class="model-protocol-edit" hidden>编辑型号</button></span></div>
+            <div id="modelProtocolFeatureHead" class="management-list-head protocol-feature-list-head" hidden><span>功能</span><span>协议来源</span><span>状态</span><span>操作</span></div>
             <ul id="modelProtocolFeatureList" class="management-list protocol-feature-list" role="list" aria-label="型号协议功能"></ul>
             <nav id="modelProtocolFeaturePagination" class="case-management-pagination" aria-label="协议功能列表分页">
               <label class="case-management-page-size"><select id="modelProtocolFeaturePageSize" aria-label="协议功能每页条数"><option value="5">5条/页</option><option value="10">10条/页</option><option value="20" selected>20条/页</option><option value="100">100条/页</option></select></label>

@@ -3144,7 +3144,6 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
 @media (max-width: 680px) { .protocol-feature-review-diff, .protocol-ble-frame-preview { grid-template-columns: minmax(0, 1fr); } }
 .protocol-draft-features { margin-top: 18px; }
 .protocol-draft-features h3 { margin: 0 28px 8px; font-size: 15px; }
-.protocol-feature-list-head #modelProtocolEditFeatures { min-height: 32px; padding: 5px 10px; white-space: nowrap; }
 .protocol-tree-inline { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 .protocol-tree-inline .case-tree-branch { display: flex; align-items: center; gap: 5px; }
 .protocol-tree-inline .case-tree-children { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -3876,3 +3875,8 @@ pre {
 .protocol-pair-overview h4 { margin: 0 0 10px; font-size: 15px; }
 .protocol-pair-status { padding: 12px; border-left: 3px solid var(--accent, #3267d6); background: color-mix(in srgb, var(--accent, #3267d6) 5%, transparent); }
 @media (max-width: 700px) { .protocol-pair-overview { grid-template-columns: 1fr; } }
+
+.model-protocol-model-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+#modelProtocolModelActions[hidden], #modelProtocolFeatureHead[hidden], #modelProtocolFeatureList[hidden] { display: none !important; }
+#protocolManagementWorkspace .cloud-user-header-actions { flex-wrap: wrap; }
+#modelProtocolFeatureSummary:not(:empty) { margin: 0 20px 20px; padding: 24px 16px; border: 1px dashed var(--line); border-radius: 10px; text-align: center; }

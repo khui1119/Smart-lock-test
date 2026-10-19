@@ -800,6 +800,7 @@ export function createDeviceProfileManager({
     root.replaceChildren();
     const editModel = el("modelProtocolEditFeatures");
     editModel.hidden = !profile;
+    el("modelProtocolModelActions").hidden = sharedManagementMode || !profile;
     editModel.disabled = !profile;
     editModel.textContent = globalThis.SMARTLOCK_CLOUD?.role === "user" ? "查看型号" : "编辑型号";
     el("modelProtocolDeleteModel")?.remove();
@@ -813,6 +814,8 @@ export function createDeviceProfileManager({
     const filtered = featureRows.filter((item) => !isRecycled(protocolCatalog, profile?.modelId, "feature", item.transport, item.id))
       .filter((item) => `${item.label} ${item.id} ${item.source} ${item.transport} ${item.category || ""} ${(item.operationLabels || []).join(" ")}`
       .toLocaleLowerCase().includes(protocolFeatureQuery));
+    el("modelProtocolFeatureHead").hidden = filtered.length === 0;
+    root.hidden = filtered.length === 0;
     const pageCount = Math.max(1, Math.ceil(filtered.length / protocolFeaturePageSize));
     protocolFeaturePage = Math.min(protocolFeaturePage, pageCount);
     const start = (protocolFeaturePage - 1) * protocolFeaturePageSize;
