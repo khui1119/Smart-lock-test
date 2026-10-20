@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import secrets
+import sys
 import mimetypes
 import threading
 import time
@@ -208,6 +209,19 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             body = self.read_json()
+            if self.path.startswith("/api/online-protocol/"):
+                from automation.online_protocol_document import online_api
+                # Only the local platform page may open a native login window.
+                origin = urlparse(self.headers.get("Origin", ""))
+                if (self.client_address[0] not in {"127.0.0.1", "::1"}
+                        or origin.scheme not in {"http", "https"}
+                        or origin.hostname not in {"localhost", "127.0.0.1", "::1"}
+                        or origin.netloc != self.headers.get("Host")
+                        or self.headers.get_content_type() != "application/json"):
+                    self.write_json({"ok": False, "error": "在线文档导入仅允许在本机测试平台使用。"}, 403)
+                    return
+                self.write_json(online_api(self.path.removeprefix("/api/online-protocol/"), body))
+                return
             if self.path == "/api/build":
                 from automation.mqtt_service import build_published_message
                 message = build_published_message(body)
@@ -407,6 +421,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def read_json(self) -> dict[str, Any]:
         length = int(self.headers.get("Content-Length", "0"))
+        if self.path.startswith("/api/online-protocol/") and length > 4096:
+            self.close_connection = True
+            raise protocol.ProtocolError("在线文档请求过大")
         if self.path == "/api/protocol-catalog/preview-document" and length > 3 * 1024 * 1024:
             self.close_connection = True
             raise protocol.ProtocolError("协议文档预览请求超过 3 MiB")
@@ -474,6 +491,10 @@ def run_desktop_window(address: str) -> None:
     webview.start(gui="edgechromium", debug=False)
 def main() -> None:
     global APP_CONFIGURATION
+    if len(sys.argv) == 3 and sys.argv[1] == "--online-document-window":
+        from automation.online_protocol_document import run_document_window
+        run_document_window(sys.argv[2])
+        return
     args = parse_args()
     APP_CONFIGURATION = args.loaded_configuration
     configure_service_logging()

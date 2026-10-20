@@ -1328,6 +1328,12 @@
             <label>协议类型<select id="protocolSourceTransport" required></select></label>
             <button type="button" id="protocolGoToModels">还没有型号？先去型号管理</button>
             <label id="protocolSourceFileLabel">选择协议文档（.md、.txt 或 .docx）<input id="protocolSourceFile" type="file" accept=".md,.txt,.docx,text/markdown,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" aria-describedby="protocolSourceStatus" /></label>
+            <section id="protocolOnlineSource" hidden>
+              <label>或导入在线文档（MrDoc 知识库）<input id="protocolDocumentUrl" type="url" maxlength="2048" placeholder="http://知识库地址/doc/文档编号/" autocomplete="off" /></label>
+              <button type="button" id="protocolOnlineStart">打开文档并登录</button>
+              <button type="button" id="protocolOnlineCancel" hidden>取消读取</button>
+              <p>在弹出的文档窗口登录后，点击顶部“文档导入 → 回到目标文档”，再点击“读取并导入此文档”。只读取这一篇，登录状态不会保存。</p>
+            </section>
             <section id="protocolManualSourceFields" class="manual-protocol-form">
               <p>来源：手工创建。字段可以留空并保存为待确认草稿；内容需补齐并明确勾选复核后，才能进入审核。</p>
               <input id="protocolManualAdapterId" type="hidden" />
@@ -1368,7 +1374,7 @@
               <button type="button" id="protocolManualEnterReview" hidden>进入审核</button>
             </section>
             <input id="protocolSourceReference" type="hidden" />
-            <p id="protocolSourcePrivacy">本地服务离线提取文档；正文只传至本机服务用于本次解析，不保存原文。云端页面不提供文件导入。</p>
+            <p id="protocolSourcePrivacy">正文只交给本机服务解析，不上传外部解析服务。在线文档通过独立窗口登录原知识库；测试平台不读取账号密码或 Cookie。云端页面不提供文档导入。</p>
             <output id="protocolSourceStatus" role="status" aria-live="polite">未选择文档。</output>
             <details id="protocolLocalPreviewPanel" class="protocol-local-preview" hidden>
               <summary>本地提取文本预览（原文行号引用此处的行）</summary>

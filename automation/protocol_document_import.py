@@ -246,6 +246,35 @@ def _scope_for_heading(heading: str) -> str:
     return "common"
 
 
+def _explicit_command_headings(text: str) -> str:
+    """Associate a Chinese interface heading with its own explicit JSON cmd only."""
+    lines = text.splitlines()
+    headings = []
+    fenced = False
+    for index, line in enumerate(lines):
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+        match = None if fenced else re.match(r"^(#{1,6})\s+(.+)$", line)
+        if match:
+            headings.append((index, len(match[1]), match[2]))
+    group_depth = None
+    for pos, (start, depth, title) in enumerate(headings):
+        if group_depth is not None and depth <= group_depth:
+            group_depth = None
+        if re.search(r"(?:指令|事件)类?接口列表", title):
+            group_depth = depth
+            continue
+        if group_depth is None or depth <= group_depth or _COMMAND.search(title):
+            continue
+        # A parent chapter containing several interfaces must not become an interface.
+        end = headings[pos + 1][0] if pos + 1 < len(headings) else len(lines)
+        section = "\n".join(lines[start + 1:end])
+        names = set(re.findall(r'"cmd"\s*:\s*"([A-Za-z][A-Za-z0-9_]*)"', section))
+        if len(names) == 1 and _COMMAND.fullmatch(next(iter(names))):
+            lines[start] += " " + next(iter(names))
+    return "\n".join(lines)
+
+
 def _column(headers: list[str], pattern: str) -> int | None:
     return next((index for index, header in enumerate(headers) if re.search(pattern, header, re.I)), None)
 
@@ -265,11 +294,18 @@ def _extract_details(source: str, text: str, issues: list[dict[str, Any]]) -> di
     topic_heading = False
     topic_section_start = 0
     unknown_topic_candidates = []
+    current_scope = "common"
+    flow = ""
     for line_no, line in enumerate(lines, 1):
         heading = re.match(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$", line)
         if heading:
+            current_scope = _scope_for_heading(heading.group(1))
+            flow = ""
             topic_heading = bool(re.search(r"topic|主题", heading.group(1), re.I))
             topic_section_start = line_no if topic_heading else 0
+        direction = re.search(r"(平台|设备)\s*(?:->|→)\s*(平台|设备)", line)
+        if direction and direction[1] != direction[2]:
+            flow = direction[1]
         explicit_topic_line = bool(re.search(r"\btopic\b|主题", line, re.I))
         if not topic_heading and not explicit_topic_line:
             continue
@@ -288,7 +324,9 @@ def _extract_details(source: str, text: str, issues: list[dict[str, Any]]) -> di
             command_response = re.search(r"设备.{0,12}(?:上行|应答|响应|回复)|(?:指令|命令).{0,8}(?:应答|响应|回复)|command.{0,12}(?:response|reply)", context, re.I)
             event_request = re.search(r"上行.{0,12}事件|事件.{0,12}(?:上报|上行)|event.{0,12}(?:request|report|publish)", context, re.I)
             event_response = re.search(r"平台.{0,12}(?:下行|应答|响应|回复)|事件.{0,8}(?:应答|响应|回复)|event.{0,12}(?:response|reply)", context, re.I)
-            if event_response and re.search(r"事件|event", context, re.I):
+            if flow and current_scope != "common":
+                key = ("eventRequest" if flow == "设备" else "eventResponse") if current_scope in _EVENTS else ("commandRequest" if flow == "平台" else "commandResponse")
+            elif event_response and re.search(r"事件|event", context, re.I):
                 key = "eventResponse"
             elif event_request:
                 key = "eventRequest"
@@ -423,6 +461,10 @@ def extract_protocol_document(source_reference: str, text: str | bytes) -> dict[
         if preview is not None:
             structured["documentPreview"] = preview
         return structured
+    normalized = _explicit_command_headings(text)
+    if normalized != text:
+        text = normalized
+        preview = text
     overseas = "海外锁" in text[:500]
     blocks = _json_blocks(text)
     commands = list(dict.fromkeys(match.group(1) for match in _COMMAND.finditer(text)))
@@ -544,6 +586,27 @@ def extract_protocol_document(source_reference: str, text: str | bytes) -> dict[
             break
 
     fields["mqttDetails"] = mqtt_details
+    for feature in fields["features"]:
+        cmd = feature["command"]
+        feature["documentExamples"] = {
+            side: [{"value": block["value"], "source": _line_source(source, block["line"])}
+                   for block in blocks if block["value"].get("cmd") == cmd
+                   and ("code" in block["value"]) == (side == "response")]
+            for side in ("request", "response")
+        }
+        own_codes = [row for row in mqtt_details["resultCodes"] if row["scope"] == cmd]
+        own_values = {row["code"] for row in own_codes}
+        feature["resultCodes"] = own_codes + [
+            row for row in mqtt_details["resultCodes"]
+            if row["scope"] == "common" and row["code"] not in own_values]
+        if cmd == "breakLink":
+            feature["interfaceType"] = "主动上报"
+        elif cmd in _EVENTS:
+            # This editor cannot yet represent both an incoming event and its outgoing ACK.
+            # Keep both source examples and require review rather than invert the device flow.
+            evidence[f"documentUnknown.event.{cmd}"] = {
+                "status": "unknown", "source": feature["source"],
+                "conflictDetails": f"{cmd} 为设备发起事件并由平台回复，请核对收发方向；当前收发框保留原文请求与回复。"}
     result = {"sourceReference": source, "fields": fields, "fieldEvidence": evidence,
               "examples": examples, "issues": issues}
     if preview is not None:

@@ -18,6 +18,8 @@ let catalogRequestId = 0;
 let protocolPage = 1;
 let protocolPageSize = 20;
 let importIntoDraftId = "";
+let onlineSession = "";
+let onlineGeneration = 0;
 
 function setStatus(target, message, kind = "") {
   target.textContent = message;
@@ -566,6 +568,7 @@ function loadManualDraft(draft) {
   importIntoDraftId = draft.draftId;
   byId("protocolSourceTitle").textContent = "编辑手工协议草稿";
   byId("protocolSourceFileLabel").hidden = true;
+  byId("protocolOnlineSource").hidden = true;
   byId("protocolManualSourceFields").hidden = false;
   byId("protocolManualSaveDraft").hidden = false;
   byId("protocolManualEnterReview").hidden = false;
@@ -954,43 +957,101 @@ async function readSourceFile(file) {
     }
     setStatus(byId("protocolSourceStatus"), "本机服务正在离线提取文档…", "info");
     const preview = await request("/api/protocol-catalog/preview-document", body);
-    const extracted = preview.extraction;
-    if (!extracted?.fields || !extracted?.fieldEvidence || !Array.isArray(extracted?.examples)) throw new Error("文档提取响应无效");
-    const detectedTransport = String(extracted.fields.transport || "").toLowerCase();
-    if (detectedTransport && detectedTransport !== transport) throw new Error(`文档识别为 ${detectedTransport.toUpperCase()}，当前选择 ${transport.toUpperCase()}。请核对类型后重新导入。`);
-    const { documentPreview, ...importPayload } = extracted;
-    importPayload.fields = { ...importPayload.fields, transport };
-    let result;
-    if (targetDraftId) {
-      if (!window.confirm(`将替换当前草稿的字段、证据和示例，并撤销原发布确认。原来源引用“${state.catalog.drafts.find((item) => item.draftId === targetDraftId)?.sourceReference || ""}”保留；导入文件名另行记录。确认替换？`)) {
-        setStatus(byId("protocolSourceStatus"), "已取消替换，草稿未修改；可重新选择文档。", "info");
-        return;
-      }
-      const draft = state.catalog.drafts.find((item) => item.draftId === targetDraftId);
-      if (!draft) throw new Error("目标草稿已不存在，请刷新目录后重试。");
-      importPayload.fields.documentSourceReference = file.name;
-      result = await mutate("edit", { ...importPayload, draftId: targetDraftId, targetModelId: draft.targetModelId || targetModelId });
-    } else {
-      result = await mutate("import", { ...importPayload, targetModelId });
-    }
-    byId("protocolLocalPreview").value = extension === "docx" ? documentPreview || "" : body.documentText;
-    byId("protocolLocalPreviewPanel").hidden = false;
-    byId("protocolSourceReference").value = file.name;
-    const selectedDraftId = targetDraftId || result.draftId;
-    state.selectedDraftId = selectedDraftId;
-    selectDraft(selectedDraftId);
-    byId("protocolSourceDialog").close();
-    byId("protocolEditorDialog").showModal();
-    showIssues(extracted.issues || []);
-    setStatus(byId("protocolSourceStatus"), targetDraftId ? "文档内容已写入现有草稿；原来源引用未变，文件名已记录在字段中。" : "草稿已在本机创建，文档冲突待人工核对。", "ok");
-    setStatus(byId("protocolEditorMessage"), `已提取 ${extracted.fields.features?.length || 0} 项功能、${extracted.examples.length} 组示例；请核对证据与待确认项。`, "info");
-    importIntoDraftId = "";
+    await importDocumentExtraction(preview.extraction, {
+      targetModelId, transport, targetDraftId, source: file.name,
+      documentText: body.documentText,
+    });
   } catch (error) {
     setStatus(byId("protocolSourceStatus"), importErrorMessage(error), "error");
   } finally {
     byId("protocolSourceFile").value = "";
   }
 }
+
+async function importDocumentExtraction(extracted, { targetModelId, transport, targetDraftId, source, documentText }) {
+  if (!extracted?.fields || !extracted?.fieldEvidence || !Array.isArray(extracted?.examples)) throw new Error("文档提取响应无效");
+  const detectedTransport = String(extracted.fields.transport || "").toLowerCase();
+  if (detectedTransport && detectedTransport !== transport) throw new Error(`文档识别为 ${detectedTransport.toUpperCase()}，当前选择 ${transport.toUpperCase()}。请核对类型后重新导入。`);
+  const { documentPreview, ...importPayload } = extracted;
+  importPayload.fields = { ...importPayload.fields, transport };
+  let result;
+  if (targetDraftId) {
+    if (!window.confirm(`将替换当前草稿的字段、证据和示例，并撤销原发布确认。原来源引用“${state.catalog.drafts.find((item) => item.draftId === targetDraftId)?.sourceReference || ""}”保留；导入文档来源另行记录。确认替换？`)) {
+      setStatus(byId("protocolSourceStatus"), "已取消替换，草稿未修改；可重新选择文档。", "info");
+      return;
+    }
+    const draft = state.catalog.drafts.find((item) => item.draftId === targetDraftId);
+    if (!draft) throw new Error("目标草稿已不存在，请刷新目录后重试。");
+    importPayload.fields.documentSourceReference = source;
+    result = await mutate("edit", { ...importPayload, draftId: targetDraftId, targetModelId: draft.targetModelId || targetModelId });
+  } else {
+    result = await mutate("import", { ...importPayload, targetModelId });
+  }
+  byId("protocolLocalPreview").value = documentPreview || documentText || "";
+  byId("protocolLocalPreviewPanel").hidden = false;
+  byId("protocolSourceReference").value = source;
+  const selectedDraftId = targetDraftId || result.draftId;
+  state.selectedDraftId = selectedDraftId;
+  selectDraft(selectedDraftId);
+  byId("protocolSourceDialog").close();
+  byId("protocolEditorDialog").showModal();
+  showIssues(extracted.issues || []);
+  setStatus(byId("protocolSourceStatus"), targetDraftId ? "文档内容已写入现有草稿；原来源引用未变，导入来源已记录。" : "草稿已在本机创建，文档冲突待人工核对。", "ok");
+  setStatus(byId("protocolEditorMessage"), `已提取 ${extracted.fields.features?.length || 0} 项功能、${extracted.examples.length} 组示例；请核对证据与待确认项。`, "info");
+  importIntoDraftId = "";
+}
+
+function onlineControls(busy) {
+  byId("protocolOnlineStart").disabled = busy || readOnly || Boolean(globalThis.SMARTLOCK_CLOUD) || !state.loaded;
+  byId("protocolOnlineCancel").hidden = !busy;
+  for (const id of ["protocolDocumentUrl", "protocolSourceFile", "protocolSourceModel", "protocolSourceTransport"]) byId(id).disabled = busy || readOnly || Boolean(globalThis.SMARTLOCK_CLOUD);
+}
+
+async function cancelOnlineImport() {
+  onlineGeneration++;
+  const sessionId = onlineSession; onlineSession = "";
+  onlineControls(false);
+  if (sessionId) await request("/api/online-protocol/cancel", { sessionId }).catch(() => {});
+}
+
+byId("protocolOnlineCancel").addEventListener("click", async () => {
+  await cancelOnlineImport();
+  setStatus(byId("protocolSourceStatus"), "已取消在线读取，草稿未修改。", "info");
+});
+byId("protocolOnlineStart").addEventListener("click", async () => {
+  const generation = ++onlineGeneration;
+  const context = {
+    targetModelId: byId("protocolSourceModel").value,
+    transport: byId("protocolSourceTransport").value,
+    targetDraftId: importIntoDraftId,
+  };
+  try {
+    if (readOnly || globalThis.SMARTLOCK_CLOUD || !state.loaded) throw new Error("请在本机服务加载目录后导入。");
+    if (!context.targetModelId || !context.transport) throw new Error("请先选择所属型号和协议类型。");
+    onlineControls(true);
+    setStatus(byId("protocolSourceStatus"), "请在弹出的文档窗口登录，再从顶部“文档导入”菜单读取正文。", "info");
+    const started = await request("/api/online-protocol/start", { url: byId("protocolDocumentUrl").value.trim() });
+    if (generation !== onlineGeneration) {
+      await request("/api/online-protocol/cancel", { sessionId: started.sessionId }); return;
+    }
+    onlineSession = started.sessionId;
+    while (generation === onlineGeneration) {
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      if (generation !== onlineGeneration) return;
+      const result = await request("/api/online-protocol/poll", { sessionId: onlineSession });
+      if (generation !== onlineGeneration) return;
+      if (result.state === "pending") continue;
+      onlineSession = "";
+      if (result.state === "cancelled") { setStatus(byId("protocolSourceStatus"), "文档窗口已关闭，草稿未修改。", "info"); return; }
+      await importDocumentExtraction(result.extraction, { ...context, source: result.extraction.sourceReference });
+      return;
+    }
+  } catch (error) {
+    if (generation === onlineGeneration) setStatus(byId("protocolSourceStatus"), importErrorMessage(error), "error");
+  } finally {
+    if (generation === onlineGeneration) await cancelOnlineImport();
+  }
+});
 
 makeEvidenceRows();
 byId("protocolCatalogRefresh").addEventListener("click", () => window.dispatchEvent(new CustomEvent("model-protocol-refresh")));
@@ -999,7 +1060,7 @@ byId("protocolDetailClose").addEventListener("click", () => byId("protocolDetail
 byId("protocolEditorClose").addEventListener("click", () => byId("protocolEditorDialog").close());
 byId("protocolEditorCancel").addEventListener("click", () => byId("protocolEditorDialog").close());
 byId("protocolSourceClose").addEventListener("click", () => { importIntoDraftId = ""; byId("protocolSourceDialog").close(); });
-byId("protocolSourceDialog").addEventListener("close", () => { importIntoDraftId = ""; });
+byId("protocolSourceDialog").addEventListener("close", () => { importIntoDraftId = ""; cancelOnlineImport(); });
 byId("protocolImportButton").disabled = true;
 byId("protocolCreateDraft").disabled = true;
 byId("protocolSourceFile").disabled = true;
@@ -1018,6 +1079,8 @@ byId("protocolImportButton").addEventListener("click", () => {
   byId("protocolSourceFile").value = "";
   byId("protocolSourceTitle").textContent = "导入协议文档";
   byId("protocolSourceFileLabel").hidden = false;
+  byId("protocolOnlineSource").hidden = Boolean(globalThis.SMARTLOCK_CLOUD) || readOnly;
+  onlineControls(false);
   byId("protocolManualSourceFields").hidden = true;
   byId("protocolSourcePrivacy").hidden = false;
   byId("protocolSourceStatus").hidden = false;
@@ -1034,6 +1097,8 @@ byId("protocolImportIntoDraft").addEventListener("click", () => {
   byId("protocolSourceFile").value = "";
   byId("protocolSourceTitle").textContent = "导入文档到当前草稿";
   byId("protocolSourceFileLabel").hidden = false;
+  byId("protocolOnlineSource").hidden = Boolean(globalThis.SMARTLOCK_CLOUD) || readOnly;
+  onlineControls(false);
   byId("protocolManualSourceFields").hidden = true;
   byId("protocolSourcePrivacy").hidden = false;
   byId("protocolSourceStatus").hidden = false;
@@ -1052,6 +1117,7 @@ byId("protocolCreateDraft").addEventListener("click", () => {
   byId("protocolManualEnterReview").hidden = true;
   byId("protocolCreateDraftSubmit").hidden = false;
   byId("protocolSourceFileLabel").hidden = true;
+  byId("protocolOnlineSource").hidden = true;
   byId("protocolManualSourceFields").hidden = false;
   byId("protocolSourcePrivacy").hidden = true;
   byId("protocolSourceStatus").hidden = true;

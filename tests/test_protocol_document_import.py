@@ -306,3 +306,54 @@ def test_legacy_doc_and_oversized_expanded_docx_are_rejected():
     assert len(bomb) < 2 * 1024 * 1024
     with pytest.raises(ValueError, match="解压内容超过安全上限"):
         extract_protocol_document("bomb.docx", bomb)
+
+
+def test_chinese_interface_titles_use_explicit_cmd_in_their_own_section():
+    text = '''# 海外锁 MQTT 协议 V2.0
+# 指令类接口列表
+## 查询配置
+流向：平台 -> 设备
+Topic: access_device/v1/cmd/{#uuid}
+```json
+{"cmd":"getConfig","serialNo":"1","uuid":"example"}
+```
+流向：设备 -> 平台
+Topic: access_device/v1/cmd/reply
+```json
+{"cmd":"getConfig","serialNo":"1","uuid":"example","code":"000000"}
+```
+| 类型 | code | 信息 |
+| --- | --- | --- |
+| 异常 | 200000 | 未找到配置 |
+# 事件类接口列表
+## 告警上报
+流向：设备 -> 平台
+Topic: access_device/v1/event
+```json
+{"cmd":"alarm","data":{"type":1}}
+```
+流向：平台 -> 设备
+Topic: access_device/v1/event/{#uuid}/reply
+```json
+{"cmd":"alarm","code":"000000"}
+```
+# 附录
+## 通用格式示例
+```json
+{"cmd":"control"}
+```
+'''
+    result = extract_protocol_document("chapter.md", text)
+    features = result["fields"]["features"]
+    assert [f["id"] for f in features] == ["getConfig", "alarm"]
+    assert features[0]["documentExamples"]["request"][0]["value"]["cmd"] == "getConfig"
+    assert features[0]["resultCodes"][0]["scope"] == "getConfig"
+    assert features[1]["documentExamples"]["response"][0]["value"]["code"] == "000000"
+    assert result["fieldEvidence"]["documentUnknown.event.alarm"]["status"] == "unknown"
+    assert all(item["value"] for item in result["fields"]["mqttDetails"]["topics"].values())
+    assert len(result["documentPreview"].splitlines()) == len(text.splitlines())
+
+
+def test_conflicting_commands_in_one_chapter_are_not_guessed():
+    text = '# MQTT\n# 指令类接口列表\n## 未明确的接口\n```json\n{"cmd":"getConfig"}\n{"cmd":"setConfig"}\n```\n'
+    assert extract_protocol_document("ambiguous.md", text)["fields"]["features"] == []
