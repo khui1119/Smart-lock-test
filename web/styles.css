@@ -3887,3 +3887,13 @@ pre {
 @media (max-width: 700px) { .protocol-result-row { grid-template-columns: 1fr; } }
 
 #protocolEditorDialog [hidden] { display: none !important; }
+
+/* Keep review states visible when a function is collapsed; text also identifies the state. */
+.protocol-review-forms details[data-review-state="pending"] { border-color: #b7791f; border-left-width: 4px; }
+.protocol-review-forms details[data-review-state="pending"] > summary { color: #854d0e; background: #fffbeb; }
+.protocol-review-forms details[data-review-state="conflict"] { border-color: #b42318; border-left-width: 4px; }
+.protocol-review-forms details[data-review-state="conflict"] > summary { color: #991b1b; background: #fef2f2; }
+.protocol-review-badge { display: inline-block; margin-left: 10px; padding: 2px 9px; border: 1px solid currentColor; border-radius: 12px; font-size: 12px; }
+.protocol-review-forms input[data-review-state="pending"], .protocol-review-forms textarea[data-review-state="pending"] { border: 2px solid #b7791f; background: #fffbeb; }
+.protocol-review-forms input[data-review-state="conflict"], .protocol-review-forms textarea[data-review-state="conflict"] { border: 2px solid #b42318; background: #fef2f2; }
+.protocol-pending-note { color: #854d0e; font-size: 13px; margin: 6px 0; }

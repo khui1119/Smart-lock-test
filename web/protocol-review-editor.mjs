@@ -200,12 +200,13 @@ export function renderProtocolReviewForms({ byId, onChange }) {
     const featureRoot = features.find(feature => item.conflictDetails?.startsWith(`${feature.id} `));
     const parent = featureRoot ? byId(`protocol-feature-issues-${encodeURIComponent(featureRoot.id)}`) : root;
     const card = disclosure(parent || root, `${item.status === "confirmed" ? "已核对" : "待处理"} · ${item.conflictDetails || labels[key] || key}`); card.id = `protocol-review-${key.replaceAll(".", "-")}`;
+    card.dataset.reviewState = item.status === "conflict" ? "conflict" : "pending";
     card.append(el("p", item.conflictDetails || "请对照原文核对该项内容。"));
     const source = field(card, "原文位置", input(item.source || "", () => {}));
     const note = el("textarea"); note.rows = 2; note.value = item.resolution || "";
     field(card, "处理说明（例如：已补齐回复字段，并核对请求与回复对应关系）", note);
     const state = el("p", item.status === "confirmed" ? "已核对解决" : item.status === "conflict" ? "存在冲突，待处理" : "待核对"); state.setAttribute("role", "status");
-    const update = () => { card.children[0].textContent = `${evidence[key].status === "confirmed" ? "已核对" : "待处理"} · ${item.conflictDetails || labels[key] || key}`; };
+    const update = () => { card.dataset.reviewState = evidence[key].status === "confirmed" ? "" : evidence[key].status === "conflict" ? "conflict" : "pending"; card.children[0].textContent = `${evidence[key].status === "confirmed" ? "已核对" : "待处理"} · ${item.conflictDetails || labels[key] || key}`; };
     const save = status => {
       try { evidence[key] = resolveEvidence(item, status, note.value, source.value); write("protocolAdditionalEvidence", evidence); update(); state.textContent = status === "confirmed" ? "已核对解决，请保存草稿" : "已设为待核对，请保存草稿"; }
       catch (error) { state.textContent = error.message; note.focus(); }
@@ -223,19 +224,20 @@ export function renderProtocolReviewForms({ byId, onChange }) {
     const schema = key.endsWith("Schema");
     const title = schema ? (key === "requestSchema" ? "通用发送要求" : "通用接收要求") : labels[key];
     const card = disclosure(common, `待确认 · ${title}`); card.id = `protocol-review-${key}`;
+    card.dataset.reviewState = stored.value === "conflict" ? "conflict" : "pending";
     card.append(el("p", conflict.value || "文档未明确，请核对后补充。"));
     if (schema) {
       const id = key === "requestSchema" ? "protocolRequestSchema" : "protocolResponseSchema";
       const value = JSON.parse(byId(id).value || "{}");
       card.append(el("p", `文档要求每条报文包含：${value.required?.join("、") || "没有统一必填字段"}。如果存在例外，可以调整。`));
       const extra = disclosure(card, "调整通用要求（存在例外时）"); const body = el("div"); extra.append(body);
-      onExpand(extra, () => renderSchemaEditor(body, value, next => { stored.value = "unknown"; write(id, next); }));
+      onExpand(extra, () => renderSchemaEditor(body, value, next => { stored.value = "unknown"; card.dataset.reviewState = "pending"; write(id, next); }));
     }
-    field(card, "依据（文档位置或你的补充说明）", input(source.value, next => { source.value = next; stored.value = "unknown"; onChange(); }));
+    field(card, "依据（文档位置或你的补充说明）", input(source.value, next => { source.value = next; stored.value = "unknown"; card.dataset.reviewState = "pending"; onChange(); }));
     const state = el("p"); card.append(state);
     button(card, "内容已核对", () => {
       if (!source.value.trim()) { state.textContent = "请补充核对依据。"; return; }
-      stored.value = "confirmed"; card.children[0].textContent = `已核对 · ${title}`; state.textContent = "请保存草稿。"; onChange();
+      stored.value = "confirmed"; card.dataset.reviewState = ""; card.children[0].textContent = `已核对 · ${title}`; state.textContent = "请保存草稿。"; onChange();
     });
   }
 

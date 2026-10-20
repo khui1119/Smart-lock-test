@@ -13,28 +13,33 @@ function message(root, value, change, title) {
   raw.value = value == null ? '' : JSON.stringify(value, null, 2);
   raw.placeholder = '待补充：请填写文档中的完整 JSON 报文';
   raw.setAttribute('aria-label', `${title} JSON`);
+  raw.dataset.reviewState = value == null ? 'pending' : '';
+  const missing = node('p', '待补充：请填写完整 JSON 报文'); missing.className = 'protocol-pending-note'; missing.hidden = value != null;
   const error = node('p'); error.className = 'protocol-form-error'; error.setAttribute('role', 'alert');
   raw.addEventListener('input', () => {
     try {
       const next = raw.value.trim() ? JSON.parse(raw.value) : null;
-      raw.setCustomValidity(''); error.textContent = ''; change(next);
+      raw.setCustomValidity(''); raw.setAttribute('aria-invalid', 'false'); error.textContent = '';
+      raw.dataset.reviewState = next == null ? 'pending' : ''; missing.hidden = next != null; change(next);
     } catch {
       const hint = 'JSON 格式有误，请检查引号、逗号和括号。';
-      raw.setCustomValidity(hint); error.textContent = hint;
+      raw.setCustomValidity(hint); raw.setAttribute('aria-invalid', 'true'); raw.dataset.reviewState = 'conflict'; missing.hidden = true; error.textContent = hint;
     }
   });
-  root.append(raw, error);
+  root.append(raw, missing, error);
 }
 
 export function renderFunctionEditor({ byId, onChange }) {
   const read = (id, fallback) => JSON.parse(byId(id).value || fallback);
   const features = read('protocolFeatures', '[]'), mqtt = read('protocolMqttDetails', '{}');
-  const evidence = read('protocolAdditionalEvidence', '{}');
   let examples = read('protocolExamples', '[]');
   const root = byId('protocolFeaturesForm'); root.replaceChildren();
+  const statusRefreshers = [];
+  const refreshStatuses = () => statusRefreshers.forEach(refresh => refresh());
+  root.oninput = refreshStatuses; root.onchange = refreshStatuses; root.onclick = refreshStatuses;
   const commit = () => {
     for (const [id, value] of [['protocolFeatures', features], ['protocolMqttDetails', mqtt], ['protocolExamples', examples]]) byId(id).value = JSON.stringify(value, null, 2);
-    onChange();
+    refreshStatuses(); onChange();
   };
   const empty = node('p', '尚无协议功能，可以手动添加，或导入协议文档。');
   empty.hidden = features.length > 0; root.append(empty);
@@ -76,8 +81,22 @@ export function renderFunctionEditor({ byId, onChange }) {
   action(composer, '取消添加', () => { composer.hidden = true; error.textContent = ''; });
   function renderFeature(feature) {
     const group = node('details'); group.id = `protocol-feature-editor-${encodeURIComponent(feature.id)}`; group.className = 'protocol-function-card';
-    const unresolved = Object.values(evidence).some(item => item.status !== 'confirmed' && item.conflictDetails?.startsWith(`${feature.id} `));
-    group.append(node('summary', `${feature.label || feature.id} · ${feature.id}${feature.interfaceType === '主动上报' ? ' · 主动上报' : ''}${unresolved ? ' · 待补充' : ''}`)); list.append(group);
+    const heading = node('summary', `${feature.label || feature.id} · ${feature.id}${feature.interfaceType === '主动上报' ? ' · 主动上报' : ''}`);
+    const badge = node('span'); badge.className = 'protocol-review-badge'; heading.append(badge);
+    group.append(heading); list.append(group);
+    const refreshStatus = () => {
+      const currentEvidence = read('protocolAdditionalEvidence', '{}');
+      const questions = Object.values(currentEvidence).filter(item => item.status !== 'confirmed' && item.conflictDetails?.startsWith(`${feature.id} `));
+      const controls = [...(group.querySelectorAll?.('[data-review-state]') || [])];
+      const conflict = questions.some(item => item.status === 'conflict') || controls.some(item => item.dataset.reviewState === 'conflict');
+      const codeRows = feature.resultCodes || operations.flatMap(item => item.resultCodes || []);
+      const missingCodeMeaning = operations.some(item => item.expectedResponse?.code != null && !codeRows.some(row => String(row.code) === String(item.expectedResponse.code) && row.meaning?.trim()));
+      const pending = questions.length > 0 || missingCodeMeaning || controls.some(item => item.dataset.reviewState === 'pending');
+      group.dataset.reviewState = conflict ? 'conflict' : pending ? 'pending' : '';
+      badge.hidden = !conflict && !pending;
+      badge.textContent = conflict ? '需修改' : pending ? '待补充' : '';
+    };
+    statusRefreshers.push(refreshStatus);
     const removal = node('div'); group.append(removal);
     const confirm = node('div'); confirm.hidden = true;
     action(removal, '删除功能', () => { confirm.hidden = false; });
@@ -141,6 +160,8 @@ export function renderFunctionEditor({ byId, onChange }) {
         for (const other of root.querySelectorAll?.('[data-shared-topic]') || []) if (other.dataset.sharedTopic === key) other.value = next;
       });
       input.dataset.sharedTopic = key;
+      const updateTopicState = () => { input.dataset.reviewState = input.value.trim() || mqtt.topics?.[key]?.status === 'not_applicable' ? '' : 'pending'; };
+      updateTopicState(); statusRefreshers.unshift(updateTopicState);
       input.placeholder = item?.status === 'not_applicable' ? '文档说明：无需此 Topic' : '待补充：填写文档中的 Topic';
     };
     if (byId('protocolTransport').value.toLowerCase() === 'mqtt') {
@@ -179,13 +200,16 @@ export function renderFunctionEditor({ byId, onChange }) {
       if (!resultCodes.length) rows.append(node('p', '尚未填写结果码含义，可按文档补充。'));
       resultCodes.forEach((item, index) => {
         const row = node('div'); row.className = 'protocol-result-row'; rows.append(row);
-        control(row, '结果码', item.code, next => { item.code = next; saveCodes(); });
-        control(row, '含义（例如：成功、参数错误）', item.meaning, next => { item.meaning = next; saveCodes(); });
+        const code = control(row, '结果码', item.code, next => { item.code = next; code.dataset.reviewState = next.trim() ? '' : 'pending'; saveCodes(); });
+        const meaning = control(row, '含义（例如：成功、参数错误）', item.meaning, next => { item.meaning = next; meaning.dataset.reviewState = next.trim() ? '' : 'pending'; saveCodes(); });
+        code.dataset.reviewState = String(item.code || '').trim() ? '' : 'pending';
+        meaning.dataset.reviewState = String(item.meaning || '').trim() ? '' : 'pending';
         action(row, '删除此结果码', () => { resultCodes.splice(index, 1); saveCodes(); drawCodes(); });
       });
+      refreshStatus();
     };
     action(codes, '添加结果码', () => { resultCodes.push({ code: '', meaning: '', source: feature.source || '人工填写' }); saveCodes(); drawCodes(); }); drawCodes();
-    return group;
+    refreshStatuses(); return group;
   }
   features.forEach(renderFeature);
 }

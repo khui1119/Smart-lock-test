@@ -9,6 +9,10 @@ class Element {
   replaceChildren() { this.children = []; }
   addEventListener(name, action) { this.listeners[name] = action; }
   setAttribute() {}
+  querySelectorAll(selector) {
+    const key = selector === '[data-review-state]' ? 'reviewState' : selector === '[data-shared-topic]' ? 'sharedTopic' : null;
+    return key ? this.children.flatMap(all).filter(node => Object.hasOwn(node.dataset, key)) : [];
+  }
   setCustomValidity(message) { this.error = message; }
   focus() {}
   remove() { if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(node => node !== this); }
@@ -277,4 +281,29 @@ test("recognized result branches show code labels without ambiguous reply select
   assert.equal(nodes.filter(node => node.tagName === "TEXTAREA").length, 4);
   assert.equal(nodes.filter(node => node.tagName === "SELECT").length, 1); // Only the add-function type selector.
   assert.ok(nodes.some(node => node.tagName === "H4" && node.textContent.includes("100000")));
+});
+
+
+test("pending and invalid message states stay visible when collapsed and clear after correction", () => {
+  const f = fixture([{ id: "query", operationVariants: [{ id: "query", request: null, expectedResponse: null }] }]);
+  const root = f.byId("protocolFeaturesForm");
+  const group = all(root).find(node => node.className === "protocol-function-card");
+  const badge = all(group).find(node => node.className === "protocol-review-badge");
+  assert.equal(group.dataset.reviewState, "pending"); assert.equal(badge.textContent, "待补充");
+  f.fill("发送 Topic（发到哪里）", "send"); f.fill("接收 Topic（从哪里收回复）", "reply");
+  f.json({ cmd: "query" }); f.json({ value: true }, 1);
+  assert.equal(group.dataset.reviewState, ""); assert.equal(badge.hidden, true);
+  const raw = all(group).find(node => node.tagName === "TEXTAREA"); raw.value = "{"; raw.listeners.input(); root.oninput();
+  assert.equal(group.dataset.reviewState, "conflict"); assert.equal(badge.textContent, "需修改");
+  f.json({ cmd: "query" }); assert.equal(group.dataset.reviewState, "");
+});
+
+test("real document conflict remains highlighted after missing fields are filled", () => {
+  const f = fixture([{ id: "query", operationVariants: [{ id: "query", request: {}, expectedResponse: {} }] }]);
+  const root = f.byId("protocolFeaturesForm"), group = all(root).find(node => node.className === "protocol-function-card");
+  f.byId("protocolAdditionalEvidence").value = JSON.stringify({ conflict: { status: "conflict", conflictDetails: "query Topic 存在冲突" } });
+  f.fill("发送 Topic（发到哪里）", "send"); f.fill("接收 Topic（从哪里收回复）", "reply");
+  assert.equal(group.dataset.reviewState, "conflict");
+  f.byId("protocolAdditionalEvidence").value = JSON.stringify({ conflict: { status: "confirmed", conflictDetails: "query Topic 存在冲突" } });
+  root.onclick(); assert.equal(group.dataset.reviewState, "");
 });
