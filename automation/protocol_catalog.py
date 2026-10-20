@@ -9,6 +9,8 @@ import uuid
 from dataclasses import dataclass, replace
 from typing import Any, Iterable
 
+from automation.protocol_schema_evidence import normalize_imported_schema_evidence
+
 
 class CatalogError(ValueError):
     pass
@@ -69,7 +71,7 @@ class ProtocolDraft:
 
     @property
     def evidence(self) -> dict[str, dict[str, Any]]:
-        return _object(self.evidence_json)
+        return normalize_imported_schema_evidence(self.fields, _object(self.evidence_json))
 
     @property
     def examples(self) -> list[dict[str, Any]]:
@@ -701,7 +703,7 @@ def publish_draft(catalog: ProtocolCatalog, draft_id: str, *, confirmation_id: s
     current = next((item for item in catalog.bindings if item.model_id == draft.target_model_id and item.reference.transport == fields["transport"]), None)
     if current:
         raise CatalogError("目标型号已绑定该协议类型的其他版本，请先显式解绑或改绑")
-    item = PublishedProtocol(*identity, uuid.uuid4().hex, draft.source_reference, _json(fields), draft.examples_json, draft.evidence_json)
+    item = PublishedProtocol(*identity, uuid.uuid4().hex, draft.source_reference, _json(fields), draft.examples_json, _json(draft.evidence))
     ref = ProtocolReference(item.adapter_id, item.transport, item.version)
     binding = ProtocolBinding(draft.target_model_id, ref, _json({}))
     return replace(catalog, drafts=tuple(d for d in catalog.drafts if d.draft_id != draft_id),

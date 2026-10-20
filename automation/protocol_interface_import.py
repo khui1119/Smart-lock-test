@@ -3,6 +3,8 @@
 import hashlib
 import re
 
+from automation.protocol_schema_evidence import common_field_schema
+
 
 def extract_interfaces(source, text):
     from automation.protocol_document_import import _markdown_tables, _json_blocks, _line_source, _bool_required
@@ -181,15 +183,11 @@ def extract_interfaces(source, text):
               "displayName": title, "transport": "mqtt", "version": "1", "features": features,
               "commands": [f["id"] for f in features], "mqttDetails": details, "issues": issues}
     for side in ("request", "response"):
-        rows = [row for row in details[side + "Parameters"] if row["scope"] == "common"]
-        fields[side + "Schema"] = {"type": "object", "properties": {row["name"]:
-            {"type": row["type"]} if row["type"] in {"string", "number", "integer", "boolean", "object", "array"} else {} for row in rows},
-            "required": [row["name"] for row in rows if row["required"] is True]}
+        fields[side + "Schema"] = common_field_schema(details[side + "Parameters"])
     evidence = {key: {"status": "confirmed", "source": source} for key in fields if key in
                 {"adapterId", "displayName", "transport", "version", "features", "mqttDetails"}}
     for side in ("request", "response"):
-        evidence[side + "Schema"] = {"status": "unknown", "source": source,
-                                      "conflictDetails": "已按通用字段表提取，需核对各接口例外及条件必填规则"}
+        evidence[side + "Schema"] = {"status": "confirmed", "source": source}
     for index, item in enumerate(issues):
         evidence[f"documentIssue.{index}"] = {"status": item["status"], "source": item["source"], "conflictDetails": item["message"]}
     return {"sourceReference": source, "fields": fields, "fieldEvidence": evidence,

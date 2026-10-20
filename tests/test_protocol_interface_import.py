@@ -76,3 +76,48 @@ def test_multiple_replies_are_preserved_without_guessing_pairs():
     result = extract_protocol_document("multi.md", text)
     assert not result["examples"]
     assert len(result["fields"]["features"][0]["documentExamples"]["response"]) == 2
+
+
+def test_explicit_common_rules_do_not_require_duplicate_confirmation():
+    from automation.protocol_catalog import ProtocolCatalog, import_draft, validate_draft
+    result = extract_protocol_document("example.md", document())
+    assert result["fieldEvidence"]["requestSchema"]["status"] == "confirmed"
+    assert result["fieldEvidence"]["responseSchema"]["status"] == "confirmed"
+    catalog, ident = import_draft(ProtocolCatalog(), source_reference=result["sourceReference"],
+        fields=result["fields"], field_evidence=result["fieldEvidence"], examples=result["examples"], target_model_id="test-model")
+    assert validate_draft(catalog, ident) == ()
+
+
+def test_old_drafts_clear_only_unchanged_generic_schema_warning_without_rewriting_source():
+    import copy
+    from automation.protocol_catalog import ProtocolDraft, ProtocolCatalog, import_draft, validate_draft
+    from automation.protocol_schema_evidence import LEGACY_SCHEMA_REVIEW
+    result = extract_protocol_document("example.md", document())
+    for side in ("request", "response"):
+        result["fieldEvidence"][side + "Schema"].update(status="unknown", conflictDetails=LEGACY_SCHEMA_REVIEW)
+    catalog, ident = import_draft(ProtocolCatalog(), source_reference=result["sourceReference"],
+        fields=result["fields"], field_evidence=result["fieldEvidence"], examples=result["examples"], target_model_id="test-model")
+    draft = catalog.drafts[0]
+    assert LEGACY_SCHEMA_REVIEW in draft.evidence_json
+    assert validate_draft(catalog, ident) == ()
+    assert draft.to_dict()["fieldEvidence"]["requestSchema"]["status"] == "confirmed"
+    from automation.protocol_catalog import confirm_for_publication, publish_draft
+    confirmed, token = confirm_for_publication(catalog, ident, confirmed=True)
+    published, _ = publish_draft(confirmed, ident, confirmation_id=token)
+    assert published.published[0].to_dict()["fieldEvidence"]["requestSchema"]["status"] == "confirmed"
+
+    raw = {**draft.to_dict(), "fieldEvidence": copy.deepcopy(result["fieldEvidence"])}
+    raw["fieldEvidence"]["requestSchema"]["conflictDetails"] = "serialNo 是否必填存在冲突"
+    assert ProtocolDraft.from_dict(raw).evidence["requestSchema"]["status"] == "unknown"
+    raw["fieldEvidence"] = copy.deepcopy(result["fieldEvidence"])
+    raw["fields"]["requestSchema"]["required"] = []
+    assert ProtocolDraft.from_dict(raw).evidence["requestSchema"]["status"] == "unknown"
+
+
+def test_missing_pairs_and_invalid_messages_still_fail_validation():
+    from automation.protocol_catalog import ProtocolCatalog, import_draft, validate_draft
+    for text in (document().split("#### 返回定义")[0], document().replace('"serialNo":"x",', '')):
+        result = extract_protocol_document("incomplete.md", text)
+        catalog, ident = import_draft(ProtocolCatalog(), source_reference=result["sourceReference"],
+            fields=result["fields"], field_evidence=result["fieldEvidence"], examples=result["examples"], target_model_id="test-model")
+        assert validate_draft(catalog, ident)
