@@ -233,42 +233,36 @@
                 </label>
                 <label>型号名称（可选）
                   <input id="deviceProfileDisplayName" maxlength="80" placeholder="不填写时与型号编号相同" autocomplete="off" />
-                  <small>例如：007 指纹版。</small>
                 </label>
               </div>
               <fieldset class="profile-protocol-types">
-                <legend>协议归属（至少选择一项）</legend>
+                <legend>协议类型（至少选择一项）</legend>
                 <div id="deviceProfileProtocolTypes" class="profile-protocol-type-options"></div>
+                <label id="deviceProfileReuseLabel" class="profile-reuse-toggle"><input id="deviceProfileReuseProtocol" type="checkbox" />复用已发布协议（可选）</label>
                 <fieldset id="deviceProfileProtocolPlans" class="profile-protocol-plans" hidden>
-                  <legend>型号协议（确认发布后创建或绑定）</legend>
+                  <legend>选择要复用的协议</legend>
                   <div id="deviceProfileProtocolPlanRows"></div>
                   <output id="deviceProfileProtocolPlanStatus" role="status" aria-live="polite"></output>
                   <button type="button" id="retryDeviceProfileProtocolPlans" hidden>重试失败的协议操作</button>
                 </fieldset>
-                <div class="profile-inline-type">
-                  <label>新增类型 ID<input id="deviceProfileNewTypeId" maxlength="40" pattern="[A-Za-z][A-Za-z0-9_-]*" autocomplete="off" /></label>
-                  <label>显示名称<input id="deviceProfileNewTypeName" maxlength="80" autocomplete="off" /></label>
-                </div>
-                <small>新类型会先注册，再保存型号。保存失败时保留表单，可修正后重试。</small>
-                <output id="deviceProfileTypeStatus" role="status" aria-live="polite"></output>
               </fieldset>
             </section>
 
-            <section class="profile-step">
+            <section class="profile-step" id="deviceProfileCapabilitySection">
               <div class="profile-step-head">
                 <span class="profile-step-number">2</span>
                 <div>
                   <h3>设置功能差异</h3>
-                  <p>可从空白型号开始，或继承一套已确认配置后只修改差异。</p>
+                  <p id="deviceProfileCapabilityHint">可从空白型号开始，或继承一套已确认配置后只修改差异。</p>
                 </div>
               </div>
-              <label>型号基础
+              <label id="deviceProfileTemplateLabel">型号基础
                 <select id="deviceProfileTemplate">
                   <option value="">请选择空白型号或已有型号</option>
                 </select>
                 <small>空白型号不继承功能，发布后没有可执行能力；也可选择已有型号。</small>
               </label>
-              <div class="profile-capability-toolbar">
+              <div class="profile-capability-toolbar" id="deviceProfileCapabilityToolbar">
                 <div>
                   <strong>功能清单</strong>
                 </div>

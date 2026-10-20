@@ -542,3 +542,113 @@ assert.equal(lastFeatureSave, beforeFailedLoadSave, "a failed read cannot overwr
 nodes.get("protocolFeatureEditCancel").listeners.click();
 globalThis.fetch = normalFetch;
 console.log("Device-profile and protocol manager selection and catalog synchronization checks passed");
+
+// New models start blank; optional protocol reuse owns its own feature list.
+profilePayload.templates.push({ modelId: "BLANK_PROFILE", profileVersion: "1", capabilities: {} });
+catalogPayload.published.push({ adapterId: "mqtt-b", transport: "mqtt", version: "2",
+  metadata: { displayName: "Second MQTT", features: [{ id: "other", label: "Other feature" }] } });
+await manager.load();
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+const openNew = async () => { nodes.get("openDeviceProfilePageDialog").listeners.click(); await settle(); };
+const chooseTypes = (...types) => {
+  for (const label of nodes.get("deviceProfileProtocolTypes").children) label.children[0].checked = types.includes(label.children[0].value);
+  nodes.get("deviceProfileProtocolTypes").listeners.change();
+};
+const reuse = (checked) => {
+  nodes.get("deviceProfileReuseProtocol").checked = checked;
+  nodes.get("deviceProfileReuseProtocol").listeners.change();
+};
+const chooseProtocol = (transport, adapterId) => {
+  const row = nodes.get("deviceProfileProtocolPlanRows").children.find((row) => row.children[0].textContent === transport.toUpperCase());
+  const select = row.children[1];
+  select.value = adapterId ? select.options.find((option) => option.value && JSON.parse(option.value).adapterId === adapterId).value : "";
+  select.listeners.change();
+};
+const plannedStatus = (transport) => nodes.get("deviceProfileCapabilities").children
+  .find((section) => section.children[0].textContent.startsWith(transport.toUpperCase())).children[1].children[0];
+await openNew();
+chooseTypes("mqtt", "ble");
+assert.equal(nodes.get("deviceProfileProtocolPlans").hidden, true, "choosing transports does not ask for a protocol plan");
+assert.equal(nodes.get("deviceProfileCapabilities").children.length, 0);
+assert.equal(nodes.get("deviceProfileTemplateLabel").hidden, true);
+assert.equal(nodes.get("deviceProfileTemplate").value, "BLANK_PROFILE");
+reuse(true);
+assert.equal(nodes.get("deviceProfileProtocolPlans").hidden, false);
+assert.equal(nodes.get("deviceProfileProtocolPlanRows").children.length, 2);
+chooseProtocol("mqtt", "mqtt-a");
+chooseProtocol("ble", "ble-a");
+assert.equal(nodes.get("deviceProfileCapabilities").children.length, 2);
+assert.equal(plannedStatus("mqtt").value, "unknown", "shared protocol metadata does not establish new-model hardware support");
+plannedStatus("mqtt").value = "supported"; plannedStatus("mqtt").listeners.change();
+plannedStatus("ble").value = "unsupported"; plannedStatus("ble").listeners.change();
+chooseTypes("mqtt");
+assert.equal(nodes.get("deviceProfileCapabilities").children.length, 1, "deselected transport leaves the feature editor");
+chooseTypes("mqtt", "ble");
+assert.equal(plannedStatus("mqtt").value, "supported");
+assert.equal(plannedStatus("ble").value, "unsupported", "same feature ID in another transport stays independent");
+chooseProtocol("mqtt", "mqtt-b");
+assert.equal(plannedStatus("mqtt").value, "unknown", "switching protocols discards statuses from the previous protocol");
+assert.equal(nodes.get("deviceProfileCapabilities").children[0].children[1].textContent, "Other feature");
+reuse(false);
+assert.equal(nodes.get("deviceProfileCapabilities").children.length, 0);
+reuse(true);
+const profileWrites = [], protocolWrites = [];
+let failBleBinding = false;
+globalThis.fetch = async (url, options = {}) => {
+  const path = String(url);
+  if (options.method === "POST" && path.includes("/api/device-profiles/")) {
+    const { draft } = JSON.parse(options.body);
+    profileWrites.push({ path, draft });
+    if (path.endsWith("/preview")) return { ok: true, json: async () => ({ effectiveCapabilities: {} }) };
+    profilePayload.profiles = profilePayload.profiles.filter((profile) => profile.modelId !== draft.modelId);
+    profilePayload.profiles.push({ ...draft, lifecycleStatus: path.endsWith("/publish") ? "published" : "draft", profileVersion: "1", capabilities: {} });
+    return { ok: true, json: async () => ({ ok: true }) };
+  }
+  if (options.method === "POST" && path.includes("/api/protocol-catalog/")) {
+    const body = JSON.parse(options.body);
+    protocolWrites.push({ path, body });
+    if (failBleBinding && body.transport === "ble") throw new Error("simulated BLE binding failure");
+    catalogPayload.bindings.push({ ...body });
+    return { ok: true, json: async () => ({ revision: ++catalogPayload.revision, catalog: catalogPayload }) };
+  }
+  return normalFetch(url, options);
+};
+nodes.get("deviceProfileModelId").value = "NEW_REUSE";
+await nodes.get("saveDeviceProfileDraft").listeners.click();
+assert.equal(protocolWrites.length, 0, "saving a model draft does not bind protocols");
+assert.equal(plannedStatus("ble").value, "unsupported", "saving the model preserves in-window selections");
+failBleBinding = true;
+await nodes.get("publishDeviceProfile").listeners.click();
+assert.equal(profileWrites.at(-1).draft.templateId, "BLANK_PROFILE");
+assert.deepEqual(profileWrites.at(-1).draft.capabilityOverrides, {}, "published protocol features must not become built-in capabilities");
+assert.deepEqual(protocolWrites.map(({ body }) => [body.transport, body.supportedFeatures]), [
+  ["mqtt", { other: "unknown" }], ["ble", { same: "unsupported" }],
+]);
+assert.equal(nodes.get("retryDeviceProfileProtocolPlans").hidden, false);
+failBleBinding = false;
+await nodes.get("retryDeviceProfileProtocolPlans").listeners.click();
+await settle();
+assert.deepEqual(protocolWrites.map(({ body }) => body.transport), ["mqtt", "ble", "ble"], "retry leaves successful MQTT binding alone");
+assert.equal(nodes.get("retryDeviceProfileProtocolPlans").hidden, true);
+await openNew();
+chooseTypes("mqtt", "ble");
+reuse(true);
+chooseProtocol("mqtt", "mqtt-a");
+chooseProtocol("ble", "ble-a");
+reuse(false);
+nodes.get("deviceProfileModelId").value = "NEW_IMPORT";
+await nodes.get("publishDeviceProfile").listeners.click();
+assert.equal(protocolWrites.length, 3, "disabling reuse skips remembered selections at publish time");
+assert.equal(profileWrites.at(-1).draft.templateId, "BLANK_PROFILE");
+await openNew();
+chooseTypes("mqtt");
+reuse(true);
+chooseProtocol("mqtt", "mqtt-b");
+catalogPayload.published = catalogPayload.published.filter((item) => item.adapterId !== "mqtt-b");
+nodes.get("deviceProfileModelId").value = "STALE_PROTOCOL";
+const beforeStale = profileWrites.length;
+await nodes.get("publishDeviceProfile").listeners.click();
+assert.equal(profileWrites.length, beforeStale, "stale protocol selection is blocked before model publication");
+assert.match(nodes.get("deviceProfileEditorStatus").textContent, /请选择当前目录中的已发布版本/);
+globalThis.fetch = normalFetch;
+console.log("Simplified new-model creation, protocol reuse, feature differences and retry checks passed");
