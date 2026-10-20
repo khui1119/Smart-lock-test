@@ -4,6 +4,7 @@ import hashlib
 import re
 
 from automation.protocol_schema_evidence import common_field_schema
+from automation.protocol_response_branches import normalize_response_branches
 
 
 def extract_interfaces(source, text):
@@ -190,5 +191,7 @@ def extract_interfaces(source, text):
         evidence[side + "Schema"] = {"status": "confirmed", "source": source}
     for index, item in enumerate(issues):
         evidence[f"documentIssue.{index}"] = {"status": item["status"], "source": item["source"], "conflictDetails": item["message"]}
+    fields, evidence, examples = normalize_response_branches(fields, evidence, examples)
+    issues = fields["issues"]
     return {"sourceReference": source, "fields": fields, "fieldEvidence": evidence,
             "examples": examples, "issues": issues}

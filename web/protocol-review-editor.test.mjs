@@ -268,3 +268,13 @@ test("deleting the final feature keeps shared topics and allows adding again", (
   assert.deepEqual(f.read("protocolFeatures"), []); assert.deepEqual(f.read("protocolMqttDetails").topics, topics);
   addFeature(f, "last"); assert.equal(f.read("protocolFeatures").length, 1);
 });
+
+
+test("recognized result branches show code labels without ambiguous reply selection", () => {
+  const feature = { id: "query", operationVariants: ["000000", "100000"].map(code => ({ id: `query.${code}`, label: `查询 · ${code}`, responseCode: code, request: { cmd: "query" }, expectedResponse: { code } })), documentExamples: { response: [{ value: { code: "000000" } }, { value: { code: "100000" } }] } };
+  const f = fixture([feature]);
+  const nodes = all(f.byId("protocolFeaturesForm"));
+  assert.equal(nodes.filter(node => node.tagName === "TEXTAREA").length, 4);
+  assert.equal(nodes.filter(node => node.tagName === "SELECT").length, 1); // Only the add-function type selector.
+  assert.ok(nodes.some(node => node.tagName === "H4" && node.textContent.includes("100000")));
+});

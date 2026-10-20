@@ -155,7 +155,7 @@ export function renderFunctionEditor({ byId, onChange }) {
         if (event && key === 'request') continue;
         const panel = node('section'); panel.append(node('h4', title)); columns.append(panel);
         const options = feature.documentExamples?.[key === 'request' ? 'request' : event ? 'request' : 'response'] || [];
-        if (options.length > 1) {
+        if (options.length > 1 && !operation.responseCode) {
           const choice = node('select'), empty = node('option', '从文档示例选择对应内容'); empty.value = ''; choice.append(empty);
           options.forEach((item, number) => { const option = node('option', `示例 ${number + 1} · ${item.source || '原文'}`); option.value = String(number); choice.append(option); });
           choice.setAttribute('aria-label', `选择${title}`);

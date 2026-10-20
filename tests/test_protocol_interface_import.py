@@ -121,3 +121,65 @@ def test_missing_pairs_and_invalid_messages_still_fail_validation():
         catalog, ident = import_draft(ProtocolCatalog(), source_reference=result["sourceReference"],
             fields=result["fields"], field_evidence=result["fieldEvidence"], examples=result["examples"], target_model_id="test-model")
         assert validate_draft(catalog, ident)
+
+
+def branch_document():
+    return document().replace("## Code 码", '```json\n{"serialNo":"x","code":"100000","data":{}}\n```\n## Code 码').replace("| 000000 | 成功 |", "| 000000 | 成功 |\n| 100000 | 部分数据处理失败 |")
+
+
+def test_one_request_with_known_distinct_codes_is_recognized_as_response_branches():
+    from automation.protocol_catalog import ProtocolCatalog, import_draft, validate_draft
+    result = extract_protocol_document("branches.md", branch_document())
+    assert not result["issues"]
+    operations = result["fields"]["features"][0]["operationVariants"]
+    assert [item["responseCode"] for item in operations] == ["000000", "100000"]
+    assert len({item["id"] for item in operations}) == 2
+    assert all(item["request"] == operations[0]["request"] for item in operations)
+    assert all(item["expectedStatus"] == "unknown" and not item["executable"] for item in result["examples"])
+    catalog, ident = import_draft(ProtocolCatalog(), source_reference="branches.md", fields=result["fields"],
+        field_evidence=result["fieldEvidence"], examples=result["examples"], target_model_id="test-model")
+    assert validate_draft(catalog, ident) == ()
+
+
+def test_unknown_duplicate_codes_multiple_requests_and_reference_mismatch_still_need_review():
+    candidates = [
+        branch_document().replace("| 100000 | 部分数据处理失败 |", ""),
+        branch_document().replace('"code":"100000"', '"code":"000000"'),
+        branch_document().replace('"serialNo":"x","code":"100000"', '"serialNo":"other","code":"100000"'),
+        branch_document().replace('#### 返回定义', '```json\n{"serialNo":"other"}\n```\n#### 返回定义'),
+        branch_document().replace('"data":{}', '"data":{"...":"..."}'),
+    ]
+    for text in candidates:
+        result = extract_protocol_document("ambiguous.md", text)
+        assert any("需人工配对" in item["message"] for item in result["issues"])
+        assert not result["examples"]
+
+
+def test_legacy_branch_draft_recognized_on_read_but_manual_payload_changes_are_preserved():
+    from copy import deepcopy
+    from automation.protocol_catalog import ProtocolCatalog, ProtocolDraft, import_draft, confirm_for_publication, publish_draft
+    result = extract_protocol_document("branches.md", branch_document())
+    feature = result["fields"]["features"][0]
+    old = deepcopy(feature["operationVariants"][0])
+    old.pop("responseCode"); old.pop("responseMeaning")
+    old.update(id="lookupPerson.1", expectedResponse=None, pendingFields=["完整请求及对应返回示例需复核"])
+    feature["operationVariants"] = [old]
+    key = next(key for key in result["fieldEvidence"] if key.startswith("documentIssue."))
+    result["fieldEvidence"][key].update(status="unknown")
+    catalog, ident = import_draft(ProtocolCatalog(), source_reference="branches.md", fields=result["fields"],
+        field_evidence=result["fieldEvidence"], examples=[], target_model_id="test-model")
+    draft = catalog.drafts[0]
+    assert len(draft.fields["features"][0]["operationVariants"]) == 2
+    assert len(draft.examples) == 2
+    assert draft.evidence[key]["status"] == "confirmed"
+    confirmed, token = confirm_for_publication(catalog, ident, confirmed=True)
+    published, _ = publish_draft(confirmed, ident, confirmation_id=token)
+    assert len(published.published[0].to_dict()["examples"]) == 2
+    changed = draft.to_dict()
+    changed["fields"] = deepcopy(result["fields"])
+    changed["fieldEvidence"] = deepcopy(result["fieldEvidence"])
+    changed["examples"] = []
+    changed["fields"]["features"][0]["operationVariants"][0]["request"]["custom"] = True
+    edited = ProtocolDraft.from_dict(changed)
+    assert len(edited.fields["features"][0]["operationVariants"]) == 1
+    assert edited.evidence[key]["status"] == "unknown"

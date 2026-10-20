@@ -10,6 +10,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Iterable
 
 from automation.protocol_schema_evidence import normalize_imported_schema_evidence
+from automation.protocol_response_branches import normalize_response_branches
 
 
 class CatalogError(ValueError):
@@ -66,16 +67,22 @@ class ProtocolDraft:
     target_model_id: str = ""
 
     @property
+    def _normalized_definition(self):
+        return normalize_response_branches(_object(self.fields_json), _object(self.evidence_json),
+                                           json.loads(self.examples_json))
+
+    @property
     def fields(self) -> dict[str, Any]:
-        return _object(self.fields_json)
+        return self._normalized_definition[0]
 
     @property
     def evidence(self) -> dict[str, dict[str, Any]]:
-        return normalize_imported_schema_evidence(self.fields, _object(self.evidence_json))
+        fields, evidence, _ = self._normalized_definition
+        return normalize_imported_schema_evidence(fields, evidence)
 
     @property
     def examples(self) -> list[dict[str, Any]]:
-        value = json.loads(self.examples_json)
+        value = self._normalized_definition[2]
         if not isinstance(value, list):
             raise CatalogError("examples 必须是 JSON 数组")
         return value
@@ -703,7 +710,7 @@ def publish_draft(catalog: ProtocolCatalog, draft_id: str, *, confirmation_id: s
     current = next((item for item in catalog.bindings if item.model_id == draft.target_model_id and item.reference.transport == fields["transport"]), None)
     if current:
         raise CatalogError("目标型号已绑定该协议类型的其他版本，请先显式解绑或改绑")
-    item = PublishedProtocol(*identity, uuid.uuid4().hex, draft.source_reference, _json(fields), draft.examples_json, _json(draft.evidence))
+    item = PublishedProtocol(*identity, uuid.uuid4().hex, draft.source_reference, _json(fields), _json(draft.examples), _json(draft.evidence))
     ref = ProtocolReference(item.adapter_id, item.transport, item.version)
     binding = ProtocolBinding(draft.target_model_id, ref, _json({}))
     return replace(catalog, drafts=tuple(d for d in catalog.drafts if d.draft_id != draft_id),
