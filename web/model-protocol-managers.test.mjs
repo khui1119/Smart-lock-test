@@ -62,8 +62,8 @@ class Element {
     this.dataset = {}; this.value = ""; this.textContent = ""; this.hidden = false; this.disabled = false;
     this.classList = { add() {}, remove() {}, contains: () => false, toggle() {} };
   }
-  set innerHTML(_value) { this.children = []; this.options = []; }
-  get innerHTML() { return ""; }
+  set innerHTML(value) { this.html = value; this.children = []; this.options = []; }
+  get innerHTML() { return this.html || ""; }
   append(...items) { this.children.push(...items); this.options.push(...items.filter((item) => item.tagName === "OPTION")); }
   appendChild(item) { this.children.push(item); if (item.tagName === "OPTION") this.options.push(item); return item; }
   add(item) { this.appendChild(item); }
@@ -581,7 +581,9 @@ assert.equal(nodes.get("deviceProfileProtocolPlanRows").children.length, 2);
 chooseProtocol("mqtt", "mqtt-a");
 chooseProtocol("ble", "ble-a");
 assert.equal(nodes.get("deviceProfileCapabilities").children.length, 2);
-assert.equal(plannedStatus("mqtt").value, "unknown", "shared protocol metadata does not establish new-model hardware support");
+assert.equal(plannedStatus("mqtt").value, "supported", "new-model protocol features default to supported");
+assert.doesNotMatch(plannedStatus("mqtt").innerHTML, /unknown|待确认/);
+assert.doesNotMatch(plannedStatus("ble").innerHTML, /unknown|待确认/);
 plannedStatus("mqtt").value = "supported"; plannedStatus("mqtt").listeners.change();
 plannedStatus("ble").value = "unsupported"; plannedStatus("ble").listeners.change();
 chooseTypes("mqtt");
@@ -590,7 +592,7 @@ chooseTypes("mqtt", "ble");
 assert.equal(plannedStatus("mqtt").value, "supported");
 assert.equal(plannedStatus("ble").value, "unsupported", "same feature ID in another transport stays independent");
 chooseProtocol("mqtt", "mqtt-b");
-assert.equal(plannedStatus("mqtt").value, "unknown", "switching protocols discards statuses from the previous protocol");
+assert.equal(plannedStatus("mqtt").value, "supported", "switching protocols resets features to supported");
 assert.equal(nodes.get("deviceProfileCapabilities").children[0].children[1].textContent, "Other feature");
 reuse(false);
 assert.equal(nodes.get("deviceProfileCapabilities").children.length, 0);
@@ -625,7 +627,7 @@ await nodes.get("publishDeviceProfile").listeners.click();
 assert.equal(profileWrites.at(-1).draft.templateId, "BLANK_PROFILE");
 assert.deepEqual(profileWrites.at(-1).draft.capabilityOverrides, {}, "published protocol features must not become built-in capabilities");
 assert.deepEqual(protocolWrites.map(({ body }) => [body.transport, body.supportedFeatures]), [
-  ["mqtt", { other: "unknown" }], ["ble", { same: "unsupported" }],
+  ["mqtt", { other: "supported" }], ["ble", { same: "unsupported" }],
 ]);
 assert.equal(nodes.get("retryDeviceProfileProtocolPlans").hidden, false);
 failBleBinding = false;
@@ -705,6 +707,24 @@ mqttBuiltinSelect.listeners.change();
 assert.equal(nodes.get("deviceProfileCapabilities").children[0].children[1].textContent, "mqtt-two", "same adapter and version must still match the selected source model");
 chooseProtocol("ble", "overseas-lock-ble");
 assert.equal(nodes.get("deviceProfileCapabilities").children[1].children[1].textContent, "ble-one");
-assert.equal(plannedStatus("mqtt").value, "unknown");
-assert.equal(plannedStatus("ble").value, "unknown");
+assert.equal(plannedStatus("mqtt").value, "supported");
+assert.equal(plannedStatus("ble").value, "supported");
 console.log("Built-in choices and source-model-specific feature checks passed");
+
+catalogPayload.published = [{ adapterId: "existing-mqtt", transport: "mqtt", version: "1",
+  metadata: { features: ["yes", "no", "legacy", "unset"].map((id) => ({ id, label: id })) } }];
+catalogPayload.bindings = [{ modelId: "001",
+  reference: { adapterId: "existing-mqtt", transport: "mqtt", version: "1", kind: "published" },
+  supportedFeatures: { yes: "supported", no: "unsupported", legacy: "unknown" } }];
+await manager.load();
+managementRow("Alpha", "mqtt").listeners.click();
+nodes.get("modelProtocolEditFeatures").listeners.click();
+await settle();
+const bindingFeatures = nodes.get("deviceProtocolBindingControls").children[0].children[1].children.slice(1)
+  .map((label) => label.children[0]);
+assert.deepEqual(bindingFeatures.map((control) => [control.dataset.protocolFeature, control.value]), [
+  ["yes", "supported"], ["no", "unsupported"], ["legacy", "supported"], ["unset", "supported"],
+]);
+for (const control of bindingFeatures) assert.doesNotMatch(control.innerHTML, /unknown|待确认/);
+assert.equal(catalogPayload.bindings[0].supportedFeatures.legacy, "unknown", "opening the editor does not rewrite stored bindings");
+console.log("Existing binding defaults and unsupported preservation checks passed");

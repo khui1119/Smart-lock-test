@@ -1402,9 +1402,8 @@ export function createDeviceProfileManager({
           const status = document.createElement("select");
           status.dataset.protocolFeature = feature.id;
           status.setAttribute("aria-label", `${feature.label || feature.id}支持状态`);
-          status.innerHTML = '<option value="unknown">待确认</option><option value="supported">支持</option><option value="unsupported">不支持</option>';
-          status.value = ["supported", "unsupported", "unknown"].includes(savedStatuses[feature.id])
-            ? savedStatuses[feature.id] : "unknown";
+          status.innerHTML = '<option value="supported">支持</option><option value="unsupported">不支持</option>';
+          status.value = savedStatuses[feature.id] === "unsupported" ? "unsupported" : "supported";
           featureLabel.append(status);
           featureControls.append(featureLabel);
         });
@@ -1713,7 +1712,7 @@ export function createDeviceProfileManager({
     el("deviceProfileTemplateLabel").hidden = creatingModelFlow;
     el("deviceProfileCapabilityToolbar").hidden = creatingModelFlow;
     el("deviceProfileCapabilityHint").textContent = creatingModelFlow
-      ? "已自动列出所选协议的功能，请确认此型号是否支持；未确认的功能不会执行。"
+      ? "所选协议的功能默认全部支持，不支持的功能可逐项修改。"
       : "可从空白型号开始，或继承一套已确认配置后只修改差异。";
     fields.capabilitySection.classList.remove("hidden");
     if (creatingModelFlow) {
@@ -1851,10 +1850,8 @@ export function createDeviceProfileManager({
       title.textContent = `${plan.transport.toUpperCase()} · ${protocol.metadata?.displayName || protocol.adapterId}`;
       section.append(title);
       const features = (protocol.metadata?.features || []).filter((feature) => feature?.id);
-      // Protocol definitions do not establish support on a newly created device model.
       plan.supportedFeatures = Object.fromEntries(features.map((feature) => [
-        feature.id, ["supported", "unsupported", "unknown"].includes(plan.supportedFeatures?.[feature.id])
-          ? plan.supportedFeatures[feature.id] : "unknown",
+        feature.id, plan.supportedFeatures?.[feature.id] === "unsupported" ? "unsupported" : "supported",
       ]));
       if (!features.length) {
         const empty = document.createElement("p");
@@ -1866,7 +1863,7 @@ export function createDeviceProfileManager({
         label.textContent = feature.label || feature.id;
         const status = document.createElement("select");
         status.setAttribute("aria-label", `${plan.transport.toUpperCase()} ${feature.label || feature.id}支持状态`);
-        status.innerHTML = '<option value="unknown">待确认</option><option value="supported">支持</option><option value="unsupported">不支持</option>';
+        status.innerHTML = '<option value="supported">支持</option><option value="unsupported">不支持</option>';
         status.value = plan.supportedFeatures[feature.id];
         status.disabled = protocolPlansBusy || profileActionBusy || publishedInThisFlow || editorReadOnly;
         status.addEventListener("change", () => {
