@@ -168,7 +168,9 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, mode
         if draft:
             require_active(document, draft.target_model_id)
     if action == "list":
-        return document, {"ok": True, **document, "builtins": list(_BUILTIN_PROTOCOLS)}
+        from automation.builtin_protocol_reuse import builtin_choices
+        return document, {"ok": True, **document, "builtins": list(_BUILTIN_PROTOCOLS),
+                          "builtinChoices": builtin_choices(document, profiles, _BUILTIN_PROTOCOLS)}
     if action == "preview-ble-frames":
         from automation.ble_frame_preview import preview_frames
         return document, {"ok": True, **preview_frames(body.get("request"), body.get("expectedResponse"))}
@@ -364,7 +366,13 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, mode
             raw_reference = body.get("reference")
             if not isinstance(raw_reference, dict):
                 raise CatalogError("协议版本引用无效")
-            catalog = bind_version(catalog, model_id, ProtocolReference.from_dict(raw_reference), body.get("supportedFeatures"))
+            if raw_reference.get("kind") == "builtin":
+                from automation.builtin_protocol_reuse import copy_builtin
+                catalog, reference = copy_builtin(document, catalog, raw_reference, profiles, _BUILTIN_PROTOCOLS)
+            else:
+                reference = ProtocolReference.from_dict(raw_reference)
+            catalog = bind_version(catalog, model_id, reference, body.get("supportedFeatures"))
+            result["reference"] = reference.to_dict()
         else:
             catalog = unbind_version(catalog, model_id, str(body.get("transport") or ""))
     if action in {"bind", "publish"} and model_protocol_types is not None:
@@ -390,7 +398,7 @@ def local_api(action: str, body: dict[str, Any] | None = None, *, path: Path = C
         model_ids = None
         model_protocol_types = None
         profiles = None
-        if action in {"bind", "unbind", "import", "publish", "edit", "save-feature-draft", "feature-definition", "operations", "validate-feature", "confirm-feature", "publish-feature", "rollback-feature", "recycle", "restore"}:
+        if action in {"list", "bind", "unbind", "import", "publish", "edit", "save-feature-draft", "feature-definition", "operations", "validate-feature", "confirm-feature", "publish-feature", "rollback-feature", "recycle", "restore"}:
             from automation.device_profiles import load_device_profile_catalog
             profile_list = load_device_profile_catalog(strict=True).list_published()
             profiles = {profile.model_id: profile for profile in profile_list}

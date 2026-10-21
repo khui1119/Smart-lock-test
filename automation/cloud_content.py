@@ -145,7 +145,7 @@ class CloudContent:
         model_ids = None
         model_protocol_types = None
         profiles = None
-        if action in {"bind", "unbind", "import", "edit", "publish", "save-feature-draft", "feature-definition", "operations", "validate-feature", "confirm-feature", "publish-feature", "rollback-feature", "recycle", "restore"}:
+        if action in {"list", "bind", "unbind", "import", "edit", "publish", "save-feature-draft", "feature-definition", "operations", "validate-feature", "confirm-feature", "publish-feature", "rollback-feature", "recycle", "restore"}:
             from automation.device_profiles import DeviceProfileCatalog
             profile_list = DeviceProfileCatalog.from_document(self.profiles(), strict=True).list_published()
             profiles = {profile.model_id: profile for profile in profile_list}

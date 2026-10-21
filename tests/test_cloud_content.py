@@ -174,6 +174,8 @@ def test_protocol_catalog_is_cloud_owned_and_admin_only(content_cloud):
     hub, url, clients = content_cloud
     admin, alice = clients["admin"], clients["alice"]
     initial = json.loads(call(alice, url + "/api/protocol-catalog")[1])
+    assert {row["transport"] for row in initial["builtinChoices"]} == {"mqtt", "ble"}
+    assert all(row["reference"]["kind"] == "builtin" for row in initial["builtinChoices"])
     assert initial["revision"] == 0
     assert [item["transport"] for item in initial["builtins"]] == ["mqtt", "ble"]
     body = {"revision": 0, "targetModelId": "001", "sourceReference": "manual:sample", "fields": {}, "fieldEvidence": {}}

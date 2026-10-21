@@ -524,6 +524,21 @@ export function createDeviceProfileManager({
     renderProtocolPlans();
   }
 
+  function reusableProtocols(transport) {
+    return [
+      ...(protocolCatalog.builtinChoices || []),
+      ...(protocolCatalog.catalog?.published || []).map((item) => ({ ...item, reference: {
+        adapterId: item.adapterId, transport: item.transport, version: item.version, kind: "published",
+      } })),
+    ].filter((item) => item.transport === transport);
+  }
+
+  function protocolForReference(reference) {
+    return reusableProtocols(reference?.transport).find((item) => item.reference.kind === reference.kind
+      && item.adapterId === reference.adapterId && item.version === reference.version
+      && item.reference.sourceModelId === reference.sourceModelId);
+  }
+
   function renderProtocolPlans() {
     const selectedTypes = [...fields.protocolTypes.querySelectorAll("input:checked")].map((input) => input.value);
     fields.reuseLabel.hidden = !creatingModelFlow || !selectedTypes.length;
@@ -540,18 +555,18 @@ export function createDeviceProfileManager({
       const legend = document.createElement("legend");
       legend.textContent = protocolTypes().find((type) => type.id === transport)?.displayName || transport.toUpperCase();
       const existing = document.createElement("select");
-      existing.setAttribute("aria-label", `${legend.textContent}已发布协议`);
-      const compatible = (protocolCatalog.catalog?.published || []).filter((item) => item.transport === transport);
+      existing.setAttribute("aria-label", `${legend.textContent}已有协议`);
+      const compatible = reusableProtocols(transport);
       const empty = document.createElement("option");
       empty.value = "";
       empty.textContent = protocolCatalogError ? "协议目录加载失败" : compatible.length
-        ? "请选择已发布协议（可选）" : `暂无已发布的 ${legend.textContent} 协议`;
+        ? "请选择已有协议（可选）" : `暂无可复用的 ${legend.textContent} 协议`;
       existing.append(empty);
       existing.dataset.unavailable = String(!compatible.length || Boolean(protocolCatalogError));
       compatible.forEach((item) => {
         const option = document.createElement("option");
-        option.value = JSON.stringify({ kind: "published", transport: item.transport, adapterId: item.adapterId, version: item.version });
-        option.textContent = `${item.metadata?.displayName || item.adapterId} · ${item.version}`;
+        option.value = JSON.stringify(item.reference);
+        option.textContent = `${item.metadata?.displayName || item.adapterId} · ${item.reference.kind === "builtin" ? "内置" : item.version}`;
         existing.append(option);
       });
       existing.value = plan.reference || "";
@@ -630,9 +645,7 @@ export function createDeviceProfileManager({
         try {
           if (plan.action === "bind") {
             const reference = JSON.parse(plan.reference || "null");
-            const valid = (protocolCatalog.catalog?.published || []).some((item) => item.transport === plan.transport
-              && item.adapterId === reference?.adapterId && item.version === reference?.version);
-            if (reference?.kind !== "published" || !valid) throw new Error("所选协议已不在已发布目录中，请刷新后重新选择");
+            if (reference?.transport !== plan.transport || !protocolForReference(reference)) throw new Error("所选协议已不在可复用目录中，请刷新后重新选择");
             try {
               await protocolCatalogMutation("bind", {
                 modelId: targetModelId, transport: plan.transport, reference,
@@ -643,8 +656,11 @@ export function createDeviceProfileManager({
               await loadProtocolCatalog();
               const matches = (protocolCatalog.catalog?.bindings || []).filter((item) => item.modelId === targetModelId
                 && item.reference?.transport === plan.transport
-                && item.reference?.adapterId === reference.adapterId
-                && item.reference?.version === reference.version
+                && (reference.kind === "builtin"
+                  ? (protocolCatalog.catalog?.published || []).some((published) => published.adapterId === item.reference?.adapterId
+                    && published.transport === plan.transport && published.version === item.reference?.version
+                    && ["kind", "adapterId", "transport", "version", "sourceModelId"].every((key) => published.metadata?.builtinSource?.[key] === reference[key]))
+                  : item.reference?.adapterId === reference.adapterId && item.reference?.version === reference.version)
                 && Object.entries(plan.supportedFeatures || {}).every(([id, status]) => item.supportedFeatures?.[id] === status));
               if (matches.length === 1) plan.status = "done";
               else throw error;
@@ -1335,7 +1351,6 @@ export function createDeviceProfileManager({
     if (!profile) {
       return;
     }
-    const published = protocolCatalog.catalog?.published || [];
     const bindings = protocolCatalog.catalog?.bindings || [];
     for (const { id: transport, displayName } of protocolTypes()) {
       const currentBinding = bindings.find((item) => item.modelId === profile.modelId && item.reference?.transport === transport);
@@ -1346,15 +1361,15 @@ export function createDeviceProfileManager({
       label.textContent = `${displayName} 协议`;
       const select = document.createElement("select");
       select.setAttribute("aria-label", `${displayName} 协议`);
-      const compatible = published.filter((item) => item.transport === transport);
+      const compatible = reusableProtocols(transport);
       const empty = document.createElement("option");
       empty.value = "";
-      empty.textContent = compatible.length ? "选择已发布协议" : "暂无已发布协议";
+      empty.textContent = compatible.length ? "选择已有协议" : "暂无可复用协议";
       select.append(empty);
       compatible.forEach((item) => {
         const option = document.createElement("option");
-        option.value = JSON.stringify({ adapterId: item.adapterId, transport, version: item.version, kind: "published" });
-        option.textContent = `${item.adapterId} · ${item.version}${current?.adapterId === item.adapterId && current?.version === item.version ? "（当前）" : ""}`;
+        option.value = JSON.stringify(item.reference);
+        option.textContent = `${item.metadata?.displayName || item.adapterId} · ${item.reference.kind === "builtin" ? "内置" : item.version}${current?.adapterId === item.adapterId && current?.version === item.version ? "（当前）" : ""}`;
         select.append(option);
       });
       if (current) select.value = JSON.stringify({ adapterId: current.adapterId, transport, version: current.version, kind: current.kind || "published" });
@@ -1366,8 +1381,7 @@ export function createDeviceProfileManager({
         if (!select.value) return;
         let selectedReference;
         try { selectedReference = JSON.parse(select.value); } catch { return; }
-        const selectedProfile = compatible.find((item) => item.adapterId === selectedReference.adapterId
-          && item.version === selectedReference.version);
+        const selectedProfile = protocolForReference(selectedReference);
         const features = selectedProfile?.metadata?.features || [];
         const sameBinding = current?.adapterId === selectedReference.adapterId
           && current?.version === selectedReference.version;
@@ -1830,8 +1844,7 @@ export function createDeviceProfileManager({
     for (const plan of plans) {
       let reference;
       try { reference = JSON.parse(plan.reference); } catch { continue; }
-      const protocol = (protocolCatalog.catalog?.published || []).find((item) => item.transport === plan.transport
-        && item.adapterId === reference.adapterId && item.version === reference.version);
+      const protocol = protocolForReference(reference);
       if (!protocol) continue;
       const section = document.createElement("fieldset");
       const title = document.createElement("legend");
@@ -1905,10 +1918,8 @@ export function createDeviceProfileManager({
       if (plan?.action !== "bind") continue;
       let reference;
       try { reference = JSON.parse(plan.reference || "null"); } catch { throw new Error(`${transport.toUpperCase()}协议计划请选择有效的已发布版本`); }
-      if (reference?.kind !== "published" || reference.transport !== transport
-        || !(protocolCatalog.catalog?.published || []).some((item) => item.transport === transport
-          && item.adapterId === reference.adapterId && item.version === reference.version)) {
-        throw new Error(`${transport.toUpperCase()}协议计划请选择当前目录中的已发布版本`);
+      if (reference?.transport !== transport || !protocolForReference(reference)) {
+        throw new Error(`${transport.toUpperCase()}协议计划请选择当前目录中的协议`);
       }
     }
   }
@@ -1919,10 +1930,8 @@ export function createDeviceProfileManager({
       if (creatingModelFlow && fields.reuseProtocol.checked && plan.action === "bind") {
         let reference = {};
         try { reference = JSON.parse(plan.reference || "{}"); } catch { /* validation shows the actionable error */ }
-        const item = (protocolCatalog.catalog?.published || []).find((published) => {
-          return reference.transport === published.transport && reference.adapterId === published.adapterId && reference.version === published.version;
-        });
-        return { transport: input.value, action: "bind", displayName: item?.metadata?.displayName || item?.adapterId || "已选版本", reference: { kind: reference.kind, transport: reference.transport, adapterId: reference.adapterId, version: reference.version }, supportedFeatures: plan.supportedFeatures || {} };
+        const item = protocolForReference(reference);
+        return { transport: input.value, action: "bind", displayName: item?.metadata?.displayName || item?.adapterId || "已选版本", reference, supportedFeatures: plan.supportedFeatures || {} };
       }
       return { transport: input.value, action: "later" };
     });

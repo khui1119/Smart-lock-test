@@ -177,7 +177,7 @@ globalThis.fetch = async (url, options = {}) => {
     catalogPayload.revision += 1;
     return { ok: true, json: async () => ({ revision: catalogPayload.revision, catalog: catalogPayload, builtins: catalogPayload.builtins, draftId: "feature-edit-draft" }) };
   }
-  if (String(url).includes("protocol-catalog")) { counts.protocols += 1; return { ok: true, json: async () => ({ revision: catalogPayload.revision, catalog: catalogPayload, builtins: catalogPayload.builtins }) }; }
+  if (String(url).includes("protocol-catalog")) { counts.protocols += 1; return { ok: true, json: async () => ({ revision: catalogPayload.revision, catalog: catalogPayload, builtins: catalogPayload.builtins, builtinChoices: catalogPayload.builtinChoices }) }; }
   throw new Error(`Unexpected fetch ${url}`);
 };
 
@@ -652,7 +652,7 @@ nodes.get("deviceProfileModelId").value = "STALE_PROTOCOL";
 const beforeStale = profileWrites.length;
 await nodes.get("publishDeviceProfile").listeners.click();
 assert.equal(profileWrites.length, beforeStale, "stale protocol selection is blocked before model publication");
-assert.match(nodes.get("deviceProfileEditorStatus").textContent, /请选择当前目录中的已发布版本/);
+assert.match(nodes.get("deviceProfileEditorStatus").textContent, /请选择当前目录中的协议/);
 globalThis.fetch = normalFetch;
 console.log("Simplified new-model creation, protocol reuse, feature differences and retry checks passed");
 
@@ -663,7 +663,7 @@ chooseTypes("mqtt", "ble");
 reuse(true);
 for (const group of nodes.get("deviceProfileProtocolPlanRows").children) {
   assert.equal(group.children[1].disabled, true, "no published protocol means no interactive empty dropdown");
-  assert.match(group.children[1].options[0].textContent, /暂无已发布/);
+  assert.match(group.children[1].options[0].textContent, /暂无可复用/);
   assert.match(group.children[2].textContent, /审核发布后即可/);
 }
 await nodes.get("saveDeviceProfileDraft").listeners.click();
@@ -684,3 +684,27 @@ await manager.load();
 assert.equal(nodes.get("deviceProfileProtocolPlanRows").children[0].children[1].disabled, false, "catalog recovery clears the failure state");
 catalogPayload.published = publishedBeforeEmptyCheck;
 console.log("Empty, per-transport, failed and recovered protocol catalog checks passed");
+
+catalogPayload.published = [];
+catalogPayload.builtinChoices = [["mqtt", "001", "mqtt-one"], ["mqtt", "002", "mqtt-two"], ["ble", "001", "ble-one"]].map(([transport, sourceModelId, id]) => {
+  const reference = { kind: "builtin", adapterId: `overseas-lock-${transport}`, transport, version: "1", sourceModelId };
+  return { ...reference, reference, metadata: { displayName: `海外锁 ${transport}（${sourceModelId}）`, features: [{ id, label: id }] } };
+});
+await openNew();
+chooseTypes("mqtt", "ble");
+reuse(true);
+const mqttBuiltinSelect = nodes.get("deviceProfileProtocolPlanRows").children[0].children[1];
+assert.equal(mqttBuiltinSelect.disabled, false, "built-in protocols are selectable even without imports");
+assert.equal(mqttBuiltinSelect.options.length, 3);
+assert.match(mqttBuiltinSelect.options[1].textContent, /内置/);
+mqttBuiltinSelect.value = mqttBuiltinSelect.options[1].value;
+mqttBuiltinSelect.listeners.change();
+assert.equal(nodes.get("deviceProfileCapabilities").children[0].children[1].textContent, "mqtt-one");
+mqttBuiltinSelect.value = mqttBuiltinSelect.options[2].value;
+mqttBuiltinSelect.listeners.change();
+assert.equal(nodes.get("deviceProfileCapabilities").children[0].children[1].textContent, "mqtt-two", "same adapter and version must still match the selected source model");
+chooseProtocol("ble", "overseas-lock-ble");
+assert.equal(nodes.get("deviceProfileCapabilities").children[1].children[1].textContent, "ble-one");
+assert.equal(plannedStatus("mqtt").value, "unknown");
+assert.equal(plannedStatus("ble").value, "unknown");
+console.log("Built-in choices and source-model-specific feature checks passed");
