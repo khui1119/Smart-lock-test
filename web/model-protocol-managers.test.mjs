@@ -75,6 +75,9 @@ class Element {
   removeAttribute(name) { delete this.attributes[name]; }
   querySelectorAll(selector) {
     if (selector === "input:checked") return this.children.flatMap((label) => label.children || []).filter((child) => child.tagName === "INPUT" && child.checked);
+    if (selector === "select, input") return this.children.flatMap((child) => [
+      ...(["SELECT", "INPUT"].includes(child.tagName) ? [child] : []), ...child.querySelectorAll(selector),
+    ]);
     return [];
   }
   closest() { return null; }
@@ -652,3 +655,32 @@ assert.equal(profileWrites.length, beforeStale, "stale protocol selection is blo
 assert.match(nodes.get("deviceProfileEditorStatus").textContent, /请选择当前目录中的已发布版本/);
 globalThis.fetch = normalFetch;
 console.log("Simplified new-model creation, protocol reuse, feature differences and retry checks passed");
+
+const publishedBeforeEmptyCheck = [...catalogPayload.published];
+catalogPayload.published = [];
+await openNew();
+chooseTypes("mqtt", "ble");
+reuse(true);
+for (const group of nodes.get("deviceProfileProtocolPlanRows").children) {
+  assert.equal(group.children[1].disabled, true, "no published protocol means no interactive empty dropdown");
+  assert.match(group.children[1].options[0].textContent, /暂无已发布/);
+  assert.match(group.children[2].textContent, /审核发布后即可/);
+}
+await nodes.get("saveDeviceProfileDraft").listeners.click();
+assert.ok(nodes.get("deviceProfileProtocolPlanRows").children.every((group) => group.children[1].disabled),
+  "finishing a failed save must not enable empty protocol dropdowns");
+catalogPayload.published = publishedBeforeEmptyCheck.filter((item) => item.transport === "mqtt");
+await manager.load();
+assert.equal(nodes.get("deviceProfileProtocolPlanRows").children[0].children[1].disabled, false, "refresh makes new published versions selectable");
+assert.equal(nodes.get("deviceProfileProtocolPlanRows").children[1].children[1].disabled, true, "another transport still has its own empty state");
+globalThis.fetch = async (url, options) => {
+  if (String(url) === "/api/protocol-catalog") throw new Error("offline catalog");
+  return normalFetch(url, options);
+};
+await manager.load();
+assert.match(nodes.get("deviceProfileProtocolPlanRows").children[0].children[1].options[0].textContent, /加载失败/);
+globalThis.fetch = normalFetch;
+await manager.load();
+assert.equal(nodes.get("deviceProfileProtocolPlanRows").children[0].children[1].disabled, false, "catalog recovery clears the failure state");
+catalogPayload.published = publishedBeforeEmptyCheck;
+console.log("Empty, per-transport, failed and recovered protocol catalog checks passed");

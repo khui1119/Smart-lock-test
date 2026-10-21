@@ -92,6 +92,7 @@ export function createDeviceProfileManager({
   let loadError = "";
   let pendingPublishSignature = "";
   let protocolCatalog = { revision: 0, catalog: { published: [], bindings: [] } };
+  let protocolCatalogError = "";
   let selectedManagementModelId = "";
   let selectedManagementTransport = "";
   let sharedManagementMode = false;
@@ -540,8 +541,14 @@ export function createDeviceProfileManager({
       legend.textContent = protocolTypes().find((type) => type.id === transport)?.displayName || transport.toUpperCase();
       const existing = document.createElement("select");
       existing.setAttribute("aria-label", `${legend.textContent}已发布协议`);
-      const empty = document.createElement("option"); empty.value = ""; empty.textContent = "请选择已发布协议（可选）"; existing.append(empty);
-      (protocolCatalog.catalog?.published || []).filter((item) => item.transport === transport).forEach((item) => {
+      const compatible = (protocolCatalog.catalog?.published || []).filter((item) => item.transport === transport);
+      const empty = document.createElement("option");
+      empty.value = "";
+      empty.textContent = protocolCatalogError ? "协议目录加载失败" : compatible.length
+        ? "请选择已发布协议（可选）" : `暂无已发布的 ${legend.textContent} 协议`;
+      existing.append(empty);
+      existing.dataset.unavailable = String(!compatible.length || Boolean(protocolCatalogError));
+      compatible.forEach((item) => {
         const option = document.createElement("option");
         option.value = JSON.stringify({ kind: "published", transport: item.transport, adapterId: item.adapterId, version: item.version });
         option.textContent = `${item.metadata?.displayName || item.adapterId} · ${item.version}`;
@@ -549,10 +556,19 @@ export function createDeviceProfileManager({
       });
       existing.value = plan.reference || "";
       group.append(legend, existing);
+      if (!compatible.length || protocolCatalogError) {
+        const note = document.createElement("p");
+        note.className = "profile-info-note";
+        note.setAttribute("role", "status");
+        note.textContent = protocolCatalogError
+          ? "协议目录未能加载，请关闭窗口后重试。"
+          : "可先创建型号并导入协议，审核发布后即可在这里复用。草稿暂不列入。";
+        group.append(note);
+      }
       const status = document.createElement("small");
       status.textContent = plan.status === "done" ? "已完成" : plan.status === "failed" ? `失败：${plan.error || "操作失败"}` : "";
       group.append(status);
-      existing.disabled = protocolPlansBusy || profileActionBusy || publishedInThisFlow || editorReadOnly;
+      existing.disabled = existing.dataset.unavailable === "true" || protocolPlansBusy || profileActionBusy || publishedInThisFlow || editorReadOnly;
       const savePlan = () => {
         protocolPlans.set(transport, {
           transport, action: existing.value ? "bind" : "later", reference: existing.value,
@@ -582,7 +598,7 @@ export function createDeviceProfileManager({
   function setPlanInputsDisabled(disabled) {
     fields.reuseProtocol.disabled = disabled || editorReadOnly || publishedInThisFlow;
     fields.protocolTypes.querySelectorAll("input").forEach((input) => { input.disabled = disabled || editorReadOnly || publishedInThisFlow; });
-    fields.protocolPlanRows.querySelectorAll("select, input").forEach((input) => { input.disabled = disabled || editorReadOnly || publishedInThisFlow; });
+    fields.protocolPlanRows.querySelectorAll("select, input").forEach((input) => { input.disabled = input.dataset.unavailable === "true" || disabled || editorReadOnly || publishedInThisFlow; });
     if (creatingModelFlow) fields.capabilities.querySelectorAll("select").forEach((input) => {
       input.disabled = disabled || editorReadOnly || publishedInThisFlow;
     });
@@ -874,14 +890,16 @@ export function createDeviceProfileManager({
       const payload = await response.json();
       if (requestId !== protocolLoadRequestId) return;
       protocolCatalog = payload;
+      protocolCatalogError = "";
       const selectedTypes = [...fields.protocolTypes.querySelectorAll("input:checked")].map((input) => input.value);
       renderProtocolTypeChoices(selectedTypes);
-      renderProtocolPlans();
     } catch (error) {
       if (requestId !== protocolLoadRequestId) return;
       protocolCatalog = { revision: 0, catalog: { published: [], bindings: [] } };
-      fields.protocolBindingStatus.textContent = `协议目录加载失败：${error.message || error}`;
+      protocolCatalogError = `协议目录加载失败：${error.message || error}`;
+      fields.protocolBindingStatus.textContent = protocolCatalogError;
     }
+    renderProtocolPlans();
     renderCases();
     updateExecutionUi();
     renderManagementList();
