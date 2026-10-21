@@ -60,7 +60,9 @@ class Element {
   constructor(tag = "div") {
     this.tagName = tag.toUpperCase(); this.children = []; this.options = []; this.listeners = {}; this.attributes = {};
     this.dataset = {}; this.value = ""; this.textContent = ""; this.hidden = false; this.disabled = false;
-    this.classList = { add() {}, remove() {}, contains: () => false, toggle() {} };
+    const classes = new Set();
+    this.classList = { add: value => classes.add(value), remove: value => classes.delete(value), contains: value => classes.has(value),
+      toggle(value, force) { const active = force ?? !classes.has(value); if (active) classes.add(value); else classes.delete(value); return active; } };
   }
   set innerHTML(value) { this.html = value; this.children = []; this.options = []; }
   get innerHTML() { return this.html || ""; }
@@ -571,6 +573,7 @@ const plannedStatus = (transport) => nodes.get("deviceProfileCapabilities").chil
   .find((section) => section.children[0].textContent.startsWith(transport.toUpperCase())).children[1].children[0];
 await openNew();
 chooseTypes("mqtt", "ble");
+assert.ok(nodes.get("deviceProtocolBindings").classList.contains("hidden"), "new-model flow never shows a second protocol association step");
 assert.equal(nodes.get("deviceProfileProtocolPlans").hidden, true, "choosing transports does not ask for a protocol plan");
 assert.equal(nodes.get("deviceProfileCapabilities").children.length, 0);
 assert.equal(nodes.get("deviceProfileTemplateLabel").hidden, true);
@@ -643,6 +646,9 @@ chooseProtocol("ble", "ble-a");
 reuse(false);
 nodes.get("deviceProfileModelId").value = "NEW_IMPORT";
 await nodes.get("publishDeviceProfile").listeners.click();
+assert.equal(nodes.get("deviceProfileDialog").open, false, "creating without reuse returns to the model page for import");
+assert.ok(nodes.get("deviceProtocolBindings").classList.contains("hidden"));
+assert.equal(nodes.get("deviceProtocolBindingControls").children.length, 0);
 assert.equal(protocolWrites.length, 3, "disabling reuse skips remembered selections at publish time");
 assert.equal(profileWrites.at(-1).draft.templateId, "BLANK_PROFILE");
 await openNew();
@@ -727,4 +733,5 @@ assert.deepEqual(bindingFeatures.map((control) => [control.dataset.protocolFeatu
 ]);
 for (const control of bindingFeatures) assert.doesNotMatch(control.innerHTML, /unknown|待确认/);
 assert.equal(catalogPayload.bindings[0].supportedFeatures.legacy, "unknown", "opening the editor does not rewrite stored bindings");
+assert.equal(nodes.get("deviceProtocolBindings").classList.contains("hidden"), false, "existing model binding management remains available");
 console.log("Existing binding defaults and unsupported preservation checks passed");

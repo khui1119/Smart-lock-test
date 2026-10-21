@@ -1,4 +1,5 @@
 import { isRecycled, recycleButton } from "./catalog-recycle.mjs";
+import { renderUpgradeConfigReuse } from "./upgrade-config-reuse.mjs";
 import {
   applyCapabilityGroupAction,
   buildProfileDraft,
@@ -961,6 +962,20 @@ export function createDeviceProfileManager({
     }
     const pending = Array.isArray(selected.pendingFields) ? selected.pendingFields : [];
     el("protocolFeatureEditStatus").textContent = target.whitelistDecoded && !pending.length ? "" : [target.baseStatus, pending.length ? `待确认：${pending.join("、")}` : ""].filter(Boolean).join("；");
+    renderFeatureUpgradeConfig();
+  }
+
+  function renderFeatureUpgradeConfig() {
+    const parent = el("protocolFeatureUpgradeConfig"), target = featureEditTarget;
+    parent.replaceChildren();
+    if (!target || !["mqtt", "ble"].includes(target.feature.transport) || target.whitelistDecoded) return;
+    const input = el(target.feature.transport === "ble" ? "protocolFeatureBleRequest" : "protocolFeatureRequestParameters");
+    renderUpgradeConfigReuse(parent, {
+      transport: target.feature.transport,
+      readRequest: () => input.value.trim() ? JSON.parse(input.value) : null,
+      writeRequest: (next) => { input.value = JSON.stringify(next, null, 2); input.dispatchEvent(new Event("input", { bubbles: true })); },
+      isReadOnly: () => featureEditTarget !== target || !target.loaded || input.disabled,
+    });
   }
 
   function legacyFeatureVariants(definition, transport) {
@@ -1051,6 +1066,7 @@ export function createDeviceProfileManager({
 
   async function openFeatureEditor(profile, feature) {
     const loadId = ++featureEditLoadId;
+    el("protocolFeatureUpgradeConfig").replaceChildren();
       featureEditTarget = { profile, feature, revision: null, loadId, legacyBle: false };
       featureEditTarget.dirty = false;
     const mqtt = feature.transport === "mqtt";
@@ -1157,6 +1173,7 @@ export function createDeviceProfileManager({
       for (const control of structuredControls) control.disabled = !editable;
       el("protocolFeatureVariant").disabled = !editable;
       featureEditTarget.loaded = true;
+      renderFeatureUpgradeConfig();
       if (!featureEditTarget.operationVariants.length) el("protocolFeatureEditStatus").textContent = featureEditTarget.whitelistDecoded ? "" : featureEditTarget.baseStatus;
       el("protocolFeatureEditSave").disabled = !editable;
       el("protocolFeatureValidate").disabled = !editable || !featureEditTarget.draftId;
@@ -1329,6 +1346,12 @@ export function createDeviceProfileManager({
   function renderProtocolBindings() {
     if (!fields.protocolBindings) return;
     fields.protocolBindings.replaceChildren();
+    if (creatingModelFlow) {
+      fields.protocolSection.classList.add("hidden");
+      fields.recognitionSection.classList.add("hidden");
+      renumberProfileSteps();
+      return;
+    }
     fields.protocolBindingNotice.textContent = "协议与功能状态保存在平台目录；未接入适配器的版本会阻止设备测试。";
     const profile = publishedProfiles().find((item) => item.modelId === fields.modelId.value);
     const entry = profileEditorEntries(profiles)
@@ -2104,6 +2127,10 @@ export function createDeviceProfileManager({
       renderCases();
       window.dispatchEvent(new CustomEvent("profile-catalog-changed"));
       if (runProtocolPlans) await processProtocolPlans(draft.modelId);
+      if (runProtocolPlans && !fields.reuseProtocol.checked) {
+        closeManager();
+        setStatus(`${draft.displayName} 已创建，请在当前型号页面导入新协议。`, "ok");
+      }
     } catch (error) {
       fields.editorStatus.textContent = modelPublishSucceeded || publishedInThisFlow
         ? `型号已发布；后续刷新或协议操作失败：${error.message || error}`

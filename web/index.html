@@ -1255,6 +1255,7 @@
               <label>功能名称（分组与搜索名称）<input id="protocolFeatureLabel" maxlength="160" autocomplete="off" /></label>
               <label id="protocolFeatureVariantLabel" hidden>操作<select id="protocolFeatureVariant"></select></label>
               <label id="protocolFeatureOperationLabel">操作名称（自动化用例与报告名称）<input id="protocolFeatureOperationName" maxlength="160" autocomplete="off" /></label>
+              <div id="protocolFeatureUpgradeConfig"></div>
               <section id="protocolFeatureBleForm" class="ble-whitelist-form" hidden aria-label="发送参数">
                 <div id="bleWhitelistRecordFields">
                   <h3>发送参数</h3>
@@ -1353,6 +1354,7 @@
                   <button type="button" data-manual-remove-feature>移除功能</button>
                   <label>功能 / 操作名称<input data-manual-label maxlength="100" autocomplete="off" /></label>
                   <label><span data-manual-request-label>发送 JSON</span><textarea data-manual-request rows="5" spellcheck="false" placeholder="待确认；填写 JSON 对象"></textarea></label>
+                  <div data-manual-upgrade-config></div>
                   <label><span data-manual-response-label>预期响应 JSON</span><textarea data-manual-response rows="5" spellcheck="false" placeholder="待确认；MQTT 应包含结果码，BLE 应包含状态码"></textarea></label>
                   <label data-manual-result-meaning-field>结果码 / 状态码含义<input data-manual-result-meaning autocomplete="off" placeholder="待确认；按协议填写，不确定时留空" /></label>
                   <div data-manual-mqtt-feature>

@@ -1,3 +1,4 @@
+import { renderUpgradeConfigReuse } from "./upgrade-config-reuse.mjs";
 // Dedicated draft view. Imported metadata stays intact behind the editable fields.
 const node = (tag, text) => { const value = document.createElement(tag); if (text != null) value.textContent = text; return value; };
 function control(root, label, value, change) {
@@ -27,6 +28,14 @@ function message(root, value, change, title) {
     }
   });
   root.append(raw, missing, error);
+  return {
+    read: () => raw.value.trim() ? JSON.parse(raw.value) : null,
+    write: next => {
+      raw.value = JSON.stringify(next, null, 2);
+      raw.setCustomValidity(''); raw.setAttribute('aria-invalid', 'false'); error.textContent = '';
+      raw.dataset.reviewState = ''; missing.hidden = true; change(next);
+    },
+  };
 }
 
 export function renderFunctionEditor({ byId, onChange }) {
@@ -180,11 +189,19 @@ export function renderFunctionEditor({ byId, onChange }) {
           const choice = node('select'), empty = node('option', '从文档示例选择对应内容'); empty.value = ''; choice.append(empty);
           options.forEach((item, number) => { const option = node('option', `示例 ${number + 1} · ${item.source || '原文'}`); option.value = String(number); choice.append(option); });
           choice.setAttribute('aria-label', `选择${title}`);
-          choice.addEventListener('change', () => { if (choice.value === '') return; operation[key] = structuredClone(options[Number(choice.value)].value); sync(operation); editor.replaceChildren(); message(editor, operation[key], next => { operation[key] = next; sync(operation); }, title); });
+          choice.addEventListener('change', () => { if (choice.value === '') return; operation[key] = structuredClone(options[Number(choice.value)].value); sync(operation); draw(); });
           panel.append(choice);
         }
         const editor = node('div'); panel.append(editor);
-        const draw = () => { editor.replaceChildren(); message(editor, operation[key], next => { operation[key] = next; sync(operation); }, title); }; draw();
+        const draw = () => {
+          editor.replaceChildren();
+          const json = message(editor, operation[key], next => { operation[key] = next; sync(operation); }, title);
+          const transport = byId('protocolTransport').value.toLowerCase();
+          if (key === 'request' && ['mqtt', 'ble'].includes(transport)) renderUpgradeConfigReuse(editor, {
+            transport, readRequest: json.read, writeRequest: json.write,
+            isReadOnly: () => globalThis.SMARTLOCK_CLOUD?.role === 'user',
+          });
+        }; draw();
       }
     }
     const codes = node('section'); codes.append(node('h4', '结果码（收到这个值代表什么）')); group.append(codes);

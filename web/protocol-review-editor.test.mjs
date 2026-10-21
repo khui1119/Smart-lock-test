@@ -1,4 +1,5 @@
 import { renderFunctionEditor } from "./protocol-function-editor.mjs";
+import { setUpgradeConfigReader } from "./upgrade-config-reuse.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { describeReviewIssue, resolveEvidence, renderSchemaEditor, renderValueEditor, renderProtocolReviewForms, renderExamplePairing, summarizeExample } from "./protocol-review-editor.mjs";
@@ -134,6 +135,25 @@ function fixture(features, mqtt = { topicMode: "per_operation", topics: {} }, ex
   return { byId, fill, json, read: id => JSON.parse(byId(id).value) };
 }
 
+test("reused firmware configuration updates draft JSON, examples and saved content without altering replies", () => {
+  const configuration = { id: "0", label: "MQTT · 前锁", url: "https://example.test/v2.bin", md5: "1234567890abcdef1234567890abcdef" };
+  setUpgradeConfigReader(() => [configuration]);
+  try {
+    const f = fixture([{ id: "upgrade", operationVariants: [{ id: "upgrade", request: { cmd: "upgrade", data: { url: "old", md5: "old" } }, expectedResponse: { code: "000000" } }] }]);
+    const group = all(f.byId("protocolFeaturesForm")).find(node => node.tagName === "DETAILS" && node.children[0]?.textContent === "填入已有升级配置");
+    group.open = true; group.listeners.toggle();
+    const source = all(group).find(node => node.tagName === "SELECT");
+    source.value = "0"; source.listeners.change();
+    click(group, "填入发送 JSON");
+    const operation = f.read("protocolFeatures")[0].operationVariants[0];
+    assert.deepEqual(operation.request.data, { url: configuration.url, md5: configuration.md5 });
+    assert.deepEqual(f.read("protocolExamples")[0].request, operation.request);
+    assert.deepEqual(operation.expectedResponse, { code: "000000" });
+    const reopened = fixture(f.read("protocolFeatures"), f.read("protocolMqttDetails"), f.read("protocolExamples"));
+    assert.deepEqual(reopened.read("protocolFeatures")[0].operationVariants[0].request, operation.request);
+  } finally { setUpgradeConfigReader(() => []); }
+});
+
 test("simple function editor saves typed payloads, topics and result codes to operations and examples", () => {
   const feature = { id: "query", label: "查询", source: "doc:1", extension: { keep: true }, operationVariants: [{ id: "query", request: { count: 2, enabled: true }, expectedResponse: { code: "000000" }, extra: 3 }], resultCodes: [{ code: "000000", meaning: "成功", source: "doc:2" }] };
   const f = fixture([feature], { topicMode: "per_operation", topics: { "query.request": { value: "old", source: "doc:1", extra: 7 } } }, [{ id: "query", featureId: "query", request: { count: 2, enabled: true }, expectedResponse: { code: "000000" }, executable: false }]);
@@ -180,7 +200,7 @@ test("message JSON is directly editable without nested disclosures and clearing 
   const editors = nodes.filter(node => node.tagName === "TEXTAREA");
   assert.equal(editors.length, 2);
   assert.equal(editors[0].parentElement.tagName, "DIV");
-  assert.equal(nodes.filter(node => node.tagName === "DETAILS").length, 1);
+  assert.equal(nodes.filter(node => node.tagName === "DETAILS" && node.children[0]?.textContent !== "填入已有升级配置").length, 1);
   assert.equal(editors[0].value, JSON.stringify({ data: ["mqtt", "sys"], enabled: false }, null, 2));
   editors[1].value = ""; editors[1].listeners.input();
   assert.equal(f.read("protocolExamples")[0].expectedResponse, null);

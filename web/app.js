@@ -1,4 +1,5 @@
 import { recycleItem, refreshRecycleState, isCaseRecycled } from "./catalog-recycle.mjs";
+import { setUpgradeConfigReader } from "./upgrade-config-reuse.mjs";
 import { createMqttTestPasswords, materializeMqttTestData } from "./mqtt-test-passwords.mjs";
 import { createBleTestPasswords } from "./test-passwords.mjs";
 import { formatMqttExchange, renderProtocolLog } from "./protocol-flow-format.mjs";
@@ -239,6 +240,17 @@ const fields = {
 };
 
 const deviceProfileManager = createDeviceProfileManager({ state, appendResultRecord, connectedBleDevice, maskBroker, renderCases, setStatus, updateAutomationModeUi });
+setUpgradeConfigReader((transport) => {
+  if (transport === "mqtt") return [0, 1, 2].map((type) => {
+    const config = firmwareInputsForType(type);
+    return { id: String(type), label: `MQTT · ${config.label}`, url: config.url.value.trim(),
+      md5: config.md5.value.trim(), version: firmwareVersionFromUrl(config.url.value) };
+  });
+  if (transport === "ble") return Object.values(state.bleResources).filter((file) => [0, 1, 2].includes(file.fileType))
+    .map((file) => ({ id: String(file.fileType), label: `BLE · 固件 0x${file.fileType.toString(16).padStart(2, "0")} · ${file.name}`,
+      md5: file.md5, size: file.size, version: file.expectedVersion }));
+  return [];
+});
 const generatedCaseDraftManager = createGeneratedCaseDraftManager({ getTransport: () => state.protocol });
 let bleCaseManager = null;
 fields.subtitle.textContent = "";
