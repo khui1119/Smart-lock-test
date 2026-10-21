@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 import zipfile
 import zlib
@@ -41,6 +40,10 @@ def _docx_text(content: bytes) -> str:
             if len(xml) > _MAX_DOCX_XML_BYTES:
                 raise ValueError("DOCX 文档 XML 超过安全上限")
             root = ET.fromstring(xml)
+            styles = {}
+            if "word/styles.xml" in archive.namelist():
+                style_root = ET.fromstring(archive.read("word/styles.xml"))
+                styles = {s.get(_WORD_NS + "styleId"): s for s in style_root.findall(_WORD_NS + "style")}
     except (zipfile.BadZipFile, zipfile.LargeZipFile, ET.ParseError, OSError, RuntimeError,
             EOFError, NotImplementedError, zlib.error) as exc:
         raise ValueError("DOCX 文件损坏或格式无效") from exc
@@ -62,17 +65,31 @@ def _docx_text(content: bytes) -> str:
             return None
         style = properties.find(_WORD_NS + "pStyle")
         value = style.attrib.get(_WORD_NS + "val", "") if style is not None else ""
-        match = re.fullmatch(r"(?i)(?:heading|标题)\s*([1-6])", value)
-        if match:
-            return int(match.group(1))
-        outline = properties.find(_WORD_NS + "outlineLvl")
-        if outline is not None:
-            try:
-                level = int(outline.attrib[_WORD_NS + "val"])
-                if 0 <= level <= 5:
-                    return level + 1
-            except (KeyError, ValueError):
-                pass
+        visited = set()
+        while properties is not None:
+            outline = properties.find(_WORD_NS + "outlineLvl")
+            if outline is not None:
+                try:
+                    level = int(outline.attrib[_WORD_NS + "val"])
+                    return level + 1 if 0 <= level <= 5 else None
+                except (KeyError, ValueError):
+                    return None
+            match = re.fullmatch(r"(?i)(?:heading|标题)\s*([1-6])", value)
+            if match:
+                return int(match.group(1))
+            if value in visited or value not in styles:
+                break
+            visited.add(value)
+            definition = styles[value]
+            name = definition.find(_WORD_NS + "name")
+            match = re.fullmatch(r"(?i)(?:heading|标题)\s*([1-6])", name.get(_WORD_NS + "val", "") if name is not None else "")
+            if match:
+                return int(match[1])
+            properties = definition.find(_WORD_NS + "pPr")
+            if properties is None:
+                properties = ET.Element(_WORD_NS + "pPr")
+            base = definition.find(_WORD_NS + "basedOn")
+            value = base.get(_WORD_NS + "val", "") if base is not None else ""
         return None
 
     body = root.find(_WORD_NS + "body")
@@ -90,56 +107,35 @@ def _docx_text(content: bytes) -> str:
             for row in child.findall(_WORD_NS + "tr"):
                 cells = []
                 for cell in row.findall(_WORD_NS + "tc"):
-                    value = " / ".join(filter(None, (paragraph(p) for p in cell.findall(_WORD_NS + "p"))))
-                    cells.append(re.sub(r"\s+", " ", value).strip())
+                    value = "\n".join(filter(None, (paragraph(p) for p in cell.iter(_WORD_NS + "p"))))
+                    cells.append(value)
                 if any(cells):
                     rows.append(cells)
             columns = len(rows[0]) if rows else 0
-            markdown_table = (len(rows) > 1 and columns > 1
-                              and all(len(row) == columns for row in rows)
-                              and all("|" not in cell for row in rows for cell in row)
-                              and all(cell for cell in rows[0]))
+            # Layout tables containing messages must keep paragraph boundaries.
+            message_table = any(re.search(r'(?m)^\s*[\[{]', cell) for row in rows for cell in row)
+            markdown_table = len(rows) > 1 and columns > 1 and not message_table
             if markdown_table:
+                rows = [[re.sub(r"\s+", " ", cell).replace("|", r"\|") for cell in row] for row in rows]
+                rows = [row + [""] * max(0, columns - len(row)) for row in rows]
                 output.append("| " + " | ".join(rows[0]) + " |")
                 output.append("| " + " | ".join("---" for _ in range(columns)) + " |")
                 output.extend("| " + " | ".join(row) + " |" for row in rows[1:])
             else:
-                output.extend(" | ".join(row) for row in rows)
+                if message_table or any("topic" in cell.lower() for row in rows for cell in row):
+                    output.extend(cell for row in rows for cell in row if cell)
+                else:
+                    output.extend(" | ".join(row) for row in rows)
             if rows:
                 output.append("")
 
-    # Word stores many JSON examples as styled paragraphs instead of code fences.
-    # Only fence sequences that the standard JSON decoder confirms are complete objects.
-    marked = []
-    index = 0
-    decoder = json.JSONDecoder()
-    while index < len(output):
-        if not output[index].lstrip().startswith("{"):
-            marked.append(output[index])
-            index += 1
-            continue
-        parts = []
-        found = False
-        for end_index in range(index, min(index + 200, len(output))):
-            line = output[end_index]
-            if end_index > index and (line.startswith("#") or line.startswith("|")
-                                      or line.startswith("```")):
-                break
-            parts.append(line)
-            candidate = "\n".join(parts)
-            try:
-                value, consumed = decoder.raw_decode(candidate)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(value, dict) and not candidate[consumed:].strip():
-                marked.extend(("```json", candidate, "```"))
-                index = end_index + 1
-                found = True
-                break
-        if not found:
-            marked.append(output[index])
-            index += 1
-    text = "\n".join(marked)
+    # Fence entire messages, including invalid ones; never turn an inner data
+    # object from a broken example into a complete request.
+    from automation.protocol_document_structure import message_blocks
+    text = "\n".join(output)
+    for block in reversed(message_blocks(text)):
+        if not block["fenced"]:
+            text = text[:block["start"]] + "```json\n" + block["raw"] + "\n```" + text[block["end"]:]
     if len(text.encode("utf-8")) > _MAX_DOCX_TEXT_BYTES:
         raise ValueError("DOCX 提取文本超过 2 MiB")
     if not text.strip():
@@ -152,53 +148,9 @@ def _source(filename: str) -> str:
 
 
 def _json_blocks(text: str) -> list[dict[str, Any]]:
-    """Return complete JSON objects from fenced blocks with line and heading context."""
-    blocks: list[dict[str, Any]] = []
-    heading = ""
-    lines = text.splitlines()
-    in_fence = False
-    fence_start = 0
-    buffer: list[str] = []
-    for number, line in enumerate(lines, 1):
-        if not in_fence:
-            match = re.match(r"^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$", line)
-            if match:
-                heading = match.group(2).strip()
-            if re.match(r"^\s*```", line):
-                in_fence, fence_start, buffer = True, number, []
-        else:
-            if re.match(r"^\s*```", line):
-                in_fence = False
-                raw = "\n".join(buffer)
-                # Preserve offsets while removing full-line JSONC comments.
-                cleaned = re.sub(r"(?m)^([ \t]*)//[^\r\n]*", lambda m: " " * len(m.group(0)), raw)
-                cleaned = re.sub(r"\{[ \t]*\.\.\.[ \t]*\}", "{}", cleaned)
-                cleaned = re.sub(r",[ \t]*\.\.\.[ \t]*", "", cleaned)
-                cleaned = re.sub(r"\.\.\.[ \t]*,", "", cleaned)
-                cleaned = re.sub(r",[ \t]*([}\]])", r"\1", cleaned)
-                decoder = json.JSONDecoder()
-                cursor = 0
-                while cursor < len(cleaned):
-                    nonspace = re.search(r"\S", cleaned[cursor:])
-                    if nonspace is None:
-                        break
-                    cursor += nonspace.start()
-                    start = cleaned.find("{", cursor)
-                    if start < 0:
-                        break
-                    try:
-                        value, end = decoder.raw_decode(cleaned, start)
-                    except json.JSONDecodeError:
-                        cursor = start + 1
-                        continue
-                    if isinstance(value, dict) and value:
-                        line = fence_start + 1 + raw.count("\n", 0, start)
-                        blocks.append({"value": value, "line": line, "heading": heading,
-                                       "raw": raw, "objectRaw": raw[start:end]})
-                    cursor = end
-            else:
-                buffer.append(line)
-    return blocks
+    """Return complete objects using the same message boundaries as all import paths."""
+    from automation.protocol_document_structure import message_blocks
+    return [block for block in message_blocks(text) if isinstance(block["value"], dict) and block["value"]]
 
 
 def _schema(properties: dict[str, Any], required: list[str] | None = None) -> dict[str, Any]:
@@ -213,7 +165,7 @@ def _line_source(source: str, line: int) -> str:
 
 
 def _split_table_row(line: str) -> list[str]:
-    return [cell.strip() for cell in line.strip().strip("|").split("|")]
+    return [cell.strip().replace(r"\|", "|") for cell in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
 
 
 def _markdown_tables(lines: list[str]) -> list[dict[str, Any]]:
@@ -280,9 +232,9 @@ def _column(headers: list[str], pattern: str) -> int | None:
 
 
 def _bool_required(value: str) -> bool | None:
-    if value.strip() in {"是", "必填", "必须", "required"}:
+    if value.strip().lower() in {"是", "必填", "必须", "必传", "required", "y", "yes", "true"}:
         return True
-    if value.strip() in {"否", "非必填", "可选", "optional"}:
+    if value.strip().lower() in {"否", "非必填", "可选", "optional", "n", "no", "false"}:
         return False
     return None
 
@@ -454,8 +406,10 @@ def extract_protocol_document(source_reference: str, text: str | bytes) -> dict[
     elif suffix == ".docx":
         raise ValueError("DOCX 文档内容无效；请使用 .docx 文件导入")
     if not isinstance(text, str) or "MQTT" not in text[:500].upper():
-        raise ValueError("首版只支持含 MQTT 标识的 Markdown 协议文档")
+        raise ValueError("请导入正文包含 MQTT 标识的协议文档（Markdown、TXT、DOCX 或在线文档）")
     from automation.protocol_interface_import import extract_interfaces
+    from automation.protocol_document_structure import normalize_headings
+    text = normalize_headings(text)
     structured = extract_interfaces(source, text)
     if structured is not None:
         if preview is not None:

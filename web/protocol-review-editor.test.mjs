@@ -327,3 +327,14 @@ test("real document conflict remains highlighted after missing fields are filled
   f.byId("protocolAdditionalEvidence").value = JSON.stringify({ conflict: { status: "confirmed", conflictDetails: "query Topic 存在冲突" } });
   root.onclick(); assert.equal(group.dataset.reviewState, "");
 });
+
+
+test("invalid imported JSON remains visible and editable without changing source evidence", () => {
+  const original = { value: null, raw: '{"data":1 "other":2}', error: 'JSON 第 1 行第 11 列：缺少逗号', source: 'doc:10' };
+  const f = fixture([{ id: "query", documentExamples: { request: [original], response: [{ value: { code: "OK" } }] } }]);
+  const input = all(f.byId("protocolFeaturesForm")).find(node => node.tagName === "TEXTAREA");
+  assert.equal(input.value, original.raw); assert.ok(input.error); assert.equal(input.dataset.reviewState, 'conflict');
+  input.value = '{"data":1,"other":2}'; input.listeners.input();
+  assert.equal(input.error, ''); assert.deepEqual(f.read("protocolExamples")[0].request, { data: 1, other: 2 });
+  assert.deepEqual(f.read("protocolFeatures")[0].documentExamples.request[0], original);
+});

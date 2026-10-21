@@ -45,7 +45,7 @@ def normalize_response_branches(fields, evidence, examples):
         if len(meanings) != len(codes):
             continue
         if any(any(key in request and key in value and request[key] != value[key]
-                   for key in ("cmd", "uuid", "serialNo")) for value in values):
+                   for key in ("cmd", "uuid", "deviceSn", "serialNo")) for value in values):
             continue
         operations = feature.get("operationVariants", [])
         if len(operations) != 1:

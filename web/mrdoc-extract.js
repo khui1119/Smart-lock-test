@@ -16,6 +16,12 @@
       return '\n\n```json\n' + code.textContent.trim() + '\n```\n\n';
     }
     if (tag === 'table') {
+      // Some exports use tables for request/response layout, including multiline JSON.
+      // Flatten those cells in reading order, without collapsing message lines.
+      const cells = [...node.querySelectorAll('tr')].flatMap(row => [...row.children].filter(cell => ['TH', 'TD'].includes(cell.tagName)));
+      if (cells.some(cell => cell.querySelector('pre') || /^\s*[{[]/m.test(cell.textContent))) {
+        return '\n\n' + cells.map(cell => [...cell.childNodes].map(text).join('').trim()).join('\n\n') + '\n\n';
+      }
       const rows = [...node.querySelectorAll('tr')].map(row =>
         [...row.children].filter(cell => ['TH', 'TD'].includes(cell.tagName))
           .map(cell => [...cell.childNodes].map(text).join('').trim().replace(/\|/g, '\\|').replace(/\s+/g, ' ')));

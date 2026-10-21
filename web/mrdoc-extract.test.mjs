@@ -46,3 +46,14 @@ test('login and error pages never become protocol content', () => {
   assert.match(extract(null).error, /未找到协议正文/);
   assert.match(extract(element('div')).error, /未找到协议正文/);
 });
+
+
+test('layout table messages retain JSON lines and request/reply labels', () => {
+  const root = element('div', [element('h2', ['指令查询']), element('table', [
+    element('tr', [element('td', ['请求示例']), element('td', [element('p', ['{']), element('p', ['"x":1']), element('p', ['}'])])]),
+    element('tr', [element('td', ['返回示例']), element('td', [element('pre', [element('code', ['{\n"code":"OK"\n}'])])])]),
+  ])]);
+  const result = extract(root);
+  assert.match(result.documentText, /请求示例[\s\S]*\{\n+"x":1\n+\}/);
+  assert.match(result.documentText, /返回示例[\s\S]*```json\n\{\n"code":"OK"\n\}\n```/);
+});

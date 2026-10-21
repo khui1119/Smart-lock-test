@@ -7,16 +7,21 @@ function control(root, label, value, change) {
 }
 function action(root, label, run) { const button = node('button', label); button.type = 'button'; button.addEventListener('click', run); root.append(button); }
 
-function message(root, value, change, title) {
+function message(root, value, change, title, original) {
   const raw = node('textarea');
   raw.rows = 16;
   raw.spellcheck = false;
-  raw.value = value == null ? '' : JSON.stringify(value, null, 2);
+  raw.value = value == null ? original?.raw || '' : JSON.stringify(value, null, 2);
   raw.placeholder = '待补充：请填写文档中的完整 JSON 报文';
   raw.setAttribute('aria-label', `${title} JSON`);
   raw.dataset.reviewState = value == null ? 'pending' : '';
   const missing = node('p', '待补充：请填写完整 JSON 报文'); missing.className = 'protocol-pending-note'; missing.hidden = value != null;
   const error = node('p'); error.className = 'protocol-form-error'; error.setAttribute('role', 'alert');
+  if (value == null && original?.raw) {
+    const hint = '原文 JSON 有误，请直接修改下方内容。' + (original.error || '');
+    raw.setCustomValidity(hint); raw.setAttribute('aria-invalid', 'true'); raw.dataset.reviewState = 'conflict';
+    missing.hidden = true; error.textContent = hint;
+  }
   raw.addEventListener('input', () => {
     try {
       const next = raw.value.trim() ? JSON.parse(raw.value) : null;
@@ -185,17 +190,18 @@ export function renderFunctionEditor({ byId, onChange }) {
         if (event && key === 'request') continue;
         const panel = node('section'); panel.append(node('h4', title)); columns.append(panel);
         const options = feature.documentExamples?.[key === 'request' ? 'request' : event ? 'request' : 'response'] || [];
+        let original = operation[key] == null ? options.find(item => item.raw) : null;
         if (options.length > 1 && !operation.responseCode) {
           const choice = node('select'), empty = node('option', '从文档示例选择对应内容'); empty.value = ''; choice.append(empty);
           options.forEach((item, number) => { const option = node('option', `示例 ${number + 1} · ${item.source || '原文'}`); option.value = String(number); choice.append(option); });
           choice.setAttribute('aria-label', `选择${title}`);
-          choice.addEventListener('change', () => { if (choice.value === '') return; operation[key] = structuredClone(options[Number(choice.value)].value); sync(operation); draw(); });
+          choice.addEventListener('change', () => { if (choice.value === '') return; original = options[Number(choice.value)]; operation[key] = structuredClone(original.value); sync(operation); draw(); });
           panel.append(choice);
         }
         const editor = node('div'); panel.append(editor);
         const draw = () => {
           editor.replaceChildren();
-          const json = message(editor, operation[key], next => { operation[key] = next; sync(operation); }, title);
+          const json = message(editor, operation[key], next => { operation[key] = next; sync(operation); }, title, original);
           const transport = byId('protocolTransport').value.toLowerCase();
           if (key === 'request' && ['mqtt', 'ble'].includes(transport)) renderUpgradeConfigReuse(editor, {
             transport, readRequest: json.read, writeRequest: json.write,

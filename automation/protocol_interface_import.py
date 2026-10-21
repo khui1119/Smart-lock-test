@@ -5,10 +5,11 @@ import re
 
 from automation.protocol_schema_evidence import common_field_schema
 from automation.protocol_response_branches import normalize_response_branches
+from automation.protocol_document_structure import topic_sections, message_blocks
 
 
 def extract_interfaces(source, text):
-    from automation.protocol_document_import import _markdown_tables, _json_blocks, _line_source, _bool_required
+    from automation.protocol_document_import import _markdown_tables, _line_source, _bool_required
 
     lines = text.splitlines()
     tables = _markdown_tables(lines)
@@ -17,7 +18,7 @@ def extract_interfaces(source, text):
     contexts = {}
     fenced = False
     for number, line in enumerate(lines, 1):
-        if line.lstrip().startswith("```"):
+        if line.lstrip().startswith(("```", "~~~")):
             fenced = not fenced
         match = None if fenced else re.match(r"^\s{0,3}(#{1,6})\s+(.+)$", line)
         if match:
@@ -47,6 +48,15 @@ def extract_interfaces(source, text):
         end = next((n for n, depth, _ in headings if n > start and depth <= level), len(lines) + 1)
         sections.append({"id": attrs["接口标识"][0], "attrs": attrs, "start": start,
                          "end": end, "title": re.sub(r"^\d+(?:\.\d+)*\s+", "", title)})
+    inferred = topic_sections(lines, headings, contexts, sections)
+    # Retain the legacy shared-topic contract; topic-routed interfaces use the
+    # same editor contract as explicit interface tables.
+    from automation.protocol_document_import import _COMMAND
+    if inferred and not sections and all(_COMMAND.fullmatch(s["id"]) for s in inferred) and all(
+            not s["attrs"].get("请求 Topic", ("",))[0].endswith("/" + s["id"]) for s in inferred):
+        inferred = []
+    sections.extend(inferred)
+    sections.sort(key=lambda s: s["start"])
     if not sections:
         return None
 
@@ -59,6 +69,9 @@ def extract_interfaces(source, text):
         return next((s for s in sections if s["start"] <= number < s["end"]), None)
 
     def direction(number):
+        section = section_at(number)
+        if section and "directions" in section:
+            return section["directions"].get(number)
         titles = " / ".join(item[1] for item in contexts[number])
         if re.search(r"返回定义|响应定义|应答定义", titles):
             return "response"
@@ -69,38 +82,45 @@ def extract_interfaces(source, text):
     details = {"topicMode": "per_operation", "topics": {}, "requestParameters": [],
                "responseParameters": [], "resultCodes": []}
     for table in tables:
-        headers = [clean(h) for h in table["headers"]]
+        headers = [clean(h).lower() for h in table["headers"]]
         section = section_at(table["line"])
         scope = section["id"] if section else "common"
         def column(*names):
             return next((headers.index(name) for name in names if name in headers), None)
-        code_col, meaning_col = column("code", "代码"), column("信息", "含义", "说明")
-        name_col, type_col = column("字段路径", "字段", "参数名", "字段名"), column("类型")
+        code_col, meaning_col = column("code", "代码", "结果码", "错误码", "状态码"), column("信息", "含义", "msg", "message", "说明", "描述")
+        name_col, type_col = column("字段路径", "字段", "参数名", "字段名", "parameter", "field", "name"), column("类型", "type")
         for row in table["rows"]:
             cells, src = row["cells"], citation(row["line"])
             if code_col is not None and meaning_col is not None:
                 code = clean(cells[code_col])
-                if re.fullmatch(r"[0-9]+", code):
+                if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", code):
                     details["resultCodes"].append({"scope": scope, "code": code,
                                                    "meaning": cells[meaning_col], "source": src})
             if name_col is None or type_col is None:
                 continue
             for side in ("request", "response"):
-                required_col = column("请求" if side == "request" else "返回") if not section else column("必填", "必须")
+                required_col = column("请求" if side == "request" else "返回") if not section else column("必填", "必须", "必传", "required")
                 if section and direction(table["line"]) != side:
                     continue
                 if not section and required_col is None:
-                    continue
+                    # A common envelope table may use one required column for both sides.
+                    if not inferred or not any(re.search(r"概述|通用|公共|规范|common|overview", h[1], re.I) for h in contexts[table["line"]]):
+                        continue
+                    required_col = column("必填", "必须", "必传", "required")
+                    if clean(cells[name_col]).lower() == "code" and side == "request":
+                        continue
                 required_text = clean(cells[required_col]) if required_col is not None else ""
                 if required_text in {"—", "-", "无"}:
                     continue
-                desc_col = column("说明", "描述")
+                desc_col = column("说明", "描述", "description")
+                value_type = clean(cells[type_col]).lower()
+                value_type = {"int": "integer", "long": "integer", "float": "number", "double": "number", "bool": "boolean"}.get(value_type, value_type)
                 details[side + "Parameters"].append({"scope": scope, "name": clean(cells[name_col]),
-                    "type": clean(cells[type_col]), "required": _bool_required(required_text),
+                    "type": value_type, "required": _bool_required(required_text),
                     "description": cells[desc_col] if desc_col is not None else "", "source": src})
 
     features, examples = [], []
-    blocks = _json_blocks(text)
+    blocks = message_blocks(text)
     seen = set()
     for section in sections:
         ident, attrs = section["id"], section["attrs"]
@@ -113,6 +133,8 @@ def extract_interfaces(source, text):
             issue(ident + " 的接口方向待确认", section["start"])
         feature = {"id": ident, "label": section["title"], "command": ident,
                    "source": citation(section["start"]), "interfaceType": kind, "operationVariants": []}
+        for message, number in section.get("conflicts", []):
+            issue(ident + " 的" + message, number, "conflict")
         topics = {}
         for side, label in (("request", "请求 Topic"), ("response", "返回 Topic")):
             value, number = attrs.get(label, ("", section["start"]))
@@ -144,36 +166,47 @@ def extract_interfaces(source, text):
         for side in ("request", "response"):
             if topics[side] and not selected[side]:
                 issue(ident + " 缺少完整" + ("发送" if side == "request" else "返回") + " JSON 示例", section["start"])
-        codes = [row for row in details["resultCodes"] if row["scope"] in {"common", ident}]
+        own_codes = [row for row in details["resultCodes"] if row["scope"] == ident]
+        codes = own_codes + [row for row in details["resultCodes"] if row["scope"] == "common"
+                            and row["code"] not in {r["code"] for r in own_codes}]
         feature["resultCodes"] = codes
         # Multiple responses can describe success, partial failure, etc. Keep all
         # original blocks as evidence; do not guess which pairs with which input.
-        feature["documentExamples"] = {side: [{"value": b["value"], "source": citation(b["line"])}
+        feature["documentExamples"] = {side: [{"value": b["value"], "source": citation(b["line"]),
+                                                **({"raw": b["raw"], "error": b["error"]} if b["error"] else {})}
                                                for b in selected[side]] for side in selected}
-        if len(selected["request"]) == 1 and len(selected["response"]) == 1 and all(topics.values()):
+        invalid = [b for side in selected.values() for b in side if b["error"] or "..." in b["objectRaw"] or "…" in b["objectRaw"]]
+        for block in invalid:
+            issue(ident + " 原文示例不完整或 JSON 格式有误，已保留原文供修改：" + (block["error"] or "含省略内容"), block["line"])
+        valid = {side: [b for b in selected[side] if b not in invalid] for side in selected}
+        single_pair = not invalid and len(selected["request"]) == 1 and len(selected["response"]) == 1
+        if single_pair:
+            request, response = selected["request"][0]["value"], selected["response"][0]["value"]
+            if isinstance(request, dict) and isinstance(response, dict) and any(
+                    key in request and key in response and request[key] != response[key]
+                    for key in ("serialNo", "uuid", "deviceSn", "cmd")):
+                issue(ident + " 的发送与返回关联字段不一致，请核对是否属于同一组示例", section["start"], "conflict")
+                single_pair = False
+        if single_pair and all(topics.values()):
             req, reply = selected["request"][0], selected["response"][0]
-            if "..." not in req["objectRaw"] + reply["objectRaw"]:
-                operation = {"id": ident, "label": section["title"], "request": req["value"],
-                    "expectedResponse": reply["value"], "requestTopic": topics["request"],
-                    "responseTopic": topics["response"], "resultCodes": codes}
-                if kind == "指令":
-                    feature["operationVariants"].append(operation)
-                # Events are inbound; they must not become outbound test commands.
-                if kind == "指令":
-                    examples.append({**operation, "featureId": ident, "title": section["title"],
-                        "expectedStatus": "unknown", "source": citation(req["line"]) + " / " + citation(reply["line"]),
-                        "executable": False})
-            else:
-                issue(ident + " 示例含省略内容，完整报文待确认", req["line"])
-        elif kind == "指令":
+            operation = {"id": ident, "label": section["title"], "request": req["value"],
+                "expectedResponse": reply["value"], "requestTopic": topics["request"],
+                "responseTopic": topics["response"], "resultCodes": codes}
+            # Events are inbound; they must not become outbound test commands.
+            if kind == "指令":
+                feature["operationVariants"].append(operation)
+                examples.append({**operation, "featureId": ident, "title": section["title"],
+                    "expectedStatus": "unknown", "source": citation(req["line"]) + " / " + citation(reply["line"]),
+                    "executable": False})
+        elif kind == "指令" and (len(selected["request"]) > 1 or len(selected["response"]) > 1):
             issue(ident + " 的多组发送/返回示例需人工配对", section["start"])
         if kind == "主动上报":
-            for index, block in enumerate(selected["request"], 1):
+            for index, block in enumerate(valid["request"], 1):
                 feature["operationVariants"].append({"id": f"{ident}.{index}", "label": section["title"],
                     "request": None, "expectedResponse": block["value"], "requestTopic": "",
                     "responseTopic": topics["request"], "pendingFields": ["事件监听及 ACK 规则需复核"]})
         elif not feature["operationVariants"]:
-            for index, block in enumerate(selected["request"], 1):
+            for index, block in enumerate(valid["request"], 1):
                 feature["operationVariants"].append({"id": f"{ident}.{index}", "label": section["title"],
                     "request": block["value"], "expectedResponse": None, "requestTopic": topics["request"],
                     "responseTopic": topics["response"], "pendingFields": ["完整请求及对应返回示例需复核"]})
