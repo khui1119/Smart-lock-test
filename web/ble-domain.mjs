@@ -194,15 +194,20 @@ export function judgeBleCalibration(caseId, payload) {
   return { passed, code: payload?.status || "", message: passed ? "开关锁校准成功" : "开关锁校准失败或缺少 0400 校准确认" };
 }
 
-// User-confirmed extended replies: 02 00 for bound, all zeros for unbound.
-export function bleAppBindingState(binding) {
-  if (!binding) return "";
+// Firmware TLV 05: flags (bit 0 APP, bit 1 device), link status, SN[6], MAC[6].
+export function bleBindingStates(binding) {
+  if (!binding) return null;
   const value = String(binding.valueHex || "").replace(/\s/g, "").toUpperCase();
-  if (!/^(?:[0-9A-F]{2})+$/.test(value)) return "";
+  if (!/^(?:[0-9A-F]{2})+$/.test(value)) return null;
   const length = value.length / 2;
-  if (binding.length !== undefined && Number(binding.length) !== length) return "";
-  if (length === 1 && ["00", "01"].includes(value)) return value;
-  if (length === 14 && value === "00".repeat(14)) return "00";
-  if (length === 14 && value.startsWith("0200")) return "01";
-  return "";
+  if (binding.length !== undefined && Number(binding.length) !== length) return null;
+  if (length === 1 && ["00", "01"].includes(value)) return { app: value, device: "" };
+  if (length !== 14) return null;
+  const flags = parseInt(value.slice(0, 2), 16);
+  if (flags & ~3) return null;
+  return { app: flags & 1 ? "01" : "00", device: flags & 2 ? "01" : "00" };
+}
+
+export function bleAppBindingState(binding) {
+  return bleBindingStates(binding)?.app || "";
 }

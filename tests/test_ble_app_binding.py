@@ -22,7 +22,7 @@ SAMPLES = {
 }
 BOUND = bytes.fromhex('55AA0F000B000000300100030005010107CB')
 # Synthetic binding details; no real device identifiers.
-EXTENDED_BOUND = ble.build_response(0x0F, 0, ble.OUTER_P3_TRANSPARENT +
+EXTENDED_DEVICE_BOUND = ble.build_response(0x0F, 0, ble.OUTER_P3_TRANSPARENT +
     ble.build_response(0x01, 0, bytes.fromhex('050E0200') + b'ABC123' + bytes.fromhex('AABBCCDDEEFF'), b''))
 EXTENDED_UNBOUND = ble.build_response(0x0F, 0, ble.OUTER_P3_TRANSPARENT +
     ble.build_response(0x01, 0, bytes.fromhex('050E') + bytes(14), b''))
@@ -108,7 +108,7 @@ def test_collected_short_reply_retains_full_raw_evidence():
 def test_binding_query_and_echo_verdicts_cover_full_frontend_path():
     import json
     from test_ble_empty_query_results import run_judgement
-    payloads = [ble.parse_outer_response(raw).as_dict() for raw in (BOUND, UNBOUND, EXTENDED_BOUND, EXTENDED_UNBOUND)]
+    payloads = [ble.parse_outer_response(raw).as_dict() for raw in (BOUND, UNBOUND, EXTENDED_DEVICE_BOUND, EXTENDED_UNBOUND)]
     results = run_judgement('(() => {' + f'const payloads={json.dumps(payloads)};' + """
       const query={command:'0x01',dataHex:'0500'};
       const item={id:'devInfo.queryBindStatus',cmd:'0x01',matchData:'0500'};
@@ -121,8 +121,8 @@ def test_binding_query_and_echo_verdicts_cover_full_frontend_path():
       });})()""")
     for i, verdicts in enumerate(results):
         assert verdicts['reply']['passed'] and verdicts['data']['passed']
-        assert verdicts['bound']['passed'] is (i in (0, 2))
-        assert verdicts['unbound']['passed'] is (i in (1, 3))
+        assert verdicts['bound']['passed'] is (i == 0)
+        assert verdicts['unbound']['passed'] is (i != 0)
     assert not results[1]['unrelated']['passed']
     for request_hex, reply_hex in SAMPLES.values():
         payload = ble.parse_outer_response(reply_hex).as_dict()
@@ -157,20 +157,59 @@ def test_app_bindings_use_state_readback_but_device_bindings_do_not():
 def test_extended_binding_business_text_and_invalid_shapes():
     import json
     from test_ble_empty_query_results import run_judgement
-    assert ble.decode_ble_tlv_business_text(1, 5, bytes.fromhex('0200') + b'ABC123' + bytes.fromhex('AABBCCDDEEFF')) == '绑定状态：已绑定（扩展绑定信息）'
-    assert ble.decode_ble_tlv_business_text(1, 5, bytes(14)) == '绑定状态：未绑定（扩展绑定信息）'
+    assert ble.decode_ble_tlv_business_text(1, 5, bytes.fromhex('0200') + b'ABC123' + bytes.fromhex('AABBCCDDEEFF')) == 'APP 未绑定；设备已绑定'
+    assert ble.decode_ble_tlv_business_text(1, 5, bytes(14)) == 'APP 未绑定；设备未绑定'
     valid = '0200' + '41' * 12
     invalid = [
         {'length':14,'valueHex':'00'*13},
         {'length':14,'valueHex':'00'*15},
         {'length':13,'valueHex':'00'*14},
-        {'length':14,'valueHex':'00'*13+'01'},
         {'length':14,'valueHex':valid[:-2]},
         {'length':14,'valueHex':valid+'00'},
         {'length':13,'valueHex':valid},
-        {'length':14,'valueHex':'0300'+valid[4:]},
-        {'length':14,'valueHex':'0201'+valid[4:]},
+        {'length':14,'valueHex':'0400'+valid[4:]},
         {'length':14,'valueHex':valid[:-2]+'ZZ'},
     ]
     verdicts = run_judgement(f'{json.dumps(invalid)}.map(binding=>judgeResult({{ok:true,received:[{{payload:{{command:"0x01",status:"0x00",tlv:[{{tag:"0x05",...binding}}]}}}}]}},{{command:"0x01",dataHex:"0500"}},"0x00"))')
     assert all(not verdict['passed'] for verdict in verdicts)
+
+
+@pytest.mark.parametrize('flags', range(4))
+@pytest.mark.parametrize('link', (0, 1))
+def test_binding_flags_are_independent_in_query_and_app_readback(flags, link):
+    import json
+    from test_ble_empty_query_results import run_judgement
+    raw = bytes([flags, link]) + b'ABC123' + bytes.fromhex('AABBCCDDEEFF')
+    frame = ble.build_response(0x0F, 0, ble.OUTER_P3_TRANSPARENT +
+        ble.build_response(0x01, 0, bytes.fromhex('050E') + raw, b''))
+    payload = ble.parse_outer_response(frame).as_dict()
+    result = run_judgement('(() => {' + f'const payload={json.dumps(payload)};' + """
+      const result={ok:true,received:[{payload}]};
+      const query={command:'0x01',dataHex:'0500'};
+      return {
+        reply:judgeResult(result,query,'0x00'),
+        device:judgeBleCaseData({id:'devInfo.queryDeviceBindStatus'},{cmd:'0x01'},result),
+        states:bleBindingStates(payload.tlv[0]),
+        closures:['00','01'].map(valueHex=>judgeClosure([{kind:'appBindingState',label:'APP查询',expected:{valueHex,code:'0x00'},request:{cmd:'0x01'},built:{payload:query},result}]))
+      };})()""")
+    assert result['reply']['passed']
+    assert result['device']['passed']
+    assert result['states'] == {'app':'01' if flags & 1 else '00', 'device':'01' if flags & 2 else '00'}
+    assert result['device']['message'] == ('设备已绑定' if flags & 2 else '设备未绑定')
+    assert [v['passed'] for v in result['closures']] == [not bool(flags & 1), bool(flags & 1)]
+    assert ble.decode_ble_tlv_business_text(1, 5, raw) == ('APP 已绑定' if flags & 1 else 'APP 未绑定') + ('；设备已绑定' if flags & 2 else '；设备未绑定')
+
+
+def test_device_binding_query_catalog_and_missing_device_state():
+    import json
+    from test_ble_empty_query_results import run_judgement
+    case_id = 'devInfo.queryDeviceBindStatus'
+    assert BLE_PRESETS[case_id]['requiredCapabilities'] == ['device.binding.read']
+    assert BLE_PRESETS[case_id]['dataHex'] == '0500'
+    assert not BLE_PRESETS[case_id].get('dangerous')
+    assert case_id in {case['id'] for case in list_ble_cases()}
+    assert runtime.build_ble_message({'caseId':case_id,'ble':{'headerMode':'none'}})['payload']['dataHex'].replace(' ', '') == '0500'
+    for frame in (BOUND, UNBOUND):
+        payload = ble.parse_outer_response(frame).as_dict()
+        verdict = run_judgement(f'judgeBleCaseData({{id:"{case_id}"}},{{cmd:"0x01"}},{{ok:true,received:[{{payload:{json.dumps(payload)}}}]}})')
+        assert not verdict['passed']

@@ -26,6 +26,7 @@ import {
 import { resultCategory, resultCategoryLabel, resultDiagnosticText, summarizeResults, verdictFields, verdictStatus } from "./result-diagnostics.mjs";
 import { md5Bytes } from "./crypto.mjs";
 import {
+  bleBindingStates,
   bleAppBindingState,
   bleEmptyQueryMessage,
   bleProvisionReplyMeaning,
@@ -3744,7 +3745,9 @@ function judgeResult(result, sentPayload, expectedCode = "000000") {
       if (payload.command !== "0x01" || !bindingValue) {
         return { passed: false, resultCategory: "malformed-reply", code: status, message: bindingTlv ? "APP 绑定状态 TLV 05 长度或内容不符合已支持格式" : "APP 绑定状态回复缺少 TLV 05" };
       }
-      return { passed: true, code: status, message: bindingValue === "01" ? "APP 已绑定" : "APP 未绑定" };
+      const states = bleBindingStates(bindingTlv);
+      const message = `APP ${states.app === "01" ? "已绑定" : "未绑定"}`;
+      return { passed: true, code: status, message: states.device ? `${message}；设备${states.device === "01" ? "已绑定" : "未绑定"}` : message };
     }
     // APP 绑定/解绑（0x02）必须回显发送的数据区，防止仅凭 status=0x00 判定成功。
     if (command === "0x02" && /^01011[01]0206[0-9a-f]{12}$/i.test(sentDataHex) && normalizeBleStatus(status) === "0x00") {
@@ -3944,6 +3947,14 @@ function judgeBleCaseData(item, request, result) {
   if (request.allowInvalid) return { passed: true };
   const payload = firstBlePayload(result.received || [], request.cmd);
   if (!payload) return { passed: false, resultCategory: "malformed-reply", code: "", message: "BLE 成功回复缺少解析数据" };
+  if ((item?.id || request.caseId) === "devInfo.queryDeviceBindStatus") {
+    const reply = judgeResult(result, { command: "0x01", dataHex: "0500" }, "0x00");
+    if (!reply.passed) return reply;
+    const binding = (payload.tlv || []).find(entry => normalizeBleTag(entry.tag) === "0x05");
+    const actual = bleBindingStates(binding)?.device;
+    return actual ? { passed: true, code: payload.status, message: actual === "01" ? "设备已绑定" : "设备未绑定" }
+      : { passed: false, resultCategory: "malformed-reply", code: payload.status, message: "回复未提供设备绑定状态，需要完整的 14 字节绑定信息" };
+  }
   if (item?.id === "devInfo.queryBindStatus") {
     return judgeResult(result, { command: "0x01", dataHex: "0500" }, "0x00");
   }

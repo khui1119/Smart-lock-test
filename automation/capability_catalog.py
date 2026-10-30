@@ -350,6 +350,7 @@ def _ble_capabilities(case_id: str) -> list[str]:
         "devInfo.queryStatus": ["device.status.read"],
         "devInfo.queryVersion": ["firmware.main.version.read"],
         "devInfo.queryBindStatus": ["device.binding.read"],
+        "devInfo.queryDeviceBindStatus": ["device.binding.read"],
         "devInfo.queryLockStatus": ["lock.state.read"],
         "devInfo.queryMac": ["device.identity.read"],
         "devInfo.querySubVersion": ["firmware.subdevice1.version.read"],

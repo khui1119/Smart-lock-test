@@ -47,6 +47,7 @@ BLE_PRESETS: dict[str, dict[str, Any]] = {
     "devInfo.queryStatus": {"command": 0x01, "dataHex": "0100", "category": "设备信息", "title": "查询设备状态"},
     "devInfo.queryVersion": {"command": 0x01, "dataHex": "0200", "category": "设备信息", "title": "查询设备版本"},
     "devInfo.queryBindStatus": {"command": 0x01, "dataHex": "0500", "category": "APP 绑定", "title": "查询 APP 绑定状态"},
+    "devInfo.queryDeviceBindStatus": {"command": 0x01, "dataHex": "0500", "category": "设备绑定", "title": "查询设备绑定状态"},
     "devInfo.queryLockStatus": {"command": 0x01, "dataHex": "0600", "category": "设备信息", "title": "查询锁体状态"},
     "devInfo.queryMac": {"command": 0x01, "dataHex": "0700", "category": "设备信息", "title": "查询蓝牙 MAC"},
     "devInfo.querySubVersion": {"command": 0x01, "dataHex": "0800", "category": "设备信息", "title": "查询子设备版本"},
@@ -1104,6 +1105,7 @@ CASE_RUN_ORDER = {
 SUPPORTED_BLE_CASE_IDS = frozenset({
     "devInfo.queryStatus",
     "devInfo.queryBindStatus",
+    "devInfo.queryDeviceBindStatus",
     "devInfo.queryMac",
     "devInfo.queryVersion",
     "config.querySn",
