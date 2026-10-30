@@ -127,7 +127,7 @@ def extract_firmware_versions(records: list[dict[str, Any]]) -> dict[str, str]:
         received = record.get("received")
         if not isinstance(received, list):
             continue
-        for item in received:
+        for item in flatten_ble_report_messages(received):
             payload = item.get("payload") if isinstance(item, dict) else None
             if not isinstance(payload, dict):
                 continue

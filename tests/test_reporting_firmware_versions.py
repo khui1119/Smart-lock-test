@@ -230,3 +230,27 @@ def test_ble_non_version_query_does_not_fill_report_header():
         "subVersion1": "",
         "subVersion2": "",
     }
+
+
+def test_grouped_ble_version_replies_are_saved_and_rendered(tmp_path):
+    for model in ('001', '002', 'K004', '004_FP'):
+        record = {
+            'caseId': 'devInfo.queryVersion',
+            'profileEvidence': {'profile': {'modelId': model}},
+            'received': [{'阶段': '主请求回复', 'messages': [
+                {'messages': [{'payload': {
+                    'command': '0x01', 'status': '0x00',
+                    'tlv': [{'tag': '0x02', 'valueHex': b'BLE-test-v1'.hex()}],
+                }}]},
+                {'payload': {'command': '0x01', 'status': '0x01',
+                    'tlv': [{'tag': '0x02', 'valueText': 'failed-version'}]}},
+                {'payload': {'command': '0x07', 'status': '0x00',
+                    'tlv': [{'tag': '0x02', 'valueText': 'wrong-command'}]}},
+            ]}],
+        }
+        result = reporting.save_report({'protocol': 'ble', 'records': [record]}, tmp_path / model)
+        saved = json.loads(Path(result['json']).read_text(encoding='utf-8'))
+        assert saved['firmwareVersions'] == {'version': 'BLE-test-v1', 'subVersion1': '', 'subVersion2': ''}
+        label = reporting.firmware_version_labels(saved)['version']
+        assert f'- {label}：BLE-test-v1' in Path(result['markdown']).read_text(encoding='utf-8')
+        assert f'<span>{label}：BLE-test-v1</span>' in Path(result['html']).read_text(encoding='utf-8')
