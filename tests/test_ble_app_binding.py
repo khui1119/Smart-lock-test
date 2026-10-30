@@ -24,6 +24,8 @@ BOUND = bytes.fromhex('55AA0F000B000000300100030005010107CB')
 # Synthetic binding details; no real device identifiers.
 EXTENDED_BOUND = ble.build_response(0x0F, 0, ble.OUTER_P3_TRANSPARENT +
     ble.build_response(0x01, 0, bytes.fromhex('050E0200') + b'ABC123' + bytes.fromhex('AABBCCDDEEFF'), b''))
+EXTENDED_UNBOUND = ble.build_response(0x0F, 0, ble.OUTER_P3_TRANSPARENT +
+    ble.build_response(0x01, 0, bytes.fromhex('050E') + bytes(14), b''))
 UNBOUND = bytes.fromhex('55AA0F0700000030FF0000FFC7')
 
 
@@ -106,7 +108,7 @@ def test_collected_short_reply_retains_full_raw_evidence():
 def test_binding_query_and_echo_verdicts_cover_full_frontend_path():
     import json
     from test_ble_empty_query_results import run_judgement
-    payloads = [ble.parse_outer_response(raw).as_dict() for raw in (BOUND, UNBOUND, EXTENDED_BOUND)]
+    payloads = [ble.parse_outer_response(raw).as_dict() for raw in (BOUND, UNBOUND, EXTENDED_BOUND, EXTENDED_UNBOUND)]
     results = run_judgement('(() => {' + f'const payloads={json.dumps(payloads)};' + """
       const query={command:'0x01',dataHex:'0500'};
       const item={id:'devInfo.queryBindStatus',cmd:'0x01',matchData:'0500'};
@@ -119,8 +121,8 @@ def test_binding_query_and_echo_verdicts_cover_full_frontend_path():
       });})()""")
     for i, verdicts in enumerate(results):
         assert verdicts['reply']['passed'] and verdicts['data']['passed']
-        assert verdicts['bound']['passed'] is (i != 1)
-        assert verdicts['unbound']['passed'] is (i == 1)
+        assert verdicts['bound']['passed'] is (i in (0, 2))
+        assert verdicts['unbound']['passed'] is (i in (1, 3))
     assert not results[1]['unrelated']['passed']
     for request_hex, reply_hex in SAMPLES.values():
         payload = ble.parse_outer_response(reply_hex).as_dict()
@@ -156,8 +158,13 @@ def test_extended_binding_business_text_and_invalid_shapes():
     import json
     from test_ble_empty_query_results import run_judgement
     assert ble.decode_ble_tlv_business_text(1, 5, bytes.fromhex('0200') + b'ABC123' + bytes.fromhex('AABBCCDDEEFF')) == '绑定状态：已绑定（扩展绑定信息）'
+    assert ble.decode_ble_tlv_business_text(1, 5, bytes(14)) == '绑定状态：未绑定（扩展绑定信息）'
     valid = '0200' + '41' * 12
     invalid = [
+        {'length':14,'valueHex':'00'*13},
+        {'length':14,'valueHex':'00'*15},
+        {'length':13,'valueHex':'00'*14},
+        {'length':14,'valueHex':'00'*13+'01'},
         {'length':14,'valueHex':valid[:-2]},
         {'length':14,'valueHex':valid+'00'},
         {'length':13,'valueHex':valid},

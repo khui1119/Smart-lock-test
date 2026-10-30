@@ -323,6 +323,8 @@ def _decode_device_info_tlv(tag: int, raw: bytes) -> str:
     if tag == 0x05:
         if raw in (b"\x00", b"\x01"):
             return f"绑定状态：{'已绑定' if raw[0] else '未绑定'}"
+        if raw == bytes(14):
+            return "绑定状态：未绑定（扩展绑定信息）"
         if len(raw) == 14 and raw.startswith(b"\x02\x00"):
             return "绑定状态：已绑定（扩展绑定信息）"
     if tag == 0x06 and len(raw) == 1:

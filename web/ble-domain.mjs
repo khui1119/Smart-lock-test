@@ -194,7 +194,7 @@ export function judgeBleCalibration(caseId, payload) {
   return { passed, code: payload?.status || "", message: passed ? "开关锁校准成功" : "开关锁校准失败或缺少 0400 校准确认" };
 }
 
-// The 14-byte 02 00 form is a user-confirmed bound-device reply.
+// User-confirmed extended replies: 02 00 for bound, all zeros for unbound.
 export function bleAppBindingState(binding) {
   if (!binding) return "";
   const value = String(binding.valueHex || "").replace(/\s/g, "").toUpperCase();
@@ -202,6 +202,7 @@ export function bleAppBindingState(binding) {
   const length = value.length / 2;
   if (binding.length !== undefined && Number(binding.length) !== length) return "";
   if (length === 1 && ["00", "01"].includes(value)) return value;
+  if (length === 14 && value === "00".repeat(14)) return "00";
   if (length === 14 && value.startsWith("0200")) return "01";
   return "";
 }
