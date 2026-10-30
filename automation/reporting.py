@@ -8,7 +8,7 @@ from typing import Any
 
 import ble_protocol
 import mqtt_protocol as protocol
-from automation.ble_profiles import ble_firmware_target
+from automation.ble_profiles import ble_firmware_target, normalize_ble_device_id
 from automation.runtime_paths import data_path
 from automation.result_diagnostics import (
     RESULT_CATEGORIES, category_summary_text, result_category,
@@ -67,6 +67,8 @@ def firmware_version_labels(report: dict[str, Any]) -> dict[str, str]:
         target = ble_firmware_target(resource_type, model_id)
         if target:
             defaults[field] = f"{target.label}版本"
+    if normalize_ble_device_id(model_id) == "004_FP":
+        return {"version": defaults["version"]}
     return defaults
 
 
@@ -222,9 +224,7 @@ def render_markdown_report(report: dict[str, Any]) -> str:
         "",
         f"- 生成时间：{report.get('generatedAt', '')}",
         f"- 测试方案：{report_suite or 'MQTT 协议自动化'}",
-        f"- {firmware_labels['version']}：{displayed_firmware_version(firmware_versions['version'])}",
-        f"- {firmware_labels['subVersion1']}：{displayed_firmware_version(firmware_versions['subVersion1'])}",
-        f"- {firmware_labels['subVersion2']}：{displayed_firmware_version(firmware_versions['subVersion2'])}",
+        *[f"- {label}：{displayed_firmware_version(firmware_versions[field])}" for field, label in firmware_labels.items()],
         f"- 总用例数：{summary.get('total', len(records))}",
         f"- 成功：{summary.get('passed', 0)}",
         f"- 失败：{summary.get('failed', 0)}",
@@ -577,9 +577,7 @@ def render_html_report(report: dict[str, Any]) -> str:
     <section class="summary">
       <span>生成时间：{html_text(report.get('generatedAt', ''))}</span>
       <span>测试方案：{html_text(report_suite or 'MQTT 协议自动化')}</span>
-      <span>{html_text(firmware_labels['version'])}：{html_text(displayed_firmware_version(firmware_versions['version']))}</span>
-      <span>{html_text(firmware_labels['subVersion1'])}：{html_text(displayed_firmware_version(firmware_versions['subVersion1']))}</span>
-      <span>{html_text(firmware_labels['subVersion2'])}：{html_text(displayed_firmware_version(firmware_versions['subVersion2']))}</span>
+      {''.join(f"<span>{html_text(label)}：{html_text(displayed_firmware_version(firmware_versions[field]))}</span>" for field, label in firmware_labels.items())}
       <span>总用例数：{html_text(summary.get('total', len(records)))}</span>
       <span>成功：{html_text(summary.get('passed', 0))}</span>
       <span>失败：{html_text(summary.get('failed', 0))}</span>
@@ -675,9 +673,7 @@ def render_ble_html_report(report: dict[str, Any]) -> str:
     <section class="summary">
       <span>生成时间：{html_text(report.get('generatedAt', ''))}</span>
       <span>测试方案：{html_text(report.get('suite', 'BLE 自动化'))}</span>
-      <span>{html_text(firmware_labels['version'])}：{html_text(displayed_firmware_version(firmware_versions['version']))}</span>
-      <span>{html_text(firmware_labels['subVersion1'])}：{html_text(displayed_firmware_version(firmware_versions['subVersion1']))}</span>
-      <span>{html_text(firmware_labels['subVersion2'])}：{html_text(displayed_firmware_version(firmware_versions['subVersion2']))}</span>
+      {''.join(f"<span>{html_text(label)}：{html_text(displayed_firmware_version(firmware_versions[field]))}</span>" for field, label in firmware_labels.items())}
       <span>总用例数：{html_text(summary.get('total', len(records)))}</span>
       <span>成功：{html_text(summary.get('passed', 0))}</span>
       <span>失败：{html_text(summary.get('failed', 0))}</span>
@@ -703,9 +699,7 @@ def render_ble_markdown_report(report: dict[str, Any]) -> str:
         "",
         f"- 生成时间：{report.get('generatedAt', '')}",
         f"- 测试方案：{report.get('suite', 'BLE 自动化')}",
-        f"- {firmware_labels['version']}：{displayed_firmware_version(firmware_versions['version'])}",
-        f"- {firmware_labels['subVersion1']}：{displayed_firmware_version(firmware_versions['subVersion1'])}",
-        f"- {firmware_labels['subVersion2']}：{displayed_firmware_version(firmware_versions['subVersion2'])}",
+        *[f"- {label}：{displayed_firmware_version(firmware_versions[field])}" for field, label in firmware_labels.items()],
         f"- 总用例数：{summary.get('total', len(records))}",
         f"- 成功：{summary.get('passed', 0)}",
         f"- 失败：{summary.get('failed', 0)}",

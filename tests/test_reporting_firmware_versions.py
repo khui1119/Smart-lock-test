@@ -254,3 +254,18 @@ def test_grouped_ble_version_replies_are_saved_and_rendered(tmp_path):
         label = reporting.firmware_version_labels(saved)['version']
         assert f'- {label}：BLE-test-v1' in Path(result['markdown']).read_text(encoding='utf-8')
         assert f'<span>{label}：BLE-test-v1</span>' in Path(result['html']).read_text(encoding='utf-8')
+
+
+def test_004_fp_reports_only_show_bluetooth_firmware():
+    for model in ('004_FP', 'K004_FP'):
+        for transport in ('ble', 'mqtt'):
+            report = {
+                'protocol': transport,
+                'records': [{'modelId': model}],
+                'firmwareVersions': {'version': 'fp-v1', 'subVersion1': 'stale-rear', 'subVersion2': 'stale-wifi'},
+            }
+            assert reporting.firmware_version_labels(report) == {'version': '蓝牙固件版本'}
+            for rendered in (reporting.render_markdown_report(report), reporting.render_html_report(report)):
+                assert '蓝牙固件版本：fp-v1' in rendered
+                for absent in ('后锁固件版本', 'WiFi 固件版本', 'stale-rear', 'stale-wifi'):
+                    assert absent not in rendered
