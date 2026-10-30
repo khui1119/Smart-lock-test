@@ -26,6 +26,7 @@ import {
 import { resultCategory, resultCategoryLabel, resultDiagnosticText, summarizeResults, verdictFields, verdictStatus } from "./result-diagnostics.mjs";
 import { md5Bytes } from "./crypto.mjs";
 import {
+  bleAppBindingState,
   bleEmptyQueryMessage,
   bleProvisionReplyMeaning,
   bleBindingInputIssue,
@@ -3739,10 +3740,9 @@ function judgeResult(result, sentPayload, expectedCode = "000000") {
         return { passed: false, resultCategory: "device-error", code: status, diagnosticExpected: expected.join(" / "), diagnosticActual: status, message: `期望 status=${expected}，实际 status=${status}` };
       }
       const bindingTlv = (payload.tlv || []).find((entry) => normalizeBleTag(entry.tag) === "0x05");
-      const bindingValue = normalizeHexText(bindingTlv?.valueHex);
-      const bindingLength = bindingTlv?.length === undefined || Number(bindingTlv.length) === 1;
-      if (payload.command !== "0x01" || !bindingTlv || !bindingLength || !["00", "01"].includes(bindingValue)) {
-        return { passed: false, resultCategory: "malformed-reply", code: status, message: "APP 绑定状态回复缺少有效 TLV 05" };
+      const bindingValue = bleAppBindingState(bindingTlv);
+      if (payload.command !== "0x01" || !bindingValue) {
+        return { passed: false, resultCategory: "malformed-reply", code: status, message: bindingTlv ? "APP 绑定状态 TLV 05 长度或内容不符合已支持格式" : "APP 绑定状态回复缺少 TLV 05" };
       }
       return { passed: true, code: status, message: bindingValue === "01" ? "APP 已绑定" : "APP 未绑定" };
     }
@@ -4098,7 +4098,7 @@ function judgeBleVerificationData(verification) {
       return verification.expected.valueHex === "00" ? { passed: true, message: "APP 未绑定" } : { passed: false, resultCategory: "verification-mismatch", message: "期望 APP 已绑定，实际未绑定" };
     }
     const binding = tlv.find((item) => normalizeBleTag(item.tag) === "0x05");
-    const actual = normalizeHexText(binding?.valueHex);
+    const actual = bleAppBindingState(binding);
     return actual === verification.expected.valueHex ? { passed: true, message: actual === "01" ? "APP 已绑定" : "APP 未绑定" } : { passed: false, resultCategory: "verification-mismatch", message: `APP 绑定状态期望 ${verification.expected.valueHex}，实际 ${actual || "(缺失)"}` };
   }
   if (verification.kind === "bleTlvContains") {

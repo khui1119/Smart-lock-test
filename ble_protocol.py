@@ -320,8 +320,11 @@ def _decode_device_info_tlv(tag: int, raw: bytes) -> str:
     if tag == 0x04 and len(raw) >= 1:
         state = decode_network_status(raw[0])
         return f"网络状态：{state['text']}"
-    if tag == 0x05 and len(raw) == 1:
-        return f"绑定状态：{'已绑定' if raw[0] & 0x01 else '未绑定'}"
+    if tag == 0x05:
+        if raw in (b"\x00", b"\x01"):
+            return f"绑定状态：{'已绑定' if raw[0] else '未绑定'}"
+        if len(raw) == 14 and raw.startswith(b"\x02\x00"):
+            return "绑定状态：已绑定（扩展绑定信息）"
     if tag == 0x06 and len(raw) == 1:
         state = {0x00: "已落锁", 0x01: "已开锁", 0x02: "未校准/未知", 0xFF: "未知"}.get(
             raw[0], f"未知状态 {byte_hex(raw[0])}"
