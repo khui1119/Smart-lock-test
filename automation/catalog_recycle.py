@@ -1,4 +1,4 @@
-"""Model-scoped soft deletion; original definitions and historical reports stay intact."""
+"""Model-scoped deletion; permanent tombstones keep shared definitions from reappearing."""
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -18,6 +18,8 @@ def normalize_entries(entries):
                 or row["kind"] not in {"model", "draft"} and any(not isinstance(row.get(key), str) or not row[key].strip()
                                                   for key in ("transport", "itemId"))):
             raise CatalogError("回收站记录无效")
+        if "permanent" in row and type(row["permanent"]) is not bool:
+            raise CatalogError("永久删除标记无效")
         if row["kind"] == "draft":
             if not isinstance(row.get("draft"), dict):
                 raise CatalogError("回收站草稿无效")
@@ -42,17 +44,35 @@ def is_deleted(document, model_id, kind="model", transport="", item_id=""):
 
 def require_active(document, model_id, kind="model", transport="", item_id=""):
     if is_deleted(document, model_id, kind, transport, item_id):
+        if any(row.get("permanent") and row["modelId"] == model_id and (row["kind"] == "model" or
+               row["kind"] == kind and row.get("transport") == transport and row.get("itemId") == item_id)
+               for row in entries(document)):
+            raise CatalogError("型号或所选项目已彻底删除，无法恢复；未执行")
         raise CatalogError("型号或所选项目已移入回收站，请先恢复；未执行")
 
 
 def mutate(catalog, action, body, profiles):
     from dataclasses import replace
     if body.get("confirmed") is not True:
-        raise CatalogError("请明确确认移入回收站或恢复操作")
+        raise CatalogError("请明确确认回收站操作")
+    if action == "purge":
+        selected = next((row for row in catalog.recycle_bin if row["id"] == body.get("id")), None)
+        if selected is None or selected.get("permanent"):
+            raise CatalogError("回收站项目不存在或已彻底删除")
+        affected = lambda row: row["id"] == selected["id"] or (
+            selected["kind"] == "model" and row["modelId"] == selected["modelId"])
+        # Shared definitions must remain masked after their recovery entries are discarded.
+        rows = tuple({**row, "permanent": True} if affected(row) else row
+                     for row in catalog.recycle_bin if not (affected(row) and row["kind"] == "draft"))
+        drafts = tuple(draft for draft in catalog.drafts if not (
+            selected["kind"] == "model" and draft.target_model_id == selected["modelId"]))
+        return replace(catalog, recycle_bin=rows, drafts=drafts)
     if action == "restore":
         selected = next((row for row in catalog.recycle_bin if row["id"] == body.get("id")), None)
         if selected is None:
             raise CatalogError("回收站项目不存在或已恢复")
+        if selected.get("permanent"):
+            raise CatalogError("项目已彻底删除，无法恢复")
         if selected["kind"] != "model" and selected["modelId"]:
             require_active(catalog.to_dict(), selected["modelId"])
         if selected["kind"] == "draft":

@@ -1172,7 +1172,13 @@ span {
 #catalogRecycleDialog[open] { display: flex; flex-direction: column; }
 #catalogRecycleDialog > header { flex: none; }
 #catalogRecycleList { min-height: 80px; overflow-y: auto; padding: 16px; }
-#catalogRecycleList .management-row { grid-template-columns: minmax(140px, 1fr) minmax(120px, 1fr) minmax(140px, 1fr) 64px; font-size: 13px; }
+#catalogRecycleList .management-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) 64px 96px; font-size: 13px; }
+#catalogRecycleList .management-row > span { overflow-wrap: anywhere; }
+#catalogRecycleList .management-row > button { min-height: 44px; white-space: nowrap; }
+@media (max-width: 640px) {
+  #catalogRecycleList .management-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #catalogRecycleList .management-row > span { grid-column: 1 / -1; }
+}
 
 .mqtt-custom-case-form {
   display: flex;

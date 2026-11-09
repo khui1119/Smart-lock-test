@@ -60,7 +60,7 @@ export async function openRecycleBin() {
   const root = dialog.querySelector("#catalogRecycleList"); root.replaceChildren();
   try {
     const current = await api("");
-    const rows = current.catalog.recycleBin || [];
+    const rows = (current.catalog.recycleBin || []).filter(item => !item.permanent);
     if (!rows.length) root.textContent = "回收站为空";
     for (const item of rows) {
       const row = document.createElement("div"); row.className = "management-row";
@@ -69,13 +69,33 @@ export async function openRecycleBin() {
       const time = document.createElement("span"); time.textContent = new Date(item.deletedAt).toLocaleString();
       const restore = document.createElement("button"); restore.type = "button"; restore.textContent = "恢复";
       restore.disabled = !allowed() || item.kind !== "model" && isRecycled(current, item.modelId);
-      restore.addEventListener("click", async () => {
-        if (!window.confirm(`恢复“${item.label}”及原关联？恢复后仍需满足原审核规则。`)) return;
-        restore.disabled = true;
-        try { await api("/restore", { revision: current.revision, id: item.id, confirmed: true }); changed(); await openRecycleBin(); }
-        catch (error) { const message = document.createElement("p"); message.textContent = error.message; root.append(message); }
-      });
-      row.append(name, type, time, restore); root.append(row);
+      const purge = document.createElement("button"); purge.type = "button";
+      purge.className = "danger"; purge.textContent = "彻底删除";
+      purge.setAttribute("aria-label", `彻底删除 ${item.label}`);
+      purge.disabled = !allowed();
+      const act = async (action) => {
+        if (!allowed()) return;
+        const prompt = action === "purge"
+          ? `彻底删除“${item.label}”？\n${item.kind === "model" ? "该型号及其回收站中的项目、专属协议草稿将一并彻底删除。\n" : ""}删除后无法恢复。历史报告和其他型号共用的协议保留。`
+          : `恢复“${item.label}”及原关联？恢复后仍需满足原审核规则。`;
+        if (!window.confirm(prompt)) return;
+        restore.disabled = true; purge.disabled = true;
+        try {
+          await api(`/${action}`, { revision: current.revision, id: item.id, confirmed: true });
+          changed(); await openRecycleBin();
+          const notice = document.createElement("p"); notice.setAttribute("role", "status");
+          notice.textContent = action === "purge" ? "已彻底删除，无法恢复。" : "已恢复。";
+          root.prepend(notice);
+        } catch (error) {
+          const message = document.createElement("p"); message.setAttribute("role", "alert");
+          message.textContent = error.message; root.append(message);
+          restore.disabled = !allowed() || item.kind !== "model" && isRecycled(current, item.modelId);
+          purge.disabled = !allowed();
+        }
+      };
+      restore.addEventListener("click", () => act("restore"));
+      purge.addEventListener("click", () => act("purge"));
+      row.append(name, type, time, restore, purge); root.append(row);
     }
   } catch (error) { root.textContent = `回收站加载失败：${error.message}`; }
 }

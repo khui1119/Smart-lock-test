@@ -115,3 +115,69 @@ def test_restoring_draft_does_not_overwrite_new_draft(profiles):
     deleted["catalog"] = newer.to_dict()
     with pytest.raises(CatalogError, match="不能覆盖"):
         operate(deleted, "restore", {"revision": deleted["revision"], "confirmed": True, "id": newer.recycle_bin[0]["id"]})
+
+
+def purge(document, entry_id):
+    return operate(document, 'purge', {'revision':document['revision'], 'id':entry_id, 'confirmed':True})[0]
+
+
+def test_permanent_case_delete_survives_reload_and_cannot_restore(tmp_path):
+    path = tmp_path / 'catalog.json'
+    doc = local_api('recycle', {'revision':0, 'confirmed':True, 'kind':'case', 'modelId':'001',
+        'transport':'mqtt', 'itemId':'getConfig.sysInfo', 'label':'配置'}, path=path)
+    entry_id = doc['catalog']['recycleBin'][0]['id']
+    with pytest.raises(CatalogError, match='明确确认'):
+        local_api('purge', {'revision':doc['revision'], 'id':entry_id}, path=path)
+    with pytest.raises(CatalogError, match='其他页面'):
+        local_api('purge', {'revision':0, 'confirmed':True, 'id':entry_id}, path=path)
+    deleted = local_api('purge', {'revision':doc['revision'], 'confirmed':True, 'id':entry_id}, path=path)
+    assert local_api('list', path=path)['catalog'] == deleted['catalog']
+    assert deleted['catalog']['recycleBin'][0]['permanent'] is True
+    for action in ('restore', 'purge'):
+        with pytest.raises(CatalogError, match='彻底删除'):
+            operate(deleted, action, {'revision':deleted['revision'], 'confirmed':True, 'id':entry_id})
+    with pytest.raises(CatalogError, match='彻底删除'):
+        require_builtin_review(deleted, '001', 'mqtt', 'getConfig.sysInfo')
+    require_builtin_review(deleted, '002', 'mqtt', 'getConfig.sysInfo')
+    presets, cases = decorate_cases(deleted, '001', 'mqtt', {'getConfig.sysInfo':{}}, [{'id':'getConfig.sysInfo'}])
+    assert not presets and not cases
+
+
+def test_purged_draft_discards_recovery_content(profiles):
+    from automation.protocol_catalog import ProtocolCatalog, import_draft
+    catalog, draft_id = import_draft(ProtocolCatalog(), source_reference='manual:erase-me', fields={}, field_evidence={})
+    document = empty_document(); document['catalog'] = catalog.to_dict()
+    deleted = recycle(document, profiles, kind='draft', itemId=draft_id)
+    entry_id = deleted['catalog']['recycleBin'][0]['id']
+    deleted = purge(deleted, entry_id)
+    assert not deleted['catalog'].get('recycleBin')
+    assert not deleted['catalog']['drafts']
+    assert 'erase-me' not in str(deleted)
+    with pytest.raises(CatalogError, match='不存在'):
+        operate(deleted, 'restore', {'revision':deleted['revision'], 'confirmed':True, 'id':entry_id})
+
+
+def test_purging_model_discards_owned_drafts_and_prevents_child_restore(profiles):
+    from automation.protocol_catalog import ProtocolCatalog, import_draft
+    catalog = ProtocolCatalog()
+    for model in ('001', '002', ''):
+        catalog, _ = import_draft(catalog, source_reference='manual:'+model, fields={}, field_evidence={}, target_model_id=model)
+    document = empty_document(); document['catalog'] = catalog.to_dict()
+    document = recycle(document, profiles, kind='case', transport='ble', itemId='devInfo.queryStatus')
+    child_id = document['catalog']['recycleBin'][0]['id']
+    document = recycle(document, profiles, kind='model')
+    deleted = purge(document, document['catalog']['recycleBin'][-1]['id'])
+    assert all(row['permanent'] for row in deleted['catalog']['recycleBin'])
+    assert {d['targetModelId'] for d in deleted['catalog']['drafts']} == {'002', ''}
+    assert is_deleted(deleted, '001') and not is_deleted(deleted, '002')
+    with pytest.raises(CatalogError, match='彻底删除'):
+        operate(deleted, 'restore', {'revision':deleted['revision'], 'confirmed':True, 'id':child_id})
+
+
+def test_purged_feature_keeps_readback_guard(profiles):
+    document = recycle(empty_document(), profiles, kind='feature', transport='mqtt', itemId='configuration.read',
+        source={'kind':'builtin','adapterId':'overseas-lock-mqtt','version':'legacy'})
+    deleted = purge(document, document['catalog']['recycleBin'][0]['id'])
+    assert deleted['catalog']['recycleBin'][0]['operationIds']
+    with pytest.raises(CatalogError):
+        require_builtin_review(deleted, '001', 'mqtt', 'setConfig.someSetting')

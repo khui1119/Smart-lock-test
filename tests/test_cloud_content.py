@@ -209,3 +209,20 @@ def test_feature_definition_read_is_authenticated_but_save_remains_admin_only(co
     assert call(clients["alice"], url + "/api/protocol-catalog/save-feature-draft", {
         **body, "revision": 0, "definition": definition})[0] == 403
     assert hub.content.protocol_api("list", {})["revision"] == 0
+
+
+def test_recycle_purge_is_admin_only_and_persisted(content_cloud):
+    hub, url, clients = content_cloud
+    endpoint = url + '/api/protocol-catalog'
+    _, raw, _ = call(clients['admin'], endpoint+'/recycle', {'revision':0, 'confirmed':True,
+        'kind':'case','modelId':'001','transport':'mqtt','itemId':'getConfig.sysInfo','label':'配置'})
+    deleted = json.loads(raw)
+    entry_id = deleted['catalog']['recycleBin'][0]['id']
+    body = {'revision':deleted['revision'],'id':entry_id,'confirmed':True}
+    assert call(clients['alice'], endpoint+'/purge', body)[0] == 403
+    code, raw, _ = call(clients['admin'], endpoint+'/purge', body)
+    purged = json.loads(raw)
+    assert code == 200 and purged['catalog']['recycleBin'][0]['permanent']
+    body['revision'] = purged['revision']
+    assert call(clients['admin'], endpoint+'/restore', body)[0] != 200
+    assert json.loads(call(clients['admin'], endpoint)[1])['catalog']['recycleBin'][0]['permanent']

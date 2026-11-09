@@ -160,7 +160,7 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, mode
     document = normalize_document(document)
     catalog = ProtocolCatalog.from_dict(document["catalog"])
     from automation.catalog_recycle import require_active
-    if action not in {"list", "recycle", "restore"}:
+    if action not in {"list", "recycle", "restore", "purge"}:
         target = body.get("modelId") or body.get("targetModelId")
         if target:
             require_active(document, target)
@@ -277,12 +277,12 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, mode
         elif not isinstance(content, str) or len(content.encode("utf-8")) > 2 * 1024 * 1024:
             raise CatalogError("协议文档必须是 2 MiB 以内的 UTF-8 文本")
         return document, {"ok": True, "extraction": extract_protocol_document(source, content)}
-    if action not in {"import", "edit", "confirm", "publish", "bind", "unbind", "add-type", "save-feature-draft", "confirm-feature", "publish-feature", "rollback-feature", "recycle", "restore"}:
+    if action not in {"import", "edit", "confirm", "publish", "bind", "unbind", "add-type", "save-feature-draft", "confirm-feature", "publish-feature", "rollback-feature", "recycle", "restore", "purge"}:
         raise CatalogError("协议目录操作无效")
     if type(body.get("revision")) is not int or body["revision"] != document["revision"]:
         raise CatalogError("协议目录已被其他页面修改，请重新加载")
     result: dict[str, Any] = {}
-    if action in {"recycle", "restore"}:
+    if action in {"recycle", "restore", "purge"}:
         from automation.catalog_recycle import mutate
         operation_ids = []
         if action == "recycle" and body.get("kind") == "feature":
@@ -398,7 +398,7 @@ def local_api(action: str, body: dict[str, Any] | None = None, *, path: Path = C
         model_ids = None
         model_protocol_types = None
         profiles = None
-        if action in {"list", "bind", "unbind", "import", "publish", "edit", "save-feature-draft", "feature-definition", "operations", "validate-feature", "confirm-feature", "publish-feature", "rollback-feature", "recycle", "restore"}:
+        if action in {"list", "bind", "unbind", "import", "publish", "edit", "save-feature-draft", "feature-definition", "operations", "validate-feature", "confirm-feature", "publish-feature", "rollback-feature", "recycle", "restore", "purge"}:
             from automation.device_profiles import load_device_profile_catalog
             profile_list = load_device_profile_catalog(strict=True).list_published()
             profiles = {profile.model_id: profile for profile in profile_list}
