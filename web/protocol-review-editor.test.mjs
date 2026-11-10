@@ -1,4 +1,4 @@
-import { renderFunctionEditor } from "./protocol-function-editor.mjs";
+import { renderFunctionEditor, reconcileCorrectedJsonEvidence } from "./protocol-function-editor.mjs";
 import { setUpgradeConfigReader } from "./upgrade-config-reuse.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -337,4 +337,41 @@ test("invalid imported JSON remains visible and editable without changing source
   input.value = '{"data":1,"other":2}'; input.listeners.input();
   assert.equal(input.error, ''); assert.deepEqual(f.read("protocolExamples")[0].request, { data: 1, other: 2 });
   assert.deepEqual(f.read("protocolFeatures")[0].documentExamples.request[0], original);
+});
+
+
+test("corrected document JSON clears only its syntax evidence and reopens when incomplete", () => {
+  const feature = {id:'delSecurity', documentExamples:{request:[{value:{uuid:'demo'}}], response:[{source:'doc:12',raw:'{,}',error:'JSON 第 1 行格式错误',value:null}]},
+    operationVariants:[{request:{uuid:'demo'},expectedResponse:{uuid:'demo',code:'000000'}}]};
+  const evidence = {syntax:{status:'unknown',source:'doc:12',conflictDetails:'delSecurity 原文示例不完整或 JSON 格式有误，请修改'},
+    other:{status:'unknown',conflictDetails:'delSecurity 缺少字段说明'}};
+  const solved = reconcileCorrectedJsonEvidence([feature],evidence);
+  assert.equal(solved.syntax.status,'confirmed');
+  assert.equal(evidence.syntax.status,'unknown');
+  assert.deepEqual(solved.other,evidence.other);
+  assert.equal(feature.documentExamples.response[0].raw,'{,}');
+  for (const reply of [null, {}, 'wrong-type', {uuid:'other'}, {data:'...'}]) {
+    const incomplete=structuredClone(feature); incomplete.operationVariants[0].expectedResponse=reply;
+    assert.equal(reconcileCorrectedJsonEvidence([incomplete],solved).syntax.status,'unknown');
+  }
+  const multiple=structuredClone(feature); multiple.documentExamples.response.push({value:{code:'100000'}});
+  assert.equal(reconcileCorrectedJsonEvidence([multiple],evidence).syntax.status,'unknown');
+  const manual=structuredClone(evidence); manual.syntax.status='confirmed'; manual.syntax.resolution='人工确认';
+  assert.deepEqual(reconcileCorrectedJsonEvidence([],manual),manual);
+});
+
+
+test("reopening a corrected single-pair draft no longer shows pending syntax badge", () => {
+  const feature = {id:'delSecurity',resultCodes:[{code:'000000',meaning:'成功'}],
+    documentExamples:{request:[{value:{uuid:'demo'}}],response:[{source:'doc:12',raw:'{,}',error:'JSON 第 1 行格式错误',value:null}]},
+    operationVariants:[{request:{uuid:'demo'},expectedResponse:{uuid:'demo',code:'000000'},requestTopic:'request',responseTopic:'reply'}]};
+  const f=fixture([feature]);
+  f.byId('protocolAdditionalEvidence').value=JSON.stringify({syntax:{status:'unknown',source:'doc:12',conflictDetails:'delSecurity 原文示例不完整或 JSON 格式有误，请修改'}});
+  renderFunctionEditor({byId:f.byId,onChange(){}});
+  const group=all(f.byId('protocolFeaturesForm')).find(node=>node.className==='protocol-function-card');
+  assert.equal(group.dataset.reviewState,'');
+  assert.equal(f.read('protocolAdditionalEvidence').syntax.status,'confirmed');
+  f.json(null,1);
+  assert.equal(group.dataset.reviewState,'pending');
+  assert.equal(f.read('protocolAdditionalEvidence').syntax.status,'unknown');
 });

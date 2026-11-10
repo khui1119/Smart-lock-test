@@ -43,13 +43,46 @@ function message(root, value, change, title, original) {
   };
 }
 
+// Only resolve syntax errors with an unambiguous, complete edited request/reply pair.
+export function reconcileCorrectedJsonEvidence(features, evidence) {
+  const result = structuredClone(evidence);
+  const object = value => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length;
+  for (const item of Object.values(result)) {
+    if (item.status === 'confirmed' && !item.autoResolvedJson) continue;
+    const feature = features.find(row => item.conflictDetails?.startsWith(`${row.id} 原文示例不完整或 JSON 格式有误`));
+    if (!feature) continue;
+    const docs = feature.documentExamples || {};
+    const operations = feature.operationVariants || [];
+    const invalid = [...(docs.request || []), ...(docs.response || [])].filter(row => row.source === item.source && row.raw && row.error?.startsWith('JSON '));
+    const op = operations[0];
+    const complete = invalid.length === 1 && docs.request?.length === 1 && docs.response?.length === 1 && operations.length === 1
+      && object(op?.request) && object(op?.expectedResponse)
+      && !['serialNo', 'uuid', 'deviceSn', 'cmd'].some(key => key in op.request && key in op.expectedResponse && op.request[key] !== op.expectedResponse[key])
+      && !/\.\.\.|…/.test(JSON.stringify([op.request, op.expectedResponse]));
+    if (complete) {
+      item.status = 'confirmed'; item.autoResolvedJson = true;
+      item.resolution = '已根据当前编辑的完整收发 JSON 消除原文格式错误；原始文档保留供参考。';
+    } else if (item.autoResolvedJson) {
+      item.status = 'unknown'; delete item.autoResolvedJson; delete item.resolution;
+    }
+  }
+  return result;
+}
+
 export function renderFunctionEditor({ byId, onChange }) {
   const read = (id, fallback) => JSON.parse(byId(id).value || fallback);
   const features = read('protocolFeatures', '[]'), mqtt = read('protocolMqttDetails', '{}');
   let examples = read('protocolExamples', '[]');
   const root = byId('protocolFeaturesForm'); root.replaceChildren();
   const statusRefreshers = [];
-  const refreshStatuses = () => statusRefreshers.forEach(refresh => refresh());
+  const refreshStatuses = () => {
+    const evidence = reconcileCorrectedJsonEvidence(features, read('protocolAdditionalEvidence', '{}'));
+    byId('protocolAdditionalEvidence').value = JSON.stringify(evidence, null, 2);
+    for (const [key, item] of Object.entries(evidence)) {
+      if (item.autoResolvedJson && item.status === 'confirmed') byId(`protocol-review-${key.replaceAll('.', '-')}`)?.remove?.();
+    }
+    statusRefreshers.forEach(refresh => refresh());
+  };
   root.oninput = refreshStatuses; root.onchange = refreshStatuses; root.onclick = refreshStatuses;
   const commit = () => {
     for (const [id, value] of [['protocolFeatures', features], ['protocolMqttDetails', mqtt], ['protocolExamples', examples]]) byId(id).value = JSON.stringify(value, null, 2);
