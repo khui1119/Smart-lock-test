@@ -892,7 +892,7 @@ async function validateSelected() {
 
 async function reviewDraft() {
   if (!await validateSelected()) return;
-  byId("protocolReviewSummary").textContent = `即将确认：${byId("protocolDisplayName").value.trim()} · ${byId("protocolTransport").value.trim()}。请检查下方内容，再勾选确认。`;
+  byId("protocolReviewSummary").textContent = `${byId("protocolDisplayName").value.trim()} · ${byId("protocolTransport").value.trim().toUpperCase()}`;
   byId("protocolReviewPanel").hidden = false;
   byId("protocolReviewTitle").focus();
 }

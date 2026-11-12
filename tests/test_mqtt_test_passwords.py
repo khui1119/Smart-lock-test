@@ -20,10 +20,11 @@ def test_actual_mqtt_batch_requests_and_preparations_share_random_codes():
 import fs from 'node:fs';
 import vm from 'node:vm';
 import {createMqttTestPasswords, materializeMqttTestData} from './web/mqtt-test-passwords.mjs';
+import {materializeImagePreset} from './web/test-images.mjs';
 const presets = PRESETS;
 const passwords = createMqttTestPasswords(presets);
 const context = vm.createContext({
-  state:{protocol:'mqtt',presets,testPasswords:passwords}, materializeMqttTestData,
+  state:{protocol:'mqtt',presets,testPasswords:passwords}, materializeMqttTestData, materializeImagePreset,
   cloneWithUuid:structuredClone, fields:{uuid:{value:'TEST01'},timeout:{value:5}},
   deviceProfileManager:{selectedMqttProfile:()=>({modelId:'002'})}, protocolMqttConnection:()=>({}),
 });
@@ -40,9 +41,16 @@ const ids=['insertPermission.password','insertPermission.password.duplicate','ge
   'delPermission.missingCode','delPermission.clearAll'];
 const requests = ids.map(id=>context.buildRequest(id));
 const preparations = ids.map((id,index)=>context.buildPreparationRequests({id},requests[index]));
-console.log(JSON.stringify({passwords,requests,preparations,next:createMqttTestPasswords(presets)}));
+presets.testImage={cmd:'insertKey',customCommand:true,expectedCode:'000000',data:{faceBase64:'{{base64}}'},customExpectedDataConfigured:true,customExpectedData:{faceBase64:'unchanged'}};
+context.state.testImages={defaultName:'face.jpg',images:{'face.jpg':'/9j/'}};
+const imageRequest=context.buildRequest('testImage');
+console.log(JSON.stringify({passwords,requests,preparations,next:createMqttTestPasswords(presets),imageRequest,imageTemplate:presets.testImage}));
 '''.replace("PRESETS", json.dumps(COMMAND_PRESETS))
     result = node_json(source)
+    assert result['imageRequest']['data']['faceBase64'] == '/9j/'
+    assert result['imageRequest']['customExpectedData']['faceBase64'] == 'unchanged'
+    assert result['imageTemplate']['data']['faceBase64'] == '{{base64}}'
+    assert build_message(result['imageRequest']).payload['data']['faceBase64'] == '/9j/'
     passwords = result["passwords"]
     assert len(set(passwords.values())) == len(passwords)
     assert all(len(value) == 6 and value.isdigit() and value[0] != "0" for value in passwords.values())

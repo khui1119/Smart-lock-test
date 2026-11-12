@@ -1,5 +1,6 @@
 import { recycleItem, refreshRecycleState, isCaseRecycled } from "./catalog-recycle.mjs";
 import { setUpgradeConfigReader } from "./upgrade-config-reuse.mjs";
+import { createTestImages, materializeImagePreset } from "./test-images.mjs";
 import { createMqttTestPasswords, materializeMqttTestData } from "./mqtt-test-passwords.mjs";
 import { createBleTestPasswords } from "./test-passwords.mjs";
 import { formatMqttExchange, renderProtocolLog } from "./protocol-flow-format.mjs";
@@ -129,6 +130,7 @@ const CONFIG_REQUIRED_FIELDS = Object.freeze({
   doorInfo: ["openMode", "openTimeout", "sound", "lock", "unlock", "keyboard", "lockStatus", "doorStatus"],
 });
 const fields = {
+  testImagePanel: el("testImagePanel"),
   mqttTab: el("mqttTab"),
   bleTab: el("bleTab"),
   automationSuiteSwitch: el("automationSuiteSwitch"),
@@ -254,6 +256,7 @@ setUpgradeConfigReader((transport) => {
   return [];
 });
 const generatedCaseDraftManager = createGeneratedCaseDraftManager({ getTransport: () => state.protocol });
+const testImages = createTestImages(fields.testImagePanel);
 let bleCaseManager = null;
 fields.subtitle.textContent = "";
 init();
@@ -895,6 +898,7 @@ async function switchProtocol(protocol) {
     executionLog: state.executionLog,
   };
   state.protocol = protocol;
+  fields.testImagePanel.hidden = protocol !== 'mqtt';
   const savedResults = state.protocolResults[protocol];
   state.records = savedResults?.records || [];
   state.plannedTotal = savedResults?.plannedTotal || 0;
@@ -1526,6 +1530,10 @@ async function runSelectedCases() {
   }
 
   try {
+    if (state.protocol === 'mqtt') {
+      state.testImages = testImages.snapshot();
+      for (const id of ids) materializeImagePreset(state.presets[id], state.testImages);
+    }
     state.testPasswords = state.protocol === "ble" ? createBleTestPasswords() : createMqttTestPasswords(state.presets);
   } catch (error) {
     setStatus(error.message || "无法生成本轮测试密码", "bad");
@@ -1768,7 +1776,7 @@ async function stopRun() {
 }
 
 function buildRequest(caseId) {
-  const preset = state.presets[caseId];
+  const preset = state.protocol === 'mqtt' ? materializeImagePreset(state.presets[caseId], state.testImages) : state.presets[caseId];
   if (state.protocol === "ble") {
     const command = Number(preset.command);
     const netMqtt = caseId === "net.configWifiMqtt" ? buildBleNetMqttConfig() : null;

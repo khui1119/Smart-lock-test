@@ -1,4 +1,3 @@
-import { renderBase64Input } from "./base64-input.mjs";
 import { isRecycled, recycleButton } from "./catalog-recycle.mjs";
 import { renderUpgradeConfigReuse } from "./upgrade-config-reuse.mjs";
 import {
@@ -971,7 +970,7 @@ export function createDeviceProfileManager({
     parent.replaceChildren();
     if (!target || !["mqtt", "ble"].includes(target.feature.transport) || target.whitelistDecoded) return;
     const input = el(target.feature.transport === "ble" ? "protocolFeatureBleRequest" : "protocolFeatureRequestParameters");
-    for (const render of [renderBase64Input, renderUpgradeConfigReuse]) render(parent, {
+    renderUpgradeConfigReuse(parent, {
       transport: target.feature.transport,
       readRequest: () => input.value.trim() ? JSON.parse(input.value) : null,
       writeRequest: (next) => { input.value = JSON.stringify(next, null, 2); input.dispatchEvent(new Event("input", { bubbles: true })); },
