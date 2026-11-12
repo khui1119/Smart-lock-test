@@ -36,6 +36,8 @@ function renderDraft(panel, draft) {
   addText(card, "h4", draft.title || draft.caseId);
   addText(card, "p", `${draft.status || "draft"} · 不可执行 · 型号 ${draft.modelId || "待分配"} · ${draft.adapterId} ${draft.transport.toUpperCase()} v${draft.protocolVersion}`);
   addText(card, "p", `协议修订：${draft.protocolRevisionId || "未提供"} · 原文引用：${draft.sourceReference || "未提供"}`);
+  if (draft.generation?.source) addText(card, 'p', `生成依据：${draft.generation.source}`);
+  if (draft.reviewRequirements?.length) addText(card, 'p', `待补充：${draft.reviewRequirements.join('；')}`, 'generated-case-unknown');
   if (draft.review?.status === "confirmed") {
     addText(card, "p", `已审核 · ${draft.review.reviewer} · ${draft.review.reviewedAt}`, "generated-case-review-status");
   }
@@ -106,6 +108,7 @@ export function createGeneratedCaseDraftManager({ getTransport }) {
   let drafts = [];
   let availableProfiles = [];
   let availableBindings = [];
+  let reviewChecks = [];
 
   async function request(path, body) {
     const response = await fetch(path, body ? {
@@ -120,6 +123,7 @@ export function createGeneratedCaseDraftManager({ getTransport }) {
     }
     revision = payload.revision;
     drafts = payload.drafts;
+    reviewChecks = payload.reviewChecks || [];
     render();
     return payload;
   }
@@ -171,7 +175,19 @@ export function createGeneratedCaseDraftManager({ getTransport }) {
       const list = byData(panel, "generated-case-draft-list");
       list.replaceChildren();
       const transport = panel.dataset.generatedCaseDraftPanel;
-      const filtered = drafts.filter((draft) => draft.transport === transport);
+      const model = byData(panel, 'generated-model-select').value;
+      const filtered = drafts.filter((draft) => draft.transport === transport && (!model || draft.modelId === model));
+      const ready = filtered.filter(draft => model && draft.review?.status !== 'confirmed' && reviewChecks.some(check => check.caseId === draft.caseId && check.modelId === model && check.ready));
+      const batch = addText(list, 'button', `批量审核完整用例（${ready.length}）`); batch.type = 'button'; batch.disabled = !ready.length;
+      const displayedRevision = revision;
+      batch.addEventListener('click', async () => {
+        if (!window.confirm(`确认审核型号 ${model} 的 ${ready.length} 条完整用例？待补充项跳过，草稿仍不可执行。`)) return;
+        batch.disabled = true;
+        try {
+          const response = await request('/api/generated-case-drafts/review-batch', { revision: displayedRevision, modelId: model, transport, caseIds: ready.map(draft => draft.caseId) });
+          setStatus(panel, `已审核 ${response.batchReview.reviewed.length} 条；跳过 ${response.batchReview.skipped.length} 条。`);
+        } catch (error) { setStatus(panel, error.message); batch.disabled = false; }
+      });
       filtered.forEach((draft) => renderDraft(panel, draft));
       if (!filtered.length) addText(list, "p", "暂无协议生成草稿。");
     });
@@ -224,7 +240,8 @@ export function createGeneratedCaseDraftManager({ getTransport }) {
     });
     panels.forEach((panel) => {
       const transport = panel.dataset.generatedCaseDraftPanel;
-      byData(panel, "generated-protocol-select").addEventListener("change", () => renderModels(panel));
+      byData(panel, "generated-protocol-select").addEventListener("change", () => { renderModels(panel); render(); });
+      byData(panel, 'generated-model-select').addEventListener('change', render);
       panel.querySelector("[data-generated-case-create]").addEventListener("click", () => {
         const value = panel.querySelector("[data-generated-protocol-select]").value;
         if (!value) return setStatus(panel, "请选择已发布协议版本。");

@@ -39,6 +39,13 @@ def _draft(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise CatalogError("用例草稿必须是对象")
     draft = _copy(value)
+    if 'reviewRequirements' in draft and (not isinstance(draft['reviewRequirements'], list)
+            or any(not isinstance(item, str) or not item.strip() for item in draft['reviewRequirements'])):
+        raise CatalogError('待补充项必须是文字列表')
+    if 'requiresSpecification' in draft and type(draft['requiresSpecification']) is not bool:
+        raise CatalogError('待补充状态必须是布尔值')
+    if 'generation' in draft and not isinstance(draft['generation'], dict):
+        raise CatalogError('生成依据必须是对象')
     if any(not isinstance(draft.get(key), str) or not draft[key].strip() for key in _REQUIRED_IDENTITY):
         raise CatalogError("用例草稿缺少协议版本或用例标识")
     if not draft["transport"].strip() or draft["caseType"] not in {"single", "workflow"}:
@@ -152,6 +159,10 @@ def _validate_local_model(model_id: str) -> None:
 def _validate_review(draft: dict[str, Any], protocol_document: dict[str, Any] | None, profiles=None) -> None:
     if protocol_document is None:
         raise CatalogError("审核时必须校验已发布协议版本")
+    if draft.get('requiresSpecification') or draft.get('reviewRequirements'):
+        raise CatalogError('待补充：' + '；'.join(draft.get('reviewRequirements') or ['确认用例输入、预期及前置条件']))
+    if draft.get('generation') and draft.get('caseType') == 'single' and not draft.get('expectedResponse'):
+        raise CatalogError('待补充：候选用例需要实际可判定的预期回复，不能留空')
     from automation.linked_case_review import is_linked, validate_links
     if is_linked(draft):
         validate_links(draft, protocol_document, profiles)
@@ -190,9 +201,18 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, prot
             require_active(protocol_document, stored["modelId"], "case", stored["transport"], stored["sourceCaseId"])
     if action == "list":
         from automation.linked_case_review import review_state
-        return document, {"ok": True, **document, "drafts": [review_state(draft, protocol_document, profiles) for draft in document["drafts"]
+        visible = [review_state(draft, protocol_document, profiles) for draft in document["drafts"]
             if not is_deleted(protocol_document or {}, draft["modelId"], "case", draft["transport"], draft["caseId"])
-            and not is_deleted(protocol_document or {}, draft["modelId"], "case", draft["transport"], draft.get("sourceCaseId"))]}
+            and not is_deleted(protocol_document or {}, draft["modelId"], "case", draft["transport"], draft.get("sourceCaseId"))]
+        checks = []
+        for draft in visible:
+            reason = ''
+            try:
+                _validate_review(draft, protocol_document, profiles)
+            except CatalogError as exc:
+                reason = str(exc)
+            checks.append({'caseId': draft['caseId'], 'modelId': draft['modelId'], 'ready': not reason, 'reason': reason})
+        return document, {"ok": True, **document, "drafts": visible, 'reviewChecks': checks}
     if action == "simulate":
         if protocol_document is None:
             raise CatalogError("缺少协议目录，无法模拟")
@@ -208,11 +228,12 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, prot
         )
     if action == "delete":
         raise CatalogError("请通过回收站删除用例，原永久删除接口已停用")
-    if action not in {"generate", "save", "review"}:
+    if action not in {"generate", "save", "review", "review-batch"}:
         raise CatalogError("用例草稿操作无效")
     if type(body.get("revision")) is not int or body["revision"] != document["revision"]:
         raise CatalogError("用例草稿已被其他页面修改，请重新加载")
     drafts = list(document["drafts"])
+    extra = {}
     if action == "generate":
         if protocol_document is None:
             raise CatalogError("缺少已发布协议目录")
@@ -220,14 +241,60 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, prot
         if not model_id:
             raise CatalogError("生成用例草稿必须指定已发布型号")
         _, generated = protocol_operation(protocol_document, "generate-cases", {"reference": body.get("reference")})
+        baseline = {item['caseId']: _draft({**item, 'modelId': model_id}) for item in generated['drafts']}
+        from automation.case_generation_patterns import expand_case_drafts
+        reference = body['reference']
+        published = next(item for item in protocol_document['catalog']['published'] if all(
+            item.get(key) == reference.get(key) for key in ('adapterId', 'transport', 'version')))
+        eligible_history = [item for item in drafts if item.get('modelId') == model_id
+                            and not is_deleted(protocol_document, model_id, 'case', item['transport'], item['caseId'])]
+        generated['drafts'], extra['generationSummary'] = expand_case_drafts(published, generated['drafts'], eligible_history)
         generated["drafts"] = [{**item, "modelId": model_id} for item in generated["drafts"]]
         if any(not _model_has_protocol_binding(item, protocol_document) for item in generated["drafts"]):
             raise CatalogError("指定型号未绑定所选协议版本")
         existing = {(item.get("modelId", ""), item["caseId"]) for item in drafts}
+        expanded = {item['caseId']: _draft(item) for item in generated['drafts']}
+        refreshed = 0
+        for index, item in enumerate(drafts):
+            original = baseline.get(item['caseId'])
+            if original and item == original and expanded[item['caseId']] != original:
+                drafts[index] = expanded[item['caseId']]
+                refreshed += 1
+        extra['updatedExpectations'] = refreshed
         additions = [_draft(item) for item in generated["drafts"]
                      if (model_id, item["caseId"]) not in existing]
         drafts.extend(additions)
         count = len(additions)
+    elif action == 'review-batch':
+        actor = str(reviewer or '').strip()
+        model_id = str(body.get('modelId') or '').strip()
+        case_ids = body.get('caseIds')
+        if not actor or not model_id or not isinstance(case_ids, list) or not case_ids or len(case_ids) > _MAX_DRAFTS or any(not isinstance(v, str) for v in case_ids):
+            raise CatalogError('批量审核需要型号、用例列表和服务端审核人')
+        reviewed_ids, skipped = [], []
+        selected_ids = set(case_ids)
+        for case_id in selected_ids:
+            index = next((i for i, d in enumerate(drafts) if d['caseId'] == case_id and d['modelId'] == model_id and d['transport'] == body.get('transport')), None)
+            if index is None:
+                skipped.append({'caseId': case_id, 'reason': '此型号或协议类型下找不到用例'})
+                continue
+            draft = drafts[index]
+            if draft.get('review', {}).get('status') == 'confirmed':
+                skipped.append({'caseId': case_id, 'reason': '已经审核'})
+                continue
+            try:
+                require_active(protocol_document, model_id, 'case', draft['transport'], case_id)
+                if draft.get('sourceCaseId'):
+                    require_active(protocol_document, model_id, 'case', draft['transport'], draft['sourceCaseId'])
+                _validate_review(draft, protocol_document, profiles)
+            except CatalogError as exc:
+                skipped.append({'caseId': case_id, 'reason': str(exc)})
+                continue
+            drafts[index] = {**draft, 'review': {'status': 'confirmed', 'reviewer': actor,
+                'reviewedAt': datetime.now(timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z')}}
+            reviewed_ids.append(case_id)
+        extra['batchReview'] = {'reviewed': reviewed_ids, 'skipped': skipped}
+        count = 0
     elif action == "save":
         raw_draft = body.get("draft")
         if not isinstance(raw_draft, dict) or _REVIEW_FIELDS.intersection(raw_draft):
@@ -279,7 +346,7 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, prot
         }
         count = 0
     updated = normalize_document({"schemaVersion": 1, "revision": document["revision"] + 1, "drafts": drafts})
-    return updated, {"ok": True, **updated, "generatedCount": count}
+    return updated, {"ok": True, **updated, "generatedCount": count, **extra}
 
 
 def local_api(action: str, body: dict[str, Any] | None = None, *, path: Path = DRAFT_PATH,
@@ -291,10 +358,10 @@ def local_api(action: str, body: dict[str, Any] | None = None, *, path: Path = D
             document = empty_document()
         except (OSError, ValueError) as exc:
             raise CatalogError(f"用例草稿目录读取失败：{exc}") from exc
-        if action in {"generate", "review", "simulate", "save", "list"} and protocol_document is None:
+        if action in {"generate", "review", "review-batch", "simulate", "save", "list"} and protocol_document is None:
             from automation.protocol_catalog_service import local_api as protocol_api
             protocol_document = protocol_api("list")
-        if action in {"generate", "simulate", "review"} and body and body.get("modelId"):
+        if action in {"generate", "simulate", "review", "review-batch"} and body and body.get("modelId"):
             _validate_local_model(str(body["modelId"]))
         if action == "save" and body and isinstance(body.get("draft"), dict):
             raw_draft = body["draft"]
@@ -303,7 +370,7 @@ def local_api(action: str, body: dict[str, Any] | None = None, *, path: Path = D
         from automation.device_profiles import load_device_profile_catalog
         profiles = {profile.model_id: profile for profile in load_device_profile_catalog(strict=True).list_published()}
         updated, response = operate(document, action, body or {}, protocol_document=protocol_document,
-                                    reviewer="local" if action == "review" else None, profiles=profiles)
+                                    reviewer="local" if action in {"review", "review-batch"} else None, profiles=profiles)
         if updated["revision"] != document["revision"]:
             path.parent.mkdir(parents=True, exist_ok=True)
             temporary = path.with_suffix(".tmp")

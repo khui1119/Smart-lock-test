@@ -51,7 +51,8 @@ def test_import_review_bind_and_simulate_without_device_io():
         "revision": 0, "reference": published["reference"], "modelId": "002",
     }, protocol_document=protocol)
     case_id = generated["drafts"][0]["caseId"]
-    assert len(generated["drafts"]) == 1  # explicit example covers this command
+    assert sum(d.get('variant', {}).get('kind') == 'explicit-example' for d in generated['drafts']) == 1
+    assert all(d.get('requiresSpecification') for d in generated['drafts'][1:])
     mock = {"code": "000000"}
     assert case_operation(cases, "simulate", {
         "modelId": "002", "caseId": case_id, "mockReply": mock,

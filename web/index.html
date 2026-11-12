@@ -1152,11 +1152,17 @@
           </header>
           <div class="case-management-filters management-search" role="search" aria-label="用例列表搜索">
             <label>搜索用例<input id="caseManagementSearch" type="search" placeholder="用例名称、分类或指令" autocomplete="off" aria-controls="caseManagementList" /></label>
+            <label>审核状态<select id="caseManagementReviewFilter"><option value="all">全部用例</option><option value="ready">完整待审核</option><option value="pending">待补充</option><option value="reviewed">已审核</option></select></label>
           </div>
           <section class="case-management-generate" aria-label="生成协议用例草稿">
             <label>当前型号已绑定协议<select id="caseManagementGenerateProtocol" disabled><option value="">读取协议绑定中…</option></select></label>
             <button type="button" id="caseManagementGenerate" class="primary" disabled>根据协议生成草稿</button>
             <p id="caseManagementGenerateStatus" role="status" aria-live="polite">只从当前型号已绑定的已发布协议生成离线草稿。</p>
+          </section>
+          <section class="case-batch-review" aria-label="批量审核">
+            <p id="caseManagementReviewSummary" role="status"></p>
+            <button id="caseManagementBatchReview" type="button" disabled>批量审核完整用例</button>
+            <small>对当前筛选结果生效（含其他页），待补充项自动跳过；审核不会执行设备操作。</small>
           </section>
           <p id="caseManagementStatus" class="cloud-list-message" role="status" aria-live="polite"></p>
           <div class="management-list-head case-management-list-head" aria-hidden="true"><span>用例</span><span>类型</span><span>状态</span><span>操作</span></div>
@@ -1190,7 +1196,9 @@
             <button id="generatedCaseEditorClose" type="button" class="dialog-close" aria-label="关闭生成草稿编辑器">×</button>
           </header>
           <div class="case-dialog-scroll">
-            <details class="builtin-case-source" open><summary>原始草稿</summary><pre id="generatedCaseRawJson"></pre></details>
+            <p id="generatedCaseRequirements" class="generated-case-unknown"></p>
+            <label class="protocol-publication-confirm"><input type="checkbox" id="generatedCaseRequirementsResolved" /><span>我已补齐下列待补充项，并核对发送内容和预期回复</span></label>
+            <details class="builtin-case-source"><summary>原始草稿与生成依据</summary><pre id="generatedCaseRawJson"></pre></details>
             <label class="json-field">编辑草稿（JSON）<textarea id="generatedCaseEditableJson" rows="18" spellcheck="false" required></textarea></label>
             <output id="generatedCaseEditorStatus" class="status" role="status" aria-live="polite"></output>
           </div>

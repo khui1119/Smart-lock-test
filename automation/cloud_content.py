@@ -163,7 +163,7 @@ class CloudContent:
 
         document = self.get(user, "generated-case-drafts", empty_document())
         model_id = str((body or {}).get("modelId") or "").strip()
-        if action in {"generate", "simulate", "review"} or (action == "save" and isinstance((body or {}).get("draft"), dict)):
+        if action in {"generate", "simulate", "review", "review-batch"} or (action == "save" and isinstance((body or {}).get("draft"), dict)):
             from automation.device_profiles import DeviceProfileCatalog
             profiles = DeviceProfileCatalog.from_document(self.profiles(), strict=True)
             resolution = profiles.resolve_model(model_id or ((body or {}).get("draft") or {}).get("modelId", ""))
@@ -174,7 +174,7 @@ class CloudContent:
         protocol_document = self.get(0, "protocol-catalog", empty_protocol_document())
         updated, response = operate(
             document, action, body, protocol_document=protocol_document,
-            reviewer=f"user:{int(user)}" if action == "review" else None,
+            reviewer=f"user:{int(user)}" if action in {"review", "review-batch"} else None,
             profiles=published_profiles,
         )
         if updated["revision"] != document["revision"]:

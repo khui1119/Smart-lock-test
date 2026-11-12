@@ -17,6 +17,9 @@ let protocolLabels = { mqtt: "MQTT", ble: "BLE" };
 let protocolCatalog = null;
 let overrides = [];
 let generatedDrafts = [];
+let generatedRevision = 0;
+let reviewChecks = [];
+let batchCandidates = [];
 let selectedGeneratedDraft = null;
 const PAGE_SIZE = 20;
 let pageSize = PAGE_SIZE;
@@ -537,6 +540,9 @@ function openGeneratedDraftEditor(draft) {
   byId("generatedCaseRawJson").textContent = JSON.stringify(draft, null, 2);
   const { review, reviewRequired, blockedReason, ...editable } = draft;
   byId("generatedCaseEditableJson").value = JSON.stringify(editable, null, 2);
+  byId('generatedCaseRequirements').textContent = (draft.reviewRequirements || []).join('；') || '未发现待补充项，可在列表批量审核。';
+  byId('generatedCaseRequirementsResolved').checked = false;
+  byId('generatedCaseRequirementsResolved').parentElement.hidden = !draft.requiresSpecification && !draft.reviewRequirements?.length;
   byId("generatedCaseEditorStatus").textContent = review?.status === "confirmed"
     ? "已审核草稿；保存修改会撤销审核。草稿仍不可执行。" : "可编辑草稿字段；保存后仍不可执行。";
   byId("generatedCaseEditorDialog").showModal();
@@ -641,10 +647,15 @@ function render() {
   const filtered = rows.map((row, index) => ({ ...row, displayCategory: categoryFor(row), originalIndex: index }))
     .filter((row) => !isRecycled(protocolCatalog, modelId, "case", transport, row.id))
     .filter((row) => !query || `${row.title} ${row.detail} ${row.id} ${row.displayCategory}`.toLocaleLowerCase().includes(query))
+    .filter(row => { const filter = byId('caseManagementReviewFilter').value; return filter === 'all' || row.reviewBucket === filter; })
     .sort((left, right) => {
       const a = categoryOrder.indexOf(left.displayCategory), b = categoryOrder.indexOf(right.displayCategory);
       return (a < 0 ? categoryOrder.length : a) - (b < 0 ? categoryOrder.length : b) || left.originalIndex - right.originalIndex;
     });
+  batchCandidates = filtered.filter(row => row.reviewBucket === 'ready');
+  byId('caseManagementBatchReview').disabled = !batchCandidates.length;
+  byId('caseManagementBatchReview').textContent = `批量审核完整用例（${batchCandidates.length}）`;
+  byId('caseManagementReviewSummary').textContent = `当前筛选：完整待审核 ${batchCandidates.length} 条 · 待补充 ${filtered.filter(row => row.reviewBucket === 'pending').length} 条 · 已审核 ${filtered.filter(row => row.reviewBucket === 'reviewed').length} 条`;
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   page = Math.min(page, pageCount);
   const visible = filtered.slice((page - 1) * pageSize, page * pageSize);
@@ -665,6 +676,8 @@ function render() {
     const status = document.createElement("span");
     status.className = "management-status";
     status.textContent = item.status;
+    if (item.reviewReason) status.title = item.reviewReason;
+    if (item.reviewBucket === 'pending') status.classList.add('generated-case-unknown');
     const action = document.createElement("button");
     action.type = "button";
     action.textContent = "查看 / 编辑";
@@ -856,6 +869,8 @@ async function load() {
     ]);
     if (version !== loadVersion) return;
     generatedDrafts = generated.drafts || [];
+    generatedRevision = generated.revision;
+    reviewChecks = generated.reviewChecks || [];
     overrides = overridePayload.drafts || [];
     const hidden = custom.catalog?.hiddenCaseIds || [];
     const builtin = (modelId === "__unassigned__" || !["mqtt", "ble"].includes(selected) ? [] : presets.cases || []).filter((item) =>
@@ -881,8 +896,13 @@ async function load() {
     const drafts = generatedDrafts.filter((item) => !(item.sourceCaseId && builtinIds.has(item.sourceCaseId))
       && String(item.transport || "").toLowerCase() === selected && (modelId === "__unassigned__" ? !item.modelId : item.modelId === modelId)).map((item) => ({
       id: item.caseId, title: item.title || item.caseId, category: item.category || "待分类", detail: `${item.adapterId || "待确认协议"} · ${item.protocolVersion || "未知版本"}`,
-      kind: "generated", raw: item, status: item.reviewRequired ? `需重新审核 · ${item.blockedReason || "协议收发已变更"}`
-        : item.review?.status === "confirmed" ? "已审核 · 离线模拟" : "待审核 · 不可执行",
+      kind: "generated", raw: item,
+      reviewReason: reviewChecks.find(check => check.caseId === item.caseId && check.modelId === item.modelId)?.reason || '',
+      reviewBucket: item.review?.status === 'confirmed' && !item.reviewRequired ? 'reviewed' : reviewChecks.some(check => check.caseId === item.caseId && check.modelId === item.modelId && check.ready) ? 'ready' : 'pending',
+      status: item.reviewRequired ? `需重新审核 · ${item.blockedReason || "协议收发已变更"}`
+        : item.review?.status === "confirmed" ? "已审核 · 离线模拟"
+        : reviewChecks.some(check => check.caseId === item.caseId && check.modelId === item.modelId && check.ready) ? '完整 · 可批量审核'
+        : '待补充 · 查看原因',
     }));
     rows = [...drafts, ...manual, ...builtin];
     status.textContent = "";
@@ -936,7 +956,8 @@ byId("caseManagementGenerate").addEventListener("click", async () => {
     }).then(jsonResponse);
     const count = response.generatedCount;
     await load();
-    status.textContent = `已为型号 ${targetModelId} 生成待审核草稿${Number.isFinite(count) ? `（新增 ${count} 条）` : ""}；草稿不可执行。`;
+    const summary = response.generationSummary;
+    status.textContent = `已为型号 ${targetModelId} 补充草稿${Number.isFinite(count) ? `（新增 ${count} 条）` : ""}。` + (summary?.features ? `覆盖 ${summary.coveredFeatures}/${summary.features} 个功能；正常 ${summary.normal}、异常 ${summary.negative}、边界 ${summary.boundary}、功能补全 ${summary.coverage}、参考 ${summary.reference}，复用已审核规则 ${summary.learned} 条，明确既有预期 ${response.updatedExpectations || 0} 条。已有编辑不会覆盖。` : '草稿不可执行。');
   } catch (error) {
     status.textContent = `生成失败：${error.message || error}`;
   } finally {
@@ -944,6 +965,19 @@ byId("caseManagementGenerate").addEventListener("click", async () => {
   }
 });
 byId("caseManagementSearch").addEventListener("input", () => { page = 1; render(); });
+byId('caseManagementReviewFilter').addEventListener('change', () => { page = 1; render(); });
+byId('caseManagementBatchReview').addEventListener('click', async () => {
+  const selected = [...batchCandidates], selectedModel = modelId, selectedTransport = transport;
+  if (!selected.length || !window.confirm(`确认审核当前筛选中的 ${selected.length} 条完整用例（含其他页）？待补充项不会审核，审核不会执行设备操作。`)) return;
+  const button = byId('caseManagementBatchReview'); button.disabled = true;
+  try {
+    const response = await fetch('/api/generated-case-drafts/review-batch', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ revision: generatedRevision, modelId: selectedModel, transport: selectedTransport, caseIds: selected.map(row => row.id) }) }).then(jsonResponse);
+    await load();
+    if (modelId === selectedModel && transport === selectedTransport) byId('caseManagementStatus').textContent = `已审核 ${response.batchReview.reviewed.length} 条；跳过 ${response.batchReview.skipped.length} 条。草稿仍不可执行。`;
+  } catch (error) { byId('caseManagementStatus').textContent = error.message; }
+  finally { button.disabled = !batchCandidates.length; }
+});
 byId("caseManagementPageSize").addEventListener("change", (event) => {
   const value = Number(event.target.value);
   pageSize = [5, 10, 20, 100].includes(value) ? value : PAGE_SIZE;
@@ -995,6 +1029,7 @@ byId("generatedCaseEditorForm").addEventListener("submit", async (event) => {
     draft.status = "draft";
     draft.executable = false;
     draft.passOnReceipt = false;
+    if (byId('generatedCaseRequirementsResolved').checked) { draft.reviewRequirements = []; draft.requiresSpecification = false; }
     const current = await fetch("/api/generated-case-drafts").then(jsonResponse);
     const latest = (current.drafts || []).find((item) => item.caseId === selectedGeneratedDraft.caseId
       && item.modelId === selectedGeneratedDraft.modelId);

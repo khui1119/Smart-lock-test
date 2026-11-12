@@ -82,7 +82,7 @@ const saveStart = fullSource.indexOf('byId("generatedCaseEditorForm").addEventLi
 source += fullSource.slice(saveStart, fullSource.indexOf("\n});", saveStart) + 4);
 const elements = new Map();
 function element(id) {
-  if (!elements.has(id)) elements.set(id, { value:"", textContent:"", dataset:{}, listeners:{}, disabled:false,
+  if (!elements.has(id)) elements.set(id, { value:"", textContent:"", dataset:{}, listeners:{}, disabled:false, parentElement:{hidden:false},
     showModal(){this.open=true;}, addEventListener(name, fn){this.listeners[name]=fn;},
   });
   return elements.get(id);
@@ -136,8 +136,9 @@ const source=fs.readFileSync("web/case-management.mjs","utf8");
 let code=source.slice(source.indexOf("function render()"),source.indexOf("function manualCommand("));
 const start=source.indexOf('byId("caseManagementPageSize").addEventListener');
 code+=source.slice(start,source.indexOf("\n});",start)+4);
-const ids=["caseManagementList","caseManagementSearch","caseManagementPageSummary","caseManagementPageNumber","caseManagementPrevious","caseManagementNext","caseManagementPageSize"];
+const ids=["caseManagementList","caseManagementSearch","caseManagementPageSummary","caseManagementPageNumber","caseManagementPrevious","caseManagementNext","caseManagementPageSize","caseManagementReviewFilter","caseManagementBatchReview","caseManagementReviewSummary"];
 const elements=new Map(ids.map(id=>[id,{value:id==="caseManagementSearch"?"item 2":"",textContent:"",disabled:false,listeners:{},replaceChildren(){this.children=[];},append(node){(this.children ||= []).push(node);},addEventListener(name,fn){this.listeners[name]=fn;}}]));
+elements.get('caseManagementReviewFilter').value='all';
 const context={PAGE_SIZE:20,pageSize:20,page:3,isRecycled:()=>false,protocolCatalog:null,modelId:"",transport:"mqtt",rows:Array.from({length:30},(_,i)=>({id:String(i),title:`item ${i}`,detail:"",category:"custom",status:"draft",kind:"generated"})),byId:id=>elements.get(id),document:{createElement:()=>({setAttribute(){},append(){},addEventListener(){}})}};
 vm.createContext(context);vm.runInContext(code,context);
 elements.get("caseManagementPageSize").listeners.change({target:{value:"5"}});
