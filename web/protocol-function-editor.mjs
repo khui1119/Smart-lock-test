@@ -56,7 +56,11 @@ export function reconcileCorrectedJsonEvidence(features, evidence) {
     const operations = feature.operationVariants || [];
     const invalid = [...(docs.request || []), ...(docs.response || [])].filter(row => row.source === item.source && row.raw && row.error?.startsWith('JSON '));
     const op = operations[0];
-    const complete = invalid.length === 1 && docs.request?.length === 1 && docs.response?.length === 1 && operations.length === 1
+    const selectedSuccess = feature.defaultResponseCode
+      && invalid[0] && docs.request?.includes(invalid[0])
+      && docs.response?.filter(row => row.value?.code === feature.defaultResponseCode).length === 1
+      && op?.expectedResponse?.code === feature.defaultResponseCode;
+    const complete = invalid.length === 1 && docs.request?.length === 1 && (docs.response?.length === 1 || selectedSuccess) && operations.length === 1
       && object(op?.request) && object(op?.expectedResponse)
       && !['serialNo', 'uuid', 'deviceSn', 'cmd'].some(key => key in op.request && key in op.expectedResponse && op.request[key] !== op.expectedResponse[key])
       && !/\.\.\.|…/.test(JSON.stringify([op.request, op.expectedResponse]));

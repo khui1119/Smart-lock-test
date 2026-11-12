@@ -175,7 +175,17 @@ def extract_interfaces(source, text):
         feature["resultCodes"] = codes
         # Multiple responses can describe success, partial failure, etc. Keep all
         # original blocks as evidence; do not guess which pairs with which input.
+        def example_outcome(block):
+            for line in reversed(lines[max(section["start"], block["line"] - 8):block["line"] - 1]):
+                label = line.strip().strip("#* ")
+                if not label or label.startswith(("```", "~~~")):
+                    continue
+                if len(label) < 80 and re.search(r"(?:成功|失败).*(?:示例|时)|(?:success|failure)\s+(?:response|example)", label, re.I):
+                    return {"outcome": "failure" if re.search(r"失败|failure", label, re.I) else "success"}
+                break
+            return {}
         feature["documentExamples"] = {side: [{"value": b["value"], "source": citation(b["line"]),
+                                                **(example_outcome(b) if side == "response" else {}),
                                                 **({"raw": b["raw"], "error": b["error"]} if b["error"] else {})}
                                                for b in selected[side]] for side in selected}
         invalid = [b for side in selected.values() for b in side if b["error"] or "..." in b["objectRaw"] or "…" in b["objectRaw"]]

@@ -456,3 +456,18 @@ test('success defaults keep error replies as reference and preserve manual expec
   assert.equal(f.read('protocolExamples')[0].expectedStatus,'unknown');
   assert.deepEqual(f.read('protocolExamples')[0].expectedResponse,{code:'100000'});
 });
+
+
+test('repairing the request clears its syntax warning when success and failure replies are classified', () => {
+  const feature={id:'insertUser',defaultResponseCode:'OK',documentExamples:{
+    request:[{source:'doc:1',raw:'{broken}',error:'JSON 格式错误',value:null}],
+    response:[{value:{code:'OK'}},{value:{code:'FAIL'}}]},
+    operationVariants:[{request:null,expectedResponse:{code:'OK'}}]};
+  const evidence={syntax:{status:'unknown',source:'doc:1',conflictDetails:'insertUser 原文示例不完整或 JSON 格式有误'}};
+  assert.equal(reconcileCorrectedJsonEvidence([feature],evidence).syntax.status,'unknown');
+  feature.operationVariants[0].request={data:{name:'test'}};
+  const solved=reconcileCorrectedJsonEvidence([feature],evidence);
+  assert.equal(solved.syntax.status,'confirmed');
+  feature.operationVariants[0].request=null;
+  assert.equal(reconcileCorrectedJsonEvidence([feature],solved).syntax.status,'unknown');
+});

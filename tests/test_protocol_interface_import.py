@@ -300,3 +300,39 @@ def test_single_success_reply_sample_serial_number_is_normalized_without_changin
     assert not result['issues']
     assert result['examples'][0]['expectedResponse']['serialNo']=='x'
     assert result['fields']['features'][0]['documentExamples']['response'][0]['value']['serialNo']=='response-example'
+
+
+def test_bad_request_does_not_block_unambiguous_success_reply_selection():
+    from copy import deepcopy
+    from automation.protocol_response_branches import normalize_response_branches
+    text=branch_document().replace('"data":{"page":0}', '"data":{"page":broken}', 1)
+    result=extract_protocol_document('bad-request.md',text)
+    feature=result['fields']['features'][0]
+    assert feature['defaultResponseCode']=='000000'
+    assert feature['operationVariants'][0]['request'] is None
+    assert feature['operationVariants'][0]['expectedResponse']['code']=='000000'
+    assert feature['failureResponses'][0]['value']['code']=='100000'
+    assert not result['examples']
+    assert any('JSON' in i['message'] for i in result['issues'])
+    assert not any('需人工配对' in i['message'] for i in result['issues'])
+    old=deepcopy(result)
+    old_feature=old['fields']['features'][0];old_feature.pop('defaultResponseCode')
+    old_feature['operationVariants']=[{'id':'lookupPerson.1','request':{'serialNo':'x','data':{'page':8}},'expectedResponse':None}]
+    fields,_,examples=normalize_response_branches(old['fields'],old['fieldEvidence'],old['examples'])
+    assert fields['features'][0]['operationVariants'][0]['request']['data']['page']==8
+    assert examples[0]['request']['data']['page']==8
+    old_feature['operationVariants'][0]['expectedResponse']={'code':'manual'}
+    assert normalize_response_branches(old['fields'],old['fieldEvidence'],old['examples'])[0]==old['fields']
+
+
+def test_explicit_success_failure_captions_are_retained_and_used_without_guessing_codes():
+    from automation.protocol_success_responses import response_outcome
+    assert response_outcome({'code':'A'},[], 'success') == ('success','成功')
+    assert response_outcome({'code':'A','message':'failed'},[], 'success')[0] is None
+    text=branch_document().replace('#### 返回定义','#### 返回定义\n返回成功示例').replace('```json\n{"serialNo":"x","code":"100000"', '返回失败示例\n```json\n{"serialNo":"x","code":"100000"')
+    text=text.split('## Code 码')[0]
+    result=extract_protocol_document('captions.md',text)
+    feature=result['fields']['features'][0]
+    assert [r['outcome'] for r in feature['documentExamples']['response']]==['success','failure']
+    assert feature['defaultResponseCode']=='000000'
+    assert not result['issues']
