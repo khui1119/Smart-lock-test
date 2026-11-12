@@ -142,7 +142,7 @@ def test_docx_style_inheritance_and_online_capture_share_the_same_contract():
 
 
 def test_conflicting_identity_is_not_automatically_paired():
-    text = protocol().replace('"serialNo":"1","code"', '"serialNo":"different","code"')
+    text = protocol().replace('"serialNo":"1","data"', '"serialNo":"1","deviceSn":"device-a","data"').replace('"serialNo":"1","code"', '"serialNo":"1","deviceSn":"device-b","code"')
     result = extract_protocol_document("conflict.md", text)
     assert not result["examples"]
     assert any("关联字段不一致" in i["message"] for i in result["issues"])

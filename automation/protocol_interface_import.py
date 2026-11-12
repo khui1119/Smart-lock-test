@@ -5,6 +5,7 @@ import re
 
 from automation.protocol_schema_evidence import common_field_schema
 from automation.protocol_response_branches import normalize_response_branches
+from automation.protocol_success_responses import response_outcome
 from automation.protocol_document_structure import topic_sections, message_blocks
 
 
@@ -184,9 +185,10 @@ def extract_interfaces(source, text):
         single_pair = not invalid and len(selected["request"]) == 1 and len(selected["response"]) == 1
         if single_pair:
             request, response = selected["request"][0]["value"], selected["response"][0]["value"]
+            correlation_keys = ("deviceSn", "cmd") if kind == "指令" and response_outcome(response, codes)[0] == "success" else ("serialNo", "uuid", "deviceSn", "cmd")
             if isinstance(request, dict) and isinstance(response, dict) and any(
                     key in request and key in response and request[key] != response[key]
-                    for key in ("serialNo", "uuid", "deviceSn", "cmd")):
+                    for key in correlation_keys):
                 issue(ident + " 的发送与返回关联字段不一致，请核对是否属于同一组示例", section["start"], "conflict")
                 single_pair = False
         if single_pair and all(topics.values()):

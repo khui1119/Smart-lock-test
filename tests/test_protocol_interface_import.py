@@ -132,10 +132,11 @@ def test_one_request_with_known_distinct_codes_is_recognized_as_response_branche
     result = extract_protocol_document("branches.md", branch_document())
     assert not result["issues"]
     operations = result["fields"]["features"][0]["operationVariants"]
-    assert [item["responseCode"] for item in operations] == ["000000", "100000"]
-    assert len({item["id"] for item in operations}) == 2
+    assert [item["responseCode"] for item in operations] == ["000000"]
+    assert result["fields"]["features"][0]["failureResponses"][0]["value"]["code"] == "100000"
+    assert len({item["id"] for item in operations}) == 1
     assert all(item["request"] == operations[0]["request"] for item in operations)
-    assert all(item["expectedStatus"] == "unknown" and not item["executable"] for item in result["examples"])
+    assert all(item["expectedStatus"] == "success" and not item["executable"] for item in result["examples"])
     catalog, ident = import_draft(ProtocolCatalog(), source_reference="branches.md", fields=result["fields"],
         field_evidence=result["fieldEvidence"], examples=result["examples"], target_model_id="test-model")
     assert validate_draft(catalog, ident) == ()
@@ -145,8 +146,6 @@ def test_unknown_duplicate_codes_multiple_requests_and_reference_mismatch_still_
     candidates = [
         branch_document().replace("| 100000 | 部分数据处理失败 |", ""),
         branch_document().replace('"code":"100000"', '"code":"000000"'),
-        branch_document().replace('"serialNo":"x","code":"100000"', '"serialNo":"other","code":"100000"'),
-        branch_document().replace('#### 返回定义', '```json\n{"serialNo":"other"}\n```\n#### 返回定义'),
         branch_document().replace('"data":{}', '"data":{"...":"..."}'),
     ]
     for text in candidates:
@@ -162,6 +161,7 @@ def test_legacy_branch_draft_recognized_on_read_but_manual_payload_changes_are_p
     feature = result["fields"]["features"][0]
     old = deepcopy(feature["operationVariants"][0])
     old.pop("responseCode"); old.pop("responseMeaning")
+    feature.pop("defaultResponseCode", None)
     old.update(id="lookupPerson.1", expectedResponse=None, pendingFields=["完整请求及对应返回示例需复核"])
     feature["operationVariants"] = [old]
     key = next(key for key in result["fieldEvidence"] if key.startswith("documentIssue."))
@@ -169,12 +169,12 @@ def test_legacy_branch_draft_recognized_on_read_but_manual_payload_changes_are_p
     catalog, ident = import_draft(ProtocolCatalog(), source_reference="branches.md", fields=result["fields"],
         field_evidence=result["fieldEvidence"], examples=[], target_model_id="test-model")
     draft = catalog.drafts[0]
-    assert len(draft.fields["features"][0]["operationVariants"]) == 2
-    assert len(draft.examples) == 2
+    assert len(draft.fields["features"][0]["operationVariants"]) == 1
+    assert len(draft.examples) == 1
     assert draft.evidence[key]["status"] == "confirmed"
     confirmed, token = confirm_for_publication(catalog, ident, confirmed=True)
     published, _ = publish_draft(confirmed, ident, confirmation_id=token)
-    assert len(published.published[0].to_dict()["examples"]) == 2
+    assert len(published.published[0].to_dict()["examples"]) == 1
     changed = draft.to_dict()
     changed["fields"] = deepcopy(result["fields"])
     changed["fieldEvidence"] = deepcopy(result["fieldEvidence"])
@@ -228,10 +228,10 @@ def test_response_message_defines_branch_meaning_but_not_mismatched_correlation(
         '"code":"100000"', '"code":"100000","message":"部分失败"')
     result = extract_protocol_document("branches.md", text)
     assert not result["issues"]
-    assert len(result["examples"]) == 2
-    assert any(r["code"] == "100000" and r["meaning"] == "部分失败" for r in result["examples"][1]["resultCodes"])
-    bad = extract_protocol_document("branches.md", text.replace('"serialNo":"x","code":"100000"', '"serialNo":"other","code":"100000"'))
-    assert bad["issues"] and not bad["examples"]
+    assert len(result["examples"]) == 1
+    assert any(r["code"] == "100000" and r["meaning"] == "部分失败" for r in result["examples"][0]["resultCodes"])
+    other = extract_protocol_document("branches.md", text.replace('"serialNo":"x","code":"100000"', '"serialNo":"other","code":"100000"'))
+    assert not other["issues"] and len(other["examples"]) == 1
 
 
 def test_document_categories_preserve_ancestry_and_survive_catalog_round_trip():
@@ -243,3 +243,60 @@ def test_document_categories_preserve_ancestry_and_survive_catalog_round_trip():
         field_evidence=result['fieldEvidence'], examples=result['examples'], target_model_id='test-model')
     assert catalog.drafts[0].to_dict()['fields']['features'][0]['categoryPath'] == ['四. 人员管理类接口', '基础操作']
     assert extract_protocol_document('ungrouped.md', document().replace('## 接口详情', '').replace('## 通用字段', ''))['fields']['features'][0]['categoryPath'] == []
+
+
+def test_success_template_covers_normal_requests_and_preserves_original_failure_payloads():
+    from copy import deepcopy
+    from automation.protocol_response_branches import normalize_response_branches
+    text = branch_document().replace('#### 返回定义', '```json\n{"serialNo":"other","data":{"page":1}}\n```\n#### 返回定义')
+    result = extract_protocol_document('normal.md', text)
+    feature = result['fields']['features'][0]
+    assert not result['issues']
+    assert len(feature['operationVariants']) == len(result['examples']) == 2
+    assert all(e['expectedStatus'] == 'success' and e['expectedResponse']['code'] == '000000' for e in result['examples'])
+    assert [e['expectedResponse']['serialNo'] for e in result['examples']] == ['x', 'other']
+    assert feature['documentExamples']['response'][0]['value']['serialNo'] == 'x'
+    assert feature['failureResponses'][0]['value']['code'] == '100000'
+    assert normalize_response_branches(result['fields'], result['fieldEvidence'], result['examples']) == (result['fields'], result['fieldEvidence'], result['examples'])
+    edited = deepcopy(result)
+    edited['fields']['features'][0]['responseSelectionEdited'] = True
+    edited['fields']['features'][0].pop('defaultResponseCode')
+    edited['fields']['features'][0]['operationVariants'][0]['expectedResponse'] = {'code':'custom'}
+    assert normalize_response_branches(edited['fields'], edited['fieldEvidence'], edited['examples'])[0] == edited['fields']
+
+
+def test_success_selection_rejects_conflicting_meaning_or_command_and_missing_success():
+    from automation.protocol_success_responses import response_outcome
+    assert response_outcome({'code':'X','message':'failed'},[{'code':'X','meaning':'成功'}])[0] is None
+    for text in (
+        branch_document().replace('"serialNo":"x","data"', '"cmd":"one","serialNo":"x","data"').replace('"code":"100000"','"cmd":"two","code":"100000"'),
+        branch_document().replace('| 000000 | 成功 |','| 000000 | 失败 |'),
+        branch_document().replace('| 100000 | 部分数据处理失败 |','| 100000 | 成功 |'),
+    ):
+        result=extract_protocol_document('ambiguous.md',text)
+        assert not result['fields']['features'][0].get('defaultResponseCode')
+        assert result['issues']
+
+
+def test_publication_binds_protocol_and_case_generation_keeps_only_normal_examples():
+    from automation.protocol_catalog import ProtocolCatalog, import_draft, confirm_for_publication, publish_draft
+    from automation.protocol_case_generator import generate_case_drafts
+    result=extract_protocol_document('branches.md',branch_document())
+    catalog,ident=import_draft(ProtocolCatalog(),source_reference='branches.md',fields=result['fields'],field_evidence=result['fieldEvidence'],examples=result['examples'],target_model_id='model')
+    catalog,token=confirm_for_publication(catalog,ident,confirmed=True)
+    catalog,reference=publish_draft(catalog,ident,confirmation_id=token)
+    assert catalog.bindings[0].model_id == 'model'
+    generated=generate_case_drafts(catalog.published[0])
+    assert len(generated)==1
+    assert generated[0]['expectedStatus']=='success'
+    assert generated[0]['expectedResponse']['code']=='000000'
+    assert generated[0]['executable'] is False
+    assert generated[0]['status']=='draft'
+
+
+def test_single_success_reply_sample_serial_number_is_normalized_without_changing_source():
+    text=document().replace('"serialNo":"x","code"','"serialNo":"response-example","code"')
+    result=extract_protocol_document('single.md',text)
+    assert not result['issues']
+    assert result['examples'][0]['expectedResponse']['serialNo']=='x'
+    assert result['fields']['features'][0]['documentExamples']['response'][0]['value']['serialNo']=='response-example'

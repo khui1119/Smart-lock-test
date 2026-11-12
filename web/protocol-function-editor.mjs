@@ -220,9 +220,24 @@ export function renderFunctionEditor({ byId, onChange }) {
         let example = exampleLinks.get(operation);
         if (!example && operations.length === 1) example = examples.find(item => item.featureId === feature.id);
         if (!example) { example = { id: operation.id, featureId: feature.id, title: operation.label || feature.label, expectedStatus: 'unknown', executable: false }; examples.push(example); exampleLinks.set(operation, example); }
-        Object.assign(example, { request: operation.request, expectedResponse: operation.expectedResponse, requestTopic: operation.requestTopic, responseTopic: operation.responseTopic, resultCodes: operation.resultCodes, source: operation.source || feature.source || '人工修改' });
+        Object.assign(example, { request: operation.request, expectedResponse: operation.expectedResponse, expectedStatus: operation.expectedStatus ?? example.expectedStatus, requestTopic: operation.requestTopic, responseTopic: operation.responseTopic, resultCodes: operation.resultCodes, source: operation.source || feature.source || '人工修改' });
       }
       commit();
+    };
+    if (feature.defaultResponseCode) group.append(node('p', `导入时已选用成功回复（${feature.defaultResponseCode}）。示例 UUID、流水号跟随请求；具体返回数据可在用例中调整。`));
+    if (feature.failureResponses?.length) {
+      const failures = node('details'); failures.append(node('summary', `异常回复参考 · ${feature.failureResponses.length} 种`));
+      failures.append(node('p', '仅供异常用例设置预期使用；不会把正常请求自动生成成失败用例。'));
+      for (const reply of feature.failureResponses) {
+        failures.append(node('h4', `${reply.value?.code || ''} · ${reply.meaning || ''}`));
+        failures.append(node('pre', JSON.stringify(reply.value, null, 2)));
+      }
+      group.append(failures);
+    }
+    const editedResponse = (operation, key) => {
+      if (key !== 'expectedResponse' || event) return;
+      feature.responseSelectionEdited = true;
+      if (operation.responseCode && operation.expectedResponse?.code !== operation.responseCode) operation.expectedStatus = 'unknown';
     };
     if (event) group.append(node('p', feature.ackRequired ? '设备主动上报；文档要求平台回复 ACK，请分别填写上报内容和平台回复。' : '设备主动发送给平台，无需补充平台回复。'));
     const topic = (parent, direction, label) => {
@@ -265,13 +280,13 @@ export function renderFunctionEditor({ byId, onChange }) {
           const choice = node('select'), empty = node('option', '从文档示例选择对应内容'); empty.value = ''; choice.append(empty);
           options.forEach((item, number) => { const option = node('option', `示例 ${number + 1} · ${documentLocation(feature, item.source)}`); option.value = String(number); choice.append(option); });
           choice.setAttribute('aria-label', `选择${title}`);
-          choice.addEventListener('change', () => { if (choice.value === '') return; original = options[Number(choice.value)]; operation[key] = structuredClone(original.value); sync(operation); draw(); });
+          choice.addEventListener('change', () => { if (choice.value === '') return; original = options[Number(choice.value)]; operation[key] = structuredClone(original.value); editedResponse(operation, key); sync(operation); draw(); });
           panel.append(choice);
         }
         const editor = node('div'); panel.append(editor);
         const draw = () => {
           editor.replaceChildren();
-          const json = message(editor, operation[key], next => { operation[key] = next; sync(operation); }, title, original);
+          const json = message(editor, operation[key], next => { operation[key] = next; editedResponse(operation, key); sync(operation); }, title, original);
           const transport = byId('protocolTransport').value.toLowerCase();
           if (key === 'request' && ['mqtt', 'ble'].includes(transport)) renderUpgradeConfigReuse(editor, {
             transport, readRequest: json.read, writeRequest: json.write,

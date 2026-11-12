@@ -3912,3 +3912,5 @@ pre {
 .protocol-category-body { padding: 0 12px 12px; }
 .protocol-category-overview { color: var(--muted); }
 .protocol-function-category > summary:focus-visible { outline: 2px solid var(--accent, #2563eb); outline-offset: 2px; }
+
+.protocol-function-card pre { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; }

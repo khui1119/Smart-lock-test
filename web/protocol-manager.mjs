@@ -915,7 +915,7 @@ async function publishDraft() {
     byId("protocolFields").disabled = true;
     byId("protocolImportIntoDraft").hidden = true;
     byId("protocolEditorHint").textContent = "选择一个草稿进行编辑和审核。";
-    setStatus(byId("protocolEditorMessage"), `已发布不可变版本：${ref.adapterId} · ${ref.transport} · ${ref.version}`, "ok");
+    setStatus(byId("protocolEditorMessage"), `协议已发布并绑定型号：${ref.adapterId} · ${ref.transport} · ${ref.version}。尚未生成用例；请到“用例管理”点击“根据协议生成用例草稿”。`, "ok");
     syncActionButtons();
   } catch (_error) { /* mutate reports the actionable error */ }
 }

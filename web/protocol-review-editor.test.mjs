@@ -439,3 +439,20 @@ test('readable document locations keep original evidence coordinates on confirma
   click(card,'已核对并解决');
   assert.equal(f.read('protocolAdditionalEvidence')['documentIssue.0'].source,'241 行 176');
 });
+
+
+test('success defaults keep error replies as reference and preserve manual expectation changes', () => {
+  const f=fixture([{id:'query',label:'查询',defaultResponseCode:'000000',
+    failureResponses:[{value:{code:'100000',message:'失败'},meaning:'失败'}],
+    resultCodes:[{code:'000000',meaning:'成功'},{code:'100000',meaning:'失败'}],
+    operationVariants:[{id:'query.success.1',request:{cmd:'query'},expectedResponse:{code:'000000'},expectedStatus:'success',responseCode:'000000'}]}],
+    {topicMode:'per_operation',topics:{}},[{id:'query.success.1',featureId:'query',request:{cmd:'query'},expectedResponse:{code:'000000'},expectedStatus:'success',executable:false}]);
+  const nodes=all(f.byId('protocolFeaturesForm'));
+  assert.ok(nodes.some(n=>n.tagName==='SUMMARY' && n.textContent==='异常回复参考 · 1 种'));
+  assert.equal(nodes.filter(n=>n.tagName==='TEXTAREA').length,2);
+  assert.equal(f.read('protocolExamples').length,1);
+  f.json({code:'100000'},1);
+  assert.equal(f.read('protocolFeatures')[0].responseSelectionEdited,true);
+  assert.equal(f.read('protocolExamples')[0].expectedStatus,'unknown');
+  assert.deepEqual(f.read('protocolExamples')[0].expectedResponse,{code:'100000'});
+});
