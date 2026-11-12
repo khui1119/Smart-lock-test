@@ -186,3 +186,25 @@ def message_blocks(text):
         cursor = end
         offset += len(line)
     return blocks
+
+
+def categorize_features(result, text):
+    """Retain document ancestry without inventing categories from command names."""
+    headings, stack, fenced = {}, [], False
+    for number, line in enumerate(text.splitlines(), 1):
+        if line.lstrip().startswith(("```", "~~~")):
+            fenced = not fenced
+            continue
+        match = None if fenced else re.match(r"^\s{0,3}(#{1,6})\s+(.+)$", line)
+        if not match:
+            continue
+        level, title = len(match[1]), plain(match[2])
+        while stack and stack[-1][0] >= level:
+            stack.pop()
+        headings[number] = [name for depth, name in stack if depth > 1]
+        stack.append((level, title))
+    for feature in result["fields"]["features"]:
+        match = re.search(r"行\s+(\d+)$", feature.get("source", ""))
+        if match and int(match[1]) in headings:
+            feature["categoryPath"] = headings[int(match[1])]
+    return result

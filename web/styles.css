@@ -3906,3 +3906,9 @@ pre {
 .protocol-review-forms input[data-review-state="pending"], .protocol-review-forms textarea[data-review-state="pending"] { border: 2px solid #b7791f; background: #fffbeb; }
 .protocol-review-forms input[data-review-state="conflict"], .protocol-review-forms textarea[data-review-state="conflict"] { border: 2px solid #b42318; background: #fef2f2; }
 .protocol-pending-note { color: #854d0e; font-size: 13px; margin: 6px 0; }
+
+.protocol-function-category { border: 1px solid var(--line); border-radius: 10px; margin: 10px 0; }
+.protocol-function-category > summary { padding: 14px 16px; min-height: 44px; cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
+.protocol-category-body { padding: 0 12px 12px; }
+.protocol-category-overview { color: var(--muted); }
+.protocol-function-category > summary:focus-visible { outline: 2px solid var(--accent, #2563eb); outline-offset: 2px; }

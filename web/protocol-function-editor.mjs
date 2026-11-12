@@ -82,6 +82,7 @@ export function renderFunctionEditor({ byId, onChange }) {
       if (item.autoResolvedJson && item.status === 'confirmed') byId(`protocol-review-${key.replaceAll('.', '-')}`)?.remove?.();
     }
     statusRefreshers.forEach(refresh => refresh());
+    refreshCategories();
   };
   root.oninput = refreshStatuses; root.onchange = refreshStatuses; root.onclick = refreshStatuses;
   const commit = () => {
@@ -90,12 +91,45 @@ export function renderFunctionEditor({ byId, onChange }) {
   };
   const empty = node('p', '尚无协议功能，可以手动添加，或导入协议文档。');
   empty.hidden = features.length > 0; root.append(empty);
+  const overview = node('p'); overview.className = 'protocol-category-overview'; root.append(overview);
   const list = node('div'); root.append(list);
+  const categories = new Map(), featureCards = new Map();
+  const categoryPath = feature => Array.isArray(feature.categoryPath) && feature.categoryPath.some(value => typeof value === 'string' && value.trim())
+    ? feature.categoryPath.filter(value => typeof value === 'string' && value.trim()) : ['未分类'];
+  const refreshCategories = () => {
+    overview.textContent = `共 ${features.length} 个协议功能 · 按文档目录分组`;
+    for (const category of categories.values()) {
+      const members = features.filter(feature => category.members.has(feature));
+      const pending = members.filter(feature => featureCards.get(feature)?.dataset.reviewState).length;
+      category.group.hidden = !members.length;
+      category.summary.textContent = `${category.title} · ${members.length} 项${pending ? ` · ${pending} 项待处理` : ''}`;
+    }
+  };
+  const categoryContainer = feature => {
+    let parent = list;
+    const path = categoryPath(feature);
+    path.forEach((title, index) => {
+      const key = JSON.stringify(path.slice(0, index + 1));
+      if (!categories.has(key)) {
+        const group = node('details'), summary = node('summary', title), body = node('div');
+        group.className = 'protocol-function-category'; body.className = 'protocol-category-body';
+        group.append(summary, body); parent.append(group);
+        categories.set(key, {group, summary, body, title, members: new Set()});
+      }
+      const category = categories.get(key); category.members.add(feature); parent = category.body;
+    });
+    return parent;
+  };
   const composer = node('section'); composer.hidden = true;
   action(root, '添加协议功能', () => { composer.hidden = false; name.focus(); });
   root.append(composer);
   const name = control(composer, '功能名称（例如：查询配置）', '', () => {});
   const identifier = control(composer, '功能标识（例如：getConfig，不可重复）', '', () => {});
+  const categoryLabel = node('label', '所属分类'), categoryChoice = node('select');
+  const paths = new Map(features.filter(feature => Array.isArray(feature.categoryPath) && feature.categoryPath.length).map(feature => [JSON.stringify(categoryPath(feature)), categoryPath(feature)]));
+  paths.set('[]', ['未分类']);
+  for (const [value, path] of paths) { const option = node('option', path.join(' / ')); option.value = value; categoryChoice.append(option); }
+  categoryChoice.value = '[]'; categoryLabel.append(categoryChoice); composer.append(categoryLabel);
   const typeLabel = node('label', '功能类型'), kind = node('select');
   for (const text of ['指令', '主动上报']) { const option = node('option', text === '主动上报' ? '主动上报（无需平台回复）' : '指令（发送并接收回复）'); option.value = text; kind.append(option); }
   kind.value = '指令'; typeLabel.append(kind); composer.append(typeLabel);
@@ -107,7 +141,7 @@ export function renderFunctionEditor({ byId, onChange }) {
     if (features.some(feature => feature.id === id)) { error.textContent = '这个功能标识已经存在，请使用其他标识。'; return; }
     const source = '人工补充协议功能';
     const event = kind.value === '主动上报';
-    const feature = { id, label, source, interfaceType: kind.value, operationVariants: [{ id, label, source, request: null, expectedResponse: null, requestTopic: '', responseTopic: '' }], resultCodes: [] };
+    const feature = { id, label, source, categoryPath: JSON.parse(categoryChoice.value), interfaceType: kind.value, operationVariants: [{ id, label, source, request: null, expectedResponse: null, requestTopic: '', responseTopic: '' }], resultCodes: [] };
     const operation = feature.operationVariants[0];
     if (byId('protocolTransport').value.toLowerCase() === 'mqtt') {
       mqtt.topics ||= {};
@@ -123,14 +157,16 @@ export function renderFunctionEditor({ byId, onChange }) {
     if (!event) examples.push({ ...operation, featureId: id, title: label, expectedStatus: 'unknown', executable: false });
     commit(); empty.hidden = true; composer.hidden = true;
     name.value = ''; identifier.value = ''; error.textContent = '';
-    const group = renderFeature(feature); group.open = true; group.scrollIntoView?.({ block: 'nearest' });
+    const group = renderFeature(feature);
+    for (let parent = group; parent; parent = parent.parentElement) if (parent.tagName === 'DETAILS') parent.open = true;
+    group.scrollIntoView?.({ block: 'nearest' });
   });
   action(composer, '取消添加', () => { composer.hidden = true; error.textContent = ''; });
   function renderFeature(feature) {
     const group = node('details'); group.id = `protocol-feature-editor-${encodeURIComponent(feature.id)}`; group.className = 'protocol-function-card';
     const heading = node('summary', `${feature.label || feature.id} · ${feature.id}${feature.interfaceType === '主动上报' ? ' · 主动上报' : ''}`);
     const badge = node('span'); badge.className = 'protocol-review-badge'; heading.append(badge);
-    group.append(heading); list.append(group);
+    group.append(heading); categoryContainer(feature).append(group); featureCards.set(feature, group);
     const refreshStatus = () => {
       const currentEvidence = read('protocolAdditionalEvidence', '{}');
       const questions = Object.values(currentEvidence).filter(item => item.status !== 'confirmed' && item.conflictDetails?.startsWith(`${feature.id} `));
@@ -268,4 +304,5 @@ export function renderFunctionEditor({ byId, onChange }) {
     refreshStatuses(); return group;
   }
   features.forEach(renderFeature);
+  refreshCategories();
 }

@@ -200,7 +200,7 @@ test("message JSON is directly editable without nested disclosures and clearing 
   const editors = nodes.filter(node => node.tagName === "TEXTAREA");
   assert.equal(editors.length, 2);
   assert.equal(editors[0].parentElement.tagName, "DIV");
-  assert.equal(nodes.filter(node => node.tagName === "DETAILS" && node.children[0]?.textContent !== "填入已有升级配置").length, 1);
+  assert.equal(nodes.filter(node => node.tagName === "DETAILS" && node.className !== "protocol-function-category" && node.children[0]?.textContent !== "填入已有升级配置").length, 1);
   assert.equal(editors[0].value, JSON.stringify({ data: ["mqtt", "sys"], enabled: false }, null, 2));
   editors[1].value = ""; editors[1].listeners.input();
   assert.equal(f.read("protocolExamples")[0].expectedResponse, null);
@@ -213,7 +213,7 @@ function addFeature(f, id, label = "手动查询", kind = "指令") {
   click(root, "添加协议功能");
   f.fill("功能名称（例如：查询配置）", label);
   f.fill("功能标识（例如：getConfig，不可重复）", id);
-  all(root).find(node => node.tagName === "SELECT").value = kind;
+  all(root).find(node => node.tagName === "LABEL" && node.textContent === "功能类型").children[0].value = kind;
   click(root, "添加并填写内容");
 }
 
@@ -299,7 +299,7 @@ test("recognized result branches show code labels without ambiguous reply select
   const f = fixture([feature]);
   const nodes = all(f.byId("protocolFeaturesForm"));
   assert.equal(nodes.filter(node => node.tagName === "TEXTAREA").length, 4);
-  assert.equal(nodes.filter(node => node.tagName === "SELECT").length, 1); // Only the add-function type selector.
+  assert.equal(nodes.filter(node => node.tagName === "SELECT").length, 2); // Add-function type and category selectors.
   assert.ok(nodes.some(node => node.tagName === "H4" && node.textContent.includes("100000")));
 });
 
@@ -401,4 +401,26 @@ test("event without ACK does not request reply or command result codes", () => {
   const nodes=all(f.byId('protocolFeaturesForm'));
   assert.equal(nodes.filter(n=>n.tagName==='TEXTAREA').length,1);
   assert.equal(nodes.find(n=>n.className==='protocol-function-card').dataset.reviewState,'');
+});
+
+
+test("document categories retain order, nested paths, counts and uncategorized functions", () => {
+  const feature = (id, categoryPath) => ({id,categoryPath,operationVariants:[{request:{cmd:id},expectedResponse:{ok:true},requestTopic:'send',responseTopic:'reply'}]});
+  const f=fixture([feature('getConfig',['二. 设备管理']),feature('setConfig',['二. 设备管理']),
+    feature('insertUser',['四. 人员管理','基础操作']),feature('custom',[])]);
+  const root=f.byId('protocolFeaturesForm');
+  const groups=all(root).filter(n=>n.className==='protocol-function-category');
+  assert.deepEqual(groups.map(n=>n.children[0].textContent),['二. 设备管理 · 2 项','四. 人员管理 · 1 项','基础操作 · 1 项','未分类 · 1 项']);
+  assert.equal(all(root).filter(n=>n.className==='protocol-function-card').length,4);
+  f.fill('发送 Topic（发到哪里）','');
+  assert.equal(groups[0].children[0].textContent,'二. 设备管理 · 2 项 · 1 项待处理');
+  const cards=all(root).filter(n=>n.className==='protocol-function-card');
+  click(cards[1],'删除功能'); click(cards[1],'确认删除');
+  assert.equal(groups[0].children[0].textContent,'二. 设备管理 · 1 项 · 1 项待处理');
+  const reopened=fixture(f.read('protocolFeatures'),f.read('protocolMqttDetails'),f.read('protocolExamples'));
+  assert.deepEqual(reopened.read('protocolFeatures').map(x=>x.categoryPath),[['二. 设备管理'],['四. 人员管理','基础操作'],[]]);
+  const choice=all(root).find(n=>n.tagName==='LABEL' && n.textContent==='所属分类').children[0];
+  choice.value=JSON.stringify(['二. 设备管理']); addFeature(f,'newSetting');
+  assert.deepEqual(f.read('protocolFeatures').at(-1).categoryPath,['二. 设备管理']);
+  assert.equal(groups[0].open,true);
 });

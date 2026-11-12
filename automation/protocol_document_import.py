@@ -408,13 +408,13 @@ def extract_protocol_document(source_reference: str, text: str | bytes) -> dict[
     if not isinstance(text, str) or "MQTT" not in text[:500].upper():
         raise ValueError("请导入正文包含 MQTT 标识的协议文档（Markdown、TXT、DOCX 或在线文档）")
     from automation.protocol_interface_import import extract_interfaces
-    from automation.protocol_document_structure import normalize_headings
+    from automation.protocol_document_structure import normalize_headings, categorize_features
     text = normalize_headings(text)
     structured = extract_interfaces(source, text)
     if structured is not None:
         if preview is not None:
             structured["documentPreview"] = preview
-        return structured
+        return categorize_features(structured, text)
     normalized = _explicit_command_headings(text)
     if normalized != text:
         text = normalized
@@ -565,7 +565,7 @@ def extract_protocol_document(source_reference: str, text: str | bytes) -> dict[
               "examples": examples, "issues": issues}
     if preview is not None:
         result["documentPreview"] = preview
-    return result
+    return categorize_features(result, text)
 
 
 def parse_protocol_document(source_reference: str, text: str) -> dict[str, Any]:

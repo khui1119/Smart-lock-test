@@ -357,3 +357,8 @@ Topic: access_device/v1/event/{#uuid}/reply
 def test_conflicting_commands_in_one_chapter_are_not_guessed():
     text = '# MQTT\n# 指令类接口列表\n## 未明确的接口\n```json\n{"cmd":"getConfig"}\n{"cmd":"setConfig"}\n```\n'
     assert extract_protocol_document("ambiguous.md", text)["fields"]["features"] == []
+
+
+def test_legacy_shared_topic_import_keeps_document_category():
+    result = extract_protocol_document('legacy.md', '# MQTT\n## 设备管理\n### 配置查询 getConfig\n```json\n{"cmd":"getConfig"}\n```')
+    assert result['fields']['features'][0]['categoryPath'] == ['设备管理']

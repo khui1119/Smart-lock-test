@@ -735,3 +735,19 @@ for (const control of bindingFeatures) assert.doesNotMatch(control.innerHTML, /u
 assert.equal(catalogPayload.bindings[0].supportedFeatures.legacy, "unknown", "opening the editor does not rewrite stored bindings");
 assert.equal(nodes.get("deviceProtocolBindings").classList.contains("hidden"), false, "existing model binding management remains available");
 console.log("Existing binding defaults and unsupported preservation checks passed");
+
+
+document.getElementById('protocolManualFeatureTemplate').content = {firstElementChild: {cloneNode() { const row = new Element(); row.querySelector = () => new Element('button'); return row; }}};
+const freshDraft = {draftId:'fresh-on-open',targetModelId:'001',sourceReference:'手工填写',
+  fields:{manualEntry:true,transport:'mqtt',adapterId:'fresh',displayName:'Old draft',features:[]}};
+catalogPayload.drafts.push(freshDraft);
+window.dispatchEvent(new CustomEvent('model-protocol-refresh'));
+await settle();
+catalogPayload.drafts = catalogPayload.drafts.map(draft => draft.draftId === freshDraft.draftId
+  ? {...draft,fields:{...draft.fields,displayName:'Latest draft'}} : draft);
+const readsBeforeOpen=counts.protocols;
+window.dispatchEvent(new CustomEvent('protocol-open-draft',{detail:{draftId:freshDraft.draftId}}));
+await settle();
+assert.equal(counts.protocols,readsBeforeOpen+1,'opening a draft fetches current data');
+assert.equal(nodes.get('protocolManualDisplayName').value,'Latest draft','old page cache cannot hide updated content');
+console.log('Draft opening refreshes server data before rendering');

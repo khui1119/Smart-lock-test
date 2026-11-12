@@ -552,9 +552,19 @@ function selectDraft(draftId) {
   setStatus(byId("protocolEditorMessage"), state.confirmationId ? "草稿已确认；发布前请重新校验。" : "正在编辑草稿。", "info");
 }
 
-function openDraft(draftId) {
+async function openDraft(draftId) {
+  if (state.busy) return;
+  const requestId = ++catalogRequestId;
+  try {
+    const payload = await request("/api/protocol-catalog");
+    if (requestId !== catalogRequestId) return;
+    acceptCatalog(payload);
+  } catch (error) {
+    setStatus(byId("protocolCatalogMessage"), `无法读取最新草稿：${error.message}`, "error");
+    return;
+  }
   const draft = state.catalog.drafts.find((item) => item.draftId === draftId);
-  if (!draft) return;
+  if (!draft) { setStatus(byId("protocolCatalogMessage"), "该草稿已删除，请重新选择。", "warn"); return; }
   if (draft.fields?.manualEntry) {
     loadManualDraft(draft);
     byId("protocolSourceDialog").showModal();

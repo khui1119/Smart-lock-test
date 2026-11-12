@@ -232,3 +232,14 @@ def test_response_message_defines_branch_meaning_but_not_mismatched_correlation(
     assert any(r["code"] == "100000" and r["meaning"] == "部分失败" for r in result["examples"][1]["resultCodes"])
     bad = extract_protocol_document("branches.md", text.replace('"serialNo":"x","code":"100000"', '"serialNo":"other","code":"100000"'))
     assert bad["issues"] and not bad["examples"]
+
+
+def test_document_categories_preserve_ancestry_and_survive_catalog_round_trip():
+    from automation.protocol_catalog import ProtocolCatalog, import_draft
+    text = document().replace('#### ', '##### ').replace('### 查询', '### 基础操作\n#### 查询').replace('## 接口详情', '## 四. 人员管理类接口')
+    result = extract_protocol_document('grouped.md', text)
+    assert result['fields']['features'][0]['categoryPath'] == ['四. 人员管理类接口', '基础操作']
+    catalog, ident = import_draft(ProtocolCatalog(), source_reference='grouped.md', fields=result['fields'],
+        field_evidence=result['fieldEvidence'], examples=result['examples'], target_model_id='test-model')
+    assert catalog.drafts[0].to_dict()['fields']['features'][0]['categoryPath'] == ['四. 人员管理类接口', '基础操作']
+    assert extract_protocol_document('ungrouped.md', document().replace('## 接口详情', '').replace('## 通用字段', ''))['fields']['features'][0]['categoryPath'] == []
