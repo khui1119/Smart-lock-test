@@ -137,7 +137,7 @@ export function renderFunctionEditor({ byId, onChange }) {
       const controls = [...(group.querySelectorAll?.('[data-review-state]') || [])];
       const conflict = questions.some(item => item.status === 'conflict') || controls.some(item => item.dataset.reviewState === 'conflict');
       const codeRows = feature.resultCodes || operations.flatMap(item => item.resultCodes || []);
-      const missingCodeMeaning = operations.some(item => item.expectedResponse?.code != null && !codeRows.some(row => String(row.code) === String(item.expectedResponse.code) && row.meaning?.trim()));
+      const missingCodeMeaning = operations.some(item => !event && item.expectedResponse?.code != null && !codeRows.some(row => String(row.code) === String(item.expectedResponse.code) && row.meaning?.trim()));
       const pending = questions.length > 0 || missingCodeMeaning || controls.some(item => item.dataset.reviewState === 'pending');
       group.dataset.reviewState = conflict ? 'conflict' : pending ? 'pending' : '';
       badge.hidden = !conflict && !pending;
@@ -175,7 +175,7 @@ export function renderFunctionEditor({ byId, onChange }) {
     action(confirm, '取消删除', () => { confirm.hidden = true; }); removal.append(confirm);
     const event = feature.interfaceType === '主动上报';
     const issues = node('div'); issues.id = `protocol-feature-issues-${encodeURIComponent(feature.id)}`; group.append(issues);
-    const operations = feature.operationVariants?.length ? feature.operationVariants : [{ id: feature.id, label: feature.label, request: event ? null : feature.documentExamples?.request?.[0]?.value ?? null, expectedResponse: event ? feature.documentExamples?.request?.[0]?.value ?? null : feature.documentExamples?.response?.length === 1 ? feature.documentExamples.response[0].value : null }];
+    const operations = feature.operationVariants?.length ? feature.operationVariants : [{ id: feature.id, label: feature.label, request: event ? null : feature.documentExamples?.request?.[0]?.value ?? null, expectedResponse: event ? feature.documentExamples?.request?.[0]?.value ?? null : feature.documentExamples?.response?.length === 1 ? feature.documentExamples.response[0].value : null, ...(event && feature.ackRequired ? { ackResponse: feature.documentExamples?.response?.length === 1 ? feature.documentExamples.response[0].value : null } : {}) }];
     const exampleLinks = new Map(operations.map(operation => [operation, examples.find(item => item.featureId === feature.id && (item.id === operation.id || JSON.stringify(item.request) === JSON.stringify(operation.request)))]));
     const sync = operation => {
       feature.operationVariants = operations;
@@ -187,19 +187,19 @@ export function renderFunctionEditor({ byId, onChange }) {
       }
       commit();
     };
-    if (event) group.append(node('p', '设备主动发送给平台，只需填写接收内容。'));
+    if (event) group.append(node('p', feature.ackRequired ? '设备主动上报；文档要求平台回复 ACK，请分别填写上报内容和平台回复。' : '设备主动发送给平台，无需补充平台回复。'));
     const topic = (parent, direction, label) => {
-      const key = mqtt.topicMode === 'per_operation' ? `${feature.id}.${direction}` : event ? 'eventRequest' : direction === 'request' ? 'commandRequest' : 'commandResponse';
+      const key = mqtt.topicMode === 'per_operation' ? `${feature.id}.${direction}` : event ? direction === 'request' ? 'eventRequest' : 'eventResponse' : direction === 'request' ? 'commandRequest' : 'commandResponse';
       const item = mqtt.topics?.[key];
-      const fallback = direction === 'request' && !event ? operations[0].requestTopic : operations[0].responseTopic;
+      const fallback = direction === 'request' && !event ? operations[0].requestTopic : event && direction === 'response' ? operations[0].ackTopic : operations[0].responseTopic;
       const input = control(parent, label, item?.value ?? fallback, next => {
         mqtt.topics ||= {}; mqtt.topics[key] = { ...item, value: next, source: item?.source || feature.source || '人工填写', status: next.trim() ? 'confirmed' : 'unknown' };
         for (const candidate of features) {
           const matches = mqtt.topicMode === 'per_operation' ? candidate === feature : (candidate.interfaceType === '主动上报') === event;
           if (!matches) continue;
           for (const operation of candidate === feature ? operations : candidate.operationVariants || []) {
-            operation[direction === 'request' && !event ? 'requestTopic' : 'responseTopic'] = next;
-            for (const example of examples.filter(value => value.featureId === candidate.id)) example[direction === 'request' && !event ? 'requestTopic' : 'responseTopic'] = next;
+            operation[event ? direction === 'request' ? 'responseTopic' : 'ackTopic' : direction === 'request' ? 'requestTopic' : 'responseTopic'] = next;
+            for (const example of examples.filter(value => value.featureId === candidate.id)) example[event ? direction === 'request' ? 'responseTopic' : 'ackTopic' : direction === 'request' ? 'requestTopic' : 'responseTopic'] = next;
           }
         }
         feature.operationVariants = operations; commit();
@@ -213,16 +213,16 @@ export function renderFunctionEditor({ byId, onChange }) {
     };
     if (byId('protocolTransport').value.toLowerCase() === 'mqtt') {
       topic(group, 'request', event ? '接收 Topic（设备上报到哪里）' : '发送 Topic（发到哪里）');
-      if (!event) topic(group, 'response', '接收 Topic（从哪里收回复）');
+      if (!event || feature.ackRequired) topic(group, 'response', event ? '平台回复 Topic（ACK 发到哪里）' : '接收 Topic（从哪里收回复）');
     }
     for (const [index, operation] of operations.entries()) {
       const block = node('section'); group.append(block);
       if (operations.length > 1) block.append(node('h4', `${index + 1}. ${operation.label || '收发组合'}`));
       const columns = node('div'); columns.className = 'protocol-pair-overview'; block.append(columns);
-      for (const [key, title] of [['request', '发送内容'], ['expectedResponse', event ? '接收内容' : '接收内容（预期回复）']]) {
+      for (const [key, title] of [['request', '发送内容'], ['expectedResponse', event ? '接收内容（设备上报）' : '接收内容（预期回复）'], ...(event && feature.ackRequired ? [['ackResponse', '平台回复内容（ACK）']] : [])]) {
         if (event && key === 'request') continue;
         const panel = node('section'); panel.append(node('h4', title)); columns.append(panel);
-        const options = feature.documentExamples?.[key === 'request' ? 'request' : event ? 'request' : 'response'] || [];
+        const options = feature.documentExamples?.[key === 'request' ? 'request' : event && key === 'expectedResponse' ? 'request' : 'response'] || [];
         let original = operation[key] == null ? options.find(item => item.raw) : null;
         if (options.length > 1 && !operation.responseCode) {
           const choice = node('select'), empty = node('option', '从文档示例选择对应内容'); empty.value = ''; choice.append(empty);

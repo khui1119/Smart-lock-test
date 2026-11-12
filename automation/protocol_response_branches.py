@@ -42,6 +42,12 @@ def normalize_response_branches(fields, evidence, examples):
             definitions = {row.get("meaning", "").strip() for row in feature.get("resultCodes", []) if row.get("code") == code}
             if len(definitions) == 1 and "" not in definitions:
                 meanings[code] = definitions.pop()
+        for code, value in zip(codes, values):
+            # An explicit response message is also documented meaning, scoped to this interface.
+            if code not in meanings and not any(row.get("code") == code for row in feature.get("resultCodes", [])):
+                message_text = value.get("message") or value.get("msg")
+                if isinstance(message_text, str) and message_text.strip():
+                    meanings[code] = message_text.strip()
         if len(meanings) != len(codes):
             continue
         if any(any(key in request and key in value and request[key] != value[key]
@@ -80,6 +86,12 @@ def normalize_response_branches(fields, evidence, examples):
             branch_examples.append({**prior, **variant, "featureId": ident, "title": label,
                 "source": f"{requests[0].get('source', '')} / {reply.get('source', '')}",
                 "expectedStatus": "unknown", "executable": False})
+        known_codes = {row.get("code") for row in feature.get("resultCodes", [])}
+        feature["resultCodes"] = feature.get("resultCodes", []) + [
+            {"code": code, "meaning": meanings[code], "scope": ident, "source": reply.get("source", "")}
+            for code, reply in zip(codes, replies) if code not in known_codes]
+        for variant in variants + branch_examples:
+            variant["resultCodes"] = deepcopy(feature["resultCodes"])
         feature["operationVariants"] = variants
         examples = [item for item in examples if item.get("featureId") != ident] + branch_examples
         for key in pending:

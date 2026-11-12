@@ -183,3 +183,52 @@ def test_legacy_branch_draft_recognized_on_read_but_manual_payload_changes_are_p
     edited = ProtocolDraft.from_dict(changed)
     assert len(edited.fields["features"][0]["operationVariants"]) == 1
     assert edited.evidence[key]["status"] == "unknown"
+
+
+def event_document(reply_topic="", reply_text="", reply_json=""):
+    return ('# MQTT\n## 事件上报\n### 心跳\n设备到平台\n'
+            'Topic: device/event/heartbeat\n```json\n{"uuid":"x","code":"online"}\n```\n'
+            + ('平台到设备\nTopic: ' + reply_topic + '\n' if reply_topic else '')
+            + reply_text + '\n' + ('```json\n' + reply_json + '\n```\n' if reply_json else ''))
+
+
+def test_event_ack_is_required_only_when_documented():
+    for text in (event_document(), event_document("device/event/heartbeat_reply", "无需回复")):
+        result = extract_protocol_document("events.md", text)
+        feature = result["fields"]["features"][0]
+        assert feature["ackRequired"] is False
+        assert not feature["operationVariants"][0].get("pendingFields")
+        assert not result["issues"]
+        assert not result["examples"]
+    result = extract_protocol_document("events.md", event_document(
+        "device/event/heartbeat_reply", "", '{"uuid":"x","code":"000000"}'))
+    feature = result["fields"]["features"][0]
+    assert feature["ackRequired"] is True
+    operation = feature["operationVariants"][0]
+    assert operation["request"] is None
+    assert operation["expectedResponse"]["code"] == "online"
+    assert operation["ackResponse"]["code"] == "000000"
+    assert not result["examples"]
+    contradictory = extract_protocol_document("events.md", event_document(
+        "device/event/heartbeat_reply", "无需回复", '{"uuid":"x"}'))
+    assert any(i["status"] == "conflict" for i in contradictory["issues"])
+
+
+def test_payload_topic_configuration_is_not_an_interface_topic():
+    text = ('# MQTT\n## 指令\n### 配置修改\n平台到设备\nTopic: device/cmd/setConfig\n'
+            '```json\n{"uuid":"x","willTopic":"device/event/offline","subTopic":"device/cmd/other"}\n```\n'
+            '设备到平台\nTopic: device/cmd/setConfig_reply\n```json\n{"uuid":"x","code":"000000"}\n```')
+    result = extract_protocol_document("config.md", text)
+    assert [f["id"] for f in result["fields"]["features"]] == ["setConfig"]
+    assert not result["issues"]
+
+
+def test_response_message_defines_branch_meaning_but_not_mismatched_correlation():
+    text = branch_document().replace("| 100000 | 部分数据处理失败 |", "").replace(
+        '"code":"100000"', '"code":"100000","message":"部分失败"')
+    result = extract_protocol_document("branches.md", text)
+    assert not result["issues"]
+    assert len(result["examples"]) == 2
+    assert any(r["code"] == "100000" and r["meaning"] == "部分失败" for r in result["examples"][1]["resultCodes"])
+    bad = extract_protocol_document("branches.md", text.replace('"serialNo":"x","code":"100000"', '"serialNo":"other","code":"100000"'))
+    assert bad["issues"] and not bad["examples"]

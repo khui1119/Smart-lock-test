@@ -45,12 +45,17 @@ def topic_sections(lines, headings, contexts, existing):
         if any(s["start"] < end and start < s["end"] for s in existing):
             continue
         topics, sides, flow, kind = [], {}, None, ""
+        prose = []
         fenced = False
         for n in range(start + 1, end):
-            value = plain(lines[n - 1])
-            if value.startswith(("```", "~~~")):
+            raw_line = lines[n - 1].strip()
+            if raw_line.startswith(("```", "~~~")):
                 fenced = not fenced
+                sides[n] = flow
+                continue
+            value = plain(lines[n - 1])
             if not fenced:
+                prose.append(value)
                 if re.search(r"(?:平台|后台|应用|server|platform).{0,12}(?:->|→|到|to).{0,8}(?:设备|device)", value, re.I):
                     if not kind:
                         kind = "指令"
@@ -95,6 +100,9 @@ def topic_sections(lines, headings, contexts, existing):
             elif re.search(r"指令|commands?|接口", ancestry, re.I):
                 kind = "指令"
         attrs = {"接口标识": (ident, start), "接口类型": (kind, start)}
+        no_reply = bool(re.search(r"(?:无需|不需要|不)(?:平台)?(?:回复|应答|返回)|no\s+(?:reply|response|ack)", "\n".join(prose), re.I))
+        if kind == "主动上报" and no_reply:
+            attrs["回复要求"] = ("无需回复", start)
         conflicts = []
         for side, label in (("request", "请求 Topic"), ("response", "返回 Topic")):
             values = [(t, n) for t, n, s, _ in topics if s == side]
@@ -102,7 +110,7 @@ def topic_sections(lines, headings, contexts, existing):
                 attrs[label] = values[0]
                 if len({t for t, _ in values}) > 1:
                     conflicts.append((label + "出现多个不同值", values[-1][1]))
-            elif re.search(r"(?:无需|不需要|无|不)(?:平台)?(?:回复|应答|返回)|no\s+(?:reply|response|ack)", "\n".join(lines[start:end - 1]), re.I):
+            elif no_reply or (kind == "主动上报" and side == "response"):
                 attrs[label] = ("无", start)
         candidates.append({"id": ident, "attrs": attrs, "start": start, "end": end,
                            "title": plain(re.sub(r"^\d+(?:\.\d+)*[.、\s]*", "", title)),

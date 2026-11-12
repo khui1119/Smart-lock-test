@@ -375,3 +375,30 @@ test("reopening a corrected single-pair draft no longer shows pending syntax bad
   assert.equal(group.dataset.reviewState,'pending');
   assert.equal(f.read('protocolAdditionalEvidence').syntax.status,'unknown');
 });
+
+
+test("event report and ACK stay separate in per-operation and shared topics", () => {
+  for (const topicMode of ['per_operation', 'shared']) {
+    const f = fixture([{id:'alarm', interfaceType:'主动上报', ackRequired:true, operationVariants:[
+      {id:'alarm.1',request:null,expectedResponse:{code:'online'},responseTopic:'event',ackTopic:'ack',ackResponse:{code:'000000'}}
+    ]}], {topicMode, topics:{}});
+    f.fill('接收 Topic（设备上报到哪里）','new-event');
+    f.fill('平台回复 Topic（ACK 发到哪里）','new-ack');
+    f.json({code:'accepted'},1);
+    const operation=f.read('protocolFeatures')[0].operationVariants[0];
+    assert.equal(operation.responseTopic,'new-event'); assert.equal(operation.ackTopic,'new-ack');
+    assert.deepEqual(operation.expectedResponse,{code:'online'}); assert.deepEqual(operation.ackResponse,{code:'accepted'});
+    assert.deepEqual(f.read('protocolExamples'),[]);
+    const topics=f.read('protocolMqttDetails').topics;
+    assert.equal(topics[topicMode==='shared'?'eventRequest':'alarm.request'].value,'new-event');
+    assert.equal(topics[topicMode==='shared'?'eventResponse':'alarm.response'].value,'new-ack');
+  }
+});
+
+test("event without ACK does not request reply or command result codes", () => {
+  const f=fixture([{id:'heartbeat',interfaceType:'主动上报',ackRequired:false,operationVariants:[
+    {request:null,expectedResponse:{code:'online'},responseTopic:'event'}]}]);
+  const nodes=all(f.byId('protocolFeaturesForm'));
+  assert.equal(nodes.filter(n=>n.tagName==='TEXTAREA').length,1);
+  assert.equal(nodes.find(n=>n.className==='protocol-function-card').dataset.reviewState,'');
+});

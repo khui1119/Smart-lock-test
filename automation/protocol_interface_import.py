@@ -138,7 +138,7 @@ def extract_interfaces(source, text):
         topics = {}
         for side, label in (("request", "请求 Topic"), ("response", "返回 Topic")):
             value, number = attrs.get(label, ("", section["start"]))
-            absent = value in {"—", "-", "无"}
+            absent = value in {"—", "-", "无"} or (kind == "主动上报" and side == "response" and attrs.get("回复要求", ("",))[0] == "无需回复")
             status = "not_applicable" if absent else "confirmed" if value else "unknown"
             topics[side] = "" if absent else value
             details["topics"][ident + "." + side] = {"value": topics[side], "status": status,
@@ -163,6 +163,8 @@ def extract_interfaces(source, text):
                         issue(ident + " 的属性表与正文 Topic 不一致", n, "conflict")
         selected = {side: [b for b in blocks if section["start"] < b["line"] < section["end"]
                           and direction(b["line"]) == side] for side in ("request", "response")}
+        if kind == "主动上报" and selected["response"] and not topics["response"]:
+            issue(ident + " 声明无需回复或未提供回复 Topic，但存在平台回复示例，请核对 ACK 要求", section["start"], "conflict")
         for side in ("request", "response"):
             if topics[side] and not selected[side]:
                 issue(ident + " 缺少完整" + ("发送" if side == "request" else "返回") + " JSON 示例", section["start"])
@@ -201,10 +203,12 @@ def extract_interfaces(source, text):
         elif kind == "指令" and (len(selected["request"]) > 1 or len(selected["response"]) > 1):
             issue(ident + " 的多组发送/返回示例需人工配对", section["start"])
         if kind == "主动上报":
+            feature["ackRequired"] = bool(topics["response"])
             for index, block in enumerate(valid["request"], 1):
                 feature["operationVariants"].append({"id": f"{ident}.{index}", "label": section["title"],
                     "request": None, "expectedResponse": block["value"], "requestTopic": "",
-                    "responseTopic": topics["request"], "pendingFields": ["事件监听及 ACK 规则需复核"]})
+                    "responseTopic": topics["request"], "ackTopic": topics["response"],
+                    "ackResponse": valid["response"][0]["value"] if len(valid["response"]) == 1 else None})
         elif not feature["operationVariants"]:
             for index, block in enumerate(valid["request"], 1):
                 feature["operationVariants"].append({"id": f"{ident}.{index}", "label": section["title"],
