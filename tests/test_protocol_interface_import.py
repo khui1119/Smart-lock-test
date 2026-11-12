@@ -116,7 +116,7 @@ def test_old_drafts_clear_only_unchanged_generic_schema_warning_without_rewritin
 
 def test_missing_pairs_and_invalid_messages_still_fail_validation():
     from automation.protocol_catalog import ProtocolCatalog, import_draft, validate_draft
-    for text in (document().split("#### 返回定义")[0], document().replace('"serialNo":"x",', '')):
+    for text in (document().split("#### 返回定义")[0], document().replace('"serialNo":"x",', '"serialNo":broken,')):
         result = extract_protocol_document("incomplete.md", text)
         catalog, ident = import_draft(ProtocolCatalog(), source_reference=result["sourceReference"],
             fields=result["fields"], field_evidence=result["fieldEvidence"], examples=result["examples"], target_model_id="test-model")

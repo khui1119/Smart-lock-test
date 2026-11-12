@@ -3,7 +3,7 @@
 import hashlib
 import re
 
-from automation.protocol_schema_evidence import common_field_schema
+from automation.protocol_schema_evidence import common_field_schema, is_example_heading
 from automation.protocol_response_branches import normalize_response_branches
 from automation.protocol_success_responses import response_outcome
 from automation.protocol_document_structure import topic_sections, message_blocks
@@ -229,6 +229,8 @@ def extract_interfaces(source, text):
         features.append(feature)
 
     title = next((title for _, depth, title in headings if depth == 1), "MQTT 协议")
+    for side in ("request", "response"):
+        details[side + "Parameters"] = [row for row in details[side + "Parameters"] if not is_example_heading(row)]
     fields = {"adapterId": "imported-mqtt-" + hashlib.sha256(title.encode()).hexdigest()[:12],
               "displayName": title, "transport": "mqtt", "version": "1", "features": features,
               "commands": [f["id"] for f in features], "mqttDetails": details, "issues": issues}

@@ -1,3 +1,4 @@
+import { renderBase64Input } from "./base64-input.mjs";
 import { renderUpgradeConfigReuse } from "./upgrade-config-reuse.mjs";
 
 export function renderManualTransportForm(root, transport) {
@@ -11,7 +12,7 @@ export function renderManualTransportForm(root, transport) {
     parent.replaceChildren();
     if (!mqtt && !ble) return;
     const input = parent.parentElement.querySelector("[data-manual-request]");
-    renderUpgradeConfigReuse(parent, {
+    for (const render of [renderBase64Input, renderUpgradeConfigReuse]) render(parent, {
       transport,
       readRequest: () => input.value.trim() ? JSON.parse(input.value) : null,
       writeRequest: next => { input.value = JSON.stringify(next, null, 2); input.dispatchEvent(new Event("input", { bubbles: true })); },

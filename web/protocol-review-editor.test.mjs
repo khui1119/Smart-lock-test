@@ -201,7 +201,7 @@ test("message JSON is directly editable without nested disclosures and clearing 
   const editors = nodes.filter(node => node.tagName === "TEXTAREA");
   assert.equal(editors.length, 2);
   assert.equal(editors[0].parentElement.tagName, "DIV");
-  assert.equal(nodes.filter(node => node.tagName === "DETAILS" && node.className !== "protocol-function-category" && node.children[0]?.textContent !== "填入已有升级配置").length, 1);
+  assert.equal(nodes.filter(node => node.tagName === "DETAILS" && node.className !== "protocol-function-category" && !["填入已有升级配置", "填入 Base64 数据"].includes(node.children[0]?.textContent)).length, 1);
   assert.equal(editors[0].value, JSON.stringify({ data: ["mqtt", "sys"], enabled: false }, null, 2));
   editors[1].value = ""; editors[1].listeners.input();
   assert.equal(f.read("protocolExamples")[0].expectedResponse, null);

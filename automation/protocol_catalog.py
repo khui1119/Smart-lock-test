@@ -9,7 +9,7 @@ import uuid
 from dataclasses import dataclass, replace
 from typing import Any, Iterable
 
-from automation.protocol_schema_evidence import normalize_imported_schema_evidence
+from automation.protocol_schema_evidence import normalize_imported_schema_evidence, example_schema, is_example_heading
 from automation.protocol_response_branches import normalize_response_branches
 
 
@@ -68,7 +68,13 @@ class ProtocolDraft:
 
     @property
     def _normalized_definition(self):
-        return normalize_response_branches(_object(self.fields_json), _object(self.evidence_json),
+        fields = _object(self.fields_json)
+        details = fields.get("mqttDetails", {})
+        if isinstance(details, dict) and details.get("topicMode") == "per_operation":
+            for key in ("requestParameters", "responseParameters"):
+                if isinstance(details.get(key), list):
+                    details[key] = [row for row in details[key] if not is_example_heading(row)]
+        return normalize_response_branches(fields, _object(self.evidence_json),
                                            json.loads(self.examples_json))
 
     @property
@@ -666,17 +672,17 @@ def validate_draft(catalog: ProtocolCatalog, draft_id: str) -> tuple[str, ...]:
                         errors.append(f"示例 {index} 步骤 {step_index} 必须明确声明 request 和 expectedResponse")
                         continue
                     if not _schema_errors(fields["requestSchema"], "requestSchema"):
-                        errors.extend(_matches(step["request"], fields["requestSchema"], f"示例 {index}.步骤 {step_index}.request"))
+                        errors.extend(_matches(step["request"], example_schema(fields, {**step, "featureId": step.get("featureId", example.get("featureId"))}, "request"), f"示例 {index}.步骤 {step_index}.request"))
                     if not _schema_errors(fields["responseSchema"], "responseSchema"):
-                        errors.extend(_matches(step["expectedResponse"], fields["responseSchema"], f"示例 {index}.步骤 {step_index}.expectedResponse"))
+                        errors.extend(_matches(step["expectedResponse"], example_schema(fields, {**step, "featureId": step.get("featureId", example.get("featureId"))}, "response"), f"示例 {index}.步骤 {step_index}.expectedResponse"))
                 continue
             if "request" not in example or "expectedResponse" not in example:
                 errors.append(f"示例 {index} 必须明确声明 request 和 expectedResponse")
                 continue
             if not _schema_errors(fields["requestSchema"], "requestSchema"):
-                errors.extend(_matches(example["request"], fields["requestSchema"], f"示例 {index}.request"))
+                errors.extend(_matches(example["request"], example_schema(fields, example, "request"), f"示例 {index}.request"))
             if not _schema_errors(fields["responseSchema"], "responseSchema"):
-                errors.extend(_matches(example["expectedResponse"], fields["responseSchema"], f"示例 {index}.expectedResponse"))
+                errors.extend(_matches(example["expectedResponse"], example_schema(fields, example, "response"), f"示例 {index}.expectedResponse"))
     return tuple(errors)
 
 

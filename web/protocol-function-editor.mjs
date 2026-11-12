@@ -1,3 +1,4 @@
+import { renderBase64Input } from "./base64-input.mjs";
 import { documentHeading, documentLocation } from './protocol-document-labels.mjs';
 import { renderUpgradeConfigReuse } from "./upgrade-config-reuse.mjs";
 // Dedicated draft view. Imported metadata stays intact behind the editable fields.
@@ -292,7 +293,7 @@ export function renderFunctionEditor({ byId, onChange }) {
           editor.replaceChildren();
           const json = message(editor, operation[key], next => { operation[key] = next; editedResponse(operation, key); sync(operation); }, title, original);
           const transport = byId('protocolTransport').value.toLowerCase();
-          if (key === 'request' && ['mqtt', 'ble'].includes(transport)) renderUpgradeConfigReuse(editor, {
+          if (key === 'request' && ['mqtt', 'ble'].includes(transport)) for (const render of [renderBase64Input, renderUpgradeConfigReuse]) render(editor, {
             transport, readRequest: json.read, writeRequest: json.write,
             isReadOnly: () => globalThis.SMARTLOCK_CLOUD?.role === 'user',
           });
