@@ -710,7 +710,7 @@ function showIssues(issues) {
   for (const issue of issues) {
     const li = document.createElement("li");
     const draft = state.catalog.drafts.find(item => item.draftId === state.selectedDraftId);
-    const detail = describeReviewIssue(issue, draft?.fieldEvidence || {});
+    const detail = describeReviewIssue(issue, draft?.fieldEvidence || {}, draft?.fields?.features || []);
     li.textContent = detail.text;
     if (detail.key) {
       const link = document.createElement("button"); link.type = "button"; link.textContent = "前往处理";

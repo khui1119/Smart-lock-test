@@ -1,3 +1,4 @@
+import { documentLocation } from './protocol-document-labels.mjs';
 import { renderFunctionEditor } from "./protocol-function-editor.mjs";
 // Form views keep the complete imported objects, including unrecognized fields.
 const labels = { documentExamples: "原文示例（参考）", interfaceType: "接口类型", resultCodes: "结果码说明", requestSchema: "发送报文字段规则", responseSchema: "回复报文字段规则", features: "协议功能", mqttDetails: "MQTT 通信说明", adapterId: "协议标识", displayName: "协议名称", transport: "通信方式", version: "修订版本", request: "发送内容", expectedResponse: "预期回复", title: "示例名称", featureId: "所属功能标识", id: "标识", label: "名称", source: "原文位置", command: "命令", requestTopic: "发送 Topic", responseTopic: "回复 Topic", operationVariants: "功能操作", pendingFields: "仍需补充的内容", expectedStatus: "预期状态", executable: "允许执行", workflowSteps: "执行步骤", checks: "检查规则", properties: "字段", required: "必填字段", type: "数据类型", items: "列表元素规则", enum: "允许值", description: "说明", minimum: "最小值", maximum: "最大值", additionalProperties: "允许额外字段" };
@@ -69,10 +70,10 @@ export function renderExamplePairing(root, features, evidence, readExamples, sav
       const update = () => {
         const chosen = items[choice];
         summary.textContent = chosen ? summarizeExample(feature, chosen.value, response) : items.length ? "请从下方选择要核对的示例。" : "原文没有提取到完整示例，需要补充。";
-        source.textContent = chosen?.source || "尚无原文位置";
+        source.textContent = documentLocation(feature, chosen?.source);
         view.textContent = chosen ? readableValues(chosen.value) : "尚未选择示例";
       };
-      if (items.length > 1) field(card, response ? "选择对应回复" : "选择发送内容", select("", [["", "请选择"], ...items.map((item, index) => [String(index), `${index + 1}. ${summarizeExample(feature, item.value, response)} · ${item.source || "来源未明"}`])], index => { choice = index === "" ? -1 : Number(index); update(); refresh?.(); }));
+      if (items.length > 1) field(card, response ? "选择对应回复" : "选择发送内容", select("", [["", "请选择"], ...items.map((item, index) => [String(index), `${index + 1}. ${summarizeExample(feature, item.value, response)} · ${documentLocation(feature, item.source)}`])], index => { choice = index === "" ? -1 : Number(index); update(); refresh?.(); }));
       update(); return () => items[choice];
     };
     const request = side(requests, false), response = side(responses, true);
@@ -97,12 +98,13 @@ export function renderExamplePairing(root, features, evidence, readExamples, sav
   }
 }
 
-export function describeReviewIssue(issue, evidence = {}) {
-  const text = typeof issue === "string" ? issue : `${issue.message || "待确认"}（${issue.source || "来源未明"}）`;
+export function describeReviewIssue(issue, evidence = {}, features = []) {
+  const text = typeof issue === "string" ? issue : `${issue.message || "待确认"}（${documentLocation(features.find(feature => issue.message?.startsWith(`${feature.id} `)), issue.source)}）`;
   const key = text.match(/^字段(?:尚未确认|存在冲突):\s*(.+)$/)?.[1];
   if (!key) return { text: text.replaceAll("requestSchema", labels.requestSchema).replaceAll("responseSchema", labels.responseSchema), key: "" };
   const item = evidence[key] || {};
-  return { key, text: `${labels[key] || (key.startsWith("documentIssue.") ? "文档待核对项" : key)}：${item.conflictDetails || "请核对原文后确认"}${item.source ? `（${item.source}）` : ""}` };
+  const feature = features.find(row => item.conflictDetails?.startsWith(`${row.id} `));
+  return { key, text: `${labels[key] || (key.startsWith("documentIssue.") ? "文档待核对项" : key)}：${item.conflictDetails || "请核对原文后确认"}${item.source ? `（${documentLocation(feature, item.source)}）` : ""}` };
 }
 
 export function resolveEvidence(item, status, resolution, source) {
@@ -202,16 +204,17 @@ export function renderProtocolReviewForms({ byId, onChange }) {
     const card = disclosure(parent || root, `${item.status === "confirmed" ? "已核对" : "待处理"} · ${item.conflictDetails || labels[key] || key}`); card.id = `protocol-review-${key.replaceAll(".", "-")}`;
     card.dataset.reviewState = item.status === "conflict" ? "conflict" : "pending";
     card.append(el("p", item.conflictDetails || "请对照原文核对该项内容。"));
-    const source = field(card, "原文位置", input(item.source || "", () => {}));
+    let sourceValue = item.source || "";
+    const source = field(card, "文档章节 / 示例", input(documentLocation(featureRoot, item.source), next => { sourceValue = next; }));
     const note = el("textarea"); note.rows = 2; note.value = item.resolution || "";
     field(card, "处理说明（例如：已补齐回复字段，并核对请求与回复对应关系）", note);
     const state = el("p", item.status === "confirmed" ? "已核对解决" : item.status === "conflict" ? "存在冲突，待处理" : "待核对"); state.setAttribute("role", "status");
     const update = () => { card.dataset.reviewState = evidence[key].status === "confirmed" ? "" : evidence[key].status === "conflict" ? "conflict" : "pending"; card.children[0].textContent = `${evidence[key].status === "confirmed" ? "已核对" : "待处理"} · ${item.conflictDetails || labels[key] || key}`; };
     const save = status => {
-      try { evidence[key] = resolveEvidence(item, status, note.value, source.value); write("protocolAdditionalEvidence", evidence); update(); state.textContent = status === "confirmed" ? "已核对解决，请保存草稿" : "已设为待核对，请保存草稿"; }
+      try { evidence[key] = resolveEvidence(item, status, note.value, sourceValue); write("protocolAdditionalEvidence", evidence); update(); state.textContent = status === "confirmed" ? "已核对解决，请保存草稿" : "已设为待核对，请保存草稿"; }
       catch (error) { state.textContent = error.message; note.focus(); }
     };
-    for (const control of [source, note]) control.addEventListener("input", () => { evidence[key] = { ...evidence[key], source: source.value, resolution: note.value, status: "unknown" }; write("protocolAdditionalEvidence", evidence); update(); state.textContent = "说明已修改，请重新核对确认"; });
+    for (const control of [source, note]) control.addEventListener("input", () => { evidence[key] = { ...evidence[key], source: sourceValue, resolution: note.value, status: "unknown" }; write("protocolAdditionalEvidence", evidence); update(); state.textContent = "说明已修改，请重新核对确认"; });
     button(card, "已核对并解决", () => save("confirmed")); button(card, "保留待确认", () => save("unknown"));
     card.append(state);
   }
@@ -233,7 +236,7 @@ export function renderProtocolReviewForms({ byId, onChange }) {
       const extra = disclosure(card, "调整通用要求（存在例外时）"); const body = el("div"); extra.append(body);
       onExpand(extra, () => renderSchemaEditor(body, value, next => { stored.value = "unknown"; card.dataset.reviewState = "pending"; write(id, next); }));
     }
-    field(card, "依据（文档位置或你的补充说明）", input(source.value, next => { source.value = next; stored.value = "unknown"; card.dataset.reviewState = "pending"; onChange(); }));
+    field(card, "依据（文档位置或你的补充说明）", input(documentLocation(null, source.value), next => { source.value = next; stored.value = "unknown"; card.dataset.reviewState = "pending"; onChange(); }));
     const state = el("p"); card.append(state);
     button(card, "内容已核对", () => {
       if (!source.value.trim()) { state.textContent = "请补充核对依据。"; return; }

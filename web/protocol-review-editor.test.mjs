@@ -27,7 +27,8 @@ test("issues expose actual problem and original location, not internal issue num
   const item = { status: "unknown", source: "protocol.md 第 45 行", conflictDetails: "control 示例含省略内容" };
   const result = describeReviewIssue("字段尚未确认: documentIssue.2", { "documentIssue.2": item });
   assert.equal(result.key, "documentIssue.2");
-  assert.match(result.text, /control 示例含省略内容.*protocol.md 第 45 行/);
+  assert.match(result.text, /control 示例含省略内容.*protocol.md/);
+  assert.doesNotMatch(result.text, /第 45 行/);
   assert.doesNotMatch(result.text, /documentIssue/);
   assert.throws(() => resolveEvidence(item, "confirmed", "", item.source), /处理说明/);
   const resolved = resolveEvidence(item, "confirmed", "已按完整报文补齐", item.source);
@@ -410,17 +411,31 @@ test("document categories retain order, nested paths, counts and uncategorized f
     feature('insertUser',['四. 人员管理','基础操作']),feature('custom',[])]);
   const root=f.byId('protocolFeaturesForm');
   const groups=all(root).filter(n=>n.className==='protocol-function-category');
-  assert.deepEqual(groups.map(n=>n.children[0].textContent),['二. 设备管理 · 2 项','四. 人员管理 · 1 项','基础操作 · 1 项','未分类 · 1 项']);
+  assert.deepEqual(groups.map(n=>n.children[0].textContent),['设备管理 · 2 项','人员管理 · 1 项','基础操作 · 1 项','未分类 · 1 项']);
   assert.equal(all(root).filter(n=>n.className==='protocol-function-card').length,4);
   f.fill('发送 Topic（发到哪里）','');
-  assert.equal(groups[0].children[0].textContent,'二. 设备管理 · 2 项 · 1 项待处理');
+  assert.equal(groups[0].children[0].textContent,'设备管理 · 2 项 · 1 项待处理');
   const cards=all(root).filter(n=>n.className==='protocol-function-card');
   click(cards[1],'删除功能'); click(cards[1],'确认删除');
-  assert.equal(groups[0].children[0].textContent,'二. 设备管理 · 1 项 · 1 项待处理');
+  assert.equal(groups[0].children[0].textContent,'设备管理 · 1 项 · 1 项待处理');
   const reopened=fixture(f.read('protocolFeatures'),f.read('protocolMqttDetails'),f.read('protocolExamples'));
   assert.deepEqual(reopened.read('protocolFeatures').map(x=>x.categoryPath),[['二. 设备管理'],['四. 人员管理','基础操作'],[]]);
   const choice=all(root).find(n=>n.tagName==='LABEL' && n.textContent==='所属分类').children[0];
   choice.value=JSON.stringify(['二. 设备管理']); addFeature(f,'newSetting');
   assert.deepEqual(f.read('protocolFeatures').at(-1).categoryPath,['二. 设备管理']);
   assert.equal(groups[0].open,true);
+});
+
+
+test('readable document locations keep original evidence coordinates on confirmation', () => {
+  const f=fixture([{id:'getConfig',label:'配置查询',categoryPath:['二. 设备管理和事件接口'],operationVariants:[{request:{},expectedResponse:{}}]}]);
+  const evidence={'documentIssue.0':{status:'unknown',source:'241 行 176',conflictDetails:'getConfig 多组示例需核对'}};
+  f.byId('protocolAdditionalEvidence').value=JSON.stringify(evidence);
+  renderProtocolReviewForms({byId:f.byId,onChange(){}});
+  const card=f.byId('protocol-feature-issues-getConfig');
+  const location=all(card).find(n=>n.tagName==='INPUT');
+  assert.equal(location.value,'设备管理和事件接口 / 配置查询');
+  const note=all(card).find(n=>n.tagName==='TEXTAREA');note.value='已核对文档示例';note.listeners.input();
+  click(card,'已核对并解决');
+  assert.equal(f.read('protocolAdditionalEvidence')['documentIssue.0'].source,'241 行 176');
 });

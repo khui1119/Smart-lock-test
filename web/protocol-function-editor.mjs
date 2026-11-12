@@ -1,3 +1,4 @@
+import { documentHeading, documentLocation } from './protocol-document-labels.mjs';
 import { renderUpgradeConfigReuse } from "./upgrade-config-reuse.mjs";
 // Dedicated draft view. Imported metadata stays intact behind the editable fields.
 const node = (tag, text) => { const value = document.createElement(tag); if (text != null) value.textContent = text; return value; };
@@ -102,7 +103,7 @@ export function renderFunctionEditor({ byId, onChange }) {
       const members = features.filter(feature => category.members.has(feature));
       const pending = members.filter(feature => featureCards.get(feature)?.dataset.reviewState).length;
       category.group.hidden = !members.length;
-      category.summary.textContent = `${category.title} · ${members.length} 项${pending ? ` · ${pending} 项待处理` : ''}`;
+      category.summary.textContent = `${documentHeading(category.title)} · ${members.length} 项${pending ? ` · ${pending} 项待处理` : ''}`;
     }
   };
   const categoryContainer = feature => {
@@ -128,7 +129,7 @@ export function renderFunctionEditor({ byId, onChange }) {
   const categoryLabel = node('label', '所属分类'), categoryChoice = node('select');
   const paths = new Map(features.filter(feature => Array.isArray(feature.categoryPath) && feature.categoryPath.length).map(feature => [JSON.stringify(categoryPath(feature)), categoryPath(feature)]));
   paths.set('[]', ['未分类']);
-  for (const [value, path] of paths) { const option = node('option', path.join(' / ')); option.value = value; categoryChoice.append(option); }
+  for (const [value, path] of paths) { const option = node('option', path.map(documentHeading).join(' / ')); option.value = value; categoryChoice.append(option); }
   categoryChoice.value = '[]'; categoryLabel.append(categoryChoice); composer.append(categoryLabel);
   const typeLabel = node('label', '功能类型'), kind = node('select');
   for (const text of ['指令', '主动上报']) { const option = node('option', text === '主动上报' ? '主动上报（无需平台回复）' : '指令（发送并接收回复）'); option.value = text; kind.append(option); }
@@ -262,7 +263,7 @@ export function renderFunctionEditor({ byId, onChange }) {
         let original = operation[key] == null ? options.find(item => item.raw) : null;
         if (options.length > 1 && !operation.responseCode) {
           const choice = node('select'), empty = node('option', '从文档示例选择对应内容'); empty.value = ''; choice.append(empty);
-          options.forEach((item, number) => { const option = node('option', `示例 ${number + 1} · ${item.source || '原文'}`); option.value = String(number); choice.append(option); });
+          options.forEach((item, number) => { const option = node('option', `示例 ${number + 1} · ${documentLocation(feature, item.source)}`); option.value = String(number); choice.append(option); });
           choice.setAttribute('aria-label', `选择${title}`);
           choice.addEventListener('change', () => { if (choice.value === '') return; original = options[Number(choice.value)]; operation[key] = structuredClone(original.value); sync(operation); draw(); });
           panel.append(choice);
