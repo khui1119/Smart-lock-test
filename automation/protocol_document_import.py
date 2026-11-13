@@ -412,6 +412,8 @@ def extract_protocol_document(source_reference: str, text: str | bytes) -> dict[
     text = normalize_headings(text)
     structured = extract_interfaces(source, text)
     if structured is not None:
+        from automation.protocol_config_inventory import attach_configuration_fields
+        attach_configuration_fields(structured, [(source, text)])
         if preview is not None:
             structured["documentPreview"] = preview
         return categorize_features(structured, text)
@@ -563,6 +565,8 @@ def extract_protocol_document(source_reference: str, text: str | bytes) -> dict[
                 "conflictDetails": f"{cmd} 为设备发起事件并由平台回复，请核对收发方向；当前收发框保留原文请求与回复。"}
     result = {"sourceReference": source, "fields": fields, "fieldEvidence": evidence,
               "examples": examples, "issues": issues}
+    from automation.protocol_config_inventory import attach_configuration_fields
+    attach_configuration_fields(result, [(source, text)])
     if preview is not None:
         result["documentPreview"] = preview
     return categorize_features(result, text)

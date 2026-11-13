@@ -42,6 +42,26 @@ def validate_capture(target: str, payload: dict) -> dict:
         raise ValueError("协议正文为空或超过 2 MiB")
     from automation.protocol_document_import import extract_protocol_document
     extracted = extract_protocol_document(target, content)
+    from automation.protocol_config_inventory import attach_configuration_fields, configuration_fields
+    documents = []
+    linked_documents = payload.get('configurationDocuments', [])
+    if not isinstance(linked_documents, list) or len(linked_documents) > 8:
+        raise ValueError('关联配置文档最多支持8份')
+    for linked in linked_documents:
+        reference = document_url(linked.get('sourceReference'))
+        if urlsplit(reference).netloc != urlsplit(target).netloc or urlsplit(reference).scheme != urlsplit(target).scheme:
+            raise ValueError('关联配置文档必须来自同一知识库')
+        body = linked.get('documentText', '')
+        if not isinstance(body, str) or len(body.encode('utf-8')) > 2 * 1024 * 1024:
+            raise ValueError('关联配置文档超过大小限制')
+        if not configuration_fields(reference, body):
+            raise ValueError('关联文档未识别到配置字段表：' + reference)
+        documents.append((reference, body))
+    if sum(len(body.encode('utf-8')) for _, body in documents) + len(content.encode('utf-8')) > 2 * 1024 * 1024:
+        raise ValueError('协议和关联配置正文合计超过2 MiB')
+    attach_configuration_fields(extracted, [(target, content), *documents])
+    if payload.get('configurationErrors'):
+        raise ValueError('关联配置文档读取失败，请确认有访问权限：' + '、'.join(payload['configurationErrors'])[:150])
     extracted["documentPreview"] = content
     return {"ok": True, "state": "complete", "extraction": extracted}
 
@@ -143,6 +163,11 @@ def run_document_window(target: str) -> None:
     script = read_resource_bytes("web", "mrdoc-extract.js").decode("utf-8")
     window = webview.create_window("协议文档：登录后从“文档导入”菜单读取", target, width=1100, height=800)
 
+    def deliver(payload):
+        sys.stdout.write(_PREFIX + json.dumps(payload, ensure_ascii=True) + "\n")
+        sys.stdout.flush()
+        window.destroy()
+
     def capture() -> None:
         current = window.get_current_url()
         try:
@@ -151,12 +176,39 @@ def run_document_window(target: str) -> None:
             payload = window.evaluate_js(script)
             if not isinstance(payload, dict) or payload.get("error"):
                 raise ValueError(payload.get("error") if isinstance(payload, dict) else "正文读取失败")
+            if payload.get('configurationLinks'):
+                def receive(value):
+                    if not isinstance(value, dict) or 'configurationDocuments' not in value:
+                        window.set_title('关联配置文档读取失败，请重试')
+                        return
+                    payload.update(value)
+                    deliver(payload)
+                # Fetch only explicit same-origin configuration links. No cookie export or server-side fetch.
+                linked_script = """(async () => {
+                    const result = {configurationDocuments: [], configurationErrors: []};
+                    for (const url of LINKS) {
+                        try {
+                            const u = new URL(url);
+                            if (u.origin !== window.location.origin) throw new Error('origin');
+                            const response = await fetch(url, {credentials:'same-origin', redirect:'error', signal:AbortSignal.timeout(10000)});
+                            if (!response.ok) throw new Error('http');
+                            const html = await response.text();
+                            if (html.length > 2 * 1024 * 1024) throw new Error('size');
+                            const document = new DOMParser().parseFromString(html, 'text/html');
+                            const location = {href:url, origin:u.origin};
+                            const value = EXTRACT;
+                            if (value.error) throw new Error('body');
+                            result.configurationDocuments.push(value);
+                        } catch (_) { result.configurationErrors.push(url); }
+                    }
+                    return result;
+                })()""".replace('LINKS', json.dumps(payload['configurationLinks'])).replace('EXTRACT', script)
+                window.evaluate_js(linked_script, callback=receive)
+                return
         except Exception as exc:
             window.set_title(str(exc)[:160])
             return
-        sys.stdout.write(_PREFIX + json.dumps(payload, ensure_ascii=True) + "\n")
-        sys.stdout.flush()
-        window.destroy()
+        deliver(payload)
 
     menu = [Menu("文档导入", [
         MenuAction("登录知识库", lambda: window.load_url(origin + "/login/")),

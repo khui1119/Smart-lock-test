@@ -31,6 +31,7 @@
       return '\n\n' + [line(rows[0]), line(Array(width).fill('---')), ...rows.slice(1).map(line)].join('\n') + '\n\n';
     }
     const value = [...node.childNodes].map(text).join('');
+    if (tag === 'a' && node.getAttribute('href') && !node.getAttribute('href').startsWith('#')) return '[' + value + '](' + node.href + ')';
     if (/^h[1-6]$/.test(tag)) return '\n\n' + '#'.repeat(Number(tag[1])) + ' ' + value.trim() + '\n\n';
     if (tag === 'li') return '\n- ' + value.trim() + '\n';
     if (['p', 'div', 'section', 'ul', 'ol', 'blockquote'].includes(tag)) return '\n' + value + '\n';
@@ -40,5 +41,11 @@
   const documentText = '# ' + title + '\n\n' + text(root).trim();
   // The service applies the exact UTF-8 byte limit after this early size guard.
   if (documentText.length > 2 * 1024 * 1024) return { error: '协议正文不能超过 2 MiB。' };
-  return { sourceReference: location.href.split('#')[0], documentText };
+  const configurationLinks = [...root.querySelectorAll('a[href]')]
+    .filter(a => /配置.*(文档|说明|清单|参数)|configuration.*(document|reference)/i.test(a.textContent))
+    .map(a => a.href).filter(url => {
+      const u = new URL(url);
+      return u.origin === location.origin && /^\/doc\/\d+\/?$/.test(u.pathname) && !u.search && !u.username && !u.password;
+    });
+  return { sourceReference: location.href.split('#')[0], documentText, configurationLinks: [...new Set(configurationLinks)].slice(0, 8) };
 })()

@@ -136,25 +136,63 @@ def expand_case_drafts(protocol, drafts, reviewed=(), builtin_presets=None):
             for i, op in enumerate(feature.get('operationVariants') or [{}], 1):
                 add(feature, 'coverage', op.get('request'), f'未覆盖操作 {i}', response=op.get('expectedResponse'),
                     requirements=['补充或核对完整请求、预期结果及操作前置条件'])
+        is_config = bool(re.search(r'配置.*(修改|设置)|set.*config', feature.get('label', '') + ident, re.I))
         base = next((d for d in related if isinstance(d.get('request'), dict) and d.get('expectedStatus') in ('success', 'OK')), None)
+        missing_envelope = False
+        if not base and is_config and details.get('configurationFields'):
+            # Still enumerate documented fields when no usable success request was imported.
+            base = next((d for d in related if isinstance(d.get('request'), dict)), None)
+            if not base:
+                missing_envelope = True
+                base = {'request': {'cmd': feature.get('command') or ident, 'data': {}}}
         if not base or protocol['transport'] != 'mqtt':
             continue
         request = base['request']
         # Split documented compound data into visible, independently reviewable cases.
-        data = request.get('data')
-        if isinstance(data, dict) and len(data) > 1:
+        data = request.get('data', {} if is_config else None)
+        if is_config and isinstance(data, dict):
+            inventory = details.get('configurationFields', [])
+            samples = {'.'.join(path): value for path, value in _leaves(data) if path}
+            rows = {r['path']: r for r in inventory if r.get('path') and r.get('scope', ident) == ident}
+            # Keep undocumented sample fields visible as candidates, never label them supported.
+            for name in samples:
+                rows.setdefault(name, {'path': name, 'writable': None})
+            for name, row in rows.items():
+                if row.get('writable') is False:
+                    continue
+                path = tuple(name.split('.'))
+                value = row.get('default', samples.get(name))
+                requirements = []
+                if missing_envelope:
+                    requirements.append('缺少完整请求示例，请补充公共报文字段')
+                if row.get('writable') is not True:
+                    requirements.append('配置清单未说明此字段是否可修改')
+                if value is None:
+                    requirements.append('补充此配置项的有效测试值')
+                if row.get('conditional'):
+                    requirements.append('确认当前型号/版本适用条件：' + row.get('description', ''))
+                if row.get('conflict'):
+                    requirements.append(row['conflict'])
+                requirements.extend(row.get('notes', []))
+                group_rows = [r for r in rows.values() if r['path'].split('.')[0] == path[0]]
+                dependencies = [r.get('description', '') for r in group_rows if re.search(r'必须传入|不可为空|必须同时|配合', r.get('description', ''))]
+                if dependencies:
+                    requirements.append('配套参数需补齐：' + '；'.join(dict.fromkeys(dependencies)))
+                nested = deepcopy(value)
+                for key in reversed(path):
+                    nested = {key: nested}
+                response = base.get('expectedResponse')
+                # Envelope IDs and returned data from the all-fields example are not field expectations.
+                expected = {'code': response['code']} if base.get('expectedStatus') in ('success', 'OK') and isinstance(response, dict) and 'code' in response else None
+                if expected is None:
+                    requirements.append('补充配置修改成功的预期回复')
+                add(feature, 'coverage', {**request, 'data': nested}, '配置字段 ' + name,
+                    response=expected, status='success' if expected else 'unknown', requirements=requirements,
+                    path=('data', *path), source=row.get('source'), fingerprint=_digest([fingerprint, row]))
+        elif isinstance(data, dict) and len(data) > 1:
             for name, value in data.items():
                 add(feature, 'coverage', {**request, 'data': {name: deepcopy(value)}}, f'单独设置 {name}',
                     requirements=['确认该字段允许单独发送，并填写对应预期回复'], path=('data', name), fingerprint=fingerprint)
-            if re.search(r'配置.*(修改|设置)|set.*config', feature.get('label', '') + ident, re.I):
-                for path, value in _leaves(data):
-                    if len(path) < 2:
-                        continue
-                    nested = deepcopy(value)
-                    for name in reversed(path):
-                        nested = {name: nested}
-                    add(feature, 'coverage', {**request, 'data': nested}, '配置字段 ' + '.'.join(path),
-                        requirements=['确认该字段可写、允许单独修改，并补充预期回复和恢复原值的方法'], path=('data', *path), fingerprint=fingerprint)
         elif isinstance(data, list) and len(data) > 1 and all(isinstance(v, str) for v in data):
             for value in data:
                 add(feature, 'coverage', {**request, 'data': [value]}, f'单独查询 {value}',

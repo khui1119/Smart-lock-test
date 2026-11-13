@@ -42,6 +42,22 @@ def test_capture_requires_same_document_and_preserves_source():
             online.validate_capture(URL, {"sourceReference": different, "documentText": TEXT})
 
 
+def test_linked_configuration_is_attached_without_replacing_protocol():
+    config = '# MQTT配置\n| MQTT配置项 | 类型 | 默认值 | 说明 |\n| --- | --- | --- | --- |\n| base.volume | Int | 5 | 音量 |'
+    payload = {'sourceReference': URL, 'documentText': TEXT, 'configurationDocuments': [
+        {'sourceReference': URL.replace('743', '694'), 'documentText': config}]}
+    result = online.validate_capture(URL, payload)['extraction']
+    assert result['fields']['mqttDetails']['configurationFields'][0]['path'] == 'base.volume'
+    assert result['documentPreview'] == TEXT
+    payload['configurationDocuments'][0]['sourceReference'] = 'https://other.test/doc/694/'
+    with pytest.raises(ValueError, match='同一知识库'):
+        online.validate_capture(URL, payload)
+    payload.pop('configurationDocuments')
+    payload['configurationErrors'] = [URL.replace('743', '694')]
+    with pytest.raises(ValueError, match='关联配置文档读取失败'):
+        online.validate_capture(URL, payload)
+
+
 @pytest.mark.parametrize("payload", [
     {"error": "未登录"}, {}, {"sourceReference": URL, "documentText": " "},
     {"sourceReference": URL, "documentText": "文" * 700000},
@@ -107,6 +123,32 @@ def test_native_browser_uses_private_session_and_no_python_api(monkeypatch, caps
     menus["读取并导入此文档"]()
     window.destroy.assert_called_once()
     assert online._PREFIX in capsys.readouterr().out
+
+
+def test_native_capture_collects_linked_document_before_finishing(monkeypatch, capsys, tmp_path):
+    window = Mock()
+    window.get_current_url.return_value = URL
+    link = URL.replace('743', '694')
+    def evaluate(script, callback=None):
+        if callback:
+            # Check the assembled executable script as well as callback wiring.
+            import subprocess
+            path = tmp_path / 'linked.js'
+            path.write_text(script, encoding='utf-8')
+            subprocess.run(['node', '--check', str(path)], check=True, capture_output=True)
+            callback({'configurationDocuments': [{'sourceReference': link, 'documentText': 'MQTT配置'}], 'configurationErrors': []})
+        else:
+            return {'sourceReference': URL, 'documentText': TEXT, 'configurationLinks': [link]}
+    window.evaluate_js.side_effect = evaluate
+    fake = SimpleNamespace(create_window=Mock(return_value=window), start=Mock())
+    monkeypatch.setitem(sys.modules, 'webview', fake)
+    monkeypatch.setitem(sys.modules, 'webview.menu', SimpleNamespace(
+        Menu=lambda title, items: items, MenuAction=lambda title, callback: (title, callback)))
+    online.run_document_window(URL)
+    dict(fake.start.call_args.kwargs['menu'][0])['读取并导入此文档']()
+    window.destroy.assert_called_once()
+    payload = json.loads(capsys.readouterr().out.split(online._PREFIX)[1])
+    assert payload['configurationDocuments'][0]['sourceReference'] == link
 
 
 @pytest.mark.parametrize("client,origin,host,content_type,allowed", [
