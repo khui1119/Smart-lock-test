@@ -3397,6 +3397,11 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
   color: var(--warn);
 }
 
+.result-row strong[data-verification-state="passed"] { color: var(--ok); }
+.result-row strong[data-verification-state="failed"] { color: var(--bad); }
+.result-row strong[data-verification-state="pending"] { color: var(--warn); }
+.result-row .functional-verdict { color: var(--text); font-weight: 600; }
+
 .result-row.active,
 .result-row:hover {
   background: #f5f9fc;

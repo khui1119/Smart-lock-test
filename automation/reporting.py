@@ -12,7 +12,7 @@ from automation.ble_profiles import ble_firmware_target, normalize_ble_device_id
 from automation.runtime_paths import data_path
 from automation.result_diagnostics import (
     RESULT_CATEGORIES, category_summary_text, result_category,
-    result_diagnostic_text, summarize_results,
+    result_diagnostic_text, summarize_results, verification_labels, result_headline,
 )
 
 
@@ -25,6 +25,18 @@ BLE_FIRMWARE_QUERY_CASES = {
     "devInfo.querySubVersion2",
     "devInfo.queryFirmwareSummary",
 }
+
+
+def verification_status_html(record):
+    labels = verification_labels(record)
+    if labels:
+        protocol = record.get('protocolVerdict')
+        style = 'other' if not protocol else 'passed' if protocol.get('passed') else 'failed'
+        return (f'<span class="verification-status"><span class="result {style}">{html_text(labels["protocol"])}</span>'
+                f'<small>功能验证：{html_text(labels["functional"])}</small></span>')
+    status = record.get('status')
+    style = 'passed' if status == '成功' else 'failed' if status == '失败' else 'other'
+    return f'<span class="result {style}">{html_text(result_headline(record))}</span>'
 
 
 def _report_model_id(records: list[dict[str, Any]]) -> str:
@@ -249,10 +261,9 @@ def render_markdown_report(report: dict[str, Any]) -> str:
         ])
         for case_number, (_, record) in enumerate(group_records, start=1):
             status = str(record.get("status") or "")
-            status_color = "#12844a" if status == "成功" else "#bd2c22" if status == "失败" else "#667386"
             lines.append(
                 f'<li><strong>用例 {case_number}：{html_text(record.get("name", ""))}</strong> '
-                f'| <span style="color:{status_color};font-weight:700">{html_text(status)}</span> '
+                f'| {verification_status_html(record)} '
                 f'| 原因：{html_text(report_reason(record))}</li>'
             )
         lines.extend(["</ul>", "</details>", ""])
@@ -269,7 +280,7 @@ def render_markdown_report(report: dict[str, Any]) -> str:
                 [
                     f"### 用例 {case_number}：{record.get('name', '')}",
                     "",
-                    f"- 结果：{markdown_status(record.get('status', ''))}",
+                    f"- 结果：{markdown_status(result_headline(record) if verification_labels(record) else record.get('status', ''))}",
                     f"- 成功/失败原因：{reason}",
                     f"- {result_diagnostic_text(record)}",
                     f"- 时间：{record.get('time', '')}",
@@ -513,12 +524,11 @@ def render_html_report(report: dict[str, Any]) -> str:
         details = []
         for index, record in group_records:
             status = str(record.get("status") or "")
-            status_class = "passed" if status == "成功" else "failed" if status == "失败" else "other"
             timeline_text = render_mqtt_timeline_text(record)
             details.append(
                 f"<details class=\"case-detail\" id=\"case-{index}\">"
                 f"<summary><span><b>用例 {index}</b>{html_text(record.get('name', ''))}<small>{html_text(record.get('cmd', ''))}</small></span>"
-                f"<span class=\"result {status_class}\">{html_text(status)} · {html_text(RESULT_CATEGORIES[result_category(record)])}</span></summary>"
+                f"{verification_status_html(record)}</summary>"
                 f"<p><strong>判定说明：</strong>{html_text(report_reason(record))}</p>"
                 f"<p>{html_text(result_diagnostic_text(record))}</p>"
                 f"<p><strong>型号判定：</strong>{html_text(profile_evidence_text(record))}</p>"
@@ -556,6 +566,8 @@ def render_html_report(report: dict[str, Any]) -> str:
     .category-counts {{ display: flex; align-items: center; gap: 16px; }}
     .category-counts b, .category-counts i {{ font-style: normal; white-space: nowrap; }}
     .category-content {{ padding: 2px 12px 12px; border-top: 1px solid #d9dee3; }}
+    .verification-status {{ display: grid; gap: 4px; text-align: right; }}
+    .verification-status small {{ color: #667386; font-weight: normal; white-space: normal; }}
     .result {{ display: inline-block; min-width: 3em; font-weight: 700; text-align: center; white-space: nowrap; }}
     .passed {{ color: #087f46; }}
     .failed {{ color: #bd2c22; }}
@@ -609,11 +621,10 @@ def render_ble_html_report(report: dict[str, Any]) -> str:
         details = []
         for index, record in group_records:
             status = str(record.get("status") or "")
-            status_class = "passed" if status == "成功" else "failed" if status == "失败" else "other"
             details.append(
                 f"<details class=\"case-detail\" id=\"case-{index}\">"
                 f"<summary><span><b>用例 {index}</b>{html_text(record.get('name', ''))}<small>{html_text(record.get('cmd', ''))}</small></span>"
-                f"<span class=\"result {status_class}\">{html_text(status)} · {html_text(RESULT_CATEGORIES[result_category(record)])}</span></summary>"
+                f"{verification_status_html(record)}</summary>"
                 f"<p><strong>判定说明：</strong>{html_text(report_reason(record))}</p>"
                 f"<p>{html_text(result_diagnostic_text(record))}</p>"
                 f"<p><strong>型号判定：</strong>{html_text(profile_evidence_text(record))}</p>"
@@ -651,6 +662,8 @@ def render_ble_html_report(report: dict[str, Any]) -> str:
     .category-counts {{ display: flex; align-items: center; gap: 16px; }}
     .category-counts b, .category-counts i {{ font-style: normal; white-space: nowrap; }}
     .category-content {{ padding: 2px 12px 12px; border-top: 1px solid #d9dee3; }}
+    .verification-status {{ display: grid; gap: 4px; text-align: right; }}
+    .verification-status small {{ color: #667386; font-weight: normal; white-space: normal; }}
     .result {{ display: inline-block; min-width: 3em; font-weight: 700; text-align: center; white-space: nowrap; }}
     .passed {{ color: #087f46; }}
     .failed {{ color: #bd2c22; }}
@@ -717,7 +730,7 @@ def render_ble_markdown_report(report: dict[str, Any]) -> str:
                 name=record.get("name", ""),
                 cmd=record.get("cmd", ""),
                 uuid=record.get("uuid", ""),
-                status=markdown_status(record.get("status", "")),
+                status=markdown_status(result_headline(record) if verification_labels(record) else record.get("status", "")),
                 elapsed=record.get("elapsedMs", ""),
                 received=len(record.get("received") or []),
             )
@@ -729,7 +742,7 @@ def render_ble_markdown_report(report: dict[str, Any]) -> str:
                 "",
                 f"## 用例 {index}：{record.get('name', '')}",
                 "",
-                f"- 结果：{markdown_status(record.get('status', ''))}",
+                f"- 结果：{markdown_status(result_headline(record) if verification_labels(record) else record.get('status', ''))}",
                 f"- 说明：{report_reason(record)}",
                 f"- {result_diagnostic_text(record)}",
                 f"- 设备：{record.get('uuid', '')}",

@@ -25,7 +25,7 @@ import {
   valuesEqual,
   verificationConfigValue,
 } from "./domain.mjs";
-import { resultCategory, resultCategoryLabel, resultDiagnosticText, summarizeResults, verdictFields, verdictStatus } from "./result-diagnostics.mjs";
+import { resultCategory, resultCategoryLabel, resultDiagnosticText, summarizeResults, verdictFields, verdictStatus, verificationLabels } from "./result-diagnostics.mjs";
 import { md5Bytes } from "./crypto.mjs";
 import {
   bleBindingStates,
@@ -3274,12 +3274,14 @@ function renderRows(selectedId, options = {}) {
   const previousScrollTop = fields.resultRows.scrollTop;
   fields.resultRows.innerHTML = "";
   [...state.records].reverse().forEach((record) => {
+    const labels = verificationLabels(record);
     const row = document.createElement("button");
     row.className = `result-row ${recordStatusClass(record.status)} ${record.id === activeId ? "active" : ""}`;
     row.type = "button";
     row.innerHTML = `
       <span>${escapeHtml(record.name)}</span>
-      <strong>${escapeHtml(resultCategoryLabel(record))}</strong>
+      <strong ${labels ? `data-verification-state="${record.protocolVerdict ? record.protocolVerdict.passed ? 'passed' : 'failed' : 'pending'}"` : ''}>${escapeHtml(labels?.protocol || resultCategoryLabel(record))}</strong>
+      ${labels ? `<small class="functional-verdict">功能验证：${escapeHtml(labels.functional)}</small>` : ''}
       <small>${escapeHtml(record.message)} · ${record.elapsedMs}ms · 收到 ${record.received.length}</small>
     `;
     row.addEventListener("click", () => {
@@ -3697,7 +3699,7 @@ function renderDetail(record) {
     fields.receivedPayload.textContent = "[]";
     return;
   }
-  fields.detailTitle.textContent = `${resultCategoryLabel(record)} · ${record.name}${record.replyCode ? ` · code=${record.replyCode}` : ""}`;
+  fields.detailTitle.textContent = `${verificationLabels(record)?.protocol || resultCategoryLabel(record)} · ${record.name}${record.replyCode ? ` · code=${record.replyCode}` : ""}`;
   if (bleMode) {
     fields.sentPayload.textContent = `${resultDiagnosticText(record)}\n\n${formatBleSent(record)}`;
     fields.receivedPayload.textContent = "";

@@ -60,9 +60,21 @@ export function verdictStatus(verdict) {
   return Object.hasOwn(statuses, verdict.resultCategory) ? statuses[verdict.resultCategory] : "失败";
 }
 
+export function verificationLabels(record) {
+  if (!record.functionalVerification) return null;
+  const protocol = record.protocolVerdict;
+  const check = record.functionalVerification;
+  const functional = !protocol?.passed ? '未完成'
+    : check.kind === 'manual' ? '待人工验证'
+      : check.verdict?.passed ? '通过'
+        : check.verdict?.resultCategory === 'manual-verification' ? '待人工验证' : '失败';
+  return {protocol: protocol ? (protocol.passed ? '协议应答通过' : '协议应答未通过') : '协议应答未执行', functional};
+}
+
 export function resultDiagnosticText(record) {
+  const labels = verificationLabels(record);
   return [
-    `结果分类：${resultCategoryLabel(record)}`,
+    ...(labels ? [labels.protocol, `功能验证：${labels.functional}`] : [`结果分类：${resultCategoryLabel(record)}`]),
     record.resultStage ? `判定阶段：${record.resultStage}` : "",
     `判定说明：${record.message || record.error || "未提供判定说明"}`,
     record.diagnosticExpected ? `预期：${record.diagnosticExpected}` : "",

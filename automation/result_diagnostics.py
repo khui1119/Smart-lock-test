@@ -47,8 +47,28 @@ def summarize_results(records, planned_total=0):
     }
 
 
+def verification_labels(record):
+    check = record.get('functionalVerification')
+    if not isinstance(check, dict):
+        return None
+    protocol = record.get('protocolVerdict')
+    verdict = check.get('verdict') or {}
+    functional = ('未完成' if not protocol or not protocol.get('passed') else
+                  '待人工验证' if check.get('kind') == 'manual' else
+                  '通过' if verdict.get('passed') else
+                  '待人工验证' if verdict.get('resultCategory') == 'manual-verification' else '失败')
+    return {'protocol': ('协议应答未执行' if not protocol else '协议应答通过' if protocol.get('passed') else '协议应答未通过'),
+            'functional': functional}
+
+
+def result_headline(record):
+    labels = verification_labels(record)
+    return labels['protocol'] if labels else f"{record.get('status', '')} · {RESULT_CATEGORIES[result_category(record)]}"
+
+
 def result_diagnostic_text(record):
-    lines = [f"结果分类：{RESULT_CATEGORIES[result_category(record)]}"]
+    labels = verification_labels(record)
+    lines = [labels['protocol'], f"功能验证：{labels['functional']}"] if labels else [f"结果分类：{RESULT_CATEGORIES[result_category(record)]}"]
     for key, label in (("resultStage", "判定阶段"), ("diagnosticExpected", "预期"), ("diagnosticActual", "实际")):
         if record.get(key):
             lines.append(f"{label}：{record[key]}")
