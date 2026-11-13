@@ -41,6 +41,11 @@ def _draft(value: Any) -> dict[str, Any]:
         raise CatalogError("用例草稿必须是对象")
     from automation.case_runtime_fields import runtime_template
     draft = runtime_template(_copy(value))
+    if draft.get('direction') == 'event':
+        from automation.protocol_catalog import _schema_errors
+        contract = draft.get('eventContract')
+        if not isinstance(contract, dict) or _schema_errors(contract.get('schema'), 'eventContract.schema'):
+            raise CatalogError('上报用例需要有效的字段校验规则')
     if 'responseContract' in draft:
         from automation.protocol_catalog import _schema_errors
         contract = draft['responseContract']
@@ -156,6 +161,9 @@ def normalize_document(value: Any) -> dict[str, Any]:
 
 
 def _has_decidable_expectation(step: dict[str, Any]) -> bool:
+    if step.get('direction') == 'event':
+        from automation.imported_mqtt_events import event_issue
+        return not event_issue(step) and not step.get('requiresSpecification') and not step.get('reviewRequirements')
     status = step.get("expectedStatus")
     return (
         step.get("request") is not None
@@ -199,7 +207,7 @@ def _validate_review(draft: dict[str, Any], protocol_document: dict[str, Any] | 
         raise CatalogError("审核时必须校验已发布协议版本")
     if draft.get('requiresSpecification') or draft.get('reviewRequirements'):
         raise CatalogError('待补充：' + '；'.join(draft.get('reviewRequirements') or ['确认用例输入、预期及前置条件']))
-    if draft.get('generation') and draft.get('caseType') == 'single' and not draft.get('expectedResponse'):
+    if draft.get('direction') != 'event' and draft.get('generation') and draft.get('caseType') == 'single' and not draft.get('expectedResponse'):
         raise CatalogError('待补充：候选用例需要实际可判定的预期回复，不能留空')
     from automation.linked_case_review import is_linked, validate_links
     if is_linked(draft):

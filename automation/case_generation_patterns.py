@@ -159,10 +159,19 @@ def expand_case_drafts(protocol, drafts, reviewed=()):
             'codes': [{k: v for k, v in r.items() if k != 'source'} for r in feature.get('resultCodes', [])],
             'kind': feature.get('interfaceType')})
         if feature.get('interfaceType') == '主动上报':
-            samples = feature.get('documentExamples', {}).get('request', [])
-            add(feature, 'coverage', None, '主动上报与平台回复核对',
-                response=next((r.get('value') for r in samples if r.get('value')), None),
-                requirements=['补充触发上报的前置条件及监听步骤；不把设备上报当成下发指令'])
+            if protocol['transport'] != 'mqtt':
+                gaps.append({'featureId': ident, 'title': feature.get('label', ident), 'reasons': ['此上报需要对应协议的监听执行器']})
+                continue
+            from automation.imported_mqtt_events import event_definition, event_issue
+            request, reply, contract = event_definition(protocol, feature)
+            used.difference_update(d['caseId'] for d in result if d.get('featureId') == ident)
+            result = [d for d in result if d.get('featureId') != ident]
+            add(feature, 'coverage', request, '监听上报', response=reply, status='success', fingerprint=fingerprint)
+            candidate = result[-1]
+            candidate.update(direction='event', eventContract=contract)
+            candidate.pop('responseContract', None)
+            if reason := event_issue(candidate):
+                candidate.update(requiresSpecification=True, reviewRequirements=[reason])
             continue
         if not related:
             for i, op in enumerate(feature.get('operationVariants') or [{}], 1):

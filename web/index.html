@@ -596,6 +596,7 @@
           <div class="runbar">
             <button type="button" id="runSelected" class="primary">执行选中测试</button>
             <button type="button" id="startLiveListen">开始监听上报</button>
+            <label class="checkline compact" id="eventReplyOption" hidden><input id="replyToEvents" type="checkbox" />按协议回复（在线验证可能放行）</label>
             <button type="button" id="stopLiveListen" class="danger" disabled>停止监听上报</button>
             <button type="button" id="stopRun" class="danger" disabled>终止测试</button>
             <button type="button" id="exportReport">导出报告</button>
@@ -1205,8 +1206,8 @@
               <label>用例名称<input id="generatedCaseName" required></label>
               <label>预期结果<select id="generatedCaseExpectedStatus"><option value="success">成功</option><option value="failure">失败（异常用例）</option><option value="unknown">待补充</option></select><small id="generatedCaseStatusHint" class="case-completion-hint"></small></label>
               <p class="case-editor-runtime-note">serialNo、uuid、time 为运行时参数，不需要填写固定值。</p>
-              <label class="json-field">发送内容<textarea id="generatedCaseRequest" rows="9" spellcheck="false"></textarea><small id="generatedCaseRequestHint" class="case-completion-hint"></small></label>
-              <label class="json-field">预期回复<textarea id="generatedCaseResponse" rows="9" spellcheck="false"></textarea><small id="generatedCaseResponseHint" class="case-completion-hint"></small></label>
+              <label class="json-field"><span id="generatedCaseRequestLabel">发送内容</span><textarea id="generatedCaseRequest" rows="9" spellcheck="false"></textarea><small id="generatedCaseRequestHint" class="case-completion-hint"></small></label>
+              <label class="json-field"><span id="generatedCaseResponseLabel">预期回复</span><textarea id="generatedCaseResponse" rows="9" spellcheck="false"></textarea><small id="generatedCaseResponseHint" class="case-completion-hint"></small></label>
             </section>
             <label class="case-completion-notes">补充说明 / 前置条件<small id="generatedCaseNotesHint" class="case-completion-hint"></small><textarea id="generatedCaseCompletionNotes" rows="3" placeholder="说明合法范围、设备准备条件、配套参数或上报触发方式"></textarea></label>
             <details id="generatedCaseAdvanced"><summary>高级：完整用例数据</summary><label class="json-field">完整草稿（JSON）<textarea id="generatedCaseEditableJson" rows="18" spellcheck="false" required></textarea></label></details>

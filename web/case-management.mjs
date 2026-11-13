@@ -537,7 +537,7 @@ async function simulateProtocolLinkDraft(editor) {
 
 function generatedCompletionNeeds(draft) {
   const reasons = (draft.reviewRequirements || []).join('；');
-  const hasReply = draft.expectedResponse != null && JSON.stringify(draft.expectedResponse) !== '{}';
+  const hasReply = draft.direction === 'event' || draft.expectedResponse != null && JSON.stringify(draft.expectedResponse) !== '{}';
   return {
     request: draft.request == null || /输入|请求|发送|参数|范围|合法/.test(reasons),
     response: !hasReply || /回复|预期|错误码|结果码/.test(reasons),
@@ -575,13 +575,16 @@ function validateGeneratedCompletion(draft) {
   const steps = draft.caseType === 'workflow' ? (draft.workflowSteps || []).filter(step => step.phase === 'main') : [draft];
   if (!steps.length) throw new Error('请补充主测试步骤');
   if (steps.some(step => step.request == null)) throw Object.assign(new Error('请补充发送内容；主动上报用例需要明确监听步骤，不能当作下发指令确认'), {field:draft.caseType === 'single' ? 'generatedCaseRequest' : 'generatedCaseEditableJson'});
-  if (steps.some(step => step.expectedResponse == null || JSON.stringify(step.expectedResponse) === '{}')) throw Object.assign(new Error('请补充可判定的预期回复，不能为 null 或空对象'), {field:draft.caseType === 'single' ? 'generatedCaseResponse' : 'generatedCaseEditableJson'});
+  if (steps.some(step => step.direction !== 'event' && (step.expectedResponse == null || JSON.stringify(step.expectedResponse) === '{}'))) throw Object.assign(new Error('请补充可判定的预期回复，不能为 null 或空对象'), {field:draft.caseType === 'single' ? 'generatedCaseResponse' : 'generatedCaseEditableJson'});
   if (steps.some(step => !['success', 'failure', 'OK'].includes(step.expectedStatus))) throw Object.assign(new Error('请选择明确的预期结果，不能保留“待补充”'), {field:draft.caseType === 'single' ? 'generatedCaseExpectedStatus' : 'generatedCaseEditableJson'});
   if (generatedCompletionNeeds(selectedGeneratedDraft).notes && !draft.completionNotes?.trim()) throw Object.assign(new Error('请在“补充说明 / 前置条件”填写已核对的条件或范围'), {field:'generatedCaseCompletionNotes'});
 }
 
 function fillGeneratedSimpleFields(draft) {
   const simple = draft.caseType === 'single';
+  byId('generatedCaseRequestLabel').textContent = draft.direction === 'event' ? '上报示例（按字段结构校验，不固定样例值）' : '发送内容';
+  byId('generatedCaseResponseLabel').textContent = draft.direction === 'event' ? (draft.eventContract?.ackRequired === false ? '协议无需平台回复' : '平台回复（启用按协议回复时使用）') : '预期回复';
+  byId('generatedCaseResponse').readOnly = draft.direction === 'event' && draft.eventContract?.ackRequired === false;
   byId('generatedCaseSimpleFields').hidden = !simple;
   byId('generatedCaseAdvanced').open = !simple;
   byId('generatedCaseName').required = simple;
@@ -971,7 +974,7 @@ async function load() {
       reviewReason: reviewChecks.find(check => check.caseId === item.caseId && check.modelId === item.modelId)?.reason || '',
       reviewBucket: item.review?.status === 'confirmed' && !item.reviewRequired ? 'reviewed' : reviewChecks.some(check => check.caseId === item.caseId && check.modelId === item.modelId && check.ready) ? 'ready' : 'pending',
       status: item.reviewRequired ? `需重新审核 · ${item.blockedReason || "协议收发已变更"}`
-        : item.review?.status === "confirmed" ? (reviewChecks.some(check => check.caseId === item.caseId && check.modelId === item.modelId && check.executionReason === '') ? "已审核 · 可执行" : "已审核 · 需完善执行条件")
+        : item.review?.status === "confirmed" ? (reviewChecks.some(check => check.caseId === item.caseId && check.modelId === item.modelId && check.executionReason === '') ? (item.direction === 'event' ? "已审核 · 可监听" : "已审核 · 可执行") : "已审核 · 需完善执行条件")
         : reviewChecks.some(check => check.caseId === item.caseId && check.modelId === item.modelId && check.ready) ? '完整 · 可批量审核'
         : '待补充 · 查看原因',
     }));

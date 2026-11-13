@@ -16,7 +16,7 @@ export function generatedAutomationCases(drafts, transport, modelId, catalog) {
     generatedExecutionReason: item.executionReason ?? '尚未取得服务端执行校验结果',
     dangerous: caseDangerous(item),
     category: protocolCaseCategory(item, catalog) || item.category || '协议生成用例',
-    cmd: item.request?.cmd || item.featureId || '流程', direction: 'command',
+    cmd: item.request?.cmd || item.featureId || '流程', direction: item.direction === 'event' ? 'event' : 'command',
     allowInvalid: item.expectedStatus === 'failure' || item.generation?.kind === 'negative',
     suites: ['protocol'], dependencies: [],
   }));

@@ -1,4 +1,4 @@
-import { caseFeatureCategory, compareCases, caseDangerous } from './management-categories.mjs';
+import { caseFeatureCategory, compareCases, caseDangerous, automationCaseOrder } from './management-categories.mjs';
 import { generatedAutomationCases } from "./automation-case-scope.mjs";
 import { recycleItem, refreshRecycleState, isCaseRecycled } from "./catalog-recycle.mjs";
 import { setUpgradeConfigReader } from "./upgrade-config-reuse.mjs";
@@ -19,7 +19,6 @@ import {
   jsonSubsetMismatches,
   mqttUpgradeFailureEvent,
   permissionDataIsEmpty,
-  orderMqttCaseIds,
   selectCaseBaseVerdict,
   serialMatches,
   upgradeConfigChanges,
@@ -221,6 +220,7 @@ const fields = {
   bleConnectionStatus: el("bleConnectionStatus"),
   caseList: el("caseList"),
   reportCaseList: el("reportCaseList"),
+  eventReplyOption: el('eventReplyOption'),
   selectAll: el("selectAll"),
   selectNormal: el("selectNormal"),
   selectAbnormal: el("selectAbnormal"),
@@ -1236,6 +1236,7 @@ function bytesToHex(bytes) {
 }
 
 function renderCases() {
+  if (fields.eventReplyOption) fields.eventReplyOption.hidden = state.protocol !== 'mqtt' || !state.cases.some(item => item.direction === 'event' && item.generated);
   const commandCases = state.cases.filter(
     (item) => !isMonitorCase(item)
       && caseSupportsActiveSuite(item)
@@ -1262,9 +1263,11 @@ function caseSupportsActiveSuite(item) {
 
 function renderCommandCaseGroups(container, cases) {
   container.innerHTML = "";
-  const ordered = [...cases].sort(compareCases);
-  appendCasePartition(container, "正常测试", ordered.filter((item) => !item.allowInvalid), "normal");
-  appendCasePartition(container, "异常测试", ordered.filter((item) => item.allowInvalid), "abnormal");
+  const terminalIds = state.protocol === 'mqtt' ? MQTT_TERMINAL_CASE_ORDER : [];
+  const ordered = automationCaseOrder(cases, terminalIds);
+  appendCasePartition(container, "正常测试", ordered.filter(item => !item.allowInvalid && !terminalIds.includes(item.id)), "normal");
+  appendCasePartition(container, "异常测试", ordered.filter(item => item.allowInvalid && !terminalIds.includes(item.id)), "abnormal");
+  appendCasePartition(container, "重启 / 重置（最后执行）", ordered.filter(item => terminalIds.includes(item.id)), "terminal");
   bindCaseGroupActions(container);
 }
 
@@ -1284,7 +1287,7 @@ function appendCasePartition(container, title, cases, variant) {
 
 function renderCaseGroups(container, cases, kind) {
   container.innerHTML = "";
-  appendCaseGroups(container, cases, kind, "all");
+  appendCaseGroups(container, [...cases].sort(compareCases), kind, "all");
   bindCaseGroupActions(container);
 }
 
@@ -1308,7 +1311,7 @@ function appendCaseGroups(container, cases, kind, variant) {
       </div>
     `;
     items.forEach((item) => {
-      const eligibility = kind === "case" ? deviceProfileManager.evaluateCase(item) : { status: "allowed", sendAllowed: true, reasons: [] };
+      const eligibility = kind === "case" || item.generated ? deviceProfileManager.evaluateCase(item) : { status: "allowed", sendAllowed: true, reasons: [] };
       const row = document.createElement("label");
       row.className = `case-row ${item.dangerous ? "danger" : ""} ${eligibility.sendAllowed ? "" : "disabled"}`.trim();
       const dependencyText = dependencyLabel(item);
@@ -1384,7 +1387,7 @@ function caseShouldBeSelected(item, sendAllowed) {
 function setReportCaseSelection(predicate) {
   document.querySelectorAll("[data-report-case-id]").forEach((checkbox) => {
     const item = state.cases.find((caseItem) => caseItem.id === checkbox.dataset.reportCaseId);
-    checkbox.checked = Boolean(item && predicate(item));
+    checkbox.checked = !checkbox.disabled && Boolean(item && predicate(item));
   });
 }
 
@@ -1393,7 +1396,8 @@ function setCategorySelection(category, kind, checked, variant = "all") {
   document.querySelectorAll(selector).forEach((checkbox) => {
     const id = kind === "report" ? checkbox.dataset.reportCaseId : checkbox.dataset.caseId;
     const item = state.cases.find((caseItem) => caseItem.id === id);
-    const matchesVariant = variant === "all" || (variant === "abnormal" ? item?.allowInvalid : !item?.allowInvalid);
+    const terminal = state.protocol === 'mqtt' && MQTT_TERMINAL_CASE_ORDER.includes(id);
+    const matchesVariant = variant === 'all' || (variant === 'terminal' ? terminal : !terminal && (variant === 'abnormal' ? item?.allowInvalid : !item?.allowInvalid));
     if (!checkbox.disabled && item?.category === category && matchesVariant) {
       checkbox.checked = checked;
     }
@@ -1428,6 +1432,7 @@ function selectedReportCaseIds() {
 }
 
 async function startLiveListen() {
+  if (!deviceProfileManager.requireExecutionProfile()) return;
   if (state.protocol === "ble") {
     return startBleLiveListen();
   }
@@ -1526,8 +1531,12 @@ async function stopLiveListen(options = {}) {
   fields.startLiveListen.disabled = false;
   fields.stopLiveListen.disabled = true;
   if (!options.silent) {
+    const completed = new Set(state.records.map(record => record.caseId));
+    for (const item of (state.liveListenItems || []).filter(item => item.generated && !completed.has(item.id))) {
+      addMonitorRecord(item, {}, {payload:null, eventVerdict:{passed:false, resultCategory:'not-observed', message:'监听已停止，尚未观察到此上报'}});
+    }
     const summary = reportSummary();
-    setStatus(`监听已停止：成功 ${summary.passed}，失败 ${summary.failed}`, summary.failed ? "bad" : "ok");
+    setStatus(`监听已停止：成功 ${summary.passed}，失败 ${summary.failed}，未观察到 ${summary.skipped}`, summary.failed ? "bad" : "ok");
   }
 }
 
@@ -1571,6 +1580,7 @@ async function runSelectedCases() {
     );
     appendExecutionLog(`自动加入前置用例：${titles.join("、")}`);
   }
+  appendExecutionLog('执行顺序：' + ids.map((id, index) => `${index + 1}. ${state.cases.find(item => item.id === id)?.title || id}`).join(' → '));
   renderSummary();
   renderDetail(null);
   setBusy(true);
@@ -1759,14 +1769,7 @@ function monitorGroupKey(item) {
 
 function normalizeSelectedCaseIds(ids) {
   const uniqueIds = [...new Set(ids)];
-  const baseOrder = state.protocol === "mqtt"
-    ? orderMqttCaseIds(
-        state.cases.map((item) => item.id),
-        state.cases,
-        {},
-        MQTT_TERMINAL_CASE_ORDER,
-      )
-    : state.cases.map((item) => item.id).sort((left, right) => caseRunOrder(left) - caseRunOrder(right));
+  const baseOrder = automationCaseOrder(state.cases, state.protocol === 'mqtt' ? MQTT_TERMINAL_CASE_ORDER : []).map(item => item.id);
   const orderIndex = new Map(baseOrder.map((caseId, index) => [caseId, index]));
   const compareIds = (left, right) => (
     (orderIndex.get(left) ?? 99999) - (orderIndex.get(right) ?? 99999)
@@ -1778,11 +1781,6 @@ function normalizeSelectedCaseIds(ids) {
   if (plan.errors.length) throw new CaseDependencyError(plan.errors);
   state.lastDependencyPlan = plan;
   return plan.ids;
-}
-
-function caseRunOrder(id) {
-  const item = state.cases.find((caseItem) => caseItem.id === id);
-  return Number.isFinite(item?.runOrder) ? item.runOrder : 99999;
 }
 
 async function stopRun() {
@@ -2566,6 +2564,11 @@ function permissionCodesFromInsertData(data) {
 }
 
 function buildListenRequest(items) {
+  if (items.some(item => item.generated)) return {
+    modelId: deviceProfileManager.selectedMqttProfile()?.modelId || '', uuid: fields.uuid.value.trim(),
+    eventCaseIds: items.map(item => item.id), replyToEvents: el('replyToEvents').checked,
+    broker: protocolMqttConnection(),
+  };
   return {
     uuid: fields.uuid.value.trim(),
     topic: "access_device/v1/event",
@@ -3170,7 +3173,8 @@ async function addLiveMonitorRecords(items, result) {
     const completed = new Set(state.records.map((record) => record.caseId).filter(Boolean)).size;
     if (completed >= items.length) {
       await stopLiveListen({ silent: true });
-      setStatus(`上报测试完成：${completed}/${items.length} 项全部匹配`, "ok");
+      const failed = state.records.filter(record => record.status === '失败').length;
+      setStatus(`上报测试完成：${completed}/${items.length} 项，失败 ${failed} 项`, failed ? 'bad' : 'ok');
     } else {
       setStatus(`监听中：已完成 ${completed}/${items.length} 项，无超时限制`, "ok");
     }
@@ -3188,12 +3192,12 @@ function addMonitorRecord(item, result, matchedMessage) {
     category: item?.category || "",
     cmd: item?.cmd || "",
     uuid: ble ? fields.bleDeviceSelect.value || fields.bleSearchSn.value.trim() || "BLE" : fields.uuid.value.trim(),
-    status: "成功",
-    message: "已匹配设备上报",
+    status: matchedMessage.eventVerdict?.resultCategory === 'not-observed' ? '已跳过' : matchedMessage.eventVerdict ? (matchedMessage.eventVerdict.passed ? '成功' : '失败') : '成功',
+    message: matchedMessage.eventVerdict?.message || '已匹配设备上报',
     replyCode: "",
     elapsedMs: result.elapsedMs || 0,
     broker: ble ? maskBroker(buildBleConfig()) : maskBroker(protocolMqttConnection()),
-    sent: {
+    sent: matchedMessage.ack || {
       topic: ble ? result.listenTopic || "BLE Notify" : result.listenTopic || "access_device/v1/event",
       payload: {
         说明: "监听设备真实上报",
@@ -3201,7 +3205,8 @@ function addMonitorRecord(item, result, matchedMessage) {
         期望数据: item?.matchData || {},
       },
     },
-    replyTopic: ble ? firstBleOuterFrame([matchedMessage]) || "按 BLE Notify 帧判断" : "无需回复，按设备上报数据判断",
+    replyTopic: ble ? firstBleOuterFrame([matchedMessage]) || "按 BLE Notify 帧判断" : matchedMessage.ack?.topic || (item?.eventContract?.ackRequired === false ? '协议无需回复' : '本次仅监听'),
+    platformReply: matchedMessage.ack || null,
     received: [matchedMessage],
     error: result.error || "",
   };
@@ -4261,6 +4266,8 @@ function bestMonitorMatch(message, items) {
     const command = message?.payload?.command;
     return items.find((item) => item.cmd === command) || items.find((item) => item.cmd === "*") || null;
   }
+  if (message?.caseId && message.eventVerdict) return items.find(item => item.generated && item.id === message.caseId) || null;
+  items = items.filter(item => !item.generated);
   const expectedUuid = fields.uuid.value.trim();
   const payload = message?.payload;
   if (!payload || typeof payload !== "object") return null;

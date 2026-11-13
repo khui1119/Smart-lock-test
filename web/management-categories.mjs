@@ -19,6 +19,11 @@ export function caseOutcome(item) {
 
 const categoryOrder = ['配置查询', '配置修改', '人员管理类接口', '凭证管理接口', '权限管理', '权限管理接口', '密钥管理接口', '识别记录', '设备升级', '远程控制'];
 const collator = new Intl.Collator('zh-CN', { numeric: true });
+export function automationCaseOrder(cases, terminalIds = []) {
+  const rank = item => terminalIds.includes(item.id) ? terminalIds.indexOf(item.id) + 1 : 0;
+  return [...cases].sort((a, b) => rank(a) - rank(b)
+    || Number(Boolean(a.allowInvalid)) - Number(Boolean(b.allowInvalid)) || compareCases(a, b));
+}
 export function compareCases(left, right) {
   const category = item => item.displayCategory || item.category || '';
   const rank = name => categoryOrder.includes(name) ? categoryOrder.indexOf(name) : categoryOrder.length;

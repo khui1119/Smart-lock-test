@@ -112,6 +112,18 @@ def simulate_generated_case(
     supported_features = binding.get("supportedFeatures")
     if not isinstance(supported_features, dict):
         return _blocked("型号功能支持状态无效", snapshot)
+    if draft.get('direction') == 'event':
+        from automation.generated_case_draft_service import _validate_review
+        from automation.imported_mqtt_events import event_verdict
+        try:
+            _validate_review(draft, protocol_document)
+            if supported_features.get(draft.get('featureId')) == 'unsupported':
+                return _blocked('型号不支持此上报功能', snapshot)
+            verdict = event_verdict(draft, mock_reply.get('payload', mock_reply) if isinstance(mock_reply, dict) else mock_reply)
+        except ValueError as exc:
+            return _blocked(str(exc), snapshot)
+        return {'sent': False, 'simulated': True, 'status': 'passed' if verdict['passed'] else 'failed',
+                'passed': verdict['passed'], 'reason': verdict['message'], 'comparisons': [verdict], **snapshot}
 
     if draft.get("caseType") == "single":
         steps = [draft]

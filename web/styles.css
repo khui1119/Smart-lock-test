@@ -4011,3 +4011,5 @@ pre {
 .case-row > span { min-width: 0; }
 .case-row .case-tags { flex-wrap: wrap; justify-content: flex-start; margin-top: 6px; }
 .case-row .case-tags:empty { display: none; }
+
+#eventReplyOption[hidden] { display: none; }

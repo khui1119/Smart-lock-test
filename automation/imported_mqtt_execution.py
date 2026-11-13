@@ -18,6 +18,9 @@ def execution_issue(draft):
         return '请先在用例管理审核此用例'
     if draft.get('requiresSpecification') or draft.get('reviewRequirements'):
         return '请求、预期或执行条件尚未完整'
+    if draft.get('direction') == 'event':
+        from automation.imported_mqtt_events import event_issue
+        return event_issue(draft)
     if not isinstance(draft.get('expectedResponse'), dict) or draft['expectedResponse'].get('code') is None or not draft.get('requestTopic') or not draft.get('responseTopic'):
         return '缺少预期 Code 或 Topic'
     if draft['request'].get('serialNo') != '{{serialNo}}' or draft['request'].get('uuid') != '{{uuid}}':
@@ -27,7 +30,7 @@ def execution_issue(draft):
     return ''
 
 
-def resolve_case(request, protocol_document, drafts_document, profiles):
+def resolve_case(request, protocol_document, drafts_document, profiles, *, event=False):
     model_id = str(request.get('modelId') or '')
     resolution = profiles.resolve_model(model_id)
     if resolution.blocked or resolution.profile is None:
@@ -51,8 +54,8 @@ def resolve_case(request, protocol_document, drafts_document, profiles):
         raise ValueError('当前型号不支持此协议功能')
     published = next(p for p in protocol_document['catalog']['published'] if p['revisionId'] == draft['protocolRevisionId'])
     feature = next((f for f in published.get('metadata', {}).get('features', []) if f.get('id') == draft.get('featureId')), {})
-    if feature.get('interfaceType') == '主动上报':
-        raise ValueError('主动上报不可作为下发指令执行')
+    if (feature.get('interfaceType') == '主动上报') != event or (draft.get('direction') == 'event') != event:
+        raise ValueError('主动上报只能监听，下发指令只能通过执行入口发送')
     return deepcopy(draft)
 
 

@@ -6,7 +6,7 @@ import uuid
 
 def runtime_template(draft):
     result = deepcopy(draft)
-    if result.get('transport') != 'mqtt' or result.get('protocolLink') or result.get('protocolLinks'):
+    if result.get('transport') != 'mqtt' or result.get('direction') == 'event' or result.get('protocolLink') or result.get('protocolLinks'):
         return result
     steps = result.get('workflowSteps', []) if result.get('caseType') == 'workflow' else [result]
     changed = False

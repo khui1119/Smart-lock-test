@@ -834,7 +834,12 @@ class HubHandler(BaseHTTPRequestHandler):
             if path == "/api/listen":
                 return mqtt_service.run_mqtt_listen(body)
             if path == "/api/listen/start":
-                result = mqtt_service.start_listen_session(body)
+                from automation.protocol_catalog_service import empty_document
+                from automation.device_profiles import DeviceProfileCatalog
+                result = mqtt_service.start_listen_session(body, context_provider=lambda: (
+                    self.hub.content.get(0, 'protocol-catalog', empty_document()),
+                    self.hub.content.generated_case_draft_api(user, 'list', {}),
+                    DeviceProfileCatalog.from_document(self.hub.content.profiles(), strict=True)))
                 with self.hub.cv:
                     self.hub.listen_sessions[result["sessionId"]] = user
                 return result

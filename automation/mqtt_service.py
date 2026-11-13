@@ -185,13 +185,20 @@ def run_mqtt_listen(request: dict[str, Any]) -> dict[str, Any]:
 
 
 class ListenSession:
-    def __init__(self, request: dict[str, Any]) -> None:
+    def __init__(self, request: dict[str, Any], *, event_drafts=None, authorize_reply=None) -> None:
         broker = request.get("broker") or {}
         host = broker.get("host")
         if not host:
             raise protocol.ProtocolError("请填写 MQTT Host")
         self.session_id = protocol.serial_no()
         self.topic = request.get("topic") or protocol.EVENT_TOPIC
+        self.event_drafts = event_drafts or []
+        self.device_uuid = str(request.get('uuid') or '')
+        self.reply_enabled = request.get('replyToEvents') is True
+        self.authorize_reply = authorize_reply
+        self.seen_events = set()
+        self.topics = list(dict.fromkeys(d['listenTopic'] for d in self.event_drafts)) or [self.topic]
+        self.topic = '、'.join(self.topics)
         self.events: list[dict[str, Any]] = []
         self.messages: queue.Queue[dict[str, Any]] = queue.Queue()
         self.started = time.time()
@@ -210,7 +217,7 @@ class ListenSession:
 
     def on_connect(self, client, userdata, flags, reason_code, properties=None):
         self.events.append({"type": "connect", "reason": str(reason_code)})
-        client.subscribe(self.topic, qos=0)
+        client.subscribe([(topic, 0) for topic in self.topics])
 
     def on_subscribe(self, client, userdata, mid, reason_codes, properties=None):
         self.events.append({"type": "subscribe", "mid": mid})
@@ -221,7 +228,17 @@ class ListenSession:
             payload = json.loads(raw)
         except json.JSONDecodeError:
             payload = raw
-        self.messages.put({"topic": mqtt_message.topic, "payload": payload, "raw": raw})
+        message = {"topic": mqtt_message.topic, "payload": payload, "raw": raw, 'retained': bool(getattr(mqtt_message, 'retain', False))}
+        if self.event_drafts:
+            from automation.imported_mqtt_events import handle_event
+            def publish(*args, **kwargs):
+                if self.authorize_reply:
+                    self.authorize_reply()
+                return client.publish(*args, **kwargs)
+            message = handle_event(message, self.event_drafts, self.device_uuid, self.reply_enabled, publish, self.seen_events)
+            if message is None:
+                return
+        self.messages.put(message)
 
     def poll(self) -> list[dict[str, Any]]:
         items = []
@@ -236,8 +253,20 @@ class ListenSession:
         self.client.disconnect()
 
 
-def start_listen_session(request: dict[str, Any]) -> dict[str, Any]:
-    session = ListenSession(request)
+def start_listen_session(request: dict[str, Any], *, context_provider=None) -> dict[str, Any]:
+    if request.get('eventCaseIds') is not None:
+        from automation.imported_mqtt_events import prepare_events
+        provider = context_provider or _generated_context
+        context = provider()
+        drafts = prepare_events(request, *context)
+        def authorize_reply():
+            current = provider()
+            if current[0].get('revision') != context[0].get('revision') or current[1].get('revision') != context[1].get('revision'):
+                raise ValueError('协议或用例已修改，请重新开始监听')
+            prepare_events(request, *current)
+        session = ListenSession(request, event_drafts=drafts, authorize_reply=authorize_reply)
+    else:
+        session = ListenSession(request)
     with LISTEN_SESSIONS_LOCK:
         LISTEN_SESSIONS[session.session_id] = session
     time.sleep(0.35)
