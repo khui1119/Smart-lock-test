@@ -227,3 +227,10 @@ def test_workspace_description_copy_is_removed_and_management_columns_share_trac
     assert ".management-list-head, .management-row { display: grid; grid-template-columns:" in styles
     assert "#protocolManagementWorkspace .protocol-list-head, #protocolManagementWorkspace .protocol-row { grid-template-columns:" in styles
     assert ".case-management-list-head, .case-management-row { grid-template-columns:" not in styles
+
+
+def test_generated_case_completion_confirmation():
+    import subprocess
+    result = subprocess.run(['node', 'web/generated-case-confirm.test.mjs'], cwd=ROOT,
+                            capture_output=True, text=True, encoding='utf-8')
+    assert result.returncode == 0, result.stdout + result.stderr

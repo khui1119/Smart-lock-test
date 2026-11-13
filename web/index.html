@@ -1199,20 +1199,20 @@
             <button id="generatedCaseEditorClose" type="button" class="dialog-close" aria-label="关闭生成草稿编辑器">×</button>
           </header>
           <div class="case-dialog-scroll">
-            <p id="generatedCaseRequirements" class="generated-case-unknown"></p>
-            <label class="protocol-publication-confirm"><input type="checkbox" id="generatedCaseRequirementsResolved" /><span>我已补齐下列待补充项，并核对发送内容和预期回复</span></label>
+            <p id="generatedCaseRequirements" class="case-completion-summary" role="status"></p>
             <details class="builtin-case-source"><summary>原始草稿与生成依据</summary><pre id="generatedCaseRawJson"></pre></details>
             <section id="generatedCaseSimpleFields" class="generated-case-simple-fields">
               <label>用例名称<input id="generatedCaseName" required></label>
-              <label>预期结果<select id="generatedCaseExpectedStatus"><option value="success">成功</option><option value="failure">失败（异常用例）</option><option value="unknown">待补充</option></select></label>
+              <label>预期结果<select id="generatedCaseExpectedStatus"><option value="success">成功</option><option value="failure">失败（异常用例）</option><option value="unknown">待补充</option></select><small id="generatedCaseStatusHint" class="case-completion-hint"></small></label>
               <p class="case-editor-runtime-note">serialNo、uuid、time 为运行时参数，不需要填写固定值。</p>
-              <label class="json-field">发送内容<textarea id="generatedCaseRequest" rows="9" spellcheck="false"></textarea></label>
-              <label class="json-field">预期回复<textarea id="generatedCaseResponse" rows="9" spellcheck="false"></textarea></label>
+              <label class="json-field">发送内容<textarea id="generatedCaseRequest" rows="9" spellcheck="false"></textarea><small id="generatedCaseRequestHint" class="case-completion-hint"></small></label>
+              <label class="json-field">预期回复<textarea id="generatedCaseResponse" rows="9" spellcheck="false"></textarea><small id="generatedCaseResponseHint" class="case-completion-hint"></small></label>
             </section>
+            <label class="case-completion-notes">补充说明 / 前置条件<small id="generatedCaseNotesHint" class="case-completion-hint"></small><textarea id="generatedCaseCompletionNotes" rows="3" placeholder="说明合法范围、设备准备条件、配套参数或上报触发方式"></textarea></label>
             <details id="generatedCaseAdvanced"><summary>高级：完整用例数据</summary><label class="json-field">完整草稿（JSON）<textarea id="generatedCaseEditableJson" rows="18" spellcheck="false" required></textarea></label></details>
             <output id="generatedCaseEditorStatus" class="status" role="status" aria-live="polite"></output>
           </div>
-          <footer class="mqtt-case-dialog-foot"><div class="dialog-actions"><button id="generatedCaseEditorCancel" type="button">取消</button><button id="generatedCaseEditorSave" type="submit" class="primary">保存草稿</button></div></footer>
+          <footer class="mqtt-case-dialog-foot"><div class="dialog-actions"><button id="generatedCaseEditorCancel" type="button">取消</button><button id="generatedCaseEditorSave" type="submit">保存草稿</button><button id="generatedCaseEditorConfirm" type="submit" class="primary">保存并确认补充完成</button></div></footer>
         </form>
       </dialog>
 

@@ -534,6 +534,51 @@ async function simulateProtocolLinkDraft(editor) {
   } catch (error) { status.textContent = `离线模拟失败：${error.message || error}`; }
 }
 
+function generatedCompletionNeeds(draft) {
+  const reasons = (draft.reviewRequirements || []).join('；');
+  const hasReply = draft.expectedResponse != null && JSON.stringify(draft.expectedResponse) !== '{}';
+  return {
+    request: draft.request == null || /输入|请求|发送|参数|范围|合法/.test(reasons),
+    response: !hasReply || /回复|预期|错误码|结果码/.test(reasons),
+    status: !['success', 'failure'].includes(draft.expectedStatus),
+    notes: /条件|范围|合法|允许|可写|可修改|型号|配套|触发|重启|恢复|单独/.test(reasons),
+  };
+}
+
+function fillGeneratedCompletionFields(draft) {
+  const needs = generatedCompletionNeeds(draft);
+  const pending = Boolean(draft.requiresSpecification || draft.reviewRequirements?.length
+    || draft.caseType === 'single' && (draft.request == null || draft.expectedResponse == null || needs.status));
+  const path = (draft.generation?.path || []).join('.');
+  const fields = [
+    ['generatedCaseRequest', 'generatedCaseRequestHint', needs.request, `待补充 / 核对发送内容${path ? `：${path}` : ''}`],
+    ['generatedCaseResponse', 'generatedCaseResponseHint', needs.response, '待补充 / 核对预期回复及 Code'],
+    ['generatedCaseExpectedStatus', 'generatedCaseStatusHint', needs.status, '待选择预期成功或失败'],
+    ['generatedCaseCompletionNotes', 'generatedCaseNotesHint', needs.notes && !draft.completionNotes?.trim(), '待填写已核对的范围、前置条件或操作说明'],
+  ];
+  for (const [id, hint, missing, label] of fields) {
+    byId(id).dataset.pending = String(Boolean(missing));
+    byId(hint).textContent = missing ? label : '';
+    byId(hint).hidden = !missing;
+  }
+  byId('generatedCaseCompletionNotes').value = draft.completionNotes || '';
+  byId('generatedCaseRequirements').textContent = pending
+    ? '待补充：' + ((draft.reviewRequirements || []).join('；') || '请核对输入、预期回复和适用条件')
+    : draft.review?.status === 'confirmed' ? '已确认；再次修改需重新确认。' : '内容已完整，可点击下方按钮保存并确认。';
+  if (draft.generation?.expectedCodeMatch === 'range') byId('generatedCaseRequirements').textContent += ` 预期 Code 范围：${draft.expectedResponse?.code}。`;
+  byId('generatedCaseRequirements').dataset.pending = String(pending);
+}
+
+function validateGeneratedCompletion(draft) {
+  if (!draft.title?.trim()) throw Object.assign(new Error('请填写用例名称'), {field:'generatedCaseName'});
+  const steps = draft.caseType === 'workflow' ? (draft.workflowSteps || []).filter(step => step.phase === 'main') : [draft];
+  if (!steps.length) throw new Error('请补充主测试步骤');
+  if (steps.some(step => step.request == null)) throw Object.assign(new Error('请补充发送内容；主动上报用例需要明确监听步骤，不能当作下发指令确认'), {field:draft.caseType === 'single' ? 'generatedCaseRequest' : 'generatedCaseEditableJson'});
+  if (steps.some(step => step.expectedResponse == null || JSON.stringify(step.expectedResponse) === '{}')) throw Object.assign(new Error('请补充可判定的预期回复，不能为 null 或空对象'), {field:draft.caseType === 'single' ? 'generatedCaseResponse' : 'generatedCaseEditableJson'});
+  if (steps.some(step => !['success', 'failure', 'OK'].includes(step.expectedStatus))) throw Object.assign(new Error('请选择明确的预期结果，不能保留“待补充”'), {field:draft.caseType === 'single' ? 'generatedCaseExpectedStatus' : 'generatedCaseEditableJson'});
+  if (generatedCompletionNeeds(selectedGeneratedDraft).notes && !draft.completionNotes?.trim()) throw Object.assign(new Error('请在“补充说明 / 前置条件”填写已核对的条件或范围'), {field:'generatedCaseCompletionNotes'});
+}
+
 function fillGeneratedSimpleFields(draft) {
   const simple = draft.caseType === 'single';
   byId('generatedCaseSimpleFields').hidden = !simple;
@@ -543,6 +588,7 @@ function fillGeneratedSimpleFields(draft) {
   byId('generatedCaseExpectedStatus').value = ['success','failure'].includes(draft.expectedStatus) ? draft.expectedStatus : 'unknown';
   byId('generatedCaseRequest').value = JSON.stringify(draft.request ?? null, null, 2);
   byId('generatedCaseResponse').value = JSON.stringify(draft.expectedResponse ?? null, null, 2);
+  fillGeneratedCompletionFields(draft);
 }
 
 function openGeneratedDraftEditor(draft) {
@@ -554,9 +600,6 @@ function openGeneratedDraftEditor(draft) {
   const { review, reviewRequired, blockedReason, ...editable } = draft;
   byId("generatedCaseEditableJson").value = JSON.stringify(editable, null, 2);
   fillGeneratedSimpleFields(editable);
-  byId('generatedCaseRequirements').textContent = (draft.generation?.expectedCodeMatch === 'range' ? `预期 code 范围：${draft.expectedResponse?.code}（范围内的码均匹配）。` : '') + ((draft.reviewRequirements || []).join('；') || '未发现待补充项，可在列表批量审核。');
-  byId('generatedCaseRequirementsResolved').checked = false;
-  byId('generatedCaseRequirementsResolved').parentElement.hidden = !draft.requiresSpecification && !draft.reviewRequirements?.length;
   byId("generatedCaseEditorStatus").textContent = review?.status === "confirmed"
     ? "已审核草稿；保存修改会撤销审核。草稿仍不可执行。" : "可编辑草稿字段；保存后仍不可执行。";
   byId("generatedCaseEditorDialog").showModal();
@@ -674,6 +717,11 @@ function render() {
     const detail = document.createElement("small");
     detail.textContent = item.detail;
     info.append(title, detail);
+    if (item.reviewBucket === 'pending') {
+      const note = document.createElement('small'); note.className = 'case-completion-row-note';
+      note.textContent = '待补充：' + (item.raw?.reviewRequirements?.[0] || item.reviewReason || '输入或预期回复');
+      info.append(note);
+    }
     const kindCell = document.createElement("span");
     kindCell.textContent = item.displayCategory;
     const status = document.createElement("span");
@@ -1018,14 +1066,17 @@ byId("builtinCaseForm").addEventListener("submit", async (event) => {
   syncBuiltinSave(editor);
 });
 byId("generatedCaseEditorClose").addEventListener("click", () => byId("generatedCaseEditorDialog").close());
-for (const id of ['generatedCaseName','generatedCaseExpectedStatus','generatedCaseRequest','generatedCaseResponse']) {
+for (const id of ['generatedCaseName','generatedCaseExpectedStatus','generatedCaseRequest','generatedCaseResponse','generatedCaseCompletionNotes']) {
   byId(id).addEventListener('input', () => {
     try {
       const draft = JSON.parse(byId('generatedCaseEditableJson').value);
-      draft.title = byId('generatedCaseName').value;
-      draft.expectedStatus = byId('generatedCaseExpectedStatus').value;
-      draft.request = JSON.parse(byId('generatedCaseRequest').value);
-      draft.expectedResponse = JSON.parse(byId('generatedCaseResponse').value);
+      draft.completionNotes = byId('generatedCaseCompletionNotes').value;
+      if (draft.caseType === 'single') {
+        draft.title = byId('generatedCaseName').value;
+        draft.expectedStatus = byId('generatedCaseExpectedStatus').value;
+        draft.request = JSON.parse(byId('generatedCaseRequest').value);
+        draft.expectedResponse = JSON.parse(byId('generatedCaseResponse').value);
+      }
       byId('generatedCaseEditableJson').value = JSON.stringify(draft, null, 2);
       byId('generatedCaseEditorStatus').textContent = '';
     } catch { byId('generatedCaseEditorStatus').textContent = '发送内容或预期回复的 JSON 格式尚未完整。'; }
@@ -1040,7 +1091,10 @@ byId("generatedCaseEditorForm").addEventListener("submit", async (event) => {
   const status = byId("generatedCaseEditorStatus");
   const button = byId("generatedCaseEditorSave");
   if (!selectedGeneratedDraft) return;
-  button.disabled = true;
+  const confirmButton = byId('generatedCaseEditorConfirm');
+  const confirming = event.submitter?.id === 'generatedCaseEditorConfirm';
+  let savedSuccessfully = false;
+  button.disabled = true; confirmButton.disabled = true;
   try {
     const draft = JSON.parse(byId("generatedCaseEditableJson").value);
     if (draft.caseType === 'single') {
@@ -1057,7 +1111,9 @@ byId("generatedCaseEditorForm").addEventListener("submit", async (event) => {
     draft.status = "draft";
     draft.executable = false;
     draft.passOnReceipt = false;
-    if (byId('generatedCaseRequirementsResolved').checked) { draft.reviewRequirements = []; draft.requiresSpecification = false; }
+    const notes = byId('generatedCaseCompletionNotes').value.trim();
+    if (notes || 'completionNotes' in draft) draft.completionNotes = notes;
+    if (confirming) { validateGeneratedCompletion(draft); draft.reviewRequirements = []; draft.requiresSpecification = false; }
     const current = await catalogFetch("/api/generated-case-drafts").then(jsonResponse);
     const latest = (current.drafts || []).find((item) => item.caseId === selectedGeneratedDraft.caseId
       && item.modelId === selectedGeneratedDraft.modelId);
@@ -1068,17 +1124,32 @@ byId("generatedCaseEditorForm").addEventListener("submit", async (event) => {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ revision: current.revision, draft }),
     }).then(jsonResponse);
-    const persisted = (saved.drafts || []).find((item) => item.caseId === draft.caseId && item.modelId === draft.modelId) || { ...draft };
+    savedSuccessfully = true;
+    let persisted = (saved.drafts || []).find((item) => item.caseId === draft.caseId && item.modelId === draft.modelId) || { ...draft };
     selectedGeneratedDraft = persisted;
+    if (confirming) {
+      const reviewed = await fetch('/api/generated-case-drafts/review', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ revision: saved.revision, modelId: draft.modelId, caseId: draft.caseId }) }).then(jsonResponse);
+      persisted = (reviewed.drafts || []).find(item => item.caseId === draft.caseId && item.modelId === draft.modelId) || persisted;
+      selectedGeneratedDraft = persisted;
+    }
     byId("generatedCaseRawJson").textContent = JSON.stringify(persisted, null, 2);
     const { review, ...editable } = persisted;
     byId("generatedCaseEditableJson").value = JSON.stringify(editable, null, 2);
-    fillGeneratedSimpleFields(editable);
-    status.textContent = "草稿已保存；审核状态已撤销，仍不可执行。";
+    fillGeneratedSimpleFields(persisted);
+    status.textContent = confirming ? "已保存并确认，已从待补充转为已审核；执行仍受协议适配限制。" : "草稿已保存；补充完成后请点击“保存并确认补充完成”。";
     await load();
   } catch (error) {
-    status.textContent = `保存失败：${error.message || error}`;
-  } finally { button.disabled = false; }
+    status.textContent = `${savedSuccessfully ? '已保存，但确认未通过' : '未保存'}：${error.message || error}`;
+    if (error.field) { byId(error.field).focus?.(); byId(error.field).scrollIntoView?.({ block: 'center' }); }
+    else status.scrollIntoView?.({ block: 'nearest' });
+    if (savedSuccessfully) {
+      const { review, ...editable } = selectedGeneratedDraft;
+      byId('generatedCaseEditableJson').value = JSON.stringify(editable, null, 2);
+      byId('generatedCaseRawJson').textContent = JSON.stringify(selectedGeneratedDraft, null, 2);
+      fillGeneratedSimpleFields(selectedGeneratedDraft); await load();
+    }
+  } finally { button.disabled = false; confirmButton.disabled = false; }
 });
 
 export { mountProtocolLinkEditor, openEditor };

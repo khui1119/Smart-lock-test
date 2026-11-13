@@ -3989,3 +3989,14 @@ pre {
 .case-pending-reasons { margin: 12px 20px; border: 1px solid var(--line); border-radius: 10px; }
 .case-pending-reasons p, .case-pending-reasons ul { margin: 12px 16px; line-height: 1.6; overflow-wrap: anywhere; }
 @media(max-width:700px) { .protocol-view-pair { grid-template-columns: 1fr; } }
+
+#generatedCaseEditorDialog [data-pending="true"] { border: 2px solid #b7791f; background: #fffbeb; }
+.case-completion-summary { padding: 12px 16px; border: 1px solid var(--line); border-radius: 8px; line-height: 1.6; overflow-wrap: anywhere; }
+.case-completion-hint { color: #854d0e; font-size: 13px; font-weight: 500; }
+.case-completion-notes { display: grid; gap: 6px; margin: 16px 0; }
+#generatedCaseEditorDialog .dialog-actions { flex-wrap: wrap; gap: 8px; }
+
+.management-name .case-completion-row-note { color: #854d0e; overflow-wrap: anywhere; }
+
+#generatedCaseSimpleFields label { display: flex; flex-direction: column; justify-content: flex-start; }
+#generatedCaseSimpleFields input, #generatedCaseSimpleFields select { height: 42px; box-sizing: border-box; }
