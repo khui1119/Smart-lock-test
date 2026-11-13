@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { featureCategory, protocolCaseCategory, groupManagementRows } from './management-categories.mjs';
+import { featureCategory, protocolCaseCategory, groupManagementRows, caseFeatureCategory, caseOutcome, compareCases, caseDangerous } from './management-categories.mjs';
 const feature = {id:'person', categoryPath:['三、人员管理类接口', '1. 新增人员']};
 const protocol = {transport:'mqtt', adapterId:'p', version:'1', metadata:{features:[feature]}};
 const draft = {transport:'mqtt', adapterId:'p', protocolVersion:'1', featureId:'person'};
@@ -32,3 +32,17 @@ root.replaceChildren(...rows);
 groupManagementRows(root,['人员','配置','人员'],'mqtt:M2');
 assert.equal(root.children[0].children[0].open,true);
 console.log('Protocol category matching and grouped list checks passed');
+
+assert.equal(caseFeatureCategory({request:{cmd:'control'}}), '远程控制');
+assert.equal(caseFeatureCategory({title:'设备升级 · 正常成功'}), '设备升级');
+assert.equal(caseFeatureCategory({featureId:'getConfig'}), '配置查询');
+const commands = [13,1,8,0,4].map(command => ({category:'远程控制',request:{data:{command}},expectedStatus:'success'}));
+assert.deepEqual(commands.sort(compareCases).map(c=>c.request.data.command),[0,1,4,8,13]);
+assert.equal(caseOutcome({expectedStatus:'failure'}),'异常测试');
+assert.equal(caseDangerous({caseId:'a',featureId:'control'}),true);
+assert.equal(caseDangerous({caseId:'a',featureId:'control'},{'["M","mqtt","a"]':false},'M','mqtt'),false);
+root.replaceChildren(...rows);
+groupManagementRows(root,['配置查询','配置查询','配置查询'],'nested',['正常测试','异常测试','正常测试']);
+const groups=root.children[0].children[0].children[1].children;
+assert.equal(groups.length,2);
+assert.equal(groups[0].children[0].children[0].textContent,'正常测试（2 条）');

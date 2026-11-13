@@ -62,3 +62,24 @@ def test_configuration_inventory_does_not_become_enum_for_unrelated_commands():
     protocol['metadata']['mqttDetails']['configurationFields'] = [{'path': 'display.volume'}]
     cases, _ = expand_case_drafts(protocol, generate_case_drafts(protocol))
     assert not any(case.get('generation', {}).get('kind') == 'normal' for case in cases)
+
+
+def test_supported_subset_overrides_examples_and_conditional_image_is_runtime_input():
+    p = source()
+    p['examples'][0]['request']['data'] = {'size': 2}
+    unsupported = dict(p['examples'][0], request={'data': {'size': 9}})
+    p['examples'].append(unsupported)
+    rows = p['metadata']['mqttDetails']['requestParameters']
+    rows[0]['description'] = '2：读取 6：修改 9：旧版 12：图片（目前只支持 2 6 12）'
+    rows.append({'scope':'read', 'name':'extra.imageBase64', 'type':'string', 'description':'size=12时传入图片', 'required':False})
+    cases, summary = expand_case_drafts(p, generate_case_drafts(p))
+    normal = [case for case in cases if case['expectedStatus'] == 'success']
+    assert {case['request']['data']['size'] for case in normal} == {2, 6, 12}
+    assert next(case for case in normal if case['request']['data']['size'] == 12)['request']['data']['extra']['imageBase64'] == '{{base64}}'
+    assert any('当前支持范围' in str(gap) for gap in summary['coverageGaps'])
+    assert declared_values({'type':'integer','description':'0：关闭 1：打开 4：恢复'}) == [0, 1, 4]
+
+
+def test_supported_ranges_are_not_misread_as_discrete_values():
+    for description in ('仅支持 0-5', '只支持 0 ～ 5', '当前只支持 0至5'):
+        assert declared_values({'type':'integer', 'description':description}) == []

@@ -83,9 +83,11 @@ def extract_interfaces(source, text):
     details = {"topicMode": "per_operation", "topics": {}, "requestParameters": [],
                "responseParameters": [], "resultCodes": []}
     for table in tables:
-        headers = [clean(h).lower() for h in table["headers"]]
+        headers = [re.sub(r'\s+', '', clean(h)).lower() for h in table["headers"]]
         section = section_at(table["line"])
         scope = section["id"] if section else "common"
+        caption = ' '.join(lines[max(0, table['line'] - 4):table['line'] - 1])
+        nested = re.search(r'\b([A-Za-z_]\w*)\s*扩展表', caption)
         def column(*names):
             return next((headers.index(name) for name in names if name in headers), None)
         code_col, meaning_col = column("code", "代码", "结果码", "错误码", "状态码"), column("信息", "含义", "msg", "message", "说明", "描述")
@@ -116,7 +118,10 @@ def extract_interfaces(source, text):
                 desc_cols = [i for i, name in enumerate(headers) if name in ("说明", "描述", "description", "附加说明", "备注", "取值", "枚举值")]
                 value_type = clean(cells[type_col]).lower()
                 value_type = {"int": "integer", "long": "integer", "float": "number", "double": "number", "bool": "boolean"}.get(value_type, value_type)
-                details[side + "Parameters"].append({"scope": scope, "name": clean(cells[name_col]),
+                name = clean(cells[name_col])
+                if nested and '.' not in name:
+                    name = nested[1] + '.' + name
+                details[side + "Parameters"].append({"scope": scope, "name": name,
                     "type": value_type, "required": _bool_required(required_text),
                     "description": "；".join(dict.fromkeys(cells[i] for i in desc_cols if cells[i].strip())), "source": src})
 

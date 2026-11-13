@@ -309,7 +309,7 @@ def _extract_details(source: str, text: str, issues: list[dict[str, Any]]) -> di
 
     tables = _markdown_tables(lines)
     for table in tables:
-        headers = table["headers"]
+        headers = [re.sub(r'\s+', '', header) for header in table["headers"]]
         heading = heading_at(table["line"])
         normalized = [re.sub(r"\s+", "", item).casefold() for item in headers]
         first = normalized[0] if normalized else ""

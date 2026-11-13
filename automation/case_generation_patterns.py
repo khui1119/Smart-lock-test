@@ -135,6 +135,15 @@ def expand_case_drafts(protocol, drafts, reviewed=()):
         ident = feature['id']
         related = [d for d in result if d.get('featureId') == ident]
         own_rows = feature_parameters(protocol, feature, related)
+        for row in own_rows:
+            if not re.search(r'(?:仅|只)支持', row.get('description', '')):
+                continue
+            values = declared_values(row)
+            for case in related:
+                data = (case.get('request') or {}).get('data')
+                name = row.get('name', '').removeprefix('data.')
+                if values and isinstance(data, dict) and name in data and data[name] not in values and case.get('expectedStatus') in ('success', 'OK'):
+                    case.update(requiresSpecification=True, reviewRequirements=['此示例取值不在文档当前支持范围内'])
         selector = next((row for row in own_rows if row.get('configurationQuery')), None)
         if selector:
             for case in related:
@@ -160,7 +169,7 @@ def expand_case_drafts(protocol, drafts, reviewed=()):
                 add(feature, 'coverage', op.get('request'), f'未覆盖操作 {i}', response=op.get('expectedResponse'),
                     requirements=['补充或核对完整请求、预期结果及操作前置条件'])
         is_config = bool(re.search(r'配置.*(修改|设置)|set.*config', feature.get('label', '') + ident, re.I))
-        base = next((d for d in related if isinstance(d.get('request'), dict) and d.get('expectedStatus') in ('success', 'OK')), None)
+        base = next((d for d in related if isinstance(d.get('request'), dict) and d.get('expectedStatus') in ('success', 'OK') and not d.get('requiresSpecification')), None)
         missing_envelope = False
         if not base and is_config and details.get('configurationFields'):
             # Still enumerate documented fields when no usable success request was imported.
@@ -223,9 +232,23 @@ def expand_case_drafts(protocol, drafts, reviewed=()):
             success = base.get('expectedResponse')
             if isinstance(success, dict) and success.get('code') is not None:
                 for value in values:
-                    if _change(request, path, value) == request:
+                    if any(d.get('expectedStatus') in ('success', 'OK') and not d.get('requiresSpecification')
+                           and (d.get('request') or {}).get('data') == _change(request, path, value).get('data') for d in related):
                         continue
-                    add(feature, 'normal', _change(request, path, value),
+                    # Existing successful branches retain their own conditional data.
+                    if len(path) == 2 and path[0] == 'data' and any(isinstance((d.get('request') or {}).get('data'), dict)
+                            and d['request']['data'].get(path[1]) == value and d.get('expectedStatus') in ('success', 'OK') for d in related):
+                        continue
+                    variant = _change(request, path, value)
+                    for conditional in own_rows:
+                        condition = re.search(r'\b' + re.escape(name) + r'\s*[=＝]\s*(-?\d+)\s*时', conditional.get('description', ''))
+                        field = conditional.get('name', '').removeprefix('data.')
+                        if condition and str(value) == condition[1] and re.search(r'base64', field, re.I) and isinstance(variant.get('data'), dict):
+                            target = variant['data']
+                            for part in field.split('.')[:-1]:
+                                target = target.setdefault(part, {})
+                            target[field.split('.')[-1]] = '{{base64}}'
+                    add(feature, 'normal', variant,
                         f'{name}={json.dumps(value, ensure_ascii=False)}',
                         response={'code': success['code']}, status='success', path=(*path, str(value)),
                         source=row.get('source'), fingerprint=fingerprint)

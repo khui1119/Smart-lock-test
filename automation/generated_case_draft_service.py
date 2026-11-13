@@ -140,6 +140,11 @@ def normalize_document(value: Any) -> dict[str, Any]:
     if len(ids) != len(set(ids)):
         raise CatalogError("用例草稿 ID 重复")
     result = {"schemaVersion": 1, "revision": revision, "drafts": drafts}
+    if 'dangerousCases' in value:
+        flags = value['dangerousCases']
+        if not isinstance(flags, dict) or len(flags) > 3000 or any(not isinstance(k, str) or type(v) is not bool for k, v in flags.items()):
+            raise CatalogError('危险标记格式无效')
+        result['dangerousCases'] = dict(flags)
     if value.get('configurationSupplements'):
         supplements = value['configurationSupplements']
         if not isinstance(supplements, dict):
@@ -265,14 +270,23 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, prot
         )
     if action == "delete":
         raise CatalogError("请通过回收站删除用例，原永久删除接口已停用")
-    if action not in {"generate", "save", "review", "review-batch"}:
+    if action not in {"generate", "save", "review", "review-batch", "mark-dangerous"}:
         raise CatalogError("用例草稿操作无效")
     if type(body.get("revision")) is not int or body["revision"] != document["revision"]:
         raise CatalogError("用例草稿已被其他页面修改，请重新加载")
     drafts = list(document["drafts"])
     supplements = _copy(document.get('configurationSupplements', {}))
     extra = {}
-    if action == "generate":
+    flags = dict(document.get('dangerousCases', {}))
+    if action == 'mark-dangerous':
+        identity = [body.get(key) for key in ('modelId', 'transport', 'caseId')]
+        if any(not isinstance(value, str) or not value.strip() or len(value) > 256 for value in identity) or type(body.get('dangerous')) is not bool:
+            raise CatalogError('危险标记需要型号、协议、用例和布尔值')
+        if profiles is not None and identity[0] not in profiles:
+            raise CatalogError('危险标记需要已发布型号')
+        flags[json.dumps(identity, ensure_ascii=False, separators=(',', ':'))] = body['dangerous']
+        count = 0
+    elif action == "generate":
         if protocol_document is None:
             raise CatalogError("缺少已发布协议目录")
         model_id = str(body.get("modelId") or "").strip()
@@ -389,7 +403,7 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, prot
         }
         count = 0
     updated = normalize_document({"schemaVersion": 1, "revision": document["revision"] + 1, "drafts": drafts,
-                                  'configurationSupplements': supplements})
+                                  'configurationSupplements': supplements, 'dangerousCases': flags})
     return updated, {"ok": True, **updated, "generatedCount": count, **extra}
 
 
@@ -402,7 +416,7 @@ def local_api(action: str, body: dict[str, Any] | None = None, *, path: Path = D
             document = empty_document()
         except (OSError, ValueError) as exc:
             raise CatalogError(f"用例草稿目录读取失败：{exc}") from exc
-        if action in {"generate", "review", "review-batch", "simulate", "save", "list"} and protocol_document is None:
+        if action in {"generate", "review", "review-batch", "simulate", "save", "list", "mark-dangerous"} and protocol_document is None:
             from automation.protocol_catalog_service import local_api as protocol_api
             protocol_document = protocol_api("list")
         if action in {"generate", "simulate", "review", "review-batch"} and body and body.get("modelId"):

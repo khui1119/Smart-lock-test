@@ -80,3 +80,17 @@ def test_regeneration_preserves_saved_legacy_expectations_and_manual_edits():
     updated, response = operate(legacy, 'generate', body, protocol_document=protocol)
     assert response['updatedExpectations'] == 0
     assert updated['drafts'][0]['title'] == '人工修改' and updated['drafts'][0]['expectedStatus'] == 'unknown'
+
+
+def test_danger_marker_is_model_scoped_and_preserves_case_content_and_review():
+    protocol, doc = setup()
+    body = {'revision':doc['revision'], 'modelId':'001','transport':'mqtt','caseId':doc['drafts'][0]['caseId'],'dangerous':True}
+    updated, _ = operate(doc, 'mark-dangerous', body, protocol_document=protocol, profiles={'001':object()})
+    assert updated['drafts'] == doc['drafts']
+    assert list(updated['dangerousCases'].values()) == [True]
+    _, listing = operate(updated, 'list', {}, protocol_document=protocol)
+    assert listing['dangerousCases'] == updated['dangerousCases']
+    with pytest.raises(CatalogError, match='布尔值'):
+        operate(doc, 'mark-dangerous', {**body,'dangerous':'false'}, protocol_document=protocol)
+    with pytest.raises(CatalogError, match='已发布型号'):
+        operate(doc, 'mark-dangerous', body, protocol_document=protocol, profiles={})

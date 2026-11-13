@@ -1,3 +1,4 @@
+import { caseFeatureCategory, compareCases, caseDangerous } from './management-categories.mjs';
 import { generatedAutomationCases } from "./automation-case-scope.mjs";
 import { recycleItem, refreshRecycleState, isCaseRecycled } from "./catalog-recycle.mjs";
 import { setUpgradeConfigReader } from "./upgrade-config-reuse.mjs";
@@ -509,6 +510,7 @@ async function loadCases(selectedBleModelId = state.bleConnectedDevice?.modelId 
   state.generatedAutomationDrafts = (drafts.drafts || []).map(draft => ({...draft,
     executionReason: checks.get(JSON.stringify([draft.modelId, draft.caseId]))?.executionReason ?? '尚未取得服务端执行校验结果'}));
   state.automationProtocolCatalog = catalogDocument?.catalog;
+  state.dangerousCases = drafts.dangerousCases || {};
   if (protocol === "mqtt") {
     state.mqttSourcePresets = data.presets || {};
     state.mqttSourceCases = data.cases || [];
@@ -536,7 +538,7 @@ function applyBleCaseCatalog() {
   state.cases = [...state.bleSourceCases, ...customCases, ...generatedAutomationCases(state.generatedAutomationDrafts || [], "ble", modelId, state.automationProtocolCatalog)]
     .filter((item) => !isCaseRecycled(modelId, "ble", item.id))
     .filter((item) => !isCaseHidden(catalog.hiddenCaseIds, modelId, item.id))
-    .map((item) => ({ ...item }));
+    .map((item) => ({ ...item, category: caseFeatureCategory(item) || item.category, dangerous: caseDangerous(item, state.dangerousCases, modelId, state.protocol) }));
   bleCaseManager?.setSourceCases(state.bleSourceCases);
 }
 
@@ -700,7 +702,7 @@ function applyMqttCaseCatalog() {
   state.cases = [...state.mqttSourceCases, ...customCases, ...generatedAutomationCases(state.generatedAutomationDrafts || [], "mqtt", modelId, state.automationProtocolCatalog)]
     .filter((item) => !isCaseRecycled(modelId, "mqtt", item.id))
     .filter((item) => !isCaseHidden(catalog.hiddenCaseIds, modelId, item.id))
-    .map((item) => ({ ...item }));
+    .map((item) => ({ ...item, category: caseFeatureCategory(item) || item.category, dangerous: caseDangerous(item, state.dangerousCases, modelId, state.protocol) }));
   for (const item of state.cases.filter(row => row.generated)) state.presets[item.id] = { data: item.request?.data, allowInvalid: item.allowInvalid };
   renderMqttCaseManager();
 }
@@ -1260,7 +1262,7 @@ function caseSupportsActiveSuite(item) {
 
 function renderCommandCaseGroups(container, cases) {
   container.innerHTML = "";
-  const ordered = [...cases].sort((left, right) => caseRunOrder(left.id) - caseRunOrder(right.id));
+  const ordered = [...cases].sort(compareCases);
   appendCasePartition(container, "正常测试", ordered.filter((item) => !item.allowInvalid), "normal");
   appendCasePartition(container, "异常测试", ordered.filter((item) => item.allowInvalid), "abnormal");
   bindCaseGroupActions(container);
@@ -1314,7 +1316,8 @@ function appendCaseGroups(container, cases, kind, variant) {
         item.generated ? '<em class="custom-tag">协议草稿</em>' : item.custom ? '<em class="custom-tag">自定义</em>' : "",
         item.caseType === "workflow" ? '<em class="workflow-tag">闭环</em>' : "",
         eligibility.status === "not-supported" ? '<em class="danger-tag">not-supported</em>' : "",
-        eligibility.status === "blocked" ? '<em class="danger-tag">blocked</em>' : "",
+        !eligibility.sendAllowed ? `<em class="danger-tag">${item.generated && !item.review ? "待审核" : "需完善"}</em>` : "",
+        item.dangerous ? '<em class="danger-tag">危险</em>' : "",
       ].filter(Boolean).join("");
       const eligibilityText = eligibility.sendAllowed ? "" : ` · ${eligibility.reasons.join("；")}`;
       row.innerHTML = `
@@ -1322,8 +1325,8 @@ function appendCaseGroups(container, cases, kind, variant) {
         <span>
           <strong>${escapeHtml(item.title)}</strong>
           <small>${escapeHtml(item.cmd)} · ${item.direction === "command" ? "平台->设备" : "设备->平台"}${dependencyText}${escapeHtml(eligibilityText)}</small>
+          <span class="case-tags">${tags}</span>
         </span>
-        <span class="case-tags">${tags}</span>
       `;
       section.appendChild(row);
     });

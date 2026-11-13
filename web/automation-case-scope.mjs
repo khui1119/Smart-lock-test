@@ -1,4 +1,4 @@
-import { protocolCaseCategory } from './management-categories.mjs';
+import { protocolCaseCategory, caseDangerous } from './management-categories.mjs';
 
 export function caseMatchesModelProtocol(item, profile, binding) {
   if (!profile) return false;
@@ -14,7 +14,7 @@ export function generatedAutomationCases(drafts, transport, modelId, catalog) {
   return drafts.filter(item => item.transport === transport && item.modelId === modelId).map(item => ({
     ...item, id: item.caseId, generated: true, defaultSelected: false,
     generatedExecutionReason: item.executionReason ?? '尚未取得服务端执行校验结果',
-    dangerous: true,
+    dangerous: caseDangerous(item),
     category: protocolCaseCategory(item, catalog) || item.category || '协议生成用例',
     cmd: item.request?.cmd || item.featureId || '流程', direction: 'command',
     allowInvalid: item.expectedStatus === 'failure' || item.generation?.kind === 'negative',

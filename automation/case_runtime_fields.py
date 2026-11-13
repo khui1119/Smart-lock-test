@@ -20,6 +20,10 @@ def runtime_template(draft):
         if step.get('expectedStatus') == 'failure' and not generation:
             continue
         target = generation.get('path', [])
+        # A misspelt document envelope must not be sent as a business field.
+        if 'scerialNo' in request and 'serialNo' not in request and target not in (['serialNo'], ['scerialNo']):
+            request['serialNo'] = request.pop('scerialNo')
+            changed = True
         for name in ('serialNo', 'uuid', 'time'):
             if name not in request or target == [name]:
                 continue

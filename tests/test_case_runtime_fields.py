@@ -42,3 +42,12 @@ def test_case_decoration_parses_catalog_once(monkeypatch):
     cases = [{'id':f'getConfig.{i}'} for i in range(50)]
     module.decorate_cases(empty_document(), '001', 'mqtt', {}, cases)
     assert len(calls) == 1
+
+
+def test_misspelt_serial_envelope_is_fixed_without_rewriting_business_or_fault_data():
+    raw = {'transport':'mqtt', 'caseType':'single', 'expectedStatus':'success', 'request':{'scerialNo':'sample','data':{'scerialNo':'business'}}}
+    fixed = runtime_template(raw)
+    assert fixed['request']['serialNo'] == '{{serialNo}}' and 'scerialNo' not in fixed['request']
+    assert fixed['request']['data'] == raw['request']['data']
+    raw['expectedStatus'] = 'failure'
+    assert runtime_template(raw) == raw

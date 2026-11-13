@@ -336,3 +336,26 @@ def test_explicit_success_failure_captions_are_retained_and_used_without_guessin
     assert [r['outcome'] for r in feature['documentExamples']['response']]==['success','failure']
     assert feature['defaultResponseCode']=='000000'
     assert not result['issues']
+
+
+def test_spaced_headers_and_nested_extra_fields_keep_conditions():
+    text = document().replace('#### 返回定义', """extra扩展表
+| 参数名 | 说 明 | 类 型 | 必 须 | 备 注 |
+| --- | --- | --- | --- | --- |
+| pictureBase64 | 图片 | String | 否 | page=12时传入 |
+
+#### 返回定义""")
+    result = extract_protocol_document('nested.md', text)
+    row = next(r for r in result['fields']['mqttDetails']['requestParameters'] if r['name'] == 'extra.pictureBase64')
+    assert row['type'] == 'string' and 'page=12' in row['description']
+
+
+def test_legacy_parameter_tables_also_normalize_spaced_headers():
+    from automation.protocol_document_import import _extract_details
+    text = """# control
+| 参数名 | 类 型 | 说 明 | 必 须 | 备 注 |
+| --- | --- | --- | --- | --- |
+| command | Int | 命令 | 是 | 目前只支持 0 1 4 8 13 |
+"""
+    row = _extract_details('legacy.md', text, [])['requestParameters'][0]
+    assert row['required'] is True and '只支持' in row['description']

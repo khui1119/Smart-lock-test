@@ -1124,11 +1124,11 @@ def test_ble_markdown_code_blocks_render_with_one_dark_text_frame():
     assert ".markdown-preview pre {" in cloud_css and "color:#000" in cloud_css
 
 
-def test_case_list_hides_danger_badge_but_keeps_safety_metadata_controls():
+def test_case_list_shows_editable_danger_badge_and_keeps_safety_metadata_controls():
     root = Path(__file__).resolve().parents[1]
     app_js = (root / "web" / "app.js").read_text(encoding="utf-8")
     index_html = (root / "web" / "index.html").read_text(encoding="utf-8")
-    assert 'item.dangerous ? \'<em class="danger-tag">危险</em>\'' not in app_js
+    assert 'item.dangerous ? \'<em class="danger-tag">危险</em>\'' in app_js
     assert "item.dangerous" in app_js
     assert 'if (mode === "normal") return !item.allowInvalid;' in app_js
     assert 'if (mode === "safe") return Boolean(item.defaultSelected);' in app_js

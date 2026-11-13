@@ -1,4 +1,4 @@
-import { groupManagementRows, protocolCaseCategory } from "./management-categories.mjs";
+import { groupManagementRows, protocolCaseCategory, caseFeatureCategory, caseOutcome, compareCases, caseDangerous } from "./management-categories.mjs";
 import { catalogFetch } from "./catalog-fetch.mjs";
 import { isCaseHidden } from "./case-ownership.mjs";
 import { isRecycled, recycleButton } from "./catalog-recycle.mjs";
@@ -21,6 +21,7 @@ let overrides = [];
 let generatedDrafts = [];
 let generatedRevision = 0;
 let reviewChecks = [];
+let dangerousCases = {};
 let batchCandidates = [];
 let selectedGeneratedDraft = null;
 const PAGE_SIZE = 20;
@@ -663,6 +664,8 @@ function render() {
   const root = byId("caseManagementList");
   const query = byId("caseManagementSearch").value.trim().toLocaleLowerCase();
   const categoryFor = (item) => {
+    const dedicated = caseFeatureCategory(item);
+    if (dedicated) return dedicated;
     const linkedCategory = item.kind === "generated" ? protocolCaseCategory(item.raw, protocolCatalog?.catalog) : "";
     if (linkedCategory) return linkedCategory;
     const category = String(item.category || "");
@@ -677,18 +680,11 @@ function render() {
     if (/升级|固件|firmware|upgrade/i.test(text)) return "固件升级";
     return "其他";
   };
-  const categoryOrder = ["配置查询", "配置修改", "权限管理"];
-  const filtered = rows.map((row, index) => ({ ...row, displayCategory: categoryFor(row), originalIndex: index }))
-    .filter((row) => !isRecycled(protocolCatalog, modelId, "case", transport, row.id))
-    .filter((row) => !query || `${row.title} ${row.detail} ${row.id} ${row.displayCategory}`.toLocaleLowerCase().includes(query))
+  const filtered = rows.map(row => ({ ...row, displayCategory: categoryFor(row) }))
+    .filter(row => !isRecycled(protocolCatalog, modelId, "case", transport, row.id))
+    .filter(row => !query || `${row.title} ${row.detail} ${row.id} ${row.displayCategory}`.toLocaleLowerCase().includes(query))
     .filter(row => { const filter = byId('caseManagementReviewFilter').value; return filter === 'all' || row.reviewBucket === filter; })
-    .sort((left, right) => {
-      const a = categoryOrder.indexOf(left.displayCategory), b = categoryOrder.indexOf(right.displayCategory);
-      return (a < 0 ? categoryOrder.length : a) - (b < 0 ? categoryOrder.length : b) || left.originalIndex - right.originalIndex;
-    });
-  const categoryPositions = new Map();
-  filtered.forEach(item => { if (!categoryPositions.has(item.displayCategory)) categoryPositions.set(item.displayCategory, categoryPositions.size); });
-  filtered.sort((left, right) => categoryPositions.get(left.displayCategory) - categoryPositions.get(right.displayCategory));
+    .sort(compareCases);
   batchCandidates = filtered.filter(row => row.reviewBucket === 'ready');
   byId('caseManagementBatchReview').disabled = !batchCandidates.length;
   byId('caseManagementBatchReview').textContent = `批量审核完整用例（${batchCandidates.length}）`;
@@ -736,13 +732,32 @@ function render() {
     action.setAttribute("aria-label", `查看或编辑 ${item.title}`);
     action.addEventListener("click", () => openEditor(item));
     const actions = document.createElement("div"); actions.className = "management-actions";
-    actions.append(action);
+    const dangerLabel = document.createElement('label'); dangerLabel.className = 'case-danger-toggle';
+    const danger = document.createElement('input'); danger.type = 'checkbox';
+    danger.checked = caseDangerous(item, dangerousCases, modelId, transport);
+    danger.disabled = !modelId || modelId === '__unassigned__';
+    danger.setAttribute('aria-label', `标记为危险：${item.title}`);
+    danger.addEventListener('change', async () => {
+      const selectedModel = modelId, selectedTransport = transport, checked = danger.checked;
+      danger.disabled = true;
+      try {
+        const current = await catalogFetch('/api/generated-case-drafts').then(jsonResponse);
+        const saved = await fetch('/api/generated-case-drafts/mark-dangerous', {method:'POST', headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({revision:current.revision, modelId:selectedModel, transport:selectedTransport, caseId:item.id, dangerous:checked})}).then(jsonResponse);
+        dangerousCases = saved.dangerousCases || {};
+        byId('caseManagementStatus').textContent = `${item.title}：已${checked ? '标记为危险' : '取消危险标记'}。`;
+        window.dispatchEvent(new CustomEvent('generated-cases-changed'));
+      } catch (error) { danger.checked = !checked; byId('caseManagementStatus').textContent = `保存失败：${error.message}`; }
+      finally { danger.disabled = false; }
+    });
+    dangerLabel.append(danger, document.createTextNode('标记为危险'));
+    actions.append(dangerLabel, action);
     if (modelId && modelId !== "__unassigned__") actions.append(recycleButton({ kind: "case", modelId, transport, itemId: item.id, label: item.title },
       (message) => { byId("caseManagementStatus").textContent = message; }));
     row.append(info, kindCell, status, actions);
     root.append(row);
   }
-  groupManagementRows(root, visible.map(item => item.displayCategory), `${transport}:${modelId}`);
+  groupManagementRows(root, visible.map(item => item.displayCategory), `${transport}:${modelId}`, visible.map(caseOutcome));
   if (!visible.length) {
     const empty = document.createElement("p");
     empty.className = "management-empty";
@@ -926,6 +941,7 @@ async function load() {
     generatedDrafts = generated.drafts || [];
     generatedRevision = generated.revision;
     reviewChecks = generated.reviewChecks || [];
+    dangerousCases = generated.dangerousCases || {};
     overrides = overridePayload.drafts || [];
     const hidden = custom.catalog?.hiddenCaseIds || [];
     const builtin = (modelId === "__unassigned__" || !["mqtt", "ble"].includes(selected) ? [] : presets.cases || []).filter((item) =>
@@ -955,7 +971,7 @@ async function load() {
       reviewReason: reviewChecks.find(check => check.caseId === item.caseId && check.modelId === item.modelId)?.reason || '',
       reviewBucket: item.review?.status === 'confirmed' && !item.reviewRequired ? 'reviewed' : reviewChecks.some(check => check.caseId === item.caseId && check.modelId === item.modelId && check.ready) ? 'ready' : 'pending',
       status: item.reviewRequired ? `需重新审核 · ${item.blockedReason || "协议收发已变更"}`
-        : item.review?.status === "confirmed" ? "已审核 · 离线模拟"
+        : item.review?.status === "confirmed" ? (reviewChecks.some(check => check.caseId === item.caseId && check.modelId === item.modelId && check.executionReason === '') ? "已审核 · 可执行" : "已审核 · 需完善执行条件")
         : reviewChecks.some(check => check.caseId === item.caseId && check.modelId === item.modelId && check.ready) ? '完整 · 可批量审核'
         : '待补充 · 查看原因',
     }));

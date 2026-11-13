@@ -31,12 +31,18 @@ def matches_type(value, kind):
 
 
 def declared_values(row):
+    description = str(row.get('description') or '')
+    if row.get('type') == 'integer':
+        supported = re.search(r'(?:目前|当前)?(?:仅|只)支持\s*[:：]?\s*(-?\d+(?:[\s、,，/]+-?\d+)*)', description)
+        if supported:
+            if re.match(r'\s*[-~～至]', description[supported.end():]):
+                return []
+            return list(dict.fromkeys(int(value) for value in re.findall(r'-?\d+', supported[1])))
     values = row.get('enum')
     if not isinstance(values, list):
         values = row.get('allowedValues')
     if isinstance(values, list):
         return [value for value in values if matches_type(value, row.get('type'))]
-    description = str(row.get('description') or '')
     match = re.search(r'(?:枚举值?|允许值|可选值|取值)\s*[:：]\s*(\[[^\]\n]+\])', description)
     if match:
         try:
@@ -45,7 +51,7 @@ def declared_values(row):
             return []
     # Numeric value/meaning lists, not digits appearing in a condition or prose.
     if row.get('type') == 'integer':
-        pairs = re.findall(r'(?:^|[；;\n]|<br\s*/?>)\s*(-?\d+)\s*[:：=]\s*[^；;\n<]+', description)
+        pairs = re.findall(r'(?:^|[\s；;]|<br\s*/?>)\s*(-?\d+)\s*[:：=]\s*', description)
         if len(set(pairs)) > 1:
             return list(dict.fromkeys(int(value) for value in pairs))
     return []
