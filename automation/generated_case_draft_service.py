@@ -248,6 +248,7 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, prot
     if action == "list":
         from automation.linked_case_review import review_state
         from automation.imported_mqtt_execution import execution_issue
+        from automation.imported_case_closure import closure_plan
         visible = [review_state(draft, protocol_document, profiles) for draft in document["drafts"]
             if not is_deleted(protocol_document or {}, draft["modelId"], "case", draft["transport"], draft["caseId"])
             and not is_deleted(protocol_document or {}, draft["modelId"], "case", draft["transport"], draft.get("sourceCaseId"))]
@@ -260,7 +261,8 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, prot
             except CatalogError as exc:
                 reason = str(exc)
             checks.append({'caseId': draft['caseId'], 'modelId': draft['modelId'], 'ready': not reason, 'reason': reason,
-                           'executionReason': reason or execution_issue(draft)})
+                           'executionReason': reason or execution_issue(draft),
+                           'closure': closure_plan(draft, protocol_document or {}, document) if draft.get('transport') == 'mqtt' else None})
         return document, {"ok": True, **document, "drafts": visible, 'reviewChecks': checks}
     if action == "simulate":
         if protocol_document is None:

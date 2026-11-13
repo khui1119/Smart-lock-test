@@ -131,10 +131,103 @@ def judge_reply(draft, message, result):
 
 
 def run_case(request, protocol_document, drafts_document, profiles, execute):
+    from automation.imported_case_closure import closure_plan, select_values, verify_state
     draft, message, reply_topic = prepare_case(request, protocol_document, drafts_document, profiles)
     clean = {key: request[key] for key in ('broker', 'timeout', 'mqttSessionId', 'uuid') if key in request}
     clean['direction'] = 'command'
-    result = execute(clean, message, reply_topic)
-    result['generatedVerdict'] = judge_reply(draft, message, result)
+    plan = closure_plan(draft, protocol_document, drafts_document)
+    preparations, verifications = [], []
+
+    def read_state(steps):
+        state = {} if plan['kind'] == 'config' else []
+        for case_id in plan['queries']:
+            targets = plan.get('ids', [None])
+            for target in targets:
+                query_request = {**request, 'caseId': case_id}
+                query, query_message, query_topic = prepare_case(query_request, protocol_document, drafts_document, profiles)
+                # The query's example values are not the expected state after this mutation.
+                query['expectedResponse'] = {'code': query['expectedResponse']['code']}
+                query_data = query_message.payload.get('data')
+                if plan['kind'] == 'entity':
+                    query_data = {key: query_data[key] for key in ('page', 'size')}
+                    query_data[plan['identity']] = target
+                collected = []
+                for page_index in range(20):
+                    query_message.payload['data'] = deepcopy(query_data)
+                    query_message.payload['serialNo'] = mqtt_protocol.serial_no()
+                    try:
+                        answer = execute(clean, query_message, query_topic)
+                    except Exception as exc:
+                        answer = {'ok': False, 'error': '回查传输异常：' + type(exc).__name__, 'received': []}
+                    steps.append({'label': ('读取原状态' if steps is preparations else '回查实际结果') + ' · ' + query['title'],
+                                  'built': {'topic': query_message.topic, 'payload': deepcopy(query_message.payload)},
+                                  'result': deepcopy(answer)})
+                    verdict = judge_reply(query, query_message, answer)
+                    if not verdict['passed']:
+                        raise ValueError('回查请求失败：' + verdict['message'])
+                    data = answer['primaryReply']['payload'].get('data')
+                    if plan['kind'] == 'config':
+                        if not isinstance(data, dict):
+                            raise ValueError('配置回查缺少 data 对象')
+                        state.update(data)
+                        break
+                    if not isinstance(data, dict) or not isinstance(data.get('content'), list):
+                        raise ValueError('对象回查缺少 data.content 列表')
+                    rows = data['content']
+                    identity = plan['identity']
+                    if any(not isinstance(row, dict) or row.get(identity) != target for row in rows):
+                        raise ValueError('对象回查未按目标 ID 返回，不能确认结果')
+                    collected.extend(rows)
+                    total = data.get('total')
+                    if type(total) is not int or total < 0 or total < len(collected):
+                        raise ValueError('对象回查缺少有效总数，不能证明查询完整')
+                    if len(collected) == total:
+                        state.extend(collected)
+                        break
+                    if not rows or page_index == 19:
+                        raise ValueError('对象回查分页不完整，不能确认结果')
+                    query_data['page'] += 1
+        if plan['kind'] == 'entity' and len({row[plan['identity']] for row in state}) != len(state):
+            raise ValueError('对象回查包含重复 ID，不能确认结果')
+        return state
+
+    before = None
+    result = {'ok': False, 'mainRequestExecuted': False}
+    if plan['kind'] in ('config', 'entity'):
+        try:
+            before = read_state(preparations)
+            if plan['kind'] == 'config':
+                select_values(message.payload.get('data'), before)
+            elif not plan['negative']:
+                existing = {row[plan['identity']] for row in before}
+                if plan['action'] in ('insert', 'add', 'create') and existing:
+                    raise ValueError('新增目标已存在，请先准备不存在的测试对象')
+                if plan['action'] in ('modify', 'update', 'del', 'delete') and existing != set(plan['ids']):
+                    raise ValueError('目标对象不存在，无法验证修改或删除效果')
+        except ValueError as exc:
+            result['generatedVerdict'] = {'passed': False, 'resultCategory': 'manual-verification',
+                'resultStage': '准备', 'message': str(exc) + '；未发送主请求', 'code': ''}
+    if 'generatedVerdict' not in result:
+        result = execute(clean, message, reply_topic)
+        result['protocolVerdict'] = judge_reply(draft, message, result)
+        verdict = result['generatedVerdict'] = deepcopy(result['protocolVerdict'])
+        if verdict['passed'] and plan['kind'] == 'manual':
+            verdict.update(passed=False, resultCategory='manual-verification', resultStage='功能验证', message=plan['summary'])
+        elif verdict['passed'] and plan['kind'] == 'read' and plan.get('resource', '').lower() == 'config' and draft.get('expectedStatus') != 'failure':
+            data = result['primaryReply']['payload'].get('data')
+            group = message.payload.get('data')
+            if not isinstance(data, dict) or not data or isinstance(group, str) and group and group not in data:
+                verdict.update(passed=False, resultCategory='verification-mismatch', resultStage='查询数据', message='配置查询未返回所请求的配置分组')
+        elif verdict['passed'] and before is not None:
+            try:
+                after = read_state(verifications)
+                errors = verify_state(plan, message.payload.get('data'), before, after)
+                verdict.update(passed=not errors, resultCategory='verification-mismatch' if errors else 'passed',
+                    resultStage='回查', message='；'.join(errors[:8]) if errors else '闭环通过：应答符合预期，实际状态回查一致')
+            except (ValueError, OSError) as exc:
+                verdict.update(passed=False, resultCategory='verification-mismatch', resultStage='回查', message=str(exc))
+    result.update(preparations=preparations, verifications=verifications,
+                  functionalVerification={'kind': plan['kind'], 'summary': plan['summary'], 'verdict': deepcopy(result['generatedVerdict'])})
+    result['elapsedMs'] = result.get('elapsedMs', 0) + sum(step['result'].get('elapsedMs', 0) for step in preparations + verifications)
     result['protocolRevision'] = {'revisionId': draft['protocolRevisionId'], 'version': draft['protocolVersion'], 'caseId': draft['caseId']}
     return result

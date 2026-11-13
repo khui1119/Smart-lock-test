@@ -508,6 +508,7 @@ async function loadCases(selectedBleModelId = state.bleConnectedDevice?.modelId 
   if (!isCurrent()) return false;
   const checks = new Map((drafts.reviewChecks || []).map(check => [JSON.stringify([check.modelId, check.caseId]), check]));
   state.generatedAutomationDrafts = (drafts.drafts || []).map(draft => ({...draft,
+    closure: checks.get(JSON.stringify([draft.modelId, draft.caseId]))?.closure,
     executionReason: checks.get(JSON.stringify([draft.modelId, draft.caseId]))?.executionReason ?? '尚未取得服务端执行校验结果'}));
   state.automationProtocolCatalog = catalogDocument?.catalog;
   state.dangerousCases = drafts.dangerousCases || {};
@@ -1318,6 +1319,7 @@ function appendCaseGroups(container, cases, kind, variant) {
       const tags = [
         item.generated ? '<em class="custom-tag">协议草稿</em>' : item.custom ? '<em class="custom-tag">自定义</em>' : "",
         item.caseType === "workflow" ? '<em class="workflow-tag">闭环</em>' : "",
+        item.closure?.summary ? `<em class="workflow-tag">${escapeHtml(item.closure.summary)}</em>` : '',
         eligibility.status === "not-supported" ? '<em class="danger-tag">not-supported</em>' : "",
         !eligibility.sendAllowed ? `<em class="danger-tag">${item.generated && !item.review ? "待审核" : "需完善"}</em>` : "",
         item.dangerous ? '<em class="danger-tag">危险</em>' : "",
@@ -1697,15 +1699,15 @@ async function runSelectedCases() {
     }
     const summary = reportSummary();
     if (state.stopRequested) {
-      setStatus(`已终止：已显示 ${summary.completed} 条，成功 ${summary.passed}，失败 ${summary.failed}，跳过 ${summary.skipped}，不支持 ${summary.notSupported}，阻止 ${summary.blocked}`, "warn");
+      setStatus(`已终止：已显示 ${summary.completed} 条，成功 ${summary.passed}，失败 ${summary.failed}，跳过 ${summary.skipped}，不支持 ${summary.notSupported}，阻止 ${summary.blocked}，待人工验证 ${summary.manualVerification || 0}`, "warn");
     } else {
-      setStatus(`完成：成功 ${summary.passed}，失败 ${summary.failed}，跳过 ${summary.skipped}，不支持 ${summary.notSupported}，阻止 ${summary.blocked}`, summary.failed ? "bad" : summary.skipped + summary.notSupported + summary.blocked ? "warn" : "ok");
+      setStatus(`完成：成功 ${summary.passed}，失败 ${summary.failed}，跳过 ${summary.skipped}，不支持 ${summary.notSupported}，阻止 ${summary.blocked}，待人工验证 ${summary.manualVerification || 0}`, summary.failed ? "bad" : summary.skipped + summary.notSupported + summary.blocked + summary.manualVerification ? "warn" : "ok");
     }
   } catch (error) {
     if (error.name === "AbortError" || state.stopRequested) {
       state.plannedTotal = state.records.length;
       const summary = reportSummary();
-      setStatus(`已终止：已显示 ${summary.completed} 条，成功 ${summary.passed}，失败 ${summary.failed}，跳过 ${summary.skipped}，不支持 ${summary.notSupported}，阻止 ${summary.blocked}`, "warn");
+      setStatus(`已终止：已显示 ${summary.completed} 条，成功 ${summary.passed}，失败 ${summary.failed}，跳过 ${summary.skipped}，不支持 ${summary.notSupported}，阻止 ${summary.blocked}，待人工验证 ${summary.manualVerification || 0}`, "warn");
     } else {
       setStatus(error.message || String(error), "bad");
     }
@@ -2699,7 +2701,7 @@ function addRecord(item, request, built, result) {
   const executionVerdict = result.executionError
     ? { passed: false, resultCategory: "execution-error", code: "", message: result.executionError }
     : null;
-  const preparationVerdict = judgePreparations(preparations);
+  const preparationVerdict = request.generated ? {passed: true} : judgePreparations(preparations);
   const protocolVerdict = request.generated
     ? result.generatedVerdict || { passed: false, resultCategory: 'blocked', code: '', message: result.error || '服务端未返回执行判定' }
     : judgeResult(result, primarySent.payload, request.expectedCode);
@@ -2721,7 +2723,7 @@ function addRecord(item, request, built, result) {
       || (state.protocol === "ble" && request.customCommand))
     ? judgeCaseData(item, request, result)
     : verdict;
-  const closedVerdict = dataVerdict.passed && (result.verifications || []).length
+  const closedVerdict = !request.generated && dataVerdict.passed && (result.verifications || []).length
     ? judgeClosure(result.verifications || [])
     : dataVerdict;
 
@@ -2743,6 +2745,8 @@ function addRecord(item, request, built, result) {
     time: new Date().toLocaleString(),
     name: result.protocolRevision?.label || item?.title || request.cmd,
     protocolRevision: result.protocolRevision || null,
+    protocolVerdict: result.protocolVerdict || null,
+    functionalVerification: result.functionalVerification || null,
     category: item?.category || "",
     cmd: request.advancedGroup
       ? (result.actualCommands || []).join(" / ") || "未发送设备指令"
@@ -3260,7 +3264,7 @@ function renderSummary() {
     <span><strong>${summary.total}</strong> 总数</span>
     <span class="ok"><strong>${summary.passed}</strong> 成功</span>
     <span class="bad"><strong>${summary.failed}</strong> 失败<small>其中未回复 ${summary.noReply}</small></span>
-    <span class="warn"><strong>${summary.skipped + summary.notSupported + summary.blocked}</strong> 未执行<small>跳过 ${summary.skipped} · 不支持 ${summary.notSupported} · 阻止 ${summary.blocked}</small></span>
+    <span class="warn"><strong>${summary.skipped + summary.notSupported + summary.blocked + (summary.manualVerification || 0)}</strong> 其他结果<small>待人工验证 ${summary.manualVerification || 0} · 跳过 ${summary.skipped} · 不支持 ${summary.notSupported} · 阻止 ${summary.blocked}</small></span>
   `;
   renderRows();
 }

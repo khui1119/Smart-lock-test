@@ -8,13 +8,14 @@ export const RESULT_CATEGORIES = Object.freeze({
   skipped: "已跳过",
   "not-supported": "型号不支持",
   blocked: "执行已阻止",
+  "manual-verification": "待人工验证",
   "execution-error": "执行异常",
   unclassified: "失败待定位",
 });
 
 export function resultCategory(record = {}) {
   if (record.status === "成功") return "passed";
-  const statusCategories = { "已跳过": "skipped", "不支持": "not-supported", "已阻止": "blocked" };
+  const statusCategories = { "已跳过": "skipped", "不支持": "not-supported", "已阻止": "blocked", "待人工验证": "manual-verification" };
   const statusCategory = Object.hasOwn(statusCategories, record.status) ? statusCategories[record.status] : "";
   if (statusCategory) return statusCategory;
   if (Object.hasOwn(RESULT_CATEGORIES, record.resultCategory) && record.resultCategory !== "passed") return record.resultCategory;
@@ -39,6 +40,7 @@ export function summarizeResults(records, plannedTotal = 0) {
     skipped: categoryCounts.skipped,
     notSupported: categoryCounts["not-supported"],
     blocked: categoryCounts.blocked,
+    manualVerification: categoryCounts['manual-verification'],
     categoryCounts,
   };
 }
@@ -54,7 +56,7 @@ export function verdictFields(verdict, stage = "", fallback = "verification-mism
 
 export function verdictStatus(verdict) {
   if (verdict.passed) return "成功";
-  const statuses = { skipped: "已跳过", "not-supported": "不支持", blocked: "已阻止" };
+  const statuses = { skipped: "已跳过", "not-supported": "不支持", blocked: "已阻止", 'manual-verification': '待人工验证' };
   return Object.hasOwn(statuses, verdict.resultCategory) ? statuses[verdict.resultCategory] : "失败";
 }
 

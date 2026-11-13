@@ -9,6 +9,7 @@ RESULT_CATEGORIES = {
     "skipped": "已跳过",
     "not-supported": "型号不支持",
     "blocked": "执行已阻止",
+    "manual-verification": "待人工验证",
     "execution-error": "执行异常",
     "unclassified": "失败待定位",
 }
@@ -17,7 +18,7 @@ RESULT_CATEGORIES = {
 def result_category(record):
     if record.get("status") == "成功":
         return "passed"
-    status_category = {"已跳过": "skipped", "不支持": "not-supported", "已阻止": "blocked"}.get(record.get("status"))
+    status_category = {"已跳过": "skipped", "不支持": "not-supported", "已阻止": "blocked", "待人工验证": "manual-verification"}.get(record.get("status"))
     if status_category:
         return status_category
     category = record.get("resultCategory")
@@ -41,6 +42,7 @@ def summarize_results(records, planned_total=0):
         "skipped": counts["skipped"],
         "notSupported": counts["not-supported"],
         "blocked": counts["blocked"],
+        "manualVerification": counts['manual-verification'],
         "categoryCounts": counts,
     }
 

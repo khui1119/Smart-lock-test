@@ -32,7 +32,8 @@ def test_server_uses_saved_template_dynamic_envelope_topics_and_authoritative_ve
         assert message.payload['cmd'] == 'read' and isinstance(message.payload['time'], int)
         return {'ok': True, 'primaryReply': {'payload': {'code': '000000'}}}
     result = run_case(*args, execute=execute)
-    assert result['generatedVerdict']['passed']
+    assert result['protocolVerdict']['passed']
+    assert result['generatedVerdict']['resultCategory'] == 'manual-verification'
     assert '{{' not in str(sent[0].payload)
 
 
@@ -55,9 +56,9 @@ def test_range_response_and_data_mismatch_are_not_silently_passed():
     args = context()
     draft = args[2]['drafts'][0]
     draft.update(expectedResponse={'code': '200000-299999'}, expectedStatus='failure', generation={'expectedCodeMatch': 'range'})
-    assert run_case(*args, execute=lambda *a: {'primaryReply': {'payload': {'code': '200023'}}})['generatedVerdict']['passed']
+    assert run_case(*args, execute=lambda *a: {'primaryReply': {'payload': {'code': '200023'}}})['protocolVerdict']['passed']
     draft['expectedResponse']['data'] = {'value': 1}
-    assert not run_case(*args, execute=lambda *a: {'primaryReply': {'payload': {'code': '200023', 'data': {'value': 2}}}})['generatedVerdict']['passed']
+    assert not run_case(*args, execute=lambda *a: {'primaryReply': {'payload': {'code': '200023', 'data': {'value': 2}}}})['protocolVerdict']['passed']
 
 
 def test_exact_reply_correlation_rejects_retained_and_foreign_messages():
@@ -111,7 +112,7 @@ def test_service_uses_injected_account_documents_without_reading_local_data(monk
         {'primaryReply': {'payload': {'code': '000000'}}, 'replyTopic': kw['reply_topic']})
     result = mqtt_service.run_mqtt_case_with_profile(request, protocol_catalog_document=document,
         generated_case_document=drafts, profile_catalog=profiles)
-    assert result['generatedVerdict']['passed']
+    assert result['protocolVerdict']['passed']
     message = mqtt_service.build_published_message(request, document, generated_case_document=drafts, profile_catalog=profiles)
     assert message.payload['cmd'] == 'read'
 
@@ -130,7 +131,7 @@ def test_local_runner_routes_imported_cases_through_reviewed_executor(monkeypatc
         return {'primaryReply': {'payload': {'code': '000000'}}}
     monkeypatch.setattr(mqtt_service, 'execute_mqtt_case', execute)
     result = mqtt_visual_runner.run_mqtt_case_with_profile(request)
-    assert result['generatedVerdict']['passed'] and len(sent) == 1
+    assert result['protocolVerdict']['passed'] and len(sent) == 1
     drafts['drafts'][0].pop('review')
     with pytest.raises(ValueError):
         mqtt_visual_runner.run_mqtt_case_with_profile(request)
