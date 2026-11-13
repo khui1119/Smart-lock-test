@@ -601,7 +601,7 @@ function openGeneratedDraftEditor(draft) {
   byId("generatedCaseEditableJson").value = JSON.stringify(editable, null, 2);
   fillGeneratedSimpleFields(editable);
   byId("generatedCaseEditorStatus").textContent = review?.status === "confirmed"
-    ? "已审核草稿；保存修改会撤销审核。草稿仍不可执行。" : "可编辑草稿字段；保存后仍不可执行。";
+    ? "已审核；保存修改会撤销审核。完整的单条 MQTT 请求可在协议自动化页执行。" : "保存后请审核；审核不会自动执行设备操作。";
   byId("generatedCaseEditorDialog").showModal();
   byId('generatedCaseEditorDialog').querySelector('[data-case-protocol-link-editor]')?.remove();
   if (draft.protocolLink || draft.protocolLinks) mountProtocolLinkEditor(byId("generatedCaseEditorDialog"), { draft, title: draft.title || draft.caseId });
@@ -1012,6 +1012,15 @@ byId("caseManagementGenerate").addEventListener("click", async () => {
     await load();
     const summary = response.generationSummary;
     status.textContent = `已为型号 ${targetModelId} 补充草稿${Number.isFinite(count) ? `（新增 ${count} 条）` : ""}。` + (summary?.features ? `覆盖 ${summary.coveredFeatures}/${summary.features} 个功能；正常 ${summary.normal}、异常 ${summary.negative}、边界 ${summary.boundary}、功能补全 ${summary.coverage}、参考 ${summary.reference}，复用已审核规则 ${summary.learned} 条，明确既有预期 ${response.updatedExpectations || 0} 条。已有编辑不会覆盖。` : '草稿不可执行。');
+    if (summary?.coverageGaps?.length) {
+      const details = document.createElement('details'), heading = document.createElement('summary'), list = document.createElement('ul');
+      heading.textContent = `${summary.coverageGaps.length} 个场景缺少明确依据，未加入用例列表`;
+      for (const gap of summary.coverageGaps) {
+        const row = document.createElement('li'); row.textContent = `${gap.title}：${gap.reasons.join('；')}`; list.append(row);
+      }
+      details.append(heading, list); status.append(details);
+    }
+    window.dispatchEvent(new CustomEvent('generated-cases-changed'));
   } catch (error) {
     status.textContent = `生成失败：${error.message || error}`;
   } finally {
@@ -1028,7 +1037,8 @@ byId('caseManagementBatchReview').addEventListener('click', async () => {
     const response = await fetch('/api/generated-case-drafts/review-batch', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ revision: generatedRevision, modelId: selectedModel, transport: selectedTransport, caseIds: selected.map(row => row.id) }) }).then(jsonResponse);
     await load();
-    if (modelId === selectedModel && transport === selectedTransport) byId('caseManagementStatus').textContent = `已审核 ${response.batchReview.reviewed.length} 条；跳过 ${response.batchReview.skipped.length} 条。草稿仍不可执行。`;
+    if (modelId === selectedModel && transport === selectedTransport) byId('caseManagementStatus').textContent = `已审核 ${response.batchReview.reviewed.length} 条；跳过 ${response.batchReview.skipped.length} 条。完整的单条 MQTT 请求可在协议自动化页选择执行；流程、主动上报和 BLE 仍需专用执行器。`;
+    window.dispatchEvent(new CustomEvent('generated-cases-changed'));
   } catch (error) { byId('caseManagementStatus').textContent = error.message; }
   finally { button.disabled = !batchCandidates.length; }
 });
@@ -1137,7 +1147,8 @@ byId("generatedCaseEditorForm").addEventListener("submit", async (event) => {
     const { review, ...editable } = persisted;
     byId("generatedCaseEditableJson").value = JSON.stringify(editable, null, 2);
     fillGeneratedSimpleFields(persisted);
-    status.textContent = confirming ? "已保存并确认，已从待补充转为已审核；执行仍受协议适配限制。" : "草稿已保存；补充完成后请点击“保存并确认补充完成”。";
+    status.textContent = confirming ? "已保存并确认；完整的单条 MQTT 请求可在协议自动化页选择执行。" : "草稿已保存；补充完成后请点击“保存并确认补充完成”。";
+    window.dispatchEvent(new CustomEvent('generated-cases-changed'));
     await load();
   } catch (error) {
     status.textContent = `${savedSuccessfully ? '已保存，但确认未通过' : '未保存'}：${error.message || error}`;

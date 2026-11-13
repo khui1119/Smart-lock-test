@@ -14,6 +14,7 @@ let stored={caseId:'one',modelId:'VF',title:'边界候选',transport:'mqtt',case
 const calls=[];
 let failReview=false;
 const context=vm.createContext({byId,JSON,Object,selectedGeneratedDraft:stored,GENERATED_DRAFT_IDENTITY:['caseId','modelId'],
+  window:{dispatchEvent(){}},CustomEvent:class{constructor(type){this.type=type;}},
   load:async()=>{},jsonResponse:async response=>{if(response.error)throw new Error(response.error);return response;},
   catalogFetch:async()=>({revision:1,drafts:[stored]}),
   fetch:async(url,options)=>{

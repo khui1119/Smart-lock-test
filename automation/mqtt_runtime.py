@@ -267,14 +267,15 @@ class MqttBatchSession:
                     raise protocol.ProtocolError(f"等待订阅 {topic} 的 SUBACK 超时")
                 self._condition.wait(min(0.2, remaining))
 
-    def execute(self, request: dict[str, Any], message: protocol.MqttMessage) -> dict[str, Any]:
+    def execute(self, request: dict[str, Any], message: protocol.MqttMessage, *, reply_topic=None) -> dict[str, Any]:
+        strict_envelope = reply_topic is not None
         with self._command_lock:
             if self._stopped:
                 raise protocol.ProtocolError("MQTT 批次会话已停止")
             timeout = max(0.1, float(request.get("timeout") or 5))
             reply_grace = self._reply_grace_seconds(request, timeout)
             direction = request.get("direction", "command")
-            reply_topic = (
+            reply_topic = reply_topic or (
                 protocol.CMD_REPLY_TOPIC
                 if direction == "command"
                 else protocol.event_reply_topic(request["uuid"])
@@ -291,6 +292,10 @@ class MqttBatchSession:
             publish_info.wait_for_publish(timeout=timeout)
 
             def primary_predicate(item: dict[str, Any]) -> bool:
+                if strict_envelope and (not isinstance(item.get('payload'), dict)
+                        or item['payload'].get('serialNo') != message.payload.get('serialNo')
+                        or item['payload'].get('uuid') != request['uuid']):
+                    return False
                 return _reply_matches(
                     item,
                     reply_topic,
@@ -388,6 +393,7 @@ class MqttBatchSession:
                 "elapsedMs": int((time.time() - started) * 1000),
                 "published": {"topic": message.topic, "payload": message.payload},
                 "replyTopic": reply_topic,
+                "primaryReply": _public_message(primary_reply) if primary_reply else None,
                 "received": [_public_message(item) for item in related],
                 "events": list(self.events[event_index:]),
                 "duringUpgrade": during_upgrade_result,
@@ -622,6 +628,7 @@ def run_mqtt_case(
     request: dict[str, Any],
     message: protocol.MqttMessage,
     mqtt_module: Any,
+    *, reply_topic=None,
 ) -> dict[str, Any]:
     session_id = str(request.get("mqttSessionId") or "")
     if session_id:
@@ -629,11 +636,11 @@ def run_mqtt_case(
             session = MQTT_BATCH_SESSIONS.get(session_id)
         if not session:
             raise protocol.ProtocolError("MQTT 批次会话不存在或已停止")
-        return session.execute(request, message)
+        return session.execute(request, message, **({'reply_topic': reply_topic} if reply_topic else {}))
 
     session = MqttBatchSession(request, mqtt_module)
     try:
-        return session.execute(request, message)
+        return session.execute(request, message, **({'reply_topic': reply_topic} if reply_topic else {}))
     finally:
         session.stop()
 
@@ -667,6 +674,7 @@ def _reply_matches(
     payload = item.get("payload")
     return (
         item.get("topic") == reply_topic
+        and not item.get("retain")
         and isinstance(payload, dict)
         and serial_matches(serial_no, payload.get("serialNo"))
         and _uuid_matches(device_uuid, payload.get("uuid"))

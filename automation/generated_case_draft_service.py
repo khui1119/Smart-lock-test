@@ -308,7 +308,7 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, prot
         published = _copy(published)
         if supplement_key in supplements:
             published.setdefault('metadata', {}).setdefault('mqttDetails', {})['configurationFields'] = supplements[supplement_key]['fields']
-        generated['drafts'], extra['generationSummary'] = expand_case_drafts(published, generated['drafts'], eligible_history)
+        generated['drafts'], extra['generationSummary'] = expand_case_drafts(published, generated['drafts'], eligible_history, complete_only=True)
         generated["drafts"] = [{**item, "modelId": model_id} for item in generated["drafts"]]
         if any(not _model_has_protocol_binding(item, protocol_document) for item in generated["drafts"]):
             raise CatalogError("指定型号未绑定所选协议版本")
@@ -322,7 +322,8 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, prot
                 refreshed += 1
         extra['updatedExpectations'] = refreshed
         additions = [_draft(item) for item in generated["drafts"]
-                     if (model_id, item["caseId"]) not in existing]
+                     if (model_id, item["caseId"]) not in existing
+                     and not is_deleted(protocol_document, model_id, 'case', item['transport'], item['caseId'])]
         drafts.extend(additions)
         count = len(additions)
     elif action == 'review-batch':

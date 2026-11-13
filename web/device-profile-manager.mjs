@@ -1554,25 +1554,31 @@ export function createDeviceProfileManager({
       return { ...eligibility, status: "not-supported", sendAllowed: false,
         reasons: ["此测试项不属于当前型号的协议目录"] };
     }
+    if (item?.generated && !item.generatedExecutionReason && !item.needsProtocolReview) {
+      const configured = (protocolCatalog.catalog?.bindings || []).find(row => row.modelId === profile?.modelId && row.reference?.transport === state.protocol);
+      const unsupported = configured?.supportedFeatures?.[item.featureId] === 'unsupported';
+      return { ...eligibility, status: unsupported ? 'not-supported' : 'supported', sendAllowed: !unsupported,
+        reasons: unsupported ? ['当前型号不支持此协议功能'] : [] };
+    }
     if (binding || item?.needsProtocolReview || item?.generated) return {
       status: "blocked", sendAllowed: false, modelId: profile?.modelId || "",
       profileVersion: profile?.profileVersion || "", source: binding ? "protocol-binding" : "protocol-review",
       protocolReference: binding,
       requiredCapabilities: item?.requiredCapabilities || [], capabilityDecisions: [],
       resultStatuses: ["blocked"], reasons: [
-        ...(item?.generated ? ["协议生成用例仍为离线草稿，请在用例管理中查看或审核"] : []),
+        ...(item?.generated ? [item.generatedExecutionReason || "用例需重新审核"] : []),
         ...(item?.needsProtocolReview ? ["协议操作定义已变更，请重新审核并回查关联用例后再执行"] : []),
-        ...(binding ? ["当前型号绑定的新协议尚无适配器，未发送设备命令"] : []),
+        ...(binding && !item?.generated ? ["此测试项不适用于当前绑定协议"] : []),
       ],
     };
     return eligibility;
   }
 
   function requireExecutionProfile() {
-    if (currentExecutionProfile() && !currentProtocolBinding()) return true;
+    if (currentExecutionProfile() && (!currentProtocolBinding() || state.cases.some(item => evaluateCase(item).sendAllowed))) return true;
     setStatus(
       currentProtocolBinding()
-        ? "当前型号绑定的新协议尚无适配器，执行已阻止"
+        ? "当前协议没有已审核且支持执行的测试项"
         : state.protocol === "mqtt"
         ? "请先选择有效的已发布型号"
         : "广播未唯一识别到有效的已发布型号，执行已阻止",
@@ -1622,7 +1628,7 @@ export function createDeviceProfileManager({
       : device ? "未知型号（执行已阻止）" : "未扫描";
     fields.mqttProfile.disabled = state.running || Boolean(state.liveListenSessionId);
     fields.runSelected.disabled = state.protocol === "mqtt"
-      ? state.running || !profile || Boolean(currentProtocolBinding(profile))
+      ? state.running || !profile || (Boolean(currentProtocolBinding(profile)) && !state.cases.some(item => evaluateCase(item).sendAllowed))
       : state.running || !state.bleSessionId || !profile || Boolean(currentProtocolBinding(profile));
   }
 

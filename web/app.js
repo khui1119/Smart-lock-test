@@ -353,6 +353,7 @@ function bindActions() {
     void refreshProtocolCases();
   });
   window.addEventListener("protocol-catalog-changed", refreshProtocolCases);
+  window.addEventListener("generated-cases-changed", refreshProtocolCases);
   deviceProfileManager.mqttProfileField.addEventListener("change", updateMqttUpgradeUi);
   fields.mqttOpenCustomCaseDialog.addEventListener("click", () => {
     window.DEVICE_TEST_SET_WORKSPACE?.("case-management");
@@ -698,6 +699,7 @@ function applyMqttCaseCatalog() {
     .filter((item) => !isCaseRecycled(modelId, "mqtt", item.id))
     .filter((item) => !isCaseHidden(catalog.hiddenCaseIds, modelId, item.id))
     .map((item) => ({ ...item }));
+  for (const item of state.cases.filter(row => row.generated)) state.presets[item.id] = { data: item.request?.data, allowInvalid: item.allowInvalid };
   renderMqttCaseManager();
 }
 
@@ -1789,6 +1791,10 @@ async function stopRun() {
 }
 
 function buildRequest(caseId) {
+  const generated = state.cases?.find(item => item.id === caseId && item.generated);
+  if (generated) return { caseId, generated: true, modelId: generated.modelId,
+    uuid: fields.uuid.value.trim(), broker: protocolMqttConnection(), timeout: Number(fields.timeout.value || 5),
+    testImages: state.testImages, expectedCode: String(generated.expectedResponse?.code || ''), cmd: generated.cmd };
   const preset = state.protocol === 'mqtt' ? materializeImagePreset(state.presets[caseId], state.testImages) : state.presets[caseId];
   if (state.protocol === "ble") {
     const command = Number(preset.command);
@@ -2012,6 +2018,12 @@ async function executeCaseWithClosure(caseId, item, context) {
   const request = buildRequest(caseId);
 
   context.request = request;
+  if (request.generated) {
+    const result = await postJson('/api/run', { ...request, mqttSessionId: state.mqttSessionId }, { abortable: true });
+    context.result = result;
+    context.built = { ok: result.ok, topic: result.published?.topic, payload: result.published?.payload };
+    return { request, built: context.built, result };
+  }
   const buildUrl = state.protocol === "ble" ? "/api/ble/build" : "/api/build";
   const runUrl = state.protocol === "ble" ? "/api/ble/run" : "/api/run";
   if (request.advancedGroup) {
@@ -2680,7 +2692,9 @@ function addRecord(item, request, built, result) {
     ? { passed: false, resultCategory: "execution-error", code: "", message: result.executionError }
     : null;
   const preparationVerdict = judgePreparations(preparations);
-  const protocolVerdict = judgeResult(result, primarySent.payload, request.expectedCode);
+  const protocolVerdict = request.generated
+    ? result.generatedVerdict || { passed: false, resultCategory: 'blocked', code: '', message: result.error || '服务端未返回执行判定' }
+    : judgeResult(result, primarySent.payload, request.expectedCode);
   const integratedVerdict = request.advancedGroup
     ? {
         passed: result.advancedOk === true,
@@ -2693,7 +2707,7 @@ function addRecord(item, request, built, result) {
     preparationVerdict,
     protocolVerdict,
   );
-  const dataVerdict = !request.advancedGroup && verdict.passed
+  const dataVerdict = !request.generated && !request.advancedGroup && verdict.passed
     && (isSuccessExpectedCode(request.expectedCode)
       || (request.customCommand && request.customExpectedDataConfigured)
       || (state.protocol === "ble" && request.customCommand))

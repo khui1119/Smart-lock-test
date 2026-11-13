@@ -797,7 +797,10 @@ class HubHandler(BaseHTTPRequestHandler):
         try:
             if path == "/api/build":
                 from automation.protocol_catalog_service import empty_document
-                message = mqtt_service.build_published_message(body, self.hub.content.get(0, "protocol-catalog", empty_document()))
+                from automation.device_profiles import DeviceProfileCatalog
+                message = mqtt_service.build_published_message(body, self.hub.content.get(0, "protocol-catalog", empty_document()),
+                    generated_case_document=self.hub.content.generated_case_draft_api(user, 'list', {}) if str(body.get('caseId', '')).startswith('draft.case.') else {},
+                    profile_catalog=DeviceProfileCatalog.from_document(self.hub.content.profiles(), strict=True))
                 return {"ok": True, "topic": message.topic, "payload": message.payload, "json": message.json()}
             if path == "/api/mqtt/session/start":
                 result = mqtt_service.start_mqtt_batch_session(body, mqtt_service.import_paho())
@@ -817,7 +820,8 @@ class HubHandler(BaseHTTPRequestHandler):
                 profile_catalog = DeviceProfileCatalog.from_document(self.hub.content.profiles(), strict=True)
                 return (mqtt_service.run_mqtt_case_with_profile(
                             body, protocol_catalog_document=protocol_document,
-                            custom_case_catalog=custom_catalog, profile_catalog=profile_catalog)
+                            custom_case_catalog=custom_catalog, profile_catalog=profile_catalog,
+                            generated_case_document=self.hub.content.generated_case_draft_api(user, 'list', {}) if str(body.get('caseId', '')).startswith('draft.case.') else {})
                         if path == "/api/run" else mqtt_service.run_mqtt_concurrent_query(
                             body, protocol_catalog_document=protocol_document, profile_catalog=profile_catalog))
             if path == "/api/mqtt/session/stop":

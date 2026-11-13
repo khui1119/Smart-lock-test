@@ -113,12 +113,12 @@ def extract_interfaces(source, text):
                 required_text = clean(cells[required_col]) if required_col is not None else ""
                 if required_text in {"—", "-", "无"}:
                     continue
-                desc_col = column("说明", "描述", "description")
+                desc_cols = [i for i, name in enumerate(headers) if name in ("说明", "描述", "description", "附加说明", "备注", "取值", "枚举值")]
                 value_type = clean(cells[type_col]).lower()
                 value_type = {"int": "integer", "long": "integer", "float": "number", "double": "number", "bool": "boolean"}.get(value_type, value_type)
                 details[side + "Parameters"].append({"scope": scope, "name": clean(cells[name_col]),
                     "type": value_type, "required": _bool_required(required_text),
-                    "description": cells[desc_col] if desc_col is not None else "", "source": src})
+                    "description": "；".join(dict.fromkeys(cells[i] for i in desc_cols if cells[i].strip())), "source": src})
 
     features, examples = [], []
     blocks = message_blocks(text)

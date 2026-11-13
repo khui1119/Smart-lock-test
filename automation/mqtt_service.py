@@ -16,7 +16,13 @@ LISTEN_SESSIONS_LOCK = threading.Lock()
 
 def run_mqtt_case_with_profile(request: dict[str, Any], *, protocol_catalog_document: dict[str, Any] | None = None,
                                custom_case_catalog: dict[str, Any] | None = None,
-                               profile_catalog: DeviceProfileCatalog | None = None) -> dict[str, Any]:
+                               profile_catalog: DeviceProfileCatalog | None = None,
+                               generated_case_document=None) -> dict[str, Any]:
+    if str(request.get('caseId', '')).startswith('draft.case.'):
+        from automation.imported_mqtt_execution import run_case
+        documents = _generated_context(protocol_catalog_document, generated_case_document, profile_catalog)
+        return run_case(request, *documents, execute=lambda body, message, topic:
+                        execute_mqtt_case(body, message, import_paho(), reply_topic=topic))
     return execute_mqtt_case_with_profile(request, run_mqtt_case,
                                           protocol_catalog_document=protocol_catalog_document,
                                           custom_case_catalog=custom_case_catalog, profile_catalog=profile_catalog)
@@ -46,10 +52,26 @@ def build_message(request: dict[str, Any]) -> protocol.MqttMessage:
     raise protocol.ProtocolError("消息方向必须是 command 或 event")
 
 
-def build_published_message(request: dict[str, Any], document=None) -> protocol.MqttMessage:
+def _generated_context(document=None, drafts=None, profiles=None):
+    from automation.protocol_catalog_service import local_api
+    from automation.generated_case_draft_service import local_api as draft_api
+    from automation.device_profiles import load_device_profile_catalog
+    if document is None:
+        document = local_api('list')
+    if drafts is None:
+        drafts = draft_api('list', protocol_document=document)
+    if profiles is None:
+        profiles = load_device_profile_catalog(strict=True)
+    return document, drafts, profiles
+
+
+def build_published_message(request: dict[str, Any], document=None, *, generated_case_document=None, profile_catalog=None) -> protocol.MqttMessage:
     """Offline preview of the same published operation; this does not authorize sending."""
     from automation.feature_execution import operation_for_case, materialize
     from automation.protocol_catalog_service import local_api
+    if str(request.get('caseId', '')).startswith('draft.case.'):
+        from automation.imported_mqtt_execution import prepare_case
+        return prepare_case(request, *_generated_context(document, generated_case_document, profile_catalog))[1]
     clean = {key: value for key, value in request.items() if key not in {"_publishedRequestTopic", "_publishedResponseTopic"}}
     if document is None:
         document = local_api("list")

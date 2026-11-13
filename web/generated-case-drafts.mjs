@@ -229,6 +229,7 @@ export function createGeneratedCaseDraftManager({ getTransport }) {
   async function mutate(panel, path, body, successMessage) {
     try {
       await request(path, { revision, ...body });
+      window.dispatchEvent(new CustomEvent("generated-cases-changed"));
       setStatus(panel, successMessage);
     } catch (error) {
       setStatus(panel, `操作失败：${error.message || error}`);
@@ -267,8 +268,8 @@ export function createGeneratedCaseDraftManager({ getTransport }) {
             if (JSON.stringify(edited) !== JSON.stringify(draftForSave(drafts.find((item) => item.caseId === card.dataset.caseId && (item.modelId || "") === card.dataset.modelId)))) {
               return setStatus(panel, "请先保存当前编辑，再审核草稿。");
             }
-            if (window.confirm(`审核通过“${drafts.find((item) => item.caseId === card.dataset.caseId && (item.modelId || "") === card.dataset.modelId)?.title || card.dataset.caseId}”？审核只记录人工确认，草稿仍不可执行。`)) {
-              mutate(panel, "/api/generated-case-drafts/review", { modelId: card.dataset.modelId, caseId: card.dataset.caseId }, "审核已记录；草稿仍不可执行。");
+            if (window.confirm(`审核通过“${drafts.find((item) => item.caseId === card.dataset.caseId && (item.modelId || "") === card.dataset.modelId)?.title || card.dataset.caseId}”？审核不会自动发送设备命令；完整的单条 MQTT 请求可在协议自动化页执行。`)) {
+              mutate(panel, "/api/generated-case-drafts/review", { modelId: card.dataset.modelId, caseId: card.dataset.caseId }, "审核已记录；完整的单条 MQTT 请求可在协议自动化页执行。");
             }
           } catch (error) {
             setStatus(panel, `JSON 无效：${error.message || error}`);

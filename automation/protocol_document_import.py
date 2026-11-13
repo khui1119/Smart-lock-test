@@ -341,9 +341,8 @@ def _extract_details(source: str, text: str, issues: list[dict[str, Any]]) -> di
             name = cells[name_col]
             if not name:
                 continue
-            description = cells[description_col]
-            if note_col is not None and note_col != description_col and cells[note_col]:
-                description = f"{description}；备注：{cells[note_col]}" if description else cells[note_col]
+            description = '；'.join(dict.fromkeys(cells[i] for i, header in enumerate(headers)
+                if re.search(r'说明|描述|含义|备注|取值|枚举值', header) and i < len(cells) and cells[i]))
             param = {"scope": scope, "name": name, "type": cells[type_col],
                      "required": _bool_required(cells[required_col]) if required_col is not None else None,
                      "description": description, "source": _line_source(source, row["line"])}

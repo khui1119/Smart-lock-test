@@ -52,9 +52,10 @@ def _leaves(value, prefix=()):
         yield prefix, value
 
 
-def expand_case_drafts(protocol, drafts, reviewed=(), builtin_presets=None, *, resolve_codes=True):
+def expand_case_drafts(protocol, drafts, reviewed=(), builtin_presets=None, *, resolve_codes=True, complete_only=False):
     """Add coverage and mutation drafts; learn only reviewed, unchanged-contract rules."""
     result = deepcopy(drafts)
+    gaps = []
     meta = protocol.get('metadata', {})
     features = meta.get('features', [])
     if not features:
@@ -218,11 +219,37 @@ def expand_case_drafts(protocol, drafts, reviewed=(), builtin_presets=None, *, r
             if len(paths) != 1:
                 continue
             path = paths[0]
+            if complete_only:
+                from automation.protocol_parameter_values import declared_values
+                values = declared_values(row)
+                success = base.get('expectedResponse')
+                if isinstance(success, dict) and success.get('code') is not None:
+                    for value in values:
+                        if _change(request, path, value) == request:
+                            continue
+                        add(feature, 'normal', _change(request, path, value),
+                            f'{name} 正常取值 {json.dumps(value, ensure_ascii=False)}',
+                            response={'code': success['code']}, status='success', path=(*path, str(value)),
+                            source=row.get('source'), fingerprint=fingerprint)
+                if values and row.get('type') in ('integer', 'string'):
+                    invalid_enum = max(values) + 1 if row['type'] == 'integer' else '__invalid_enum__'
+                    while invalid_enum in values:
+                        invalid_enum += '_'
+                    add(feature, 'negative', _change(request, path, invalid_enum), f'{name} 枚举外取值',
+                        requirements=['从协议确认非法枚举值的预期结果码'], path=path,
+                        source=row.get('source'), fingerprint=fingerprint)
             if row.get('required') is True:
                 add(feature, 'negative', _change(request, path, remove=True), f'缺少必填字段 {name}',
                     requirements=['从协议确认缺少此字段的错误码及前置条件'], path=path, source=row.get('source'), fingerprint=fingerprint)
             invalid = {'string': 123, 'integer': 'not-a-number', 'number': 'not-a-number', 'boolean': 'not-a-boolean', 'array': {}, 'object': []}
-            if row.get('type') in invalid:
+            sample = request
+            for key in path: sample = sample[key]
+            from automation.protocol_parameter_values import matches_type
+            if complete_only and row.get('type') in invalid and not matches_type(sample, row['type']):
+                gaps.append({'featureId': ident, 'title': feature.get('label', ident) + ' · ' + name,
+                             'reasons': ['参数表类型与成功请求示例不一致，未推断类型或边界异常']})
+                continue
+            if row.get('type') in invalid and (not complete_only or matches_type(sample, row['type'])):
                 add(feature, 'negative', _change(request, path, invalid[row['type']]), f'{name} 类型错误',
                     requirements=['从协议确认字段类型错误的预期结果码'], path=path, source=row.get('source'), fingerprint=fingerprint)
             desc = row.get('description', '')
@@ -232,9 +259,12 @@ def expand_case_drafts(protocol, drafts, reviewed=(), builtin_presets=None, *, r
                 high = int(bounds[3]) - (bounds[4] == ')')
                 if low <= high:
                     for value, label in ((low, '下边界'), (high, '上边界'), (low - 1, '低于下界'), (high + 1, '超过上界')):
+                        success = base.get('expectedResponse')
+                        valid = complete_only and low <= value <= high and isinstance(success, dict) and success.get('code') is not None
                         add(feature, 'boundary', _change(request, path, value), f'{name} {label}（{value}）',
-                            requirements=['核对边界场景的预期回复及数据条件'], path=(*path, label), source=row.get('source'), fingerprint=fingerprint)
-            elif row.get('type') == 'integer':
+                            response={'code': success['code']} if valid else None, status='success' if valid else 'unknown',
+                            requirements=[] if valid else ['核对边界场景的预期回复及数据条件'], path=(*path, label), source=row.get('source'), fingerprint=fingerprint)
+            elif row.get('type') == 'integer' and not complete_only:
                 for value in (-1, 0, 1):
                     add(feature, 'boundary', _change(request, path, value), f'{name} 数值边界候选（{value}）',
                         requirements=['文档未提取到明确范围，请确认该值是否合法及预期码'], path=(*path, value), source=row.get('source'), fingerprint=fingerprint)
@@ -259,5 +289,18 @@ def expand_case_drafts(protocol, drafts, reviewed=(), builtin_presets=None, *, r
                      generation={'kind': 'reference', 'source': old['caseId']})
         result.append(clone)
         counts['reference'] += 1
-    return result, {**counts, 'features': len(features), 'coveredFeatures': len({d.get('featureId') for d in result if d.get('featureId')}),
+    if complete_only:
+        complete = []
+        for candidate in result:
+            reasons = candidate.get('reviewRequirements') or []
+            if candidate.get('requiresSpecification') or reasons or candidate.get('expectedStatus') in (None, 'unknown') or candidate.get('request') is None or candidate.get('expectedResponse') is None:
+                gaps.append({'featureId': candidate.get('featureId'), 'title': candidate['title'],
+                             'reasons': reasons or ['缺少明确的请求、预期或执行条件']})
+            else:
+                complete.append(candidate)
+        result = complete
+        counts = {kind: sum((d.get('generation', {}).get('kind') or 'normal') == kind for d in result)
+                  for kind in ('normal', 'negative', 'boundary', 'coverage', 'reference')}
+        counts['learned'] = sum(bool(d.get('generation', {}).get('reviewedSource')) for d in result)
+    return result, {**counts, 'coverageGaps': gaps, 'features': len(features), 'coveredFeatures': len({d.get('featureId') for d in result if d.get('featureId')}),
                     'total': len(result), 'needsSpecification': sum(bool(d.get('requiresSpecification')) for d in result)}
