@@ -42,7 +42,7 @@ from automation.mqtt_service import (
     build_message,
     import_paho,
     poll_listen_session,
-    run_mqtt_case_with_profile,
+    run_mqtt_case_with_profile as service_run_mqtt_case_with_profile,
     run_mqtt_concurrent_query,
     run_mqtt_listen,
     start_listen_session,
@@ -121,6 +121,8 @@ def run_mqtt_case(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def run_mqtt_case_with_profile(request: dict[str, Any]) -> dict[str, Any]:
+    if str(request.get('caseId', '')).startswith('draft.case.'):
+        return service_run_mqtt_case_with_profile(request)
     return execute_mqtt_case_with_profile(request, run_mqtt_case)
 
 

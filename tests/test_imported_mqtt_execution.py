@@ -114,3 +114,24 @@ def test_service_uses_injected_account_documents_without_reading_local_data(monk
     assert result['generatedVerdict']['passed']
     message = mqtt_service.build_published_message(request, document, generated_case_document=drafts, profile_catalog=profiles)
     assert message.payload['cmd'] == 'read'
+
+
+def test_local_runner_routes_imported_cases_through_reviewed_executor(monkeypatch):
+    import mqtt_visual_runner
+    from automation import mqtt_service
+    request, document, drafts, profiles = context()
+    request['modelId'] = drafts['drafts'][0]['modelId'] = 'VF105'
+    document['catalog']['bindings'][0]['modelId'] = 'VF105'
+    monkeypatch.setattr(mqtt_service, '_generated_context', lambda *a: (document, drafts, profiles))
+    monkeypatch.setattr(mqtt_service, 'import_paho', lambda: None)
+    sent = []
+    def execute(body, message, mqtt, **kwargs):
+        sent.append(message)
+        return {'primaryReply': {'payload': {'code': '000000'}}}
+    monkeypatch.setattr(mqtt_service, 'execute_mqtt_case', execute)
+    result = mqtt_visual_runner.run_mqtt_case_with_profile(request)
+    assert result['generatedVerdict']['passed'] and len(sent) == 1
+    drafts['drafts'][0].pop('review')
+    with pytest.raises(ValueError):
+        mqtt_visual_runner.run_mqtt_case_with_profile(request)
+    assert len(sent) == 1
