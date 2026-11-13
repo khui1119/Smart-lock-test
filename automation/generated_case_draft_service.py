@@ -39,7 +39,8 @@ def _copy(value: Any) -> Any:
 def _draft(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise CatalogError("用例草稿必须是对象")
-    draft = _copy(value)
+    from automation.case_runtime_fields import runtime_template
+    draft = runtime_template(_copy(value))
     if 'reviewRequirements' in draft and (not isinstance(draft['reviewRequirements'], list)
             or any(not isinstance(item, str) or not item.strip() for item in draft['reviewRequirements'])):
         raise CatalogError('待补充项必须是文字列表')
@@ -183,7 +184,7 @@ def _validate_local_model(model_id: str) -> None:
         raise CatalogError("型号必须是已发布型号")
 
 
-def _validate_review(draft: dict[str, Any], protocol_document: dict[str, Any] | None, profiles=None) -> None:
+def _validate_review(draft: dict[str, Any], protocol_document: dict[str, Any] | None, profiles=None, *, catalog=None) -> None:
     if protocol_document is None:
         raise CatalogError("审核时必须校验已发布协议版本")
     if draft.get('requiresSpecification') or draft.get('reviewRequirements'):
@@ -195,7 +196,7 @@ def _validate_review(draft: dict[str, Any], protocol_document: dict[str, Any] | 
         validate_links(draft, protocol_document, profiles)
         return
     try:
-        protocol = ProtocolCatalog.from_dict(protocol_document.get("catalog"))
+        protocol = catalog or ProtocolCatalog.from_dict(protocol_document.get("catalog"))
     except (AttributeError, TypeError) as exc:
         raise CatalogError("协议目录无效，不能审核") from exc
     if not any(
@@ -232,10 +233,11 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, prot
             if not is_deleted(protocol_document or {}, draft["modelId"], "case", draft["transport"], draft["caseId"])
             and not is_deleted(protocol_document or {}, draft["modelId"], "case", draft["transport"], draft.get("sourceCaseId"))]
         checks = []
+        parsed_catalog = ProtocolCatalog.from_dict(protocol_document['catalog']) if protocol_document else None
         for draft in visible:
             reason = ''
             try:
-                _validate_review(draft, protocol_document, profiles)
+                _validate_review(draft, protocol_document, profiles, catalog=parsed_catalog)
             except CatalogError as exc:
                 reason = str(exc)
             checks.append({'caseId': draft['caseId'], 'modelId': draft['modelId'], 'ready': not reason, 'reason': reason})
@@ -252,6 +254,7 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, prot
             protocol_document, document,
             model_id=str(body.get("modelId") or ""), case_id=str(body.get("caseId") or ""),
             mock_reply=body.get("mockReply"),
+            runtime_context=body.get('runtimeContext'),
         )
     if action == "delete":
         raise CatalogError("请通过回收站删除用例，原永久删除接口已停用")

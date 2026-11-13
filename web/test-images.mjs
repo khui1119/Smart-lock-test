@@ -52,7 +52,12 @@ export function materializeImagePreset(preset, snapshot) {
 export function createTestImages(root) {
   const images = new Map(); let pending = false;
   const node = (tag, text) => { const el = document.createElement(tag); if (text != null) el.textContent = text; return el; };
-  root.append(node('h2', '测试图片'), node('p', '可一次选择多张图片，执行用例时自动填入。刷新页面后需重新上传。'));
+  const summary = node('summary'); summary.className = 'mqtt-upgrade-summary';
+  const heading = node('div'), kicker = node('span', 'TEST IMAGES'); kicker.className = 'section-kicker';
+  heading.append(kicker, node('h2', '测试图片'), node('p', '执行图片用例时展开，可一次选择多张图片。'));
+  const count = node('span', '0 张图片'); count.className = 'resource-count';
+  summary.append(heading, count);
+  const body = node('div'); body.className = 'test-image-body'; root.append(summary, body); root = body;
   const controls = node('div'); controls.className = 'test-image-controls'; root.append(controls);
   const fileLabel = node('label', '上传图片（JPG / PNG / WebP，单张最多 10 MB）');
   const file = node('input'); file.type = 'file'; file.accept = 'image/jpeg,image/png,image/webp'; file.multiple = true; fileLabel.append(file);
@@ -65,6 +70,7 @@ export function createTestImages(root) {
   const hint = node('p', '多图模式按下方顺序填入一条请求中的多个图片位置；用例需包含相应数量的图片字段。'); hint.className = 'test-image-hint'; root.append(hint);
   const status = node('output'); status.setAttribute('role', 'status'); root.append(status);
   const render = () => {
+    count.textContent = `${images.size} 张图片`;
     const selected = select.value;
     select.replaceChildren(Object.assign(node('option', '请选择默认图片'), { value: '' }));
     for (const name of images.keys()) select.append(Object.assign(node('option', name), { value: name }));

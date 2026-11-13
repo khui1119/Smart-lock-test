@@ -3946,3 +3946,25 @@ pre {
 .protocol-function-category > summary:focus-visible { outline: 2px solid var(--accent, #2563eb); outline-offset: 2px; }
 
 .protocol-function-card pre { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; }
+
+/* Shared management form rules: aligned cards, scoped controls, wrapping notes. */
+.mqtt-test-resources > .test-image-panel { padding: 0; }
+.mqtt-test-resources > details > summary { box-sizing: border-box; min-height: 100px; display: flex; align-items: center; gap: 12px; }
+.mqtt-test-resources > details > summary > div { flex: 1; min-width: 0; }
+.mqtt-test-resources > details > summary h2 { margin: 0 0 4px; font-size: 18px; }
+.mqtt-test-resources > details > summary p { margin: 0; font-size: 12px; line-height: 1.5; }
+.test-image-body { padding: 16px; border-top: 1px solid var(--line); }
+.mqtt-test-resources .firmware-columns { gap: 16px; }
+.mqtt-test-resources .firmware-column { padding: 0; border: 0; grid-template-columns: minmax(0, 1.45fr) minmax(0, .85fr); }
+.mqtt-test-resources .firmware-column label { min-width: 0; }
+.mqtt-test-resources .upgrade-heading { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, .85fr); align-items: end; gap: 10px; margin: 0 0 18px; }
+.mqtt-test-resources .upgrade-heading label { width: auto; min-width: 0; }
+.case-batch-review { margin: 12px 20px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: #f8fafc; }
+.case-batch-review p { margin: 0; line-height: 1.6; overflow-wrap: anywhere; }
+.generated-case-simple-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.generated-case-simple-fields label { display: grid; gap: 6px; min-width: 0; }
+.case-editor-runtime-note { grid-column: 1 / -1; margin: 0; padding: 10px 12px; border-radius: 8px; background: #f1f5f9; color: var(--muted); line-height: 1.6; }
+#generatedCaseAdvanced { margin-top: 16px; }
+#generatedCaseAdvanced summary { padding: 10px 0; cursor: pointer; }
+#generatedCaseSimpleFields[hidden] { display: none; }
+@media(max-width:700px) { .generated-case-simple-fields { grid-template-columns: 1fr; } .mqtt-test-resources .firmware-column, .mqtt-test-resources .upgrade-heading { grid-template-columns: 1fr; } }

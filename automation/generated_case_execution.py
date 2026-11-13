@@ -48,6 +48,7 @@ def simulate_generated_case(
     model_id: str,
     case_id: str,
     mock_reply: Any,
+    runtime_context: dict | None = None,
 ) -> dict[str, Any]:
     """Compare explicit expected codes with mock replies; never contacts devices."""
     snapshot = {"modelId": model_id, "caseId": case_id}
@@ -124,7 +125,11 @@ def simulate_generated_case(
 
     comparisons = []
     for index, step in enumerate(steps):
-        request = step.get("request")
+        from automation.case_runtime_fields import resolve_runtime_request
+        try:
+            request = resolve_runtime_request(step.get('request'), runtime_context)
+        except ValueError as exc:
+            return _blocked(str(exc), snapshot)
         command = request.get("cmd") if isinstance(request, dict) else None
         if command in _FORBIDDEN_COMMANDS:
             return _blocked(f"危险指令 {command} 禁止执行或模拟", snapshot)

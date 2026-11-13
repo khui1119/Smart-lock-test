@@ -55,17 +55,17 @@ def test_import_review_bind_and_simulate_without_device_io():
     assert all(d.get('requiresSpecification') for d in generated['drafts'][1:])
     mock = {"code": "000000"}
     assert case_operation(cases, "simulate", {
-        "modelId": "002", "caseId": case_id, "mockReply": mock,
+        "modelId": "002", "caseId": case_id, "mockReply": mock, "runtimeContext": {"uuid": "offline-test-device"},
     }, protocol_document=protocol)[1]["status"] == "blocked"
     cases, _ = case_operation(cases, "review", {"revision": 1, "caseId": case_id, "modelId": "002"},
                               protocol_document=protocol, reviewer="offline-test")
     result = case_operation(cases, "simulate", {
-        "modelId": "002", "caseId": case_id, "mockReply": mock,
+        "modelId": "002", "caseId": case_id, "mockReply": mock, "runtimeContext": {"uuid": "offline-test-device"},
     }, protocol_document=protocol)[1]
     assert result["status"] == "passed"
     assert result["sent"] is False
     assert case_operation(cases, "simulate", {
-        "modelId": "002", "caseId": case_id, "mockReply": {"code": "200000"},
+        "modelId": "002", "caseId": case_id, "mockReply": {"code": "200000"}, "runtimeContext": {"uuid": "offline-test-device"},
     }, protocol_document=protocol)[1]["status"] == "failed"
     assert case_operation(cases, "simulate", {
         "modelId": "001", "caseId": case_id, "mockReply": mock,

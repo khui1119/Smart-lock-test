@@ -134,7 +134,7 @@ let featureVersionsFixture = [];
 let lastPreviewBody = null;
 const featureActions = [];
 globalThis.fetch = async (url, options = {}) => {
-  if (String(url).includes("device-profiles")) { counts.profiles += 1; return { ok: true, json: async () => profilePayload }; }
+  if (String(url).includes("device-profiles")) { counts.profiles += 1; return { ok: true, clone() { return this; }, json: async () => profilePayload }; }
   if (String(url).includes("feature-definition")) {
     const body = JSON.parse(options.body);
     const pending = catalogPayload.drafts.find((draft) => draft.fields?.featureEditIds?.includes(body.featureId)
@@ -144,12 +144,12 @@ globalThis.fetch = async (url, options = {}) => {
       : { bleRequest: { operations: [{ caseId: "read-status", command: 1, dataHex: "0100" }] },
         bleResponse: { operations: [{ caseId: "read-status", expected: { responseCommand: 1, expectedStatus: "0x03", expectedDataHex: "AABB" } }] },
         resultCodes: {}, supportStatus: "supported" });
-    return { ok: true, json: async () => ({ ok: true, revision: catalogPayload.revision, isPending: Boolean(pending), sourceLabel: "当前已发布协议定义", definition, originalDefinition: definition, draftId: pending?.draftId || "", featureVersions: featureVersionsFixture }) };
+    return { ok: true, clone() { return this; }, json: async () => ({ ok: true, revision: catalogPayload.revision, isPending: Boolean(pending), sourceLabel: "当前已发布协议定义", definition, originalDefinition: definition, draftId: pending?.draftId || "", featureVersions: featureVersionsFixture }) };
   }
   if (String(url).includes("preview-ble-frames")) {
     const body = JSON.parse(options.body);
     lastPreviewBody = body;
-    return { ok: true, json: async () => ({ ok: true, requestFrame: { hex: body.request ? "AA01" : "", pending: body.request ? [] : ["request"] }, responseFrame: { hex: "", pending: ["expectedResponse"] } }) };
+    return { ok: true, clone() { return this; }, json: async () => ({ ok: true, requestFrame: { hex: body.request ? "AA01" : "", pending: body.request ? [] : ["request"] }, responseFrame: { hex: "", pending: ["expectedResponse"] } }) };
   }
   if (["validate-feature", "confirm-feature", "publish-feature", "rollback-feature"].some((action) => String(url).endsWith(`/${action}`))) {
     const action = String(url).split("/").at(-1); const body = JSON.parse(options.body); featureActions.push({ action, body });
@@ -158,7 +158,7 @@ globalThis.fetch = async (url, options = {}) => {
       catalogPayload.revision += 1;
       featureVersionsFixture = [{ revisionId: "previous-release", label: "旧版本" }];
     }
-    return { ok: true, json: async () => ({ ok: true, revision: catalogPayload.revision,
+    return { ok: true, clone() { return this; }, json: async () => ({ ok: true, revision: catalogPayload.revision,
       ...(action === "validate-feature" ? { issues: [] } : {}), ...(action === "confirm-feature" ? { confirmationId: "confirmation-token" } : {}) }) };
   }
   if (String(url).includes("save-feature-draft")) {
@@ -177,9 +177,9 @@ globalThis.fetch = async (url, options = {}) => {
       sourceReference: "feature-edit:test", fields: { transport: body.transport, featureEditBase: base,
         featureEditIds: [body.featureId], featureDefinitions: { [body.featureId]: body.definition } } });
     catalogPayload.revision += 1;
-    return { ok: true, json: async () => ({ revision: catalogPayload.revision, catalog: catalogPayload, builtins: catalogPayload.builtins, draftId: "feature-edit-draft" }) };
+    return { ok: true, clone() { return this; }, json: async () => ({ revision: catalogPayload.revision, catalog: catalogPayload, builtins: catalogPayload.builtins, draftId: "feature-edit-draft" }) };
   }
-  if (String(url).includes("protocol-catalog")) { counts.protocols += 1; return { ok: true, json: async () => ({ revision: catalogPayload.revision, catalog: catalogPayload, builtins: catalogPayload.builtins, builtinChoices: catalogPayload.builtinChoices }) }; }
+  if (String(url).includes("protocol-catalog")) { counts.protocols += 1; return { ok: true, clone() { return this; }, json: async () => ({ revision: catalogPayload.revision, catalog: catalogPayload, builtins: catalogPayload.builtins, builtinChoices: catalogPayload.builtinChoices }) }; }
   throw new Error(`Unexpected fetch ${url}`);
 };
 
@@ -607,17 +607,17 @@ globalThis.fetch = async (url, options = {}) => {
   if (options.method === "POST" && path.includes("/api/device-profiles/")) {
     const { draft } = JSON.parse(options.body);
     profileWrites.push({ path, draft });
-    if (path.endsWith("/preview")) return { ok: true, json: async () => ({ effectiveCapabilities: {} }) };
+    if (path.endsWith("/preview")) return { ok: true, clone() { return this; }, json: async () => ({ effectiveCapabilities: {} }) };
     profilePayload.profiles = profilePayload.profiles.filter((profile) => profile.modelId !== draft.modelId);
     profilePayload.profiles.push({ ...draft, lifecycleStatus: path.endsWith("/publish") ? "published" : "draft", profileVersion: "1", capabilities: {} });
-    return { ok: true, json: async () => ({ ok: true }) };
+    return { ok: true, clone() { return this; }, json: async () => ({ ok: true }) };
   }
   if (options.method === "POST" && path.includes("/api/protocol-catalog/")) {
     const body = JSON.parse(options.body);
     protocolWrites.push({ path, body });
     if (failBleBinding && body.transport === "ble") throw new Error("simulated BLE binding failure");
     catalogPayload.bindings.push({ ...body });
-    return { ok: true, json: async () => ({ revision: ++catalogPayload.revision, catalog: catalogPayload }) };
+    return { ok: true, clone() { return this; }, json: async () => ({ revision: ++catalogPayload.revision, catalog: catalogPayload }) };
   }
   return normalFetch(url, options);
 };

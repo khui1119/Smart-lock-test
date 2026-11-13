@@ -1,3 +1,4 @@
+import { catalogFetch } from "./catalog-fetch.mjs";
 import { renderProtocolReviewForms, describeReviewIssue, focusReviewField } from "./protocol-review-editor.mjs";
 import { recycleButton } from "./catalog-recycle.mjs";
 import { modelProtocolRows, isPublishedProfile, protocolTargetForProfile, effectiveProtocolTypes } from "./model-protocol-domain.mjs";
@@ -36,7 +37,7 @@ function apiError(payload, response) {
 }
 
 async function request(path, body) {
-  const response = await fetch(path, body === undefined ? {} : {
+  const response = body === undefined ? await catalogFetch(path) : await fetch(path, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
   const payload = await response.json().catch(() => ({}));

@@ -1,3 +1,4 @@
+import { catalogFetch } from "./catalog-fetch.mjs";
 import { isCaseHidden } from "./case-ownership.mjs";
 import { isRecycled, recycleButton } from "./catalog-recycle.mjs";
 import { effectiveProtocolTypes } from "./model-protocol-domain.mjs";
@@ -482,7 +483,7 @@ async function saveProtocolLinkDraft(editor) {
       delete draft.reviewRequired;
       delete draft.blockedReason;
     }
-    const current = await fetch("/api/generated-case-drafts").then(jsonResponse);
+    const current = await catalogFetch("/api/generated-case-drafts").then(jsonResponse);
     const result = await fetch("/api/generated-case-drafts/save", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ revision: current.revision, draft }) }).then(jsonResponse);
     const saved = (result.drafts || []).find((item) => item.caseId === draft.caseId && item.modelId === editor.state.modelId) || draft;
@@ -505,7 +506,7 @@ async function reviewProtocolLinkDraft(editor) {
   try {
     captureLinkStepEditors(editor);
     if (stableJson(editor.state.steps) !== stableJson(draft.workflowSteps || [])) throw new Error("参数已修改，请保存草稿后再审核");
-    const current = await fetch("/api/generated-case-drafts").then(jsonResponse);
+    const current = await catalogFetch("/api/generated-case-drafts").then(jsonResponse);
     const result = await fetch("/api/generated-case-drafts/review", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ revision: current.revision, modelId: editor.state.modelId, caseId: draft.caseId }) }).then(jsonResponse);
     editor.state.draft = (result.drafts || []).find((item) => item.caseId === draft.caseId && item.modelId === editor.state.modelId) || { ...draft, review: { status: "confirmed" } };
@@ -532,6 +533,17 @@ async function simulateProtocolLinkDraft(editor) {
   } catch (error) { status.textContent = `离线模拟失败：${error.message || error}`; }
 }
 
+function fillGeneratedSimpleFields(draft) {
+  const simple = draft.caseType === 'single';
+  byId('generatedCaseSimpleFields').hidden = !simple;
+  byId('generatedCaseAdvanced').open = !simple;
+  byId('generatedCaseName').required = simple;
+  byId('generatedCaseName').value = draft.title || '';
+  byId('generatedCaseExpectedStatus').value = ['success','failure'].includes(draft.expectedStatus) ? draft.expectedStatus : 'unknown';
+  byId('generatedCaseRequest').value = JSON.stringify(draft.request ?? null, null, 2);
+  byId('generatedCaseResponse').value = JSON.stringify(draft.expectedResponse ?? null, null, 2);
+}
+
 function openGeneratedDraftEditor(draft) {
   if (!draft || typeof draft !== "object") return;
   selectedGeneratedDraft = draft;
@@ -540,13 +552,15 @@ function openGeneratedDraftEditor(draft) {
   byId("generatedCaseRawJson").textContent = JSON.stringify(draft, null, 2);
   const { review, reviewRequired, blockedReason, ...editable } = draft;
   byId("generatedCaseEditableJson").value = JSON.stringify(editable, null, 2);
+  fillGeneratedSimpleFields(editable);
   byId('generatedCaseRequirements').textContent = (draft.reviewRequirements || []).join('；') || '未发现待补充项，可在列表批量审核。';
   byId('generatedCaseRequirementsResolved').checked = false;
   byId('generatedCaseRequirementsResolved').parentElement.hidden = !draft.requiresSpecification && !draft.reviewRequirements?.length;
   byId("generatedCaseEditorStatus").textContent = review?.status === "confirmed"
     ? "已审核草稿；保存修改会撤销审核。草稿仍不可执行。" : "可编辑草稿字段；保存后仍不可执行。";
   byId("generatedCaseEditorDialog").showModal();
-  mountProtocolLinkEditor(byId("generatedCaseEditorDialog"), { draft, title: draft.title || draft.caseId });
+  byId('generatedCaseEditorDialog').querySelector('[data-case-protocol-link-editor]')?.remove();
+  if (draft.protocolLink || draft.protocolLinks) mountProtocolLinkEditor(byId("generatedCaseEditorDialog"), { draft, title: draft.title || draft.caseId });
 }
 
 function openEditor(item) {
@@ -581,35 +595,8 @@ function openEditor(item) {
   }
   const dialog = byId(selectedTransport === "ble" ? "bleCustomCaseDialog" : "mqttCustomCaseDialog");
   if (item.kind === "generated") {
-    if (! ["mqtt", "ble"].includes(selectedTransport)) {
-      openGeneratedDraftEditor(item.raw);
-      return;
-    }
-    const modelField = dialog.querySelector("[data-generated-model-select]");
-    if (modelField && modelId !== "__unassigned__") modelField.value = modelId;
-    dialog.querySelector("[data-generated-case-draft-panel]").open = true;
-    mountProtocolLinkEditor(dialog, { draft: item.raw, title: item.title });
-    dialog.showModal();
-    const onDraftsLoaded = (event) => {
-      if (event.detail?.transport !== selectedTransport) return;
-      window.removeEventListener("platform-generated-case-drafts-loaded", onDraftsLoaded);
-      if (event.detail.error) {
-        byId("caseManagementStatus").textContent = `协议草稿加载失败：${event.detail.error}`;
-        return;
-      }
-      const panel = dialog.querySelector(`[data-generated-case-draft-panel="${selectedTransport}"]`);
-      const card = [...(panel?.querySelectorAll("[data-case-id]") || [])]
-        .find((candidate) => candidate.dataset.caseId === item.id && candidate.dataset.modelId === (modelId === "__unassigned__" ? "" : modelId));
-      if (card) {
-        card.scrollIntoView?.({ block: "center" });
-        card.querySelector("button, textarea, input, select")?.focus();
-        byId("caseManagementStatus").textContent = `已定位到${selectedTransport.toUpperCase()}协议草稿：${item.title}；草稿仍须审核且不可执行。`;
-      } else {
-        byId("caseManagementStatus").textContent = `未找到协议草稿 ${item.id}。`;
-      }
-    };
-    window.addEventListener("platform-generated-case-drafts-loaded", onDraftsLoaded);
-    window.dispatchEvent(new CustomEvent("platform-generated-case-drafts-load", { detail: { transport: selectedTransport } }));
+    openGeneratedDraftEditor(item.raw);
+    return;
   }
   if (item.kind === "custom") {
     window.dispatchEvent(new CustomEvent("platform-case-management-edit", {
@@ -823,7 +810,10 @@ async function load() {
   const status = byId("caseManagementStatus");
   status.textContent = `正在加载 ${selected.toUpperCase()} 用例…`;
   try {
-    const profilePayload = await fetch("/api/device-profiles").then(jsonResponse);
+    const [profilePayload, catalogPayload] = await Promise.all([
+      catalogFetch("/api/device-profiles").then(jsonResponse),
+      catalogFetch("/api/protocol-catalog").then(jsonResponse),
+    ]);
     if (version !== loadVersion) return;
     profiles = (profilePayload.profiles || []).filter((profile) => profile.lifecycleStatus === "published");
     for (const name of ["mqtt", "ble"]) {
@@ -832,7 +822,6 @@ async function load() {
       field.replaceChildren(new Option("请选择已发布型号", ""), ...profiles.map((profile) => new Option(`${profile.displayName || profile.modelId} · ${profile.modelId}`, profile.modelId)));
       if ([...field.options].some((option) => option.value === old)) field.value = old;
     }
-    const catalogPayload = await fetch("/api/protocol-catalog").then(jsonResponse).catch(() => ({ builtins: [], catalog: { drafts: [], published: [], protocolTypes: [] } }));
     protocolCatalog = catalogPayload;
     protocolLabels = { mqtt: "MQTT", ble: "BLE" };
     const configuredTypes = catalogPayload.catalog?.protocolTypes || [];
@@ -864,7 +853,7 @@ async function load() {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ protocol: selected }),
       }).then(jsonResponse) : Promise.resolve({ catalog: { cases: [] } }),
-      fetch("/api/generated-case-drafts").then(jsonResponse),
+      catalogFetch("/api/generated-case-drafts").then(jsonResponse),
       fetch("/api/builtin-case-overrides").then(jsonResponse),
     ]);
     if (version !== loadVersion) return;
@@ -937,9 +926,9 @@ byId("caseManagementGenerate").addEventListener("click", async () => {
     const reference = JSON.parse(byId("caseManagementGenerateProtocol").value || "null");
     if (!reference) throw new Error("请选择此型号已绑定的协议版本");
     const [profilePayload, catalogPayload, draftsPayload] = await Promise.all([
-      fetch("/api/device-profiles").then(jsonResponse),
-      fetch("/api/protocol-catalog").then(jsonResponse),
-      fetch("/api/generated-case-drafts").then(jsonResponse),
+      catalogFetch("/api/device-profiles").then(jsonResponse),
+      catalogFetch("/api/protocol-catalog").then(jsonResponse),
+      catalogFetch("/api/generated-case-drafts").then(jsonResponse),
     ]);
     const profile = (profilePayload.profiles || []).find((item) => item.modelId === targetModelId && item.lifecycleStatus === "published");
     const catalog = catalogPayload.catalog || {};
@@ -1034,6 +1023,22 @@ byId("builtinCaseForm").addEventListener("submit", async (event) => {
   syncBuiltinSave(editor);
 });
 byId("generatedCaseEditorClose").addEventListener("click", () => byId("generatedCaseEditorDialog").close());
+for (const id of ['generatedCaseName','generatedCaseExpectedStatus','generatedCaseRequest','generatedCaseResponse']) {
+  byId(id).addEventListener('input', () => {
+    try {
+      const draft = JSON.parse(byId('generatedCaseEditableJson').value);
+      draft.title = byId('generatedCaseName').value;
+      draft.expectedStatus = byId('generatedCaseExpectedStatus').value;
+      draft.request = JSON.parse(byId('generatedCaseRequest').value);
+      draft.expectedResponse = JSON.parse(byId('generatedCaseResponse').value);
+      byId('generatedCaseEditableJson').value = JSON.stringify(draft, null, 2);
+      byId('generatedCaseEditorStatus').textContent = '';
+    } catch { byId('generatedCaseEditorStatus').textContent = '发送内容或预期回复的 JSON 格式尚未完整。'; }
+  });
+}
+byId('generatedCaseEditableJson').addEventListener('input', () => {
+  try { const wasOpen = byId('generatedCaseAdvanced').open; fillGeneratedSimpleFields(JSON.parse(byId('generatedCaseEditableJson').value)); byId('generatedCaseAdvanced').open = wasOpen; } catch { /* Keep partial JSON while typing. */ }
+});
 byId("generatedCaseEditorCancel").addEventListener("click", () => byId("generatedCaseEditorDialog").close());
 byId("generatedCaseEditorForm").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -1043,6 +1048,12 @@ byId("generatedCaseEditorForm").addEventListener("submit", async (event) => {
   button.disabled = true;
   try {
     const draft = JSON.parse(byId("generatedCaseEditableJson").value);
+    if (draft.caseType === 'single') {
+      draft.title = byId('generatedCaseName').value.trim();
+      draft.expectedStatus = byId('generatedCaseExpectedStatus').value;
+      draft.request = JSON.parse(byId('generatedCaseRequest').value);
+      draft.expectedResponse = JSON.parse(byId('generatedCaseResponse').value);
+    }
     if (!draft || Array.isArray(draft) || typeof draft !== "object") throw new Error("草稿必须是 JSON 对象");
     for (const key of GENERATED_DRAFT_IDENTITY) {
       if (stableJson(draft[key]) !== stableJson(selectedGeneratedDraft[key])) throw new Error(`不可修改草稿身份字段：${key}`);
@@ -1052,7 +1063,7 @@ byId("generatedCaseEditorForm").addEventListener("submit", async (event) => {
     draft.executable = false;
     draft.passOnReceipt = false;
     if (byId('generatedCaseRequirementsResolved').checked) { draft.reviewRequirements = []; draft.requiresSpecification = false; }
-    const current = await fetch("/api/generated-case-drafts").then(jsonResponse);
+    const current = await catalogFetch("/api/generated-case-drafts").then(jsonResponse);
     const latest = (current.drafts || []).find((item) => item.caseId === selectedGeneratedDraft.caseId
       && item.modelId === selectedGeneratedDraft.modelId);
     if (!latest || stableJson(draftContent(latest)) !== stableJson(draftContent(selectedGeneratedDraft))) {
@@ -1067,6 +1078,7 @@ byId("generatedCaseEditorForm").addEventListener("submit", async (event) => {
     byId("generatedCaseRawJson").textContent = JSON.stringify(persisted, null, 2);
     const { review, ...editable } = persisted;
     byId("generatedCaseEditableJson").value = JSON.stringify(editable, null, 2);
+    fillGeneratedSimpleFields(editable);
     status.textContent = "草稿已保存；审核状态已撤销，仍不可执行。";
     await load();
   } catch (error) {

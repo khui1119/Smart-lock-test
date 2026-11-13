@@ -44,3 +44,12 @@ Work on the Windows 10 MQTT and BLE protocol automation suite in this repository
 - Preserve public names used by `mqtt_visual_runner.py` and the current tests.
 - Keep device-specific UUIDs, broker endpoints, credentials, timeouts, and serial numbers configurable.
 - Include the sent topic/frame, expected response, actual response, elapsed time, and actionable error detail in reports.
+
+
+## UI delivery checks
+
+- Use existing cards and form patterns. Do not expose complete internal JSON as the default editor when named business fields suffice; advanced data starts collapsed.
+- Related cards share header height, heading typography, padding and collapse controls. Repeated field rows use one grid, consistent column widths and no inherited first/last child indent differences.
+- Put explanatory text and status summaries inside aligned containers with 12–16px padding, consistent page margins, line height and wrapping. Checkbox controls must have explicit 18–20px dimensions.
+- Verify the actual page at desktop and narrow widths before delivery: no horizontal overflow, equal collapsed header heights, aligned repeated inputs, keyboard focus and readable loading/error states. Inspect the expanded state too.
+- Measure affected queries before and after performance changes. Coalesce concurrent identical reads; never cache authorization or execution eligibility across edits without revision invalidation.

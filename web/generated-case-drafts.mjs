@@ -1,3 +1,4 @@
+import { catalogFetch } from "./catalog-fetch.mjs";
 import { recycleItem } from "./catalog-recycle.mjs";
 const byData = (root, name) => root.querySelector(`[data-${name}]`);
 const pretty = (value) => JSON.stringify(value, null, 2);
@@ -202,11 +203,11 @@ export function createGeneratedCaseDraftManager({ getTransport }) {
     if (!panel) return;
     try {
       const [catalog, profiles, result] = await Promise.all([
-        fetch("/api/protocol-catalog").then(async (response) => {
+        catalogFetch("/api/protocol-catalog").then(async (response) => {
           if (!response.ok) throw new Error(`HTTP ${response.status}`);
           return response.json();
         }),
-        fetch("/api/device-profiles").then(async (response) => {
+        catalogFetch("/api/device-profiles").then(async (response) => {
           if (!response.ok) throw new Error(`型号目录 HTTP ${response.status}`);
           return response.json();
         }),
@@ -286,7 +287,7 @@ export function createGeneratedCaseDraftManager({ getTransport }) {
             const mockReply = JSON.parse(card.querySelector("[data-generated-mock-reply]").value);
             fetch("/api/generated-case-drafts/simulate", {
               method: "POST", headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ modelId, caseId: card.dataset.caseId, mockReply }),
+              body: JSON.stringify({ modelId, caseId: card.dataset.caseId, mockReply, runtimeContext: {uuid:document.getElementById('uuid')?.value} }),
             }).then(async (response) => {
               const result = await response.json();
               if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);

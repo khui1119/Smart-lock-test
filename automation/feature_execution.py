@@ -7,8 +7,8 @@ from automation.protocol_catalog import CatalogError, ProtocolCatalog
 from automation.feature_revisions import active_release
 
 
-def changed_operations(document, model_id, transport):
-    catalog = ProtocolCatalog.from_dict(document["catalog"])
+def changed_operations(document, model_id, transport, *, catalog=None):
+    catalog = catalog or ProtocolCatalog.from_dict(document["catalog"])
     deleted = {operation_id for row in catalog.recycle_bin if row["modelId"] == model_id
                and row.get("transport") == transport and row["kind"] == "feature"
                for operation_id in row.get("operationIds", [])}
@@ -23,8 +23,8 @@ def _blocked_operation_ids(release):
     return release.get("contentChangedIds", [])
 
 
-def published_capabilities(document, model_id, transport):
-    catalog = ProtocolCatalog.from_dict(document["catalog"])
+def published_capabilities(document, model_id, transport, *, catalog=None):
+    catalog = catalog or ProtocolCatalog.from_dict(document["catalog"])
     return {selected["featureId"]: active_release(catalog, selected["base"], selected["featureId"])["definition"]["supportStatus"]
             for selected in catalog.feature_selections
             if selected["base"].get("modelId") == model_id and selected["base"].get("transport") == transport
@@ -64,8 +64,8 @@ def require_builtin_review(document, model_id, transport, case_id):
         raise CatalogError("协议收发已更新；该用例及关联回查/清理需重新审核，未发送。请在用例管理关联新操作后离线模拟")
 
 
-def operation_for_case(document, model_id, transport, case_id):
-    catalog = ProtocolCatalog.from_dict(document["catalog"])
+def operation_for_case(document, model_id, transport, case_id, *, catalog=None):
+    catalog = catalog or ProtocolCatalog.from_dict(document["catalog"])
     for selected in catalog.feature_selections:
         base = selected["base"]
         if base.get("modelId") != model_id or base.get("transport") != transport or base.get("kind") != "builtin":
@@ -171,11 +171,14 @@ def decorate_cases(document, model_id, transport, presets, cases):
     from automation.catalog_recycle import is_deleted
     cases = [case for case in cases if not is_deleted(document, model_id, "case", transport, case["id"])]
     presets = {key: value for key, value in presets.items() if not is_deleted(document, model_id, "case", transport, key)}
-    capabilities = published_capabilities(document, model_id, transport)
+    catalog = ProtocolCatalog.from_dict(document['catalog'])
+    capabilities = published_capabilities(document, model_id, transport, catalog=catalog)
+    changed = changed_operations(document, model_id, transport, catalog=catalog)
+    changed_families = {_workflow_family(transport, value) for value in changed} - {None}
     for case in cases:
         case["protocolCapabilities"] = deepcopy(capabilities)
-        case["needsProtocolReview"] = requires_review(document, model_id, transport, case["id"])
-        selected = operation_for_case(document, model_id, transport, case["id"])
+        case["needsProtocolReview"] = case['id'] in changed or _workflow_family(transport, case['id']) in changed_families
+        selected = operation_for_case(document, model_id, transport, case["id"], catalog=catalog)
         if not selected:
             continue
         release, operation = selected["release"], selected["operation"]

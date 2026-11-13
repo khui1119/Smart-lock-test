@@ -1,3 +1,4 @@
+import { catalogFetch } from "./catalog-fetch.mjs";
 import { isRecycled, recycleButton } from "./catalog-recycle.mjs";
 import { renderUpgradeConfigReuse } from "./upgrade-config-reuse.mjs";
 import {
@@ -436,7 +437,7 @@ export function createDeviceProfileManager({
   async function load() {
     const requestId = ++profileLoadRequestId;
     try {
-      const response = await fetch("/api/device-profiles");
+      const response = await catalogFetch("/api/device-profiles");
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const catalog = normalizeProfileCatalog(await response.json());
       if (requestId !== profileLoadRequestId) return;
@@ -902,7 +903,7 @@ export function createDeviceProfileManager({
   async function loadProtocolCatalog() {
     const requestId = ++protocolLoadRequestId;
     try {
-      const response = await fetch("/api/protocol-catalog");
+      const response = await catalogFetch("/api/protocol-catalog");
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const payload = await response.json();
       if (requestId !== protocolLoadRequestId) return;

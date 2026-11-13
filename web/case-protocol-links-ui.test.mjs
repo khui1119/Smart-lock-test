@@ -70,7 +70,7 @@ globalThis.fetch = async (url, options = {}) => {
   else if (url === "/api/device-profiles") body = { ok: true, profiles: [{ modelId: "M1", lifecycleStatus: "published", protocolTypes: ["mqtt"] }] };
   else if (url === "/api/protocol-catalog") body = { ok: true, builtins: [], catalog: { drafts: [], published: [], protocolTypes: [] } };
   else if (url === "/api/presets" || url === "/api/custom-cases/load" || url === "/api/generated-case-drafts" || url === "/api/builtin-case-overrides") body = { ok: true, cases: [], presets: {}, catalog: { cases: [] }, drafts, revision };
-  return { ok: true, status: 200, async json() { return body; } };
+  return { ok: true, status: 200, clone() { return this; }, async json() { return body; } };
 };
 
 const { mountProtocolLinkEditor, openEditor } = await import("./case-management.mjs");
@@ -113,7 +113,7 @@ for (const transport of ["mqtt", "ble"]) {
   calls.length = 0;
   globalThis.fetch = async (url, options = {}) => {
     calls.push({ url, options });
-    return { ok: true, status: 200, async json() { return url === "/api/protocol-catalog/operations" ? { ok: true, features: [exact] } : { ok: true, revision: 0, drafts: [] }; } };
+    return { ok: true, status: 200, clone() { return this; }, async json() { return url === "/api/protocol-catalog/operations" ? { ok: true, features: [exact] } : { ok: true, revision: 0, drafts: [] }; } };
   };
   const builtinDialog = new Element("dialog");
   const builtinScroll = new Element("div"); builtinScroll.className = "case-dialog-scroll"; builtinDialog.append(builtinScroll);
@@ -149,7 +149,7 @@ assert.match(noMatch.querySelector("[data-builtin-link-summary]").textContent, /
 const eventFeature = { ...feature, id: "event.feature", transport: "mqtt", source: { kind: "builtin", adapterId: "overseas-lock-mqtt", version: "legacy" },
   definition: { ...feature.definition, responseTopic: "events/door", operationVariants: [{ id: "event.case", label: "门状态事件", request: null,
     expectedResponse: { code: "000000" } }] } };
-globalThis.fetch = async (url) => ({ ok: true, status: 200, async json() { return { ok: true, features: url === "/api/protocol-catalog/operations" ? [eventFeature] : [] }; } });
+globalThis.fetch = async (url) => ({ ok: true, status: 200, clone() { return this; }, async json() { return { ok: true, features: url === "/api/protocol-catalog/operations" ? [eventFeature] : [] }; } });
 const eventDialog = new Element("dialog"); const eventScroll = new Element("div"); eventScroll.className = "case-dialog-scroll"; eventDialog.append(eventScroll);
 const eventEditor = mountProtocolLinkEditor(eventDialog, { context: { transport: "mqtt", modelId: "M1",
   builtinCase: { id: "event.case", title: "门状态事件", requiredCapabilities: ["event.feature"] } } });
@@ -169,11 +169,11 @@ const firstLoad = firstLoadEditor.state.loadPromise;
 const secondLoadEditor = mountProtocolLinkEditor(switchedDialog, { context: { transport: "ble", modelId: "M2",
   builtinCase: { id: "ble.read", title: "BLE读取", requiredCapabilities: ["ble.feature"] } } });
 const secondLoad = secondLoadEditor.state.loadPromise;
-pendingLoads[1].resolve({ ok: true, status: 200, async json() { return { ok: true, features: [{ ...eventFeature, id: "ble.feature",
+pendingLoads[1].resolve({ ok: true, status: 200, clone() { return this; }, async json() { return { ok: true, features: [{ ...eventFeature, id: "ble.feature",
   source: { kind: "builtin", adapterId: "overseas-lock-ble", version: "legacy" }, transport: "ble",
   definition: { supportStatus: "supported", operationVariants: [{ id: "ble.read", label: "BLE读取", request: { commandHex: "0x01", dataHex: "" }, expectedResponse: { statusHex: "0x00" } }] } }] }; } });
 await secondLoad;
-pendingLoads[0].resolve({ ok: true, status: 200, async json() { return { ok: true, features: [feature] }; } });
+pendingLoads[0].resolve({ ok: true, status: 200, clone() { return this; }, async json() { return { ok: true, features: [feature] }; } });
 await firstLoad;
 assert.equal(secondLoadEditor.state.modelId, "M2");
 assert.equal(secondLoadEditor.state.transport, "ble");
@@ -186,10 +186,10 @@ const reopenedCase = (id, request) => ({ ...feature, id: `${id}.feature`, source
 let activeFeature = reopenedCase("first.case", { cmd: "first" });
 globalThis.fetch = async (url, options = {}) => {
   savedRequests.push({ url, options });
-  if (url === "/api/protocol-catalog/operations") return { ok: true, status: 200, async json() { return { ok: true, features: [activeFeature] }; } };
-  if (url === "/api/generated-case-drafts") return { ok: true, status: 200, async json() { return { ok: true, revision: 1, drafts: [] }; } };
+  if (url === "/api/protocol-catalog/operations") return { ok: true, status: 200, clone() { return this; }, async json() { return { ok: true, features: [activeFeature] }; } };
+  if (url === "/api/generated-case-drafts") return { ok: true, status: 200, clone() { return this; }, async json() { return { ok: true, revision: 1, drafts: [] }; } };
   const draft = JSON.parse(options.body).draft;
-  return { ok: true, status: 200, async json() { return { ok: true, revision: 2, drafts: [draft] }; } };
+  return { ok: true, status: 200, clone() { return this; }, async json() { return { ok: true, revision: 2, drafts: [draft] }; } };
 };
 const firstEditor = mountProtocolLinkEditor(reopenDialog, { title: "第一条标题", context: { transport: "mqtt", modelId: "M1",
   builtinCase: { id: "first.case", title: "第一条标题", requiredCapabilities: ["first.case.feature"] } } });
@@ -209,7 +209,7 @@ const savedStep = { ...editor.state.steps[0], label: "历史步骤名", role: "r
 const savedDraft = { caseId: "linked.old", modelId: "M1", transport: "mqtt", adapterId: "adapter", protocolVersion: "v1",
   protocolRevisionId: "proto-r1", sourceReference: "spec://v1", caseType: "workflow", workflowSteps: [savedStep, { ...savedStep, order: 2, phase: "cleanup", label: "历史清理" }],
   protocolLinks: [savedStep.protocolLink, savedStep.protocolLink], reviewRequired: true, blockedReason: "收发已变化" };
-globalThis.fetch = async (url) => ({ ok: true, status: 200, async json() { return { ok: true, features: url === "/api/protocol-catalog/operations" ? [feature] : [] }; } });
+globalThis.fetch = async (url) => ({ ok: true, status: 200, clone() { return this; }, async json() { return { ok: true, features: url === "/api/protocol-catalog/operations" ? [feature] : [] }; } });
 const savedDialog = new Element("dialog"); const savedScroll = new Element("div"); savedScroll.className = "case-dialog-scroll"; savedDialog.append(savedScroll);
 const savedEditor = mountProtocolLinkEditor(savedDialog, { draft: savedDraft, context: { transport: "mqtt", modelId: "M1" } });
 await savedEditor.state.loadPromise;
@@ -250,10 +250,10 @@ const bleStep = { ...savedStep, request: { commandHex: "0x02", dataHex: "01" }, 
 const bleDraft = { ...savedDraft, caseId: "linked.ble", transport: "ble", adapterId: "overseas-lock-ble", protocolVersion: "legacy",
   protocolRevisionId: "builtin", sourceReference: "", protocolLinks: [bleStep.protocolLink], workflowSteps: [bleStep] };
 globalThis.fetch = async (url, options = {}) => {
-  if (url === "/api/protocol-catalog/operations") return { ok: true, status: 200, async json() { return { ok: true, features: [bleFeature] }; } };
-  if (url === "/api/generated-case-drafts") return { ok: true, status: 200, async json() { return { ok: true, revision: 1, drafts: [] }; } };
+  if (url === "/api/protocol-catalog/operations") return { ok: true, status: 200, clone() { return this; }, async json() { return { ok: true, features: [bleFeature] }; } };
+  if (url === "/api/generated-case-drafts") return { ok: true, status: 200, clone() { return this; }, async json() { return { ok: true, revision: 1, drafts: [] }; } };
   const draft = JSON.parse(options.body).draft;
-  return { ok: true, status: 200, async json() { return { ok: true, revision: 2, drafts: [draft] }; } };
+  return { ok: true, status: 200, clone() { return this; }, async json() { return { ok: true, revision: 2, drafts: [draft] }; } };
 };
 const bleSavedDialog = new Element("dialog"); const bleSavedScroll = new Element("div"); bleSavedScroll.className = "case-dialog-scroll"; bleSavedDialog.append(bleSavedScroll);
 const bleSavedEditor = mountProtocolLinkEditor(bleSavedDialog, { draft: bleDraft, context: { transport: "ble", modelId: "M1" } });
@@ -288,25 +288,25 @@ let flowRevision = 0;
 const flowFetchCalls = [];
 globalThis.fetch = async (url, options = {}) => {
   flowFetchCalls.push({ url, options });
-  if (url === "/api/protocol-catalog/operations") return { ok: true, status: 200, async json() { return {
+  if (url === "/api/protocol-catalog/operations") return { ok: true, status: 200, clone() { return this; }, async json() { return {
     ok: true, features: [flowFeature], caseFlows: {
       [flowCaseId]: { steps: flowDescriptors, pendingFields: [] },
       "builtin.pending": { steps: [...flowDescriptors, { operationId: "missing.operation", phase: "main", label: "未匹配" }], pendingFields: ["用户意图待确认"] },
     },
   }; } };
-  if (url === "/api/generated-case-drafts") return { ok: true, status: 200, async json() { return { ok: true, revision: flowRevision, drafts: flowSavedDrafts }; } };
+  if (url === "/api/generated-case-drafts") return { ok: true, status: 200, clone() { return this; }, async json() { return { ok: true, revision: flowRevision, drafts: flowSavedDrafts }; } };
   if (url === "/api/generated-case-drafts/save") {
     const draft = JSON.parse(options.body).draft;
     flowSavedDrafts = [...flowSavedDrafts.filter((existing) => existing.caseId !== draft.caseId), draft];
     flowRevision += 1;
-    return { ok: true, status: 200, async json() { return { ok: true, revision: flowRevision, drafts: flowSavedDrafts }; } };
+    return { ok: true, status: 200, clone() { return this; }, async json() { return { ok: true, revision: flowRevision, drafts: flowSavedDrafts }; } };
   }
-  if (url === "/api/device-profiles") return { ok: true, status: 200, async json() { return { ok: true, profiles: [{ modelId: "M1", lifecycleStatus: "published", protocolTypes: ["mqtt"] }] }; } };
-  if (url === "/api/protocol-catalog") return { ok: true, status: 200, async json() { return { ok: true, catalog: { protocolTypes: [] }, builtins: [] }; } };
-  if (url === "/api/builtin-case-overrides") return { ok: true, status: 200, async json() { return { ok: true, drafts: [] }; } };
-  if (url === "/api/custom-cases/load") return { ok: true, status: 200, async json() { return { ok: true, catalog: { cases: [] } }; } };
-  if (url === "/api/presets" || url.startsWith("/api/presets?")) return { ok: true, status: 200, async json() { return { ok: true, cases: [], presets: {} }; } };
-  return { ok: true, status: 200, async json() { return { ok: true, drafts: flowSavedDrafts, revision: flowRevision }; } };
+  if (url === "/api/device-profiles") return { ok: true, status: 200, clone() { return this; }, async json() { return { ok: true, profiles: [{ modelId: "M1", lifecycleStatus: "published", protocolTypes: ["mqtt"] }] }; } };
+  if (url === "/api/protocol-catalog") return { ok: true, status: 200, clone() { return this; }, async json() { return { ok: true, catalog: { protocolTypes: [] }, builtins: [] }; } };
+  if (url === "/api/builtin-case-overrides") return { ok: true, status: 200, clone() { return this; }, async json() { return { ok: true, drafts: [] }; } };
+  if (url === "/api/custom-cases/load") return { ok: true, status: 200, clone() { return this; }, async json() { return { ok: true, catalog: { cases: [] } }; } };
+  if (url === "/api/presets" || url.startsWith("/api/presets?")) return { ok: true, status: 200, clone() { return this; }, async json() { return { ok: true, cases: [], presets: {} }; } };
+  return { ok: true, status: 200, clone() { return this; }, async json() { return { ok: true, drafts: flowSavedDrafts, revision: flowRevision }; } };
 };
 const flowDialog = new Element("dialog"); const flowScroll = new Element("div"); flowScroll.className = "case-dialog-scroll"; flowDialog.append(flowScroll);
 const flowContext = { transport: "mqtt", modelId: "M1", builtinCase: { id: flowCaseId, title: "配置修改", requiredCapabilities: [] } };

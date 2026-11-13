@@ -83,7 +83,7 @@ source += fullSource.slice(saveStart, fullSource.indexOf("\n});", saveStart) + 4
 const elements = new Map();
 function element(id) {
   if (!elements.has(id)) elements.set(id, { value:"", textContent:"", dataset:{}, listeners:{}, disabled:false, parentElement:{hidden:false},
-    showModal(){this.open=true;}, addEventListener(name, fn){this.listeners[name]=fn;},
+    querySelector(){return null;}, showModal(){this.open=true;}, addEventListener(name, fn){this.listeners[name]=fn;},
   });
   return elements.get(id);
 }
@@ -93,7 +93,7 @@ const original = {caseId:"draft-1", transport:"custom", adapterId:"demo", protoc
   review:{status:"confirmed", reviewer:"reviewer", reviewedAt:"2026-01-01T00:00:00Z"}};
 const calls=[];
 const context={console, JSON, Object, GENERATED_DRAFT_IDENTITY:["caseId","transport","adapterId","protocolVersion","protocolRevisionId","sourceReference","caseType","modelId"], fetch:async (url, options={})=>{calls.push({url,options});return {ok:true,status:200,async json(){if(url==="/api/generated-case-drafts")return {revision:7,drafts:[original]};return {ok:true,revision:8,drafts:[JSON.parse(options.body).draft]};}};}};
-context.document={getElementById:element}; context.window=context;
+context.catalogFetch=context.fetch; context.document={getElementById:element}; context.window=context;
 context.CustomEvent=class {constructor(type,init){this.type=type;this.detail=init?.detail;}};
 context.selectedGeneratedDraft=null; context.transport="custom"; context.modelId="M1"; context.load=async()=>{};
 context.byId=element; context.jsonResponse=async response=>{const body=await response.json();if(!response.ok||body?.ok===false)throw Error(body?.error||`HTTP ${response.status}`);return body;};
@@ -105,6 +105,7 @@ assert.match(element("generatedCaseEditorIdentity").textContent,/CUSTOM/);
 const changed={...original,review:undefined,request:{command:"read",arg:2},expectedResponse:{ok:true,version:2}};
 delete changed.review;
 element("generatedCaseEditableJson").value=JSON.stringify(changed);
+context.fillGeneratedSimpleFields(changed);
 const form=element("generatedCaseEditorForm"), submit=form.listeners.submit;
 assert.equal(typeof submit,"function");
 await submit({preventDefault(){}});
