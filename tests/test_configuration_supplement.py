@@ -30,3 +30,31 @@ def test_supplement_generates_missing_fields_without_republishing_and_preserves_
     body.update(revision=again['revision'], configurationSupplement={'sourceReference':'wrong','fields':[{'path':'base.x','writable':True,'source':'x'}]})
     with pytest.raises(CatalogError, match='原文'):
         operate(again, 'generate', body, protocol_document=catalog)
+
+
+def test_code_enrichment_updates_only_unchanged_candidates(monkeypatch):
+    from automation import case_generation_patterns as patterns
+    catalog = _bound_document('mqtt')
+    published = catalog['catalog']['published'][0]
+    published['metadata']['features'] = [{'id':'getConfig','label':'查询', 'interfaceType':'指令',
+        'resultCodes':[{'code':'200000-299999','meaning':'参数异常'}]}]
+    published['metadata']['mqttDetails'] = {'requestParameters':[
+        {'scope':'getConfig','name':'size','type':'integer','required':True}]}
+    published['examples'] = [{'featureId':'getConfig','title':'查询',
+        'request':{'cmd':'getConfig','data':{'size':3}},
+        'expectedResponse':{'code':'000000'},'expectedStatus':'success'}]
+    body={'modelId':'001','revision':0,'reference':{k:published[k] for k in ('adapterId','transport','version')}}
+    original=patterns.expand_case_drafts
+    with monkeypatch.context() as patch:
+        patch.setattr(patterns, 'expand_case_drafts', lambda *a, **kw: original(*a, **{**kw,'resolve_codes':False}))
+        doc,_=operate(empty_document(),'generate',body,protocol_document=catalog)
+    edited=next(d for d in doc['drafts'] if '类型错误' in d['title'])
+    edited['title']='保留人工修改'
+    saved=deepcopy(edited)
+    body['revision']=doc['revision']
+    updated,result=operate(doc,'generate',body,protocol_document=catalog)
+    assert result['generatedCount']==0
+    assert next(d for d in updated['drafts'] if d['caseId']==saved['caseId'])==saved
+    missing=next(d for d in updated['drafts'] if '缺少必填' in d['title'])
+    assert missing['expectedResponse']=={'code':'200000-299999'}
+    assert not missing['requiresSpecification'] and missing['expectedStatus']=='failure'

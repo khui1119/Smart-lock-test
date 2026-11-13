@@ -52,7 +52,7 @@ def _leaves(value, prefix=()):
         yield prefix, value
 
 
-def expand_case_drafts(protocol, drafts, reviewed=(), builtin_presets=None):
+def expand_case_drafts(protocol, drafts, reviewed=(), builtin_presets=None, *, resolve_codes=True):
     """Add coverage and mutation drafts; learn only reviewed, unchanged-contract rules."""
     result = deepcopy(drafts)
     meta = protocol.get('metadata', {})
@@ -69,6 +69,11 @@ def expand_case_drafts(protocol, drafts, reviewed=(), builtin_presets=None):
             outcome, _ = response_outcome(draft.get('expectedResponse'), feature.get('resultCodes', []))
             if outcome:
                 draft['expectedStatus'] = outcome
+        if resolve_codes and draft.get('title') == feature.get('label') and draft.get('expectedStatus') == 'success':
+            request = draft.get('request')
+            command = request.get('data', {}) if isinstance(request, dict) else {}
+            command = command.get('command') if isinstance(command, dict) else None
+            draft['title'] += ' · 正常成功' + (f' · command={command}' if command is not None else '')
     if builtin_presets is None:
         from automation.cases import COMMAND_PRESETS
         builtin_presets = COMMAND_PRESETS if protocol['transport'] == 'mqtt' else {}
@@ -88,6 +93,14 @@ def expand_case_drafts(protocol, drafts, reviewed=(), builtin_presets=None):
             'reviewRequirements': list(requirements), 'requiresSpecification': bool(requirements),
             'generation': {'kind': kind, 'rule': suffix, 'path': list(path), 'source': source or feature.get('source') or protocol['sourceReference'],
                            'contractFingerprint': fingerprint}}
+        if resolve_codes and (kind == 'negative' or kind == 'boundary' and any(label in suffix for label in ('低于下界', '超过上界'))):
+            from automation.case_result_codes import parameter_error_code
+            code = parameter_error_code(feature.get('resultCodes', []))
+            if code:
+                candidate.update(expectedResponse={'code': code}, expectedStatus='failure',
+                                 reviewRequirements=[], requiresSpecification=False)
+                candidate['generation']['expectedCodeMatch'] = 'range' if '-' in code else 'exact'
+                candidate['generation']['expectedCodeMeaning'] = '参数异常'
         topic_rows = details.get('topics', {})
         original = next((d for d in result if d.get('featureId') == feature['id'] and not d.get('generation')), {})
         for side in ('request', 'response'):
@@ -115,6 +128,7 @@ def expand_case_drafts(protocol, drafts, reviewed=(), builtin_presets=None):
                 candidate.update(expectedResponse=deepcopy(reply), expectedStatus=old['expectedStatus'],
                                  reviewRequirements=[], requiresSpecification=False)
                 candidate['generation']['reviewedSource'] = old['caseId']
+                candidate['generation']['expectedCodeMatch'] = 'range' if re.fullmatch(r'\d{6}-\d{6}', str(reply['code'])) else 'exact'
                 counts['learned'] += 1
         result.append(candidate)
         counts[kind] += 1

@@ -554,7 +554,7 @@ function openGeneratedDraftEditor(draft) {
   const { review, reviewRequired, blockedReason, ...editable } = draft;
   byId("generatedCaseEditableJson").value = JSON.stringify(editable, null, 2);
   fillGeneratedSimpleFields(editable);
-  byId('generatedCaseRequirements').textContent = (draft.reviewRequirements || []).join('；') || '未发现待补充项，可在列表批量审核。';
+  byId('generatedCaseRequirements').textContent = (draft.generation?.expectedCodeMatch === 'range' ? `预期 code 范围：${draft.expectedResponse?.code}（范围内的码均匹配）。` : '') + ((draft.reviewRequirements || []).join('；') || '未发现待补充项，可在列表批量审核。');
   byId('generatedCaseRequirementsResolved').checked = false;
   byId('generatedCaseRequirementsResolved').parentElement.hidden = !draft.requiresSpecification && !draft.reviewRequirements?.length;
   byId("generatedCaseEditorStatus").textContent = review?.status === "confirmed"
@@ -649,6 +649,16 @@ function render() {
   byId('caseManagementBatchReview').disabled = !batchCandidates.length;
   byId('caseManagementBatchReview').textContent = `批量审核完整用例（${batchCandidates.length}）`;
   byId('caseManagementReviewSummary').textContent = `当前筛选：完整待审核 ${batchCandidates.length} 条 · 待补充 ${filtered.filter(row => row.reviewBucket === 'pending').length} 条 · 已审核 ${filtered.filter(row => row.reviewBucket === 'reviewed').length} 条`;
+  const pendingReasons = new Map();
+  for (const row of filtered.filter(item => item.reviewBucket === 'pending')) {
+    const reasons = row.raw?.reviewRequirements?.length ? row.raw.reviewRequirements : [row.reviewReason || '缺少完整输入或可判定的预期回复'];
+    for (const reason of new Set(reasons)) pendingReasons.set(reason, (pendingReasons.get(reason) || 0) + 1);
+  }
+  byId('caseManagementPendingReasons').hidden = !pendingReasons.size;
+  const reasonList = byId('caseManagementPendingReasonList'); reasonList.replaceChildren();
+  for (const [reason, count] of [...pendingReasons].sort((a,b) => b[1]-a[1])) {
+    const entry = document.createElement('li'); entry.textContent = `${count} 条：${reason}`; reasonList.append(entry);
+  }
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   page = Math.min(page, pageCount);
   const visible = filtered.slice((page - 1) * pageSize, page * pageSize);

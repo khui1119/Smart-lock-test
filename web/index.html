@@ -1166,6 +1166,7 @@
             <button id="caseManagementBatchReview" type="button" disabled>批量审核完整用例</button>
             <small>对当前筛选结果生效（含其他页），待补充项自动跳过；审核不会执行设备操作。</small>
           </section>
+          <details id="caseManagementPendingReasons" class="case-pending-reasons" hidden><summary>待补充是什么意思？查看原因</summary><p>这些用例尚缺预期回复、有效输入或适用条件，不是测试失败。同一条用例可能有多个原因。</p><ul id="caseManagementPendingReasonList"></ul></details>
           <p id="caseManagementStatus" class="cloud-list-message" role="status" aria-live="polite"></p>
           <div class="management-list-head case-management-list-head" aria-hidden="true"><span>用例</span><span>类型</span><span>状态</span><span>操作</span></div>
           <div id="caseManagementList" class="management-list" role="list" aria-label="用例列表"></div>

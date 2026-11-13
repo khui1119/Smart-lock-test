@@ -97,3 +97,14 @@ def test_workflow_compares_main_steps_independently_and_never_runs_cleanup():
 
     assert result["status"] == "passed"
     assert [item["command"] for item in result["comparisons"]] == ["getConfig", "getPermission", "getConfig"]
+
+
+def test_declared_error_range_compares_values_without_sending():
+    protocol, drafts = _documents(expected_code='200000-299999')
+    drafts['drafts'][0]['generation'] = {'expectedCodeMatch': 'range'}
+    for value in ('200000', '200123', '299999'):
+        assert _simulate(protocol, drafts, {'code': value})['status'] == 'passed'
+    for value in ('000000', '100000', '300000', '200123extra', None):
+        assert _simulate(protocol, drafts, {'code': value})['status'] != 'passed'
+    drafts['drafts'][0]['generation'] = {}
+    assert _simulate(protocol, drafts, {'code': '200123'})['status'] == 'failed'

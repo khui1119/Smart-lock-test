@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+from automation.case_result_codes import matches_code
 
 
 _READ_ONLY_COMMANDS = {"getConfig", "getPermission"}
@@ -151,7 +152,7 @@ def simulate_generated_case(
             return _blocked("mock reply 缺少 code", snapshot)
         comparisons.append({"step": index + 1, "command": command,
                             "expectedCode": expected, "actualCode": actual,
-                            "passed": actual == expected})
+                            "passed": matches_code(expected, actual, step.get("generation", {}).get("expectedCodeMatch"))})
 
     return {"sent": False, "simulated": True,
             "status": "passed" if all(item["passed"] for item in comparisons) else "failed",

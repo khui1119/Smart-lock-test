@@ -1,3 +1,4 @@
+import { renderPublishedProtocol } from "./protocol-detail-view.mjs";
 import { catalogFetch } from "./catalog-fetch.mjs";
 import { renderProtocolReviewForms, describeReviewIssue, focusReviewField } from "./protocol-review-editor.mjs";
 import { recycleButton } from "./catalog-recycle.mjs";
@@ -167,13 +168,8 @@ function showProtocolDetail(kind, item) {
     const transport = published ? item.transport : fields.transport;
     metadata.textContent = `${String(transport || "未知").toUpperCase()} · ${published ? "已发布" : "草稿"}`;
     if (published) {
-      for (const [label, value] of [["来源", item.sourceReference], ["字段证据", item.fieldEvidence], ["示例", item.examples]]) {
-        const section = document.createElement("section");
-        const heading = document.createElement("h3"); heading.textContent = label;
-        const content = document.createElement("pre"); content.textContent = typeof value === "string" ? value : JSON.stringify(value ?? [], null, 2);
-        section.append(heading, content); body.append(section);
-      }
-      raw.textContent = JSON.stringify({ adapterId: item.adapterId, protocolId: item.protocolId, version: item.version, transport: item.transport, metadata: item.metadata }, null, 2);
+      renderPublishedProtocol(body, item);
+      raw.textContent = JSON.stringify({ adapterId: item.adapterId, protocolId: item.protocolId, version: item.version, transport: item.transport, metadata: item.metadata, sourceReference: item.sourceReference, fieldEvidence: item.fieldEvidence }, null, 2);
     } else {
       const source = document.createElement("p"); source.textContent = `来源：${item.sourceReference || "未填写"}`; body.append(source);
       raw.textContent = JSON.stringify(item, null, 2);

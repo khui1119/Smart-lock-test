@@ -283,7 +283,7 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, prot
         previous = _copy(published)
         if supplement_key in supplements:
             previous.setdefault('metadata', {}).setdefault('mqttDetails', {})['configurationFields'] = supplements[supplement_key]['fields']
-        old_expansion, _ = expand_case_drafts(previous, generated['drafts'], eligible_history)
+        old_expansion, _ = expand_case_drafts(previous, generated['drafts'], eligible_history, resolve_codes=False)
         originals = {item['caseId']: _draft({**item, 'modelId': model_id}) for item in old_expansion}
         # Recognize the exact previous generator output, never a partially edited draft.
         from automation.case_generation_patterns import _digest

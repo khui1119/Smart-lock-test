@@ -23,8 +23,12 @@ def test_expands_missing_events_invalid_parameters_and_documented_boundaries_wit
     assert summary['negative'] == 2
     assert drafts[0]['expectedStatus'] == 'success'
     for draft in drafts[1:]:
-        assert draft['executable'] is False and draft['expectedStatus'] == 'unknown'
-        assert draft['reviewRequirements']
+        assert draft['executable'] is False
+        if draft.get('generation', {}).get('expectedCodeMatch') == 'range':
+            assert draft['expectedResponse'] == {'code': '200000-299999'}
+            assert draft['expectedStatus'] == 'failure' and not draft['reviewRequirements']
+        else:
+            assert draft['expectedStatus'] == 'unknown' and draft['reviewRequirements']
     assert next(d for d in drafts if d['featureId'] == 'heartbeat')['request'] is None
     assert {d['request']['data']['size'] for d in drafts if d.get('generation', {}).get('kind') == 'boundary'} == {0, 1, 100, 101}
     assert drafts == expand_case_drafts(p, generate_case_drafts(p), builtin_presets={})[0]
@@ -54,3 +58,23 @@ def test_builtin_reference_keeps_target_protocol_values_and_no_foreign_device_da
     candidate = next(d for d in result if d.get('generation', {}).get('kind') == 'reference')
     assert candidate['request'] == {'data': {'size': 2}}
     assert 'read.bad' in candidate['generation']['source']
+
+
+def test_missing_or_ambiguous_error_codes_are_not_guessed():
+    for codes in ([], [{'code':'100000','meaning':'未知错误'}],
+                  [{'code':'200001','meaning':'参数异常'},{'code':'200002','meaning':'参数错误'}]):
+        p=source()
+        p['metadata']['features'][0]['resultCodes']=codes
+        drafts,_=expand_case_drafts(p,generate_case_drafts(p),builtin_presets={})
+        negative=next(d for d in drafts if d.get('generation',{}).get('kind')=='negative')
+        assert negative['expectedResponse'] is None and negative['reviewRequirements']
+
+
+def test_reviewed_range_keeps_range_matching():
+    p=source()
+    drafts,_=expand_case_drafts(p,generate_case_drafts(p),builtin_presets={})
+    learned=next(d for d in drafts if d.get('generation',{}).get('kind')=='negative')
+    learned['review']={'status':'confirmed'}
+    fresh,_=expand_case_drafts(p,generate_case_drafts(p),[learned],builtin_presets={})
+    reused=next(d for d in fresh if d['caseId']==learned['caseId'])
+    assert reused['generation']['expectedCodeMatch']=='range'

@@ -3975,3 +3975,17 @@ pre {
 .management-category-items > .management-row { margin: 0; border-radius: 0; }
 
 #caseManagementGenerateStatus:empty { display: none; }
+
+.protocol-view-category, .protocol-view-function { border: 1px solid var(--line); border-radius: 10px; margin: 10px 0; min-width: 0; }
+.protocol-view-category > summary, .protocol-view-function > summary, .case-pending-reasons > summary { padding: 12px 16px; min-height: 44px; box-sizing: border-box; cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
+.protocol-view-category > .protocol-view-function { margin: 10px 12px; }
+.protocol-view-operation, .protocol-view-function > h4, .protocol-view-codes { margin: 12px 16px; }
+.protocol-view-topic { overflow-wrap: anywhere; }
+.protocol-view-pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; }
+.protocol-view-pair > section { min-width: 0; }
+.protocol-view-pair pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow: auto; }
+.protocol-view-codes { display: grid; grid-template-columns: minmax(120px,1fr) minmax(0,3fr); gap: 8px 16px; }
+.protocol-view-codes dd { margin: 0; overflow-wrap: anywhere; }
+.case-pending-reasons { margin: 12px 20px; border: 1px solid var(--line); border-radius: 10px; }
+.case-pending-reasons p, .case-pending-reasons ul { margin: 12px 16px; line-height: 1.6; overflow-wrap: anywhere; }
+@media(max-width:700px) { .protocol-view-pair { grid-template-columns: 1fr; } }
