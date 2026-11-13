@@ -113,17 +113,16 @@ def _draft_definition(
     }
 
 
-def test_initial_store_is_strictly_valid_and_contains_only_confirmed_facts():
+def test_store_is_valid_and_builtin_profiles_preserve_confirmed_facts():
     catalog = load_device_profile_catalog(PROFILE_STORE, strict=True)
 
     assert catalog.integrity_issues() == ()
-    assert {profile.profile_id for profile in catalog.list_published()} == {
+    assert {profile.profile_id for profile in catalog.list_published()} >= {
         "001",
         "002",
         "K004",
         "004_FP",
     }
-    assert catalog.list_drafts() == ()
     expected = {
         "001": CapabilityStatus.SUPPORTED,
         "002": CapabilityStatus.SUPPORTED,

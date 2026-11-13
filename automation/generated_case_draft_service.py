@@ -234,6 +234,7 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, prot
             require_active(protocol_document, stored["modelId"], "case", stored["transport"], stored["sourceCaseId"])
     if action == "list":
         from automation.linked_case_review import review_state
+        from automation.imported_mqtt_execution import execution_issue
         visible = [review_state(draft, protocol_document, profiles) for draft in document["drafts"]
             if not is_deleted(protocol_document or {}, draft["modelId"], "case", draft["transport"], draft["caseId"])
             and not is_deleted(protocol_document or {}, draft["modelId"], "case", draft["transport"], draft.get("sourceCaseId"))]
@@ -245,7 +246,8 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, prot
                 _validate_review(draft, protocol_document, profiles, catalog=parsed_catalog)
             except CatalogError as exc:
                 reason = str(exc)
-            checks.append({'caseId': draft['caseId'], 'modelId': draft['modelId'], 'ready': not reason, 'reason': reason})
+            checks.append({'caseId': draft['caseId'], 'modelId': draft['modelId'], 'ready': not reason, 'reason': reason,
+                           'executionReason': reason or execution_issue(draft)})
         return document, {"ok": True, **document, "drafts": visible, 'reviewChecks': checks}
     if action == "simulate":
         if protocol_document is None:
@@ -277,7 +279,6 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, prot
         if not model_id:
             raise CatalogError("生成用例草稿必须指定已发布型号")
         _, generated = protocol_operation(protocol_document, "generate-cases", {"reference": body.get("reference")})
-        baseline = {item['caseId']: _draft({**item, 'modelId': model_id}) for item in generated['drafts']}
         from automation.case_generation_patterns import expand_case_drafts
         reference = body['reference']
         published = next(item for item in protocol_document['catalog']['published'] if all(
@@ -285,26 +286,6 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, prot
         eligible_history = [item for item in drafts if item.get('modelId') == model_id
                             and not is_deleted(protocol_document, model_id, 'case', item['transport'], item['caseId'])]
         supplement_key = json.dumps([model_id, published['revisionId']])
-        previous = _copy(published)
-        if supplement_key in supplements:
-            previous.setdefault('metadata', {}).setdefault('mqttDetails', {})['configurationFields'] = supplements[supplement_key]['fields']
-        old_expansion, _ = expand_case_drafts(previous, generated['drafts'], eligible_history, resolve_codes=False)
-        originals = {item['caseId']: _draft({**item, 'modelId': model_id}) for item in old_expansion}
-        # Recognize the exact previous generator output, never a partially edited draft.
-        from automation.case_generation_patterns import _digest
-        legacy_originals = {}
-        for item in old_expansion:
-            if not item.get('generation', {}).get('rule', '').startswith('配置字段 '):
-                continue
-            legacy = _copy(item)
-            feature = next((f for f in previous.get('metadata', {}).get('features', []) if f['id'] == item['featureId']), {})
-            parameters = previous.get('metadata', {}).get('mqttDetails', {}).get('requestParameters', [])
-            legacy['generation']['contractFingerprint'] = _digest({'id': item['featureId'],
-                'parameters': [{k:v for k,v in r.items() if k != 'source'} for r in parameters if r.get('scope') == item['featureId']],
-                'codes': [{k:v for k,v in r.items() if k != 'source'} for r in feature.get('resultCodes', [])], 'kind': feature.get('interfaceType')})
-            legacy.update(expectedResponse=None, expectedStatus='unknown', requiresSpecification=True,
-                          reviewRequirements=['确认该字段可写、允许单独修改，并补充预期回复和恢复原值的方法'])
-            legacy_originals[item['caseId']] = _draft({**legacy, 'modelId': model_id})
         if body.get('configurationSupplement') is not None:
             supplement = _configuration_supplement(body['configurationSupplement'])
             if supplement['sourceReference'] != published['sourceReference']:
@@ -313,21 +294,15 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, prot
         published = _copy(published)
         if supplement_key in supplements:
             published.setdefault('metadata', {}).setdefault('mqttDetails', {})['configurationFields'] = supplements[supplement_key]['fields']
-        generated['drafts'], extra['generationSummary'] = expand_case_drafts(published, generated['drafts'], eligible_history, complete_only=True)
+        generated['drafts'], extra['generationSummary'] = expand_case_drafts(published, generated['drafts'], eligible_history)
         from automation.case_response_contract import use_document_contract
         generated['drafts'] = [use_document_contract(_draft(item), published) for item in generated['drafts']]
         generated["drafts"] = [{**item, "modelId": model_id} for item in generated["drafts"]]
         if any(not _model_has_protocol_binding(item, protocol_document) for item in generated["drafts"]):
             raise CatalogError("指定型号未绑定所选协议版本")
         existing = {(item.get("modelId", ""), item["caseId"]) for item in drafts}
-        expanded = {item['caseId']: _draft(item) for item in generated['drafts']}
-        refreshed = 0
-        for index, item in enumerate(drafts):
-            unchanged = item in (originals.get(item['caseId']), baseline.get(item['caseId']), legacy_originals.get(item['caseId']))
-            if unchanged and item['caseId'] in expanded and expanded[item['caseId']] != item:
-                drafts[index] = expanded[item['caseId']]
-                refreshed += 1
-        extra['updatedExpectations'] = refreshed
+        # Regeneration is append-only: saved edits and reviews are authoritative.
+        extra['updatedExpectations'] = 0
         additions = [_draft(item) for item in generated["drafts"]
                      if (model_id, item["caseId"]) not in existing
                      and not is_deleted(protocol_document, model_id, 'case', item['transport'], item['caseId'])]

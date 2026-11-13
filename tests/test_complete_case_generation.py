@@ -6,7 +6,7 @@ from test_case_generation_patterns import source
 
 def test_complete_generation_uses_valid_and_invalid_bounds_and_reports_gaps():
     protocol = source()
-    cases, summary = expand_case_drafts(protocol, generate_case_drafts(protocol), builtin_presets={}, complete_only=True)
+    cases, summary = expand_case_drafts(protocol, generate_case_drafts(protocol))
     assert all(not case.get('reviewRequirements') and case['expectedResponse'] for case in cases)
     boundaries = {case['request']['data']['size']: case for case in cases if case.get('generation', {}).get('kind') == 'boundary'}
     assert set(boundaries) == {0, 1, 100, 101}
@@ -20,8 +20,8 @@ def test_documented_enum_preserves_sibling_fields_without_product_constants():
     protocol = source()
     row = protocol['metadata']['mqttDetails']['requestParameters'][0]
     row.update(enum=[4, 8], description='')
-    cases, _ = expand_case_drafts(protocol, generate_case_drafts(protocol), builtin_presets={}, complete_only=True)
-    variants = [case for case in cases if '正常取值' in case['title']]
+    cases, _ = expand_case_drafts(protocol, generate_case_drafts(protocol))
+    variants = [case for case in cases if case.get('generation', {}).get('kind') == 'normal']
     assert {case['request']['data']['size'] for case in variants} == {4, 8}
     assert not any(case.get('generation', {}).get('kind') == 'boundary' for case in cases)
     assert declared_values({'type': 'integer', 'description': '枚举：[ ]'}) == []
@@ -32,6 +32,33 @@ def test_conflicting_type_and_ambiguous_error_code_do_not_generate_false_failure
     protocol = source()
     protocol['metadata']['mqttDetails']['requestParameters'][0]['type'] = 'array'
     protocol['metadata']['features'][0]['resultCodes'] = [{'code': '100000', 'meaning': '未知错误'}]
-    cases, summary = expand_case_drafts(protocol, generate_case_drafts(protocol), builtin_presets={}, complete_only=True)
+    cases, summary = expand_case_drafts(protocol, generate_case_drafts(protocol))
     assert all(case['expectedStatus'] == 'success' for case in cases)
     assert any('类型与成功请求' in ' '.join(gap['reasons']) for gap in summary['coverageGaps'])
+
+
+def test_configuration_queries_enumerate_documented_groups_including_readonly_and_preserve_envelope():
+    protocol = source()
+    protocol['metadata']['features'][0].update(id='querySettings', label='配置查询')
+    protocol['metadata']['mqttDetails']['configurationFields'] = [
+        {'path': 'display.brightness', 'writable': True}, {'path': 'device.serial', 'writable': False},
+        {'path': 'display.volume', 'writable': True}, {'path': 'hidden.value', 'readable': False}]
+    protocol['metadata']['mqttDetails']['requestParameters'] = [{'scope': 'querySettings', 'name': 'data', 'type': 'array', 'required': True}]
+    protocol['examples'] = [{'featureId': 'querySettings', 'request': {'uuid': 'sample', 'serialNo': 'example', 'data': ''},
+        'expectedResponse': {'code': '000000'}, 'expectedStatus': 'success'},
+        {'featureId': 'querySettings', 'request': {'uuid': 'sample', 'serialNo': 'example', 'data': 'outdated'},
+        'expectedResponse': {'code': '000000'}, 'expectedStatus': 'success'}]
+    cases, summary = expand_case_drafts(protocol, generate_case_drafts(protocol))
+    normal = [case for case in cases if case.get('expectedStatus') == 'success']
+    assert {case['request']['data'] for case in normal} == {'', 'display', 'device'}
+    assert all(case['request']['uuid'] == 'sample' for case in normal)
+    assert any('配置名不在' in ' '.join(gap['reasons']) for gap in summary['coverageGaps'])
+    assert any(case['request']['data'] == '__invalid_enum__' and case['expectedResponse'] == {'code': '200000-299999'} for case in cases)
+    assert cases == expand_case_drafts(protocol, generate_case_drafts(protocol))[0]
+
+
+def test_configuration_inventory_does_not_become_enum_for_unrelated_commands():
+    protocol = source()
+    protocol['metadata']['mqttDetails']['configurationFields'] = [{'path': 'display.volume'}]
+    cases, _ = expand_case_drafts(protocol, generate_case_drafts(protocol))
+    assert not any(case.get('generation', {}).get('kind') == 'normal' for case in cases)

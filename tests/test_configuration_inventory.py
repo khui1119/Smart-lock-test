@@ -31,18 +31,18 @@ def protocol():
 def test_inventory_includes_missing_sample_fields_excludes_readonly_and_keeps_uncertainty_specific():
     p = protocol()
     baseline = [{'caseId': 'base', **p['examples'][0]}]
-    result, _ = expand_case_drafts(p, baseline, builtin_presets={})
+    result, summary = expand_case_drafts(p, baseline)
     generated = {'.'.join(d['generation']['path'][1:]): d for d in result if 'generation' in d}
-    assert set(generated) == {'base.volume', 'sys.heart_time', 'base.language', 'face.similarity', 'net.ssid'}
+    assert set(generated) == {'base.volume', 'sys.heart_time'}
     assert generated['sys.heart_time']['request']['data'] == {'sys': {'heart_time': 30}}
     assert generated['base.volume']['expectedResponse'] == {'code': '000000'}
     assert generated['base.volume']['expectedStatus'] == 'success'
     assert not generated['base.volume']['requiresSpecification']
     assert all(not d['executable'] for d in generated.values())
-    assert '型号/版本' in str(generated['base.language']['reviewRequirements'])
-    assert '整数' in str(generated['face.similarity']['reviewRequirements'])
-    assert '配套参数' in str(generated['net.ssid']['reviewRequirements'])
-    assert result == expand_case_drafts(p, baseline, builtin_presets={})[0]
+    assert '型号/版本' in str(summary['coverageGaps'])
+    assert '整数' in str(summary['coverageGaps'])
+    assert '配套参数' in str(summary['coverageGaps'])
+    assert result == expand_case_drafts(p, baseline)[0]
 
 
 def test_single_group_without_inventory_still_gets_every_leaf_with_explicit_missing_evidence():
@@ -50,16 +50,17 @@ def test_single_group_without_inventory_still_gets_every_leaf_with_explicit_miss
     p['metadata']['mqttDetails'].pop('configurationFields')
     baseline = [{'caseId': 'base', **p['examples'][0]}]
     baseline[0]['request']['data'] = {'base': {'volume': 5, 'screenOff': 1}}
-    result, _ = expand_case_drafts(p, baseline, builtin_presets={})
-    assert len(result) == 3
-    assert all('未说明' in d['reviewRequirements'][0] for d in result[1:])
+    result, summary = expand_case_drafts(p, baseline)
+    assert len(result) == 1
+    assert len(summary['coverageGaps']) == 2
+    assert all('未说明' in d['reasons'][0] for d in summary['coverageGaps'])
 
 
 def test_same_leaf_names_and_scoped_inventories_do_not_cross_commands():
     p = protocol()
     rows = p['metadata']['mqttDetails']['configurationFields']
     rows.append({'path': 'other.volume', 'scope': 'anotherCommand', 'writable': True, 'default': 7})
-    result, _ = expand_case_drafts(p, [{'caseId': 'base', **p['examples'][0]}], builtin_presets={})
+    result, summary = expand_case_drafts(p, [{'caseId': 'base', **p['examples'][0]}])
     assert not any('other.volume' in d.get('title', '') for d in result)
 
 
@@ -74,7 +75,7 @@ def test_inventory_still_generates_each_field_when_success_example_or_data_is_mi
     p = protocol()
     for baseline in ([], [{'caseId': 'base', 'featureId': 'setConfig', 'request': {'cmd': 'setConfig'},
                            'expectedResponse': {'code': 'failure'}, 'expectedStatus': 'failure'}]):
-        result, _ = expand_case_drafts(p, baseline, builtin_presets={})
+        result, summary = expand_case_drafts(p, baseline)
         config = [d for d in result if d.get('generation', {}).get('rule', '').startswith('配置字段 ')]
-        assert len(config) == 5
-        assert all(d['requiresSpecification'] and d['expectedStatus'] == 'unknown' for d in config)
+        assert not config
+        assert sum('配置字段' in d['title'] for d in summary['coverageGaps']) == 5

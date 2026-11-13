@@ -6,7 +6,25 @@ import base64
 import mqtt_protocol
 from automation.case_runtime_fields import resolve_runtime_request
 from automation.catalog_recycle import require_active
-from automation.generated_case_draft_service import _validate_review
+
+
+def execution_issue(draft):
+    """One eligibility rule for catalog display and actual imported execution."""
+    if draft.get('protocolLink') or draft.get('protocolLinks') or draft.get('reviewRequired'):
+        return '关联流程需要专用执行器或重新审核'
+    if draft.get('transport') != 'mqtt' or draft.get('caseType') != 'single' or not isinstance(draft.get('request'), dict):
+        return '此用例需要流程、监听或 BLE 专用执行器'
+    if draft.get('review', {}).get('status') != 'confirmed':
+        return '请先在用例管理审核此用例'
+    if draft.get('requiresSpecification') or draft.get('reviewRequirements'):
+        return '请求、预期或执行条件尚未完整'
+    if not isinstance(draft.get('expectedResponse'), dict) or draft['expectedResponse'].get('code') is None or not draft.get('requestTopic') or not draft.get('responseTopic'):
+        return '缺少预期 Code 或 Topic'
+    if draft['request'].get('serialNo') != '{{serialNo}}' or draft['request'].get('uuid') != '{{uuid}}':
+        return '请使用当前设备 UUID 和动态流水号'
+    if draft['request'].get('sign'):
+        return '此用例需要动态签名规则'
+    return ''
 
 
 def resolve_case(request, protocol_document, drafts_document, profiles):
@@ -23,11 +41,10 @@ def resolve_case(request, protocol_document, drafts_document, profiles):
     require_active(protocol_document, model_id, 'case', 'mqtt', draft['caseId'])
     if draft.get('featureId'):
         require_active(protocol_document, model_id, 'feature', 'mqtt', draft['featureId'])
+    from automation.generated_case_draft_service import _validate_review
     _validate_review(draft, protocol_document)
-    if draft.get('protocolLink') or draft.get('protocolLinks') or draft.get('reviewRequired'):
-        raise ValueError('关联协议流程需要专用执行器或重新审核')
-    if draft.get('caseType') != 'single' or not isinstance(draft.get('request'), dict):
-        raise ValueError('当前导入协议执行器支持单条 MQTT 请求；流程和主动上报须配置专用执行步骤')
+    if reason := execution_issue(draft):
+        raise ValueError(reason)
     binding = next(b for b in protocol_document['catalog']['bindings'] if b['modelId'] == model_id
                    and b['reference'].get('transport') == 'mqtt')
     if binding.get('supportedFeatures', {}).get(draft.get('featureId')) == 'unsupported':
@@ -46,13 +63,7 @@ def prepare_case(request, protocol_document, drafts_document, profiles):
         raise ValueError('请填写有效的当前设备 UUID')
     payload = resolve_runtime_request(draft['request'], {'uuid': device_uuid, 'serialNo': mqtt_protocol.serial_no()})
     # The caller cannot inject a request body, topic, expected result or a review record.
-    if not payload.get('serialNo') or payload.get('uuid') != device_uuid:
-        raise ValueError('请求必须使用当前设备 UUID 和可关联的 serialNo，请修正用例运行时字段')
-    if draft['request'].get('serialNo') != '{{serialNo}}' or draft['request'].get('uuid') != '{{uuid}}':
-        raise ValueError('请求必须使用动态流水号和当前设备 UUID')
     payload = materialize_images(payload, request.get('testImages') or {}, draft.get('expectedStatus') == 'failure')
-    if payload.get('sign'):
-        raise ValueError('此用例需要签名；请先配置可验证的动态签名规则，不能发送文档中的固定签名')
     def topic(value):
         value = str(value or '')
         for marker in ('{{uuid}}', '{#uuid}', '{#device_sn}', '{uuid}'):
@@ -61,9 +72,6 @@ def prepare_case(request, protocol_document, drafts_document, profiles):
             raise ValueError('请求/回复 Topic 缺失、包含通配符或未解析变量')
         return value
     request_topic, response_topic = topic(draft.get('requestTopic')), topic(draft.get('responseTopic'))
-    expected = draft.get('expectedResponse')
-    if not isinstance(expected, dict) or expected.get('code') is None:
-        raise ValueError('执行需要明确的预期 Code')
     return draft, mqtt_protocol.MqttMessage(request_topic, payload), response_topic
 
 

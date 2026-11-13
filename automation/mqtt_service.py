@@ -17,13 +17,13 @@ LISTEN_SESSIONS_LOCK = threading.Lock()
 def run_mqtt_case_with_profile(request: dict[str, Any], *, protocol_catalog_document: dict[str, Any] | None = None,
                                custom_case_catalog: dict[str, Any] | None = None,
                                profile_catalog: DeviceProfileCatalog | None = None,
-                               generated_case_document=None) -> dict[str, Any]:
+                               generated_case_document=None, legacy_executor=None) -> dict[str, Any]:
     if str(request.get('caseId', '')).startswith('draft.case.'):
         from automation.imported_mqtt_execution import run_case
         documents = _generated_context(protocol_catalog_document, generated_case_document, profile_catalog)
         return run_case(request, *documents, execute=lambda body, message, topic:
                         execute_mqtt_case(body, message, import_paho(), reply_topic=topic))
-    return execute_mqtt_case_with_profile(request, run_mqtt_case,
+    return execute_mqtt_case_with_profile(request, legacy_executor or run_mqtt_case,
                                           protocol_catalog_document=protocol_catalog_document,
                                           custom_case_catalog=custom_case_catalog, profile_catalog=profile_catalog)
 

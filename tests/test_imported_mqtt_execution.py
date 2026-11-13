@@ -135,3 +135,16 @@ def test_local_runner_routes_imported_cases_through_reviewed_executor(monkeypatc
     with pytest.raises(ValueError):
         mqtt_visual_runner.run_mqtt_case_with_profile(request)
     assert len(sent) == 1
+
+
+def test_catalog_and_executor_share_template_eligibility():
+    from automation.generated_case_draft_service import operate, empty_document
+    from automation.imported_mqtt_execution import execution_issue
+    request, document, drafts, profiles = context()
+    draft = drafts['drafts'][0]
+    draft['review'].update(reviewer='test', reviewedAt='2026-11-13T00:00:00Z')
+    for invalid in (False, True):
+        draft['request']['sign'] = 'static-sign' if invalid else ''
+        _, listed = operate({**empty_document(), **drafts}, 'list', {}, protocol_document=document)
+        assert listed['reviewChecks'][0]['executionReason'] == execution_issue(draft)
+        assert bool(listed['reviewChecks'][0]['executionReason']) == invalid

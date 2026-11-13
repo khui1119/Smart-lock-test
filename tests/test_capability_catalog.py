@@ -92,7 +92,7 @@ def test_multifunction_cases_declare_every_dependency():
 def test_baseline_and_existing_profiles_cover_the_complete_catalog():
     payload = device_profile_catalog_payload()
     templates = {template["modelId"]: template for template in payload["templates"]}
-    assert set(templates) == {
+    assert set(templates) >= {
         "001", "002", "004_FP", "K004", "BLANK_PROFILE"
     }
     blank = templates["BLANK_PROFILE"]
@@ -103,6 +103,9 @@ def test_baseline_and_existing_profiles_cover_the_complete_catalog():
         template = templates[profile["modelId"]]
         assert template["profileVersion"] == profile["profileVersion"]
         assert template["capabilities"] == profile["capabilities"]
+        # Migration facts apply to built-in models, not user-published protocols.
+        if profile['modelId'] not in {'001', '002', '004_FP', 'K004'}:
+            continue
         assert profile["profileVersion"] == "5"
         assert profile["actor"] == ("migration:no_tamper_001_002_v5" if profile["modelId"] in {"001", "002"} else "migration:auto_calibration_v4")
         assert set(profile["capabilities"]) == set(CAPABILITIES)

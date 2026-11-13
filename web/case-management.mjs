@@ -1012,7 +1012,7 @@ byId("caseManagementGenerate").addEventListener("click", async () => {
     const count = response.generatedCount;
     await load();
     const summary = response.generationSummary;
-    status.textContent = `已为型号 ${targetModelId} 补充草稿${Number.isFinite(count) ? `（新增 ${count} 条）` : ""}。` + (summary?.features ? `覆盖 ${summary.coveredFeatures}/${summary.features} 个功能；正常 ${summary.normal}、异常 ${summary.negative}、边界 ${summary.boundary}、功能补全 ${summary.coverage}、参考 ${summary.reference}，复用已审核规则 ${summary.learned} 条，明确既有预期 ${response.updatedExpectations || 0} 条。已有编辑不会覆盖。` : '草稿不可执行。');
+    status.textContent = `已为型号 ${targetModelId} 补充草稿${Number.isFinite(count) ? `（新增 ${count} 条）` : ""}。` + (summary?.features ? `覆盖 ${summary.coveredFeatures}/${summary.features} 个功能；正常 ${summary.normal}、异常 ${summary.negative}、边界 ${summary.boundary}、功能补全 ${summary.coverage}。已保存内容保持不变。` : '草稿不可执行。');
     if (summary?.coverageGaps?.length) {
       const details = document.createElement('details'), heading = document.createElement('summary'), list = document.createElement('ul');
       heading.textContent = `${summary.coverageGaps.length} 个场景缺少明确依据，未加入用例列表`;

@@ -65,7 +65,7 @@ def test_cloud_batch_identity_is_server_owned_and_drafts_are_private(tmp_path):
         hub.db.close()
 
 
-def test_regeneration_resolves_only_untouched_legacy_expectations_and_preserves_manual_edits():
+def test_regeneration_preserves_saved_legacy_expectations_and_manual_edits():
     from automation.protocol_case_generator import generate_case_drafts
     protocol, _ = setup()
     published = protocol['catalog']['published'][0]
@@ -74,8 +74,8 @@ def test_regeneration_resolves_only_untouched_legacy_expectations_and_preserves_
     legacy = {**empty_document(), 'drafts': [{**d, 'modelId': '001'} for d in generate_case_drafts(published)]}
     body = {'revision': 0, 'modelId': '001', 'reference': {k: published[k] for k in ('adapterId', 'transport', 'version')}}
     updated, response = operate(legacy, 'generate', body, protocol_document=protocol)
-    assert response['generatedCount'] == 0 and response['updatedExpectations'] == 1
-    assert updated['drafts'][0]['expectedStatus'] == 'success'
+    assert response['generatedCount'] == 0 and response['updatedExpectations'] == 0
+    assert updated['drafts'][0]['expectedStatus'] == 'unknown'
     legacy['drafts'][0]['title'] = '人工修改'
     updated, response = operate(legacy, 'generate', body, protocol_document=protocol)
     assert response['updatedExpectations'] == 0

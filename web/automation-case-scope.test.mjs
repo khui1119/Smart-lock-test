@@ -22,7 +22,7 @@ assert.equal(context.evaluateCase(cases[0]).status,'blocked');
 assert.equal(context.evaluateCase(cases[0]).sendAllowed,false);
 const reviewed = generatedAutomationCases([{...draft, caseType:'single', review:{status:'confirmed'},
   request:{cmd:'person',uuid:'{{uuid}}',serialNo:'{{serialNo}}'}, expectedResponse:{code:'000000'},
-  requestTopic:'cmd/{uuid}',responseTopic:'reply'}], 'mqtt','VF105',{})[0];
+  requestTopic:'cmd/{uuid}',responseTopic:'reply',executionReason:''}], 'mqtt','VF105',{})[0];
 context.protocolCatalog={catalog:{bindings:[{modelId:'VF105',reference:binding,supportedFeatures:{person:'supported'}}]}};
 assert.equal(context.evaluateCase(reviewed).sendAllowed,true);
 context.protocolCatalog.catalog.bindings[0].supportedFeatures.person='unsupported';

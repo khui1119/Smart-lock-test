@@ -505,7 +505,9 @@ async function loadCases(selectedBleModelId = state.bleConnectedDevice?.modelId 
   if (response.ok === false || draftResponse.ok === false) throw new Error("型号用例目录读取失败，请重试");
   const [data, drafts] = await Promise.all([response.json(), draftResponse.json()]);
   if (!isCurrent()) return false;
-  state.generatedAutomationDrafts = drafts.drafts || [];
+  const checks = new Map((drafts.reviewChecks || []).map(check => [JSON.stringify([check.modelId, check.caseId]), check]));
+  state.generatedAutomationDrafts = (drafts.drafts || []).map(draft => ({...draft,
+    executionReason: checks.get(JSON.stringify([draft.modelId, draft.caseId]))?.executionReason ?? '尚未取得服务端执行校验结果'}));
   state.automationProtocolCatalog = catalogDocument?.catalog;
   if (protocol === "mqtt") {
     state.mqttSourcePresets = data.presets || {};

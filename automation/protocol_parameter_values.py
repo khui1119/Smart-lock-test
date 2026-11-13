@@ -1,6 +1,27 @@
 """Finite values explicitly stated for one parameter; never a list of product constants."""
 import json
 import re
+from copy import deepcopy
+
+
+def feature_parameters(protocol, feature, examples):
+    """Normalize parameter facts once, including selectors from a configuration inventory."""
+    details = protocol.get('metadata', {}).get('mqttDetails', {})
+    rows = [deepcopy(row) for row in details.get('requestParameters', []) if row.get('scope') == feature['id']]
+    label = feature.get('label', '') + ' ' + feature['id']
+    samples = [case.get('request', {}).get('data') for case in examples
+               if isinstance(case.get('request'), dict) and case.get('expectedStatus') in ('success', 'OK')]
+    if not re.search(r'配置.*(?:查询|读取)|(?:查询|读取).*配置|(?:get|query).*config', label, re.I) or not any(isinstance(value, str) for value in samples):
+        return rows
+    groups = list(dict.fromkeys(row['path'].split('.')[0] for row in details.get('configurationFields', [])
+        if re.fullmatch(r'[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)+', row.get('path', ''))
+        and row.get('readable') is not False and row.get('scope') in (None, '', feature['id'])))
+    if not groups:
+        return rows
+    row = next((row for row in rows if row.get('name') == 'data'), {'scope': feature['id'], 'name': 'data'})
+    row.update(type='string', enum=([''] if '' in samples else []) + groups, configurationQuery=True,
+               source='协议配置清单一级分组；查询接口的单项字符串请求')
+    return [item for item in rows if item.get('name') != 'data'] + [row]
 
 
 def matches_type(value, kind):

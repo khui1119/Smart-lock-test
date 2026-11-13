@@ -35,7 +35,6 @@ from automation.device_profile_service import (
     device_profile_catalog_payload as service_device_profile_catalog_payload,
     preview_device_profile as service_preview_device_profile,
     publish_device_profile as service_publish_device_profile,
-    run_mqtt_case_with_profile as execute_mqtt_case_with_profile,
     save_device_profile_draft as service_save_device_profile_draft,
 )
 from automation.mqtt_service import (
@@ -121,9 +120,7 @@ def run_mqtt_case(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def run_mqtt_case_with_profile(request: dict[str, Any]) -> dict[str, Any]:
-    if str(request.get('caseId', '')).startswith('draft.case.'):
-        return service_run_mqtt_case_with_profile(request)
-    return execute_mqtt_case_with_profile(request, run_mqtt_case)
+    return service_run_mqtt_case_with_profile(request, legacy_executor=run_mqtt_case)
 
 
 def static_content_type(path: Path) -> str:

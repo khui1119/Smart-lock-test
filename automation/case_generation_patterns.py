@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 from automation.protocol_success_responses import response_outcome
+from automation.protocol_parameter_values import feature_parameters, declared_values, matches_type
 
 
 def _digest(value):
@@ -52,7 +53,7 @@ def _leaves(value, prefix=()):
         yield prefix, value
 
 
-def expand_case_drafts(protocol, drafts, reviewed=(), builtin_presets=None, *, resolve_codes=True, complete_only=False):
+def expand_case_drafts(protocol, drafts, reviewed=()):
     """Add coverage and mutation drafts; learn only reviewed, unchanged-contract rules."""
     result = deepcopy(drafts)
     gaps = []
@@ -61,24 +62,18 @@ def expand_case_drafts(protocol, drafts, reviewed=(), builtin_presets=None, *, r
     if not features:
         return result, {}
     details = meta.get('mqttDetails', {})
-    parameters = details.get('requestParameters', [])
     used = {item['caseId'] for item in result}
-    counts = {'normal': len(result), 'negative': 0, 'boundary': 0, 'coverage': 0, 'reference': 0, 'learned': 0}
     for draft in result:
         feature = next((f for f in features if f.get('id') == draft.get('featureId')), {})
         if draft.get('expectedStatus') == 'unknown' and draft.get('request') is not None:
             outcome, _ = response_outcome(draft.get('expectedResponse'), feature.get('resultCodes', []))
             if outcome:
                 draft['expectedStatus'] = outcome
-        if resolve_codes and draft.get('title') == feature.get('label') and draft.get('expectedStatus') == 'success':
+        if draft.get('title') == feature.get('label') and draft.get('expectedStatus') == 'success':
             request = draft.get('request')
             command = request.get('data', {}) if isinstance(request, dict) else {}
             command = command.get('command') if isinstance(command, dict) else None
             draft['title'] += ' · 正常成功' + (f' · command={command}' if command is not None else '')
-    if builtin_presets is None:
-        from automation.cases import COMMAND_PRESETS
-        builtin_presets = COMMAND_PRESETS if protocol['transport'] == 'mqtt' else {}
-
     def add(feature, kind, request, suffix, *, response=None, status='unknown', requirements=(), path=(), source='', fingerprint=''):
         key = _digest([feature['id'], kind, suffix, list(path)])
         ident = f"draft.case.{_digest([protocol['revisionId'], protocol['transport']])}.{key}"
@@ -94,7 +89,7 @@ def expand_case_drafts(protocol, drafts, reviewed=(), builtin_presets=None, *, r
             'reviewRequirements': list(requirements), 'requiresSpecification': bool(requirements),
             'generation': {'kind': kind, 'rule': suffix, 'path': list(path), 'source': source or feature.get('source') or protocol['sourceReference'],
                            'contractFingerprint': fingerprint}}
-        if resolve_codes and (kind == 'negative' or kind == 'boundary' and any(label in suffix for label in ('低于下界', '超过上界'))):
+        if kind == 'negative' or kind == 'boundary' and any(label in suffix for label in ('低于下界', '超过上界')):
             from automation.case_result_codes import parameter_error_code
             code = parameter_error_code(feature.get('resultCodes', []))
             if code:
@@ -130,14 +125,27 @@ def expand_case_drafts(protocol, drafts, reviewed=(), builtin_presets=None, *, r
                                  reviewRequirements=[], requiresSpecification=False)
                 candidate['generation']['reviewedSource'] = old['caseId']
                 candidate['generation']['expectedCodeMatch'] = 'range' if re.fullmatch(r'\d{6}-\d{6}', str(reply['code'])) else 'exact'
-                counts['learned'] += 1
+        if candidate.get('expectedStatus') in ('success', 'OK') and candidate.get('expectedResponse') and meta.get('responseSchema'):
+            from automation.protocol_schema_evidence import example_schema
+            candidate['responseContract'] = {'schema': example_schema(meta, candidate, 'response'),
+                                             'source': 'published-parameter-definitions'}
         result.append(candidate)
-        counts[kind] += 1
 
     for feature in features:
         ident = feature['id']
         related = [d for d in result if d.get('featureId') == ident]
-        own_rows = [r for r in parameters if r.get('scope') == ident]
+        own_rows = feature_parameters(protocol, feature, related)
+        selector = next((row for row in own_rows if row.get('configurationQuery')), None)
+        if selector:
+            for case in related:
+                if case.get('expectedStatus') not in ('success', 'OK') or not isinstance(case.get('request'), dict):
+                    continue
+                value = case['request'].get('data')
+                if value in selector['enum']:
+                    case['title'] = f"{feature.get('label', ident)} · data={json.dumps(value, ensure_ascii=False)}"
+                else:
+                    case['requiresSpecification'] = True
+                    case['reviewRequirements'] = ['请求示例的配置名不在当前配置清单中，保留为原文参考']
         fingerprint = _digest({'id': ident, 'parameters': [{k: v for k, v in r.items() if k != 'source'} for r in own_rows],
             'codes': [{k: v for k, v in r.items() if k != 'source'} for r in feature.get('resultCodes', [])],
             'kind': feature.get('interfaceType')})
@@ -204,14 +212,6 @@ def expand_case_drafts(protocol, drafts, reviewed=(), builtin_presets=None, *, r
                 add(feature, 'coverage', {**request, 'data': nested}, '配置字段 ' + name,
                     response=expected, status='success' if expected else 'unknown', requirements=requirements,
                     path=('data', *path), source=row.get('source'), fingerprint=_digest([fingerprint, row]))
-        elif isinstance(data, dict) and len(data) > 1:
-            for name, value in data.items():
-                add(feature, 'coverage', {**request, 'data': {name: deepcopy(value)}}, f'单独设置 {name}',
-                    requirements=['确认该字段允许单独发送，并填写对应预期回复'], path=('data', name), fingerprint=fingerprint)
-        elif isinstance(data, list) and len(data) > 1 and all(isinstance(v, str) for v in data):
-            for value in data:
-                add(feature, 'coverage', {**request, 'data': [value]}, f'单独查询 {value}',
-                    requirements=['填写该查询项的预期回复'], path=('data', value), fingerprint=fingerprint)
         for row in own_rows:
             name = row.get('name', '').removeprefix('data.')
             paths = list(_paths(request.get('data'), name, ('data',))) if name != 'data' else [('data',)] if 'data' in request else []
@@ -219,37 +219,34 @@ def expand_case_drafts(protocol, drafts, reviewed=(), builtin_presets=None, *, r
             if len(paths) != 1:
                 continue
             path = paths[0]
-            if complete_only:
-                from automation.protocol_parameter_values import declared_values
-                values = declared_values(row)
-                success = base.get('expectedResponse')
-                if isinstance(success, dict) and success.get('code') is not None:
-                    for value in values:
-                        if _change(request, path, value) == request:
-                            continue
-                        add(feature, 'normal', _change(request, path, value),
-                            f'{name} 正常取值 {json.dumps(value, ensure_ascii=False)}',
-                            response={'code': success['code']}, status='success', path=(*path, str(value)),
-                            source=row.get('source'), fingerprint=fingerprint)
-                if values and row.get('type') in ('integer', 'string'):
-                    invalid_enum = max(values) + 1 if row['type'] == 'integer' else '__invalid_enum__'
-                    while invalid_enum in values:
-                        invalid_enum += '_'
-                    add(feature, 'negative', _change(request, path, invalid_enum), f'{name} 枚举外取值',
-                        requirements=['从协议确认非法枚举值的预期结果码'], path=path,
+            values = declared_values(row)
+            success = base.get('expectedResponse')
+            if isinstance(success, dict) and success.get('code') is not None:
+                for value in values:
+                    if _change(request, path, value) == request:
+                        continue
+                    add(feature, 'normal', _change(request, path, value),
+                        f'{name}={json.dumps(value, ensure_ascii=False)}',
+                        response={'code': success['code']}, status='success', path=(*path, str(value)),
                         source=row.get('source'), fingerprint=fingerprint)
+            if values and row.get('type') in ('integer', 'string'):
+                invalid_enum = max(values) + 1 if row['type'] == 'integer' else '__invalid_enum__'
+                while invalid_enum in values:
+                    invalid_enum += '_'
+                add(feature, 'negative', _change(request, path, invalid_enum), f'{name} 枚举外取值',
+                    requirements=['从协议确认非法枚举值的预期结果码'], path=path,
+                    source=row.get('source'), fingerprint=fingerprint)
             if row.get('required') is True:
                 add(feature, 'negative', _change(request, path, remove=True), f'缺少必填字段 {name}',
                     requirements=['从协议确认缺少此字段的错误码及前置条件'], path=path, source=row.get('source'), fingerprint=fingerprint)
             invalid = {'string': 123, 'integer': 'not-a-number', 'number': 'not-a-number', 'boolean': 'not-a-boolean', 'array': {}, 'object': []}
             sample = request
             for key in path: sample = sample[key]
-            from automation.protocol_parameter_values import matches_type
-            if complete_only and row.get('type') in invalid and not matches_type(sample, row['type']):
+            if row.get('type') in invalid and not matches_type(sample, row['type']):
                 gaps.append({'featureId': ident, 'title': feature.get('label', ident) + ' · ' + name,
                              'reasons': ['参数表类型与成功请求示例不一致，未推断类型或边界异常']})
                 continue
-            if row.get('type') in invalid and (not complete_only or matches_type(sample, row['type'])):
+            if row.get('type') in invalid:
                 add(feature, 'negative', _change(request, path, invalid[row['type']]), f'{name} 类型错误',
                     requirements=['从协议确认字段类型错误的预期结果码'], path=path, source=row.get('source'), fingerprint=fingerprint)
             desc = row.get('description', '')
@@ -260,47 +257,21 @@ def expand_case_drafts(protocol, drafts, reviewed=(), builtin_presets=None, *, r
                 if low <= high:
                     for value, label in ((low, '下边界'), (high, '上边界'), (low - 1, '低于下界'), (high + 1, '超过上界')):
                         success = base.get('expectedResponse')
-                        valid = complete_only and low <= value <= high and isinstance(success, dict) and success.get('code') is not None
+                        valid = low <= value <= high and isinstance(success, dict) and success.get('code') is not None
                         add(feature, 'boundary', _change(request, path, value), f'{name} {label}（{value}）',
                             response={'code': success['code']} if valid else None, status='success' if valid else 'unknown',
                             requirements=[] if valid else ['核对边界场景的预期回复及数据条件'], path=(*path, label), source=row.get('source'), fingerprint=fingerprint)
-            elif row.get('type') == 'integer' and not complete_only:
-                for value in (-1, 0, 1):
-                    add(feature, 'boundary', _change(request, path, value), f'{name} 数值边界候选（{value}）',
-                        requirements=['文档未提取到明确范围，请确认该值是否合法及预期码'], path=(*path, value), source=row.get('source'), fingerprint=fingerprint)
-        # Borrow test intent only; vendor-specific literal requests/codes never cross protocols.
-        references = [(key, value) for key, value in builtin_presets.items() if value.get('cmd') == ident and value.get('allowInvalid')]
-        if references:
-            add(feature, 'reference', deepcopy(request), '参考已有异常用例完善测试条件',
-                requirements=['参考已有异常场景，为当前协议填写实际异常输入和预期码'],
-                source='已有用例：' + '、'.join(key for key, _ in references[:8]))
-    for old in reviewed:
-        if (old.get('caseType') != 'workflow' or old.get('review', {}).get('status') != 'confirmed'
-                or old.get('adapterId') != protocol['adapterId'] or old.get('transport') != protocol['transport']
-                or old.get('protocolRevisionId') == protocol['revisionId'] or old.get('protocolLinks')
-                or any('protocolLink' in step for step in old.get('workflowSteps', []))):
-            continue
-        clone = deepcopy(old)
-        clone.pop('review', None)
-        clone.update(caseId=f"draft.case.{_digest([protocol['revisionId'], old['caseId']])}.workflow", protocolVersion=protocol['version'],
-                     protocolRevisionId=protocol['revisionId'], sourceReference=protocol['sourceReference'],
-                     title=old['title'] + ' · 历史流程参考', requiresSpecification=True,
-                     reviewRequirements=['核对新版本每步请求、Topic、关联变量及回查/清理条件'],
-                     generation={'kind': 'reference', 'source': old['caseId']})
-        result.append(clone)
-        counts['reference'] += 1
-    if complete_only:
-        complete = []
-        for candidate in result:
-            reasons = candidate.get('reviewRequirements') or []
-            if candidate.get('requiresSpecification') or reasons or candidate.get('expectedStatus') in (None, 'unknown') or candidate.get('request') is None or candidate.get('expectedResponse') is None:
-                gaps.append({'featureId': candidate.get('featureId'), 'title': candidate['title'],
-                             'reasons': reasons or ['缺少明确的请求、预期或执行条件']})
-            else:
-                complete.append(candidate)
-        result = complete
-        counts = {kind: sum((d.get('generation', {}).get('kind') or 'normal') == kind for d in result)
-                  for kind in ('normal', 'negative', 'boundary', 'coverage', 'reference')}
-        counts['learned'] = sum(bool(d.get('generation', {}).get('reviewedSource')) for d in result)
+    complete = []
+    for candidate in result:
+        reasons = candidate.get('reviewRequirements') or []
+        if candidate.get('requiresSpecification') or reasons or candidate.get('expectedStatus') in (None, 'unknown') or candidate.get('request') is None or candidate.get('expectedResponse') is None:
+            gaps.append({'featureId': candidate.get('featureId'), 'title': candidate['title'],
+                         'reasons': reasons or ['缺少明确的请求、预期或执行条件']})
+        else:
+            complete.append(candidate)
+    result = complete
+    counts = {kind: sum((d.get('generation', {}).get('kind') or 'normal') == kind for d in result)
+              for kind in ('normal', 'negative', 'boundary', 'coverage', 'reference')}
+    counts['learned'] = sum(bool(d.get('generation', {}).get('reviewedSource')) for d in result)
     return result, {**counts, 'coverageGaps': gaps, 'features': len(features), 'coveredFeatures': len({d.get('featureId') for d in result if d.get('featureId')}),
                     'total': len(result), 'needsSpecification': sum(bool(d.get('requiresSpecification')) for d in result)}
