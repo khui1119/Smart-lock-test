@@ -949,10 +949,32 @@ byId("caseManagementGenerate").addEventListener("click", async () => {
     }));
     if (!profile) throw new Error("型号已不再是已发布状态，请刷新型号目录");
     if (!stillBound || !stillPublished) throw new Error("型号与协议绑定已变化，请刷新后重新选择");
+    let configurationSupplement;
+    if (byId('caseManagementReadConfiguration').checked) {
+      const published = catalog.published.find(item => sameProtocolReference(reference, {kind:'published', transport:item.transport, adapterId:item.adapterId, version:item.version}));
+      const url = published.sourceReference;
+      if (!/^https?:\/\/[^/]+\/doc\/\d+\/?$/.test(url)) throw new Error('此协议不是在线知识库来源，请将配置表包含在原文件中重新导入。');
+      const request = (action, body) => fetch('/api/online-protocol/' + action, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)}).then(jsonResponse);
+      status.textContent = '请在文档窗口登录，然后点击“文档导入 → 读取并导入此文档”。仅补充用例依据，不修改已发布协议。';
+      const started = await request('start', {url});
+      try {
+        for (;;) {
+          await new Promise(resolve => setTimeout(resolve, 1000));
+          const result = await request('poll', {sessionId:started.sessionId});
+          if (result.state === 'pending') continue;
+          if (result.state !== 'complete') throw new Error('已取消读取配置清单');
+          configurationSupplement = {sourceReference: result.extraction.sourceReference, fields:result.extraction.fields?.mqttDetails?.configurationFields || []};
+          if (!configurationSupplement.fields.length) throw new Error('未读取到配置清单，本次未修改用例。');
+          break;
+        }
+      } finally { await request('cancel', {sessionId:started.sessionId}).catch(() => {}); }
+      const freshDrafts = await fetch('/api/generated-case-drafts').then(jsonResponse);
+      draftsPayload.revision = freshDrafts.revision;
+    }
     status.textContent = `正在为型号 ${targetModelId} 生成离线草稿…`;
     const response = await fetch("/api/generated-case-drafts/generate", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ reference, modelId: targetModelId, revision: draftsPayload.revision }),
+      body: JSON.stringify({ reference, modelId: targetModelId, revision: draftsPayload.revision, configurationSupplement }),
     }).then(jsonResponse);
     const count = response.generatedCount;
     await load();

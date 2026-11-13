@@ -3157,7 +3157,18 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
 .protocol-publication-confirm[hidden] { display: none !important; }
 .protocol-publication-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 16px; }
 .protocol-publication-actions span { font-size: 13px; color: var(--muted); }
-.test-image-panel { margin-bottom: 16px; }
+.mqtt-test-resources { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 16px; align-items: start; }
+.mqtt-test-resources > .panel { width: 100%; min-width: 0; margin: 0; box-sizing: border-box; }
+.mqtt-test-resources .firmware-columns { grid-template-columns: 1fr; }
+.test-image-panel { padding: 18px; }
+.test-image-panel h2 { margin: 0 0 8px; font-size: 18px; }
+.test-image-panel p { color: var(--muted); line-height: 1.6; margin: 0 0 12px; }
+.test-image-controls > label:first-child { flex-basis: 100%; }
+.test-image-list { max-height: 150px; overflow: auto; margin: 12px 0; padding-left: 24px; overflow-wrap: anywhere; }
+.test-image-list:empty { display: none; }
+.test-image-list li { padding: 4px 0; }
+.test-image-panel .test-image-hint { font-size: 12px; margin-top: 12px; }
+@media (max-width: 1000px) { .mqtt-test-resources { grid-template-columns: 1fr; } }
 .test-image-panel h3 { margin: 0 0 8px; }
 .test-image-controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
 .test-image-controls label { flex: 1 1 240px; min-width: 0; }
@@ -3235,6 +3246,8 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
 .case-management-row button { min-height: 38px; }
 .case-management-generate { display: grid; grid-template-columns: minmax(220px, 1fr) auto; align-items: end; gap: 8px 12px; margin: 0 28px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: #f8fafc; }
 .case-management-generate label { display: grid; min-width: 0; gap: 5px; font-size: 13px; }
+.case-management-generate .case-generation-supplement { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; }
+.case-generation-supplement input[type="checkbox"] { width: 18px; height: 18px; min-height: 0; flex: 0 0 18px; margin: 0; padding: 0; accent-color: var(--accent); }
 .case-management-generate select { min-width: 0; }
 .case-management-generate button { min-height: 38px; }
 .case-management-generate p { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 12px; }

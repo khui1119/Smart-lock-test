@@ -3,6 +3,16 @@ import assert from 'node:assert/strict';
 import { encodeBase64, imageData, materializeTestImages, materializeImagePreset, createTestImages } from './test-images.mjs';
 
 const snapshot = { defaultName: 'face.jpg', images: { 'face.jpg': 'FACE', 'screen.png': 'SCREEN' } };
+test('multiple images fill separate positions in one request and never silently repeat on shortage', () => {
+  const batch = {...snapshot, mode:'sequence'};
+  const data = {people:[{type:300, extra:{faceType:0}, code:''}, {type:300, extra:{faceType:0}, code:''}]};
+  assert.deepEqual(materializeTestImages(data, batch).people.map(p=>p.code), ['FACE', 'SCREEN']);
+  assert.deepEqual(materializeTestImages({photoBase64:['', '']}, batch), {photoBase64:['FACE','SCREEN']});
+  assert.throws(()=>materializeTestImages({photoBase64:['','','']}, batch), /超过已上传数量/);
+  assert.deepEqual(materializeTestImages({a:'{{base64:screen.png}}', b:'{{base64}}'}, batch), {a:'SCREEN', b:'FACE'});
+  assert.deepEqual(materializeTestImages(data, batch).people.map(p=>p.code), ['FACE', 'SCREEN']);
+  assert.equal(data.people[0].code, '');
+});
 test('resolves named/default images and conditional face credentials without changing templates', () => {
   const data = { items: [{ type: '300', code: 'example', extra: { faceType: '0' } },
     { type: '103', code: '123456' }, { type: '300', code: 'FEATURE', extra: { faceType: '1' } }],

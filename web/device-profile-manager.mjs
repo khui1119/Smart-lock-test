@@ -471,7 +471,7 @@ export function createDeviceProfileManager({
   }
 
   function mqttPublishedProfiles() {
-    return publishedProfiles().filter((profile) => ["001", "002"].includes(profile.modelId));
+    return publishedProfiles().filter((profile) => effectiveProtocolTypes(profile, protocolCatalog.catalog || {}).includes('mqtt'));
   }
 
   function renderSelectors() {
@@ -918,6 +918,7 @@ export function createDeviceProfileManager({
     }
     renderProtocolPlans();
     renderCases();
+    renderSelectors();
     updateExecutionUi();
     renderManagementList();
     renderManagementDetails();

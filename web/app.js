@@ -131,6 +131,7 @@ const CONFIG_REQUIRED_FIELDS = Object.freeze({
 });
 const fields = {
   testImagePanel: el("testImagePanel"),
+  mqttTestResources: el('mqttTestResources'),
   mqttTab: el("mqttTab"),
   bleTab: el("bleTab"),
   automationSuiteSwitch: el("automationSuiteSwitch"),
@@ -899,6 +900,7 @@ async function switchProtocol(protocol) {
   };
   state.protocol = protocol;
   fields.testImagePanel.hidden = protocol !== 'mqtt';
+  fields.mqttTestResources.classList.toggle('hidden', protocol !== 'mqtt');
   const savedResults = state.protocolResults[protocol];
   state.records = savedResults?.records || [];
   state.plannedTotal = savedResults?.plannedTotal || 0;

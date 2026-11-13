@@ -57,7 +57,6 @@
         </div>
       </section>
 
-      <section id="testImagePanel" class="panel test-image-panel" aria-label="测试图片"></section>
 
       <dialog class="mqtt-case-dialog" id="mqttCustomCaseDialog" aria-labelledby="mqttCustomCaseDialogTitle">
         <form id="mqttCustomCaseForm" class="mqtt-custom-case-form">
@@ -355,6 +354,7 @@
         </div>
       </section>
 
+      <div class="mqtt-test-resources" id="mqttTestResources">
       <details class="mqtt-upgrade-panel panel" id="mqttUpgradePanel">
         <summary class="mqtt-upgrade-summary">
           <div>
@@ -392,6 +392,8 @@
         </div>
       </details>
 
+      <section id="testImagePanel" class="panel test-image-panel" aria-label="测试图片"></section>
+      </div>
       <section class="ble-config panel hidden" id="bleConfig">
         <header class="ble-config-head">
           <div>
@@ -1157,6 +1159,7 @@
           <section class="case-management-generate" aria-label="生成协议用例草稿">
             <label>当前型号已绑定协议<select id="caseManagementGenerateProtocol" disabled><option value="">读取协议绑定中…</option></select></label>
             <button type="button" id="caseManagementGenerate" class="primary" disabled>根据协议生成草稿</button>
+            <label class="case-generation-supplement"><input type="checkbox" id="caseManagementReadConfiguration">补读在线配置清单（无需重新发布协议）</label>
             <p id="caseManagementGenerateStatus" role="status" aria-live="polite">只从当前型号已绑定的已发布协议生成离线草稿。</p>
           </section>
           <section class="case-batch-review" aria-label="批量审核">

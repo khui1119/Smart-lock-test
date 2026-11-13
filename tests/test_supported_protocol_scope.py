@@ -70,10 +70,10 @@ def test_removed_mqtt_models_are_rejected_before_transport(model_id):
     assert result["source"] == "server-allowlist"
 
 
-def test_mqtt_model_selectors_only_offer_001_and_002():
+def test_mqtt_selector_uses_published_protocol_types_but_consistency_keeps_hardware_scope():
     manager = ROOT.joinpath("web", "device-profile-manager.mjs").read_text(encoding="utf-8")
     consistency = ROOT.joinpath("web", "consistency.mjs").read_text(encoding="utf-8")
-    assert '["001", "002"].includes(profile.modelId)' in manager
+    assert "effectiveProtocolTypes(profile, protocolCatalog.catalog || {}).includes('mqtt')" in manager
     assert '["001", "002"].includes(model)' in consistency
 
 

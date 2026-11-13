@@ -14,8 +14,11 @@ export function imageData(bytes) {
 }
 
 export function materializeTestImages(data, snapshot = { images: {}, defaultName: '' }, { allowInvalid = false } = {}) {
+  let imageIndex = 0;
   const pick = name => {
-    const selected = name || snapshot.defaultName;
+    const sequential = !name && snapshot.mode === 'sequence';
+    const selected = name || (sequential ? Object.keys(snapshot.images)[imageIndex++] : snapshot.defaultName);
+    if (sequential && !selected) throw new Error('本条请求的图片数量超过已上传数量，请补充图片或切换为单图复用。');
     if (!selected || !Object.hasOwn(snapshot.images, selected)) throw new Error(`请先在“测试图片”上传${name ? `图片“${name}”` : '并选择默认图片'}。`);
     return snapshot.images[selected];
   };
@@ -26,11 +29,11 @@ export function materializeTestImages(data, snapshot = { images: {}, defaultName
       const imageField = /base64/i.test(key) && !/feature/i.test(key);
       const face = key === 'code' && String(parent?.type) === '300' && String(parent?.extra?.faceType) === '0';
       if (imageField || face) {
-        if (snapshot.defaultName) return pick();
+        if (snapshot.defaultName || snapshot.mode === 'sequence') return pick();
         if (!value || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)) return pick();
       }
     }
-    if (Array.isArray(value)) return value.map(item => visit(item));
+    if (Array.isArray(value)) return value.map(item => visit(item, key, parent));
     if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, visit(item, name, value)]));
     return value;
   };
@@ -49,19 +52,23 @@ export function materializeImagePreset(preset, snapshot) {
 export function createTestImages(root) {
   const images = new Map(); let pending = false;
   const node = (tag, text) => { const el = document.createElement(tag); if (text != null) el.textContent = text; return el; };
-  root.append(node('h3', '测试图片（Base64）'), node('p', '上传图片，执行测试时自动填入需要图片的字段。仅保留在当前页面，刷新后需重新上传；不会修改协议。'));
+  root.append(node('h2', '测试图片'), node('p', '可一次选择多张图片，执行用例时自动填入。刷新页面后需重新上传。'));
   const controls = node('div'); controls.className = 'test-image-controls'; root.append(controls);
   const fileLabel = node('label', '上传图片（JPG / PNG / WebP，单张最多 10 MB）');
   const file = node('input'); file.type = 'file'; file.accept = 'image/jpeg,image/png,image/webp'; file.multiple = true; fileLabel.append(file);
-  const label = node('label', '默认测试图片'), select = node('select'); label.append(select);
+  const modeLabel = node('label', '填入方式'), mode = node('select');
+  mode.append(Object.assign(node('option', '单图复用'), {value: 'single'}), Object.assign(node('option', '多图按顺序填入'), {value: 'sequence'})); mode.value = 'single'; modeLabel.append(mode);
+  const label = node('label', '默认图片 / 移除图片'), select = node('select'); label.append(select);
   const remove = node('button', '移除所选图片'); remove.type = 'button';
-  controls.append(fileLabel, label, remove);
+  controls.append(fileLabel, modeLabel, label, remove);
+  const list = node('ol'); list.className = 'test-image-list'; root.append(list);
+  const hint = node('p', '多图模式按下方顺序填入一条请求中的多个图片位置；用例需包含相应数量的图片字段。'); hint.className = 'test-image-hint'; root.append(hint);
   const status = node('output'); status.setAttribute('role', 'status'); root.append(status);
-  const help = node('details'); help.append(node('summary', '哪些字段会自动填入？'), node('p', '字段名含 Base64（特征值除外），以及 type=300、extra.faceType=0 的人脸凭证 code 使用默认图片。特殊字段可在用例发送内容中填写 {{base64}}，或用 {{base64:文件名}} 指定不同图片。异常用例只替换明确的占位符；预期回复不替换。图片格式和尺寸仍须符合协议，不会提取人脸特征值。')); root.append(help);
   const render = () => {
     const selected = select.value;
     select.replaceChildren(Object.assign(node('option', '请选择默认图片'), { value: '' }));
     for (const name of images.keys()) select.append(Object.assign(node('option', name), { value: name }));
+    list.replaceChildren(...[...images.keys()].map(name => node('li', name)));
     select.value = images.has(selected) ? selected : images.keys().next().value || '';
     remove.disabled = !select.value;
   };
@@ -77,13 +84,13 @@ export function createTestImages(root) {
         incoming.set(selected.name, imageData(new Uint8Array(await selected.arrayBuffer())));
       }
       for (const [name, data] of incoming) images.set(name, data);
-      render(); status.textContent = `已准备 ${images.size} 张图片。执行时使用当前默认图片；同名上传会替换旧图片。`;
+      render(); status.textContent = `已准备 ${images.size} 张图片；同名上传会替换原图片。`;
     } catch (error) { status.textContent = error.message; }
     finally { pending = false; file.disabled = false; file.value = ''; }
   });
   render();
   return { snapshot() {
     if (pending) throw new Error('测试图片仍在读取，请稍后开始测试。');
-    return { images: Object.fromEntries(images), defaultName: select.value };
+    return { images: Object.fromEntries(images), defaultName: select.value, mode: mode.value };
   } };
 }

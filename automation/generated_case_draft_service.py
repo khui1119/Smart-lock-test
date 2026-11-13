@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -98,6 +99,27 @@ def _draft(value: Any) -> dict[str, Any]:
     return draft
 
 
+def _configuration_supplement(value):
+    if not isinstance(value, dict) or not isinstance(value.get('sourceReference'), str):
+        raise CatalogError('配置清单缺少原协议来源')
+    rows = value.get('fields')
+    if not isinstance(rows, list) or not rows or len(rows) > 500:
+        raise CatalogError('配置清单需要1至500个字段')
+    paths = set()
+    for row in rows:
+        if (not isinstance(row, dict) or not isinstance(row.get('path'), str)
+                or not re.fullmatch(r'[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+', row['path'])
+                or type(row.get('writable')) is not bool or not isinstance(row.get('source'), str)
+                or not isinstance(row.get('scope', ''), str) or not isinstance(row.get('description', ''), str)
+                or not isinstance(row.get('notes', []), list) or any(not isinstance(v, str) for v in row.get('notes', []))):
+            raise CatalogError('配置字段需要完整路径、可写状态和来源')
+        key = (row.get('scope'), row['path'])
+        if key in paths:
+            raise CatalogError('配置清单字段重复，请核对来源文档')
+        paths.add(key)
+    return _copy(value)
+
+
 def normalize_document(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict) or value.get("schemaVersion") != 1:
         raise CatalogError("用例草稿目录版本无效")
@@ -112,6 +134,11 @@ def normalize_document(value: Any) -> dict[str, Any]:
     if len(ids) != len(set(ids)):
         raise CatalogError("用例草稿 ID 重复")
     result = {"schemaVersion": 1, "revision": revision, "drafts": drafts}
+    if value.get('configurationSupplements'):
+        supplements = value['configurationSupplements']
+        if not isinstance(supplements, dict):
+            raise CatalogError('配置清单存储格式错误')
+        result['configurationSupplements'] = {key: _configuration_supplement(item) for key, item in supplements.items()}
     if len(json.dumps(result, ensure_ascii=False, allow_nan=False).encode("utf-8")) > _MAX_BYTES:
         raise CatalogError("用例草稿目录超过 2 MiB 上限")
     return result
@@ -233,6 +260,7 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, prot
     if type(body.get("revision")) is not int or body["revision"] != document["revision"]:
         raise CatalogError("用例草稿已被其他页面修改，请重新加载")
     drafts = list(document["drafts"])
+    supplements = _copy(document.get('configurationSupplements', {}))
     extra = {}
     if action == "generate":
         if protocol_document is None:
@@ -248,6 +276,35 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, prot
             item.get(key) == reference.get(key) for key in ('adapterId', 'transport', 'version')))
         eligible_history = [item for item in drafts if item.get('modelId') == model_id
                             and not is_deleted(protocol_document, model_id, 'case', item['transport'], item['caseId'])]
+        supplement_key = json.dumps([model_id, published['revisionId']])
+        previous = _copy(published)
+        if supplement_key in supplements:
+            previous.setdefault('metadata', {}).setdefault('mqttDetails', {})['configurationFields'] = supplements[supplement_key]['fields']
+        old_expansion, _ = expand_case_drafts(previous, generated['drafts'], eligible_history)
+        originals = {item['caseId']: _draft({**item, 'modelId': model_id}) for item in old_expansion}
+        # Recognize the exact previous generator output, never a partially edited draft.
+        from automation.case_generation_patterns import _digest
+        legacy_originals = {}
+        for item in old_expansion:
+            if not item.get('generation', {}).get('rule', '').startswith('配置字段 '):
+                continue
+            legacy = _copy(item)
+            feature = next((f for f in previous.get('metadata', {}).get('features', []) if f['id'] == item['featureId']), {})
+            parameters = previous.get('metadata', {}).get('mqttDetails', {}).get('requestParameters', [])
+            legacy['generation']['contractFingerprint'] = _digest({'id': item['featureId'],
+                'parameters': [{k:v for k,v in r.items() if k != 'source'} for r in parameters if r.get('scope') == item['featureId']],
+                'codes': [{k:v for k,v in r.items() if k != 'source'} for r in feature.get('resultCodes', [])], 'kind': feature.get('interfaceType')})
+            legacy.update(expectedResponse=None, expectedStatus='unknown', requiresSpecification=True,
+                          reviewRequirements=['确认该字段可写、允许单独修改，并补充预期回复和恢复原值的方法'])
+            legacy_originals[item['caseId']] = _draft({**legacy, 'modelId': model_id})
+        if body.get('configurationSupplement') is not None:
+            supplement = _configuration_supplement(body['configurationSupplement'])
+            if supplement['sourceReference'] != published['sourceReference']:
+                raise CatalogError('补充配置清单必须来自当前已发布协议的原文')
+            supplements[supplement_key] = supplement
+        published = _copy(published)
+        if supplement_key in supplements:
+            published.setdefault('metadata', {}).setdefault('mqttDetails', {})['configurationFields'] = supplements[supplement_key]['fields']
         generated['drafts'], extra['generationSummary'] = expand_case_drafts(published, generated['drafts'], eligible_history)
         generated["drafts"] = [{**item, "modelId": model_id} for item in generated["drafts"]]
         if any(not _model_has_protocol_binding(item, protocol_document) for item in generated["drafts"]):
@@ -256,8 +313,8 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, prot
         expanded = {item['caseId']: _draft(item) for item in generated['drafts']}
         refreshed = 0
         for index, item in enumerate(drafts):
-            original = baseline.get(item['caseId'])
-            if original and item == original and expanded[item['caseId']] != original:
+            unchanged = item in (originals.get(item['caseId']), baseline.get(item['caseId']), legacy_originals.get(item['caseId']))
+            if unchanged and item['caseId'] in expanded and expanded[item['caseId']] != item:
                 drafts[index] = expanded[item['caseId']]
                 refreshed += 1
         extra['updatedExpectations'] = refreshed
@@ -345,7 +402,8 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, prot
             },
         }
         count = 0
-    updated = normalize_document({"schemaVersion": 1, "revision": document["revision"] + 1, "drafts": drafts})
+    updated = normalize_document({"schemaVersion": 1, "revision": document["revision"] + 1, "drafts": drafts,
+                                  'configurationSupplements': supplements})
     return updated, {"ok": True, **updated, "generatedCount": count, **extra}
 
 
