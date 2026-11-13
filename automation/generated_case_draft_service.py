@@ -41,6 +41,11 @@ def _draft(value: Any) -> dict[str, Any]:
         raise CatalogError("用例草稿必须是对象")
     from automation.case_runtime_fields import runtime_template
     draft = runtime_template(_copy(value))
+    if 'responseContract' in draft:
+        from automation.protocol_catalog import _schema_errors
+        contract = draft['responseContract']
+        if not isinstance(contract, dict) or _schema_errors(contract.get('schema'), 'responseContract.schema'):
+            raise CatalogError('回复校验规则必须包含有效的 Schema')
     if 'reviewRequirements' in draft and (not isinstance(draft['reviewRequirements'], list)
             or any(not isinstance(item, str) or not item.strip() for item in draft['reviewRequirements'])):
         raise CatalogError('待补充项必须是文字列表')
@@ -309,6 +314,8 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, prot
         if supplement_key in supplements:
             published.setdefault('metadata', {}).setdefault('mqttDetails', {})['configurationFields'] = supplements[supplement_key]['fields']
         generated['drafts'], extra['generationSummary'] = expand_case_drafts(published, generated['drafts'], eligible_history, complete_only=True)
+        from automation.case_response_contract import use_document_contract
+        generated['drafts'] = [use_document_contract(_draft(item), published) for item in generated['drafts']]
         generated["drafts"] = [{**item, "modelId": model_id} for item in generated["drafts"]]
         if any(not _model_has_protocol_binding(item, protocol_document) for item in generated["drafts"]):
             raise CatalogError("指定型号未绑定所选协议版本")

@@ -602,6 +602,7 @@ function openGeneratedDraftEditor(draft) {
   fillGeneratedSimpleFields(editable);
   byId("generatedCaseEditorStatus").textContent = review?.status === "confirmed"
     ? "已审核；保存修改会撤销审核。完整的单条 MQTT 请求可在协议自动化页执行。" : "保存后请审核；审核不会自动执行设备操作。";
+  if (draft.responseContract) byId("generatedCaseEditorStatus").textContent += " 回复按协议字段、类型及预期 Code 校验，文档示例值不固定比较；额外填写的预期字段仍按值比较。";
   byId("generatedCaseEditorDialog").showModal();
   byId('generatedCaseEditorDialog').querySelector('[data-case-protocol-link-editor]')?.remove();
   if (draft.protocolLink || draft.protocolLinks) mountProtocolLinkEditor(byId("generatedCaseEditorDialog"), { draft, title: draft.title || draft.caseId });

@@ -4,7 +4,6 @@ import re
 import base64
 
 import mqtt_protocol
-from automation.case_result_codes import matches_code
 from automation.case_runtime_fields import resolve_runtime_request
 from automation.catalog_recycle import require_active
 from automation.generated_case_draft_service import _validate_review
@@ -116,24 +115,8 @@ def materialize_images(payload, snapshot, allow_invalid=False):
 def judge_reply(draft, message, result):
     reply = result.get('primaryReply')
     payload = reply.get('payload') if isinstance(reply, dict) else None
-    if not isinstance(payload, dict):
-        return {'passed': False, 'resultCategory': 'no-reply', 'code': '', 'message': '未收到与本次请求关联的回复'}
-    expected = deepcopy(draft['expectedResponse'])
-    for name in ('uuid', 'serialNo'):
-        if expected.get(name) == '{{' + name + '}}':
-            expected[name] = message.payload.get(name)
-    def subset(wanted, actual):
-        if isinstance(wanted, dict):
-            return isinstance(actual, dict) and all(key in actual and subset(value, actual[key]) for key, value in wanted.items())
-        if isinstance(wanted, list):
-            return isinstance(actual, list) and len(wanted) == len(actual) and all(subset(a, b) for a, b in zip(wanted, actual))
-        if isinstance(wanted, bool) or isinstance(actual, bool):
-            return type(wanted) is type(actual) and wanted == actual
-        return wanted == actual
-    code = expected.pop('code')
-    passed = matches_code(code, payload.get('code'), draft.get('generation', {}).get('expectedCodeMatch')) and subset(expected, payload)
-    return {'passed': passed, 'resultCategory': 'passed' if passed else 'verification-mismatch',
-            'code': payload.get('code'), 'message': '回复符合已审核预期' if passed else '回复 Code 或数据不符合已审核预期'}
+    from automation.case_response_contract import compare_response
+    return compare_response(draft, payload, message.payload)
 
 
 def run_case(request, protocol_document, drafts_document, profiles, execute):

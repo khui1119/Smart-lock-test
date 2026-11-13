@@ -132,6 +132,8 @@ def simulate_generated_case(
         except ValueError as exc:
             return _blocked(str(exc), snapshot)
         command = request.get("cmd") if isinstance(request, dict) else None
+        if not command and step.get('responseContract'):
+            command = step.get('featureId')
         if command in _FORBIDDEN_COMMANDS:
             return _blocked(f"危险指令 {command} 禁止执行或模拟", snapshot)
         if command not in _READ_ONLY_COMMANDS:
@@ -153,10 +155,16 @@ def simulate_generated_case(
         comparisons.append({"step": index + 1, "command": command,
                             "expectedCode": expected, "actualCode": actual,
                             "passed": matches_code(expected, actual, step.get("generation", {}).get("expectedCodeMatch"))})
+        if step.get('responseContract'):
+            from automation.case_response_contract import compare_response
+            payload = reply.get('payload', reply) if isinstance(reply, dict) else reply
+            verdict = compare_response(step, payload, request)
+            comparisons[-1].update(passed=verdict['passed'], message=verdict['message'])
 
     return {"sent": False, "simulated": True,
             "status": "passed" if all(item["passed"] for item in comparisons) else "failed",
             "passed": all(item["passed"] for item in comparisons),
-            "reason": "mock reply code 与明确预期一致" if all(item["passed"] for item in comparisons)
-            else "mock reply code 与明确预期不一致",
+            "reason": ("；".join(item['message'] for item in comparisons if not item['passed'] and item.get('message'))
+                       or ("mock reply 与预期 Code 和字段规则一致" if all(item["passed"] for item in comparisons)
+                           else "mock reply code 与明确预期不一致")),
             "comparisons": comparisons, **snapshot}
