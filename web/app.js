@@ -1317,11 +1317,11 @@ function appendCaseGroups(container, cases, kind, variant) {
       row.className = `case-row ${item.dangerous ? "danger" : ""} ${eligibility.sendAllowed ? "" : "disabled"}`.trim();
       const dependencyText = dependencyLabel(item);
       const tags = [
-        item.generated ? '<em class="custom-tag">协议草稿</em>' : item.custom ? '<em class="custom-tag">自定义</em>' : "",
+        item.generated ? `<em class="${item.review?.status === 'confirmed' ? 'custom-tag' : 'workflow-tag'}">${item.review?.status === 'confirmed' ? '已审核' : '待审核'}</em>` : item.custom ? '<em class="custom-tag">自定义</em>' : "",
         item.caseType === "workflow" ? '<em class="workflow-tag">闭环</em>' : "",
-        item.closure?.summary ? `<em class="workflow-tag">${escapeHtml(item.closure.summary)}</em>` : '',
-        eligibility.status === "not-supported" ? '<em class="danger-tag">not-supported</em>' : "",
-        !eligibility.sendAllowed ? `<em class="danger-tag">${item.generated && !item.review ? "待审核" : "需完善"}</em>` : "",
+        item.generated && item.review?.status === 'confirmed' && item.closure?.kind === 'manual' ? '<em class="workflow-tag">需人工验证</em>' : '',
+        eligibility.status === "not-supported" ? '<em class="danger-tag">型号不支持</em>' : "",
+        !eligibility.sendAllowed && (!item.generated || item.review?.status === 'confirmed') && eligibility.status !== 'not-supported' ? '<em class="danger-tag">需完善</em>' : '',
         item.dangerous ? '<em class="danger-tag">危险</em>' : "",
       ].filter(Boolean).join("");
       const eligibilityText = eligibility.sendAllowed ? "" : ` · ${eligibility.reasons.join("；")}`;

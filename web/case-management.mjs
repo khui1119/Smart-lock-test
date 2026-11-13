@@ -658,7 +658,7 @@ function openEditor(item) {
     return;
   }
   if (item.kind === "generated") {
-    byId("caseManagementStatus").textContent = `正在定位${selectedTransport.toUpperCase()}协议草稿：${item.title}。`;
+    byId("caseManagementStatus").textContent = `正在定位${selectedTransport.toUpperCase()}协议用例：${item.title}。`;
     return;
   }
 }
@@ -838,7 +838,7 @@ function updateModelTreeState() {
   const add = byId("caseManagementAdd");
   const editableProtocol = ["mqtt", "ble"].includes(transport);
   add.disabled = !editableProtocol;
-  add.textContent = editableProtocol ? `新增 ${transport.toUpperCase()} 用例` : "仅显示协议草稿";
+  add.textContent = editableProtocol ? `新增 ${transport.toUpperCase()} 用例` : "仅显示协议用例";
 }
 
 function sameProtocolReference(left, right) {
