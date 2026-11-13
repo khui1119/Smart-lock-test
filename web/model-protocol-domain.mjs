@@ -1,3 +1,4 @@
+import { featureCategory } from "./management-categories.mjs";
 import { profileEditorEntries } from "./device-profile-domain.mjs";
 
 const MQTT_COMPATIBLE_MODELS = new Set(["001", "002"]);
@@ -86,6 +87,8 @@ export function modelProtocolFeatureRows(profile, transport, payload = {}, capab
       && item.featureId === id && item.base?.modelId === profile.modelId)?.definition || null;
   };
   const classification = (id, feature, definition) => {
+    const documented = featureCategory(feature);
+    if (documented) return documented;
     const capability = definitions.get(id);
     const groupId = capability?.groupId || feature?.groupId || feature?.categoryId || "";
     const groupLabel = groups.get(groupId) || ({ device_info: "设备信息", network: "网络与配网", firmware_resource: "固件与资源",

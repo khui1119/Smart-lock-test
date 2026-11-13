@@ -1,3 +1,4 @@
+import { groupManagementRows } from "./management-categories.mjs";
 import { catalogFetch } from "./catalog-fetch.mjs";
 import { isRecycled, recycleButton } from "./catalog-recycle.mjs";
 import { renderUpgradeConfigReuse } from "./upgrade-config-reuse.mjs";
@@ -850,6 +851,7 @@ export function createDeviceProfileManager({
       row.append(title, source, featureStatus, actions);
       root.append(row);
     }
+    groupManagementRows(root, filtered.slice(start, start + protocolFeaturePageSize).map(item => item.category), `${selectedManagementTransport}:${profile?.modelId}`);
     const draftRoot = el("modelProtocolDraftList");
     draftRoot.replaceChildren();
     const drafts = modelProtocolDraftRows(profile?.modelId, selectedManagementTransport, protocolCatalog.catalog?.drafts || []);

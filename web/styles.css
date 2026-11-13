@@ -3246,8 +3246,6 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
 .case-management-row button { min-height: 38px; }
 .case-management-generate { display: grid; grid-template-columns: minmax(220px, 1fr) auto; align-items: end; gap: 8px 12px; margin: 0 28px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: #f8fafc; }
 .case-management-generate label { display: grid; min-width: 0; gap: 5px; font-size: 13px; }
-.case-management-generate .case-generation-supplement { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; }
-.case-generation-supplement input[type="checkbox"] { width: 18px; height: 18px; min-height: 0; flex: 0 0 18px; margin: 0; padding: 0; accent-color: var(--accent); }
 .case-management-generate select { min-width: 0; }
 .case-management-generate button { min-height: 38px; }
 .case-management-generate p { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 12px; }
@@ -3968,3 +3966,12 @@ pre {
 #generatedCaseAdvanced summary { padding: 10px 0; cursor: pointer; }
 #generatedCaseSimpleFields[hidden] { display: none; }
 @media(max-width:700px) { .generated-case-simple-fields { grid-template-columns: 1fr; } .mqtt-test-resources .firmware-column, .mqtt-test-resources .upgrade-heading { grid-template-columns: 1fr; } }
+
+/* Both management lists use the protocol document categories. */
+.management-category { list-style: none; margin: 10px 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.management-category > details > summary { min-height: 44px; box-sizing: border-box; padding: 12px 16px; background: var(--panel-soft, #f8fafc); cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
+.management-category > details > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.management-category-items { list-style: none; padding: 0; margin: 0; }
+.management-category-items > .management-row { margin: 0; border-radius: 0; }
+
+#caseManagementGenerateStatus:empty { display: none; }

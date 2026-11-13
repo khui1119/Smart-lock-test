@@ -95,6 +95,7 @@ const document = {
   querySelectorAll() { return []; },
   createElement(tag) { return new Element(tag); },
 };
+const featureListRows = () => nodes.get("modelProtocolFeatureList").children.flatMap(group => group.children[0].children[1].children);
 const listeners = new Map();
 const window = {
   addEventListener(name, callback) { const list = listeners.get(name) || []; list.push(callback); listeners.set(name, list); },
@@ -238,17 +239,17 @@ nodes.get("protocolNameFilter").listeners.change({ target: nodes.get("protocolNa
 assert.equal(nodes.get("protocolCatalogList").children.length, 1);
 assert.equal(rowTitle(nodes.get("protocolCatalogList").children[0]), "A draft");
 
-assert.equal(nodes.get("modelProtocolFeatureList").children.length, 20);
+assert.equal(featureListRows().length, 20);
 nodes.get("modelProtocolFeatureNext").listeners.click();
-assert.equal(nodes.get("modelProtocolFeatureList").children.length, 1);
+assert.equal(featureListRows().length, 1);
 nodes.get("modelProtocolFeaturePageSize").value = "5";
 nodes.get("modelProtocolFeaturePageSize").listeners.change({ target: nodes.get("modelProtocolFeaturePageSize") });
-assert.equal(nodes.get("modelProtocolFeatureList").children.length, 5);
+assert.equal(featureListRows().length, 5);
 profilePayload.profiles[0].capabilities = Object.fromEntries(Object.entries(manyCapabilities).slice(0, 3));
 profilePayload.capabilityCatalog.capabilities = profilePayload.capabilityCatalog.capabilities.slice(0, 3);
 await manager.load();
 assert.equal(nodes.get("modelProtocolFeaturePageNumber").textContent, "第 1 / 1 页");
-assert.equal(nodes.get("modelProtocolFeatureList").children.length, 3);
+assert.equal(featureListRows().length, 3);
 
 managementRow("Beta").listeners.click();
 assert.equal(nodes.get("modelProtocolHeading").textContent, "Beta");
@@ -281,10 +282,10 @@ catalogPayload.bindings = catalogPayload.published.map((item) => ({
 }));
 await manager.load();
 managementRow("Alpha", "mqtt").listeners.click();
-const boundRows = nodes.get("modelProtocolFeatureList").children;
+const boundRows = featureListRows();
 assert.equal(boundRows.length, 1);
 assert.deepEqual(boundRows.map((row) => [row.children[0].children[0].textContent, ...row.children.slice(1).map((cell) => cell.textContent)]), [["MQTT feature", "mqtt-a", "支持", ""]]);
-const editButton = () => nodes.get("modelProtocolFeatureList").children[0].children[3].children[1];
+const editButton = () => featureListRows()[0].children[3].children[1];
 editButton().listeners.click();
 await new Promise((resolve) => setTimeout(resolve, 0));
 assert.equal(nodes.get("protocolFeatureEditDialog").open, true);
@@ -339,7 +340,7 @@ await new Promise((resolve) => setTimeout(resolve, 0));
 assert.equal(featureActions.at(-1).action, "rollback-feature", "rollback is allowed after publication without draftId");
 assert.equal(featureActions.at(-1).body.draftId, "");
 assert.equal(featureActions.at(-1).body.revisionId, "", "original-definition rollback maps to the API empty revision id");
-assert.match(nodes.get("modelProtocolFeatureList").children[0].children[2].textContent, /^支持$/);
+assert.match(featureListRows()[0].children[2].textContent, /^支持$/);
 nodes.get("protocolFeatureEditCancel").listeners.click();
 editButton().listeners.click();
 await new Promise((resolve) => setTimeout(resolve, 0));
@@ -350,8 +351,8 @@ assert.equal(nodes.get("protocolFeatureEditSave").disabled, false, "a new revisi
 assert.equal(nodes.get("protocolFeaturePublish").disabled, true, "the previous confirmation is cleared after publication");
 nodes.get("protocolFeatureEditCancel").listeners.click();
 managementRow("Alpha", "ble").listeners.click();
-assert.equal(nodes.get("modelProtocolFeatureList").children.length, 1, "BLE is read from its own transport binding");
-nodes.get("modelProtocolFeatureList").children[0].children[3].children[1].listeners.click();
+assert.equal(featureListRows().length, 1, "BLE is read from its own transport binding");
+featureListRows()[0].children[3].children[1].listeners.click();
 await new Promise((resolve) => setTimeout(resolve, 0));
 assert.match(nodes.get("protocolFeatureBleRequest").value, /command/);
 assert.match(nodes.get("protocolFeatureEditStatus").textContent, /当前已发布协议定义/);

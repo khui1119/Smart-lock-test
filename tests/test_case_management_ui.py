@@ -140,7 +140,7 @@ code+=source.slice(start,source.indexOf("\n});",start)+4);
 const ids=["caseManagementList","caseManagementSearch","caseManagementPageSummary","caseManagementPageNumber","caseManagementPrevious","caseManagementNext","caseManagementPageSize","caseManagementReviewFilter","caseManagementBatchReview","caseManagementReviewSummary"];
 const elements=new Map(ids.map(id=>[id,{value:id==="caseManagementSearch"?"item 2":"",textContent:"",disabled:false,listeners:{},replaceChildren(){this.children=[];},append(node){(this.children ||= []).push(node);},addEventListener(name,fn){this.listeners[name]=fn;}}]));
 elements.get('caseManagementReviewFilter').value='all';
-const context={PAGE_SIZE:20,pageSize:20,page:3,isRecycled:()=>false,protocolCatalog:null,modelId:"",transport:"mqtt",rows:Array.from({length:30},(_,i)=>({id:String(i),title:`item ${i}`,detail:"",category:"custom",status:"draft",kind:"generated"})),byId:id=>elements.get(id),document:{createElement:()=>({setAttribute(){},append(){},addEventListener(){}})}};
+const context={groupManagementRows(){},protocolCaseCategory(){return "";},PAGE_SIZE:20,pageSize:20,page:3,isRecycled:()=>false,protocolCatalog:null,modelId:"",transport:"mqtt",rows:Array.from({length:30},(_,i)=>({id:String(i),title:`item ${i}`,detail:"",category:"custom",status:"draft",kind:"generated"})),byId:id=>elements.get(id),document:{createElement:()=>({setAttribute(){},append(){},addEventListener(){}})}};
 vm.createContext(context);vm.runInContext(code,context);
 elements.get("caseManagementPageSize").listeners.change({target:{value:"5"}});
 assert.equal(context.pageSize,5);assert.equal(context.page,1);
