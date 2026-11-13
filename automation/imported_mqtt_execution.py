@@ -64,6 +64,30 @@ def prepare_case(request, protocol_document, drafts_document, profiles):
     device_uuid = str(request.get('uuid') or '').strip()
     if not device_uuid or any(char in device_uuid for char in '/+#\x00{}'):
         raise ValueError('请填写有效的当前设备 UUID')
+    if request.get('crudRunId'):
+        from automation.imported_crud import crud_links, linked_data
+        links = crud_links(protocol_document, drafts_document)
+        link = links.get((draft['modelId'], draft['caseId']))
+        if link:
+            creator = resolve_case({**request, 'caseId': link['creator']}, protocol_document, drafts_document, profiles)
+            for dependency in link['dependencies']:
+                resolve_case({**request, 'caseId': dependency}, protocol_document, drafts_document, profiles)
+            data, targets = linked_data(draft, link, creator, request['crudRunId'])
+            for parent_id in link.get('parents', []):
+                parent = resolve_case({**request, 'caseId': parent_id}, protocol_document, drafts_document, profiles)
+                parent_link = links[(draft['modelId'], parent_id)]
+                _, parent_rows = linked_data(parent, parent_link, parent, request['crudRunId'])
+                from automation.imported_crud import records
+                name = parent_link['identity']
+                replacements = {old[name]: new[name] for old, new in zip(records(parent['request'].get('data'), name), parent_rows)}
+                for row in (data if isinstance(data, list) else [data]):
+                    if isinstance(row, dict) and isinstance(row.get(name), str) and row.get(name) in replacements:
+                        row[name] = replacements[row[name]]
+                for row in targets:
+                    if isinstance(row.get(name), str) and row.get(name) in replacements:
+                        row[name] = replacements[row[name]]
+            draft['request']['data'] = data
+            draft['_crud'] = {**link, 'targets': targets}
     payload = resolve_runtime_request(draft['request'], {'uuid': device_uuid, 'serialNo': mqtt_protocol.serial_no()})
     # The caller cannot inject a request body, topic, expected result or a review record.
     payload = materialize_images(payload, request.get('testImages') or {}, draft.get('expectedStatus') == 'failure')
@@ -137,13 +161,29 @@ def run_case(request, protocol_document, drafts_document, profiles, execute):
     clean['direction'] = 'command'
     plan = closure_plan(draft, protocol_document, drafts_document)
     preparations, verifications = [], []
+    linked = draft.get('_crud')
+    if linked and linked['stage'] in (1, 4):
+        creator = resolve_case({**request, 'caseId': linked['creator']}, protocol_document, drafts_document, profiles)
+        creator['request']['data'] = linked['targets']
+        plan = closure_plan(creator, protocol_document, drafts_document)
+        if plan['kind'] != 'entity':
+            raise ValueError('缺少可按对象 ID 回查的已审核查询，不能执行联动')
+        plan['action'] = 'get' if linked['stage'] == 1 else 'clear'
+        if linked['stage'] == 1:
+            baseline = resolve_case({**request, 'caseId': plan['queries'][0]}, protocol_document, drafts_document, profiles)
+            if any(draft.get(key) != baseline.get(key) for key in ('requestTopic', 'responseTopic', 'featureId')) or draft['request'].get('cmd') != baseline['request'].get('cmd'):
+                raise ValueError('查询用例与已声明只读接口不一致，不能联动')
+            plan['queries'] = [draft['caseId']]
+    if linked and plan['kind'] != 'entity':
+        raise ValueError('当前接口缺少明确的对象查询结构，不能执行联动')
 
     def read_state(steps):
         state = {} if plan['kind'] == 'config' else []
         for case_id in plan['queries']:
             targets = plan.get('ids', [None])
             for target in targets:
-                query_request = {**request, 'caseId': case_id}
+                query_request = {key: value for key, value in request.items() if key != 'crudRunId'}
+                query_request['caseId'] = case_id
                 query, query_message, query_topic = prepare_case(query_request, protocol_document, drafts_document, profiles)
                 # The query's example values are not the expected state after this mutation.
                 query['expectedResponse'] = {'code': query['expectedResponse']['code']}
@@ -191,6 +231,13 @@ def run_case(request, protocol_document, drafts_document, profiles, execute):
             raise ValueError('对象回查包含重复 ID，不能确认结果')
         return state
 
+    if linked and linked['stage'] == 4:
+        seed = run_case({**request, 'caseId': linked['creator']}, protocol_document, drafts_document, profiles, execute)
+        preparations.append({'label': '清空前重新新增测试对象', 'result': seed})
+        if not seed.get('generatedVerdict', {}).get('passed'):
+            return {'ok': False, 'mainRequestExecuted': False, 'preparations': preparations, 'verifications': [],
+                    'generatedVerdict': {'passed': False, 'resultCategory': 'manual-verification',
+                        'resultStage': '准备', 'message': '清空前新增失败，未发送清空请求', 'code': ''}}
     before = None
     result = {'ok': False, 'mainRequestExecuted': False}
     if plan['kind'] in ('config', 'entity'):
@@ -208,7 +255,12 @@ def run_case(request, protocol_document, drafts_document, profiles, execute):
             result['generatedVerdict'] = {'passed': False, 'resultCategory': 'manual-verification',
                 'resultStage': '准备', 'message': str(exc) + '；未发送主请求', 'code': ''}
     if 'generatedVerdict' not in result:
-        result = execute(clean, message, reply_topic)
+        if linked and linked['stage'] == 1:
+            result = deepcopy(preparations[-1]['result'])
+            actual = preparations[-1]['built']
+            message = mqtt_protocol.MqttMessage(actual['topic'], actual['payload'])
+        else:
+            result = execute(clean, message, reply_topic)
         result['protocolVerdict'] = judge_reply(draft, message, result)
         verdict = result['generatedVerdict'] = deepcopy(result['protocolVerdict'])
         if verdict['passed'] and plan['kind'] == 'manual':
@@ -218,6 +270,11 @@ def run_case(request, protocol_document, drafts_document, profiles, execute):
             group = message.payload.get('data')
             if not isinstance(data, dict) or not data or isinstance(group, str) and group and group not in data:
                 verdict.update(passed=False, resultCategory='verification-mismatch', resultStage='查询数据', message='配置查询未返回所请求的配置分组')
+        elif verdict['passed'] and linked and linked['stage'] == 1:
+            existing = {row[plan['identity']] for row in before}
+            passed = existing == set(plan['ids'])
+            verdict.update(passed=passed, resultCategory='passed' if passed else 'verification-mismatch',
+                           resultStage='查询', message='已查到本轮新增的全部对象' if passed else '未查到本轮新增的全部对象')
         elif verdict['passed'] and before is not None:
             try:
                 after = read_state(verifications)

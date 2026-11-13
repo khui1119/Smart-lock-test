@@ -53,6 +53,22 @@ def _leaves(value, prefix=()):
         yield prefix, value
 
 
+def operation_request(request):
+    """Replace only recognized image samples; leave other omissions unresolved."""
+    def visit(value, key='', parent=None):
+        if isinstance(value, dict):
+            return {k: visit(v, k, value) for k, v in value.items()}
+        if isinstance(value, list):
+            return [visit(v, key, parent) for v in value]
+        image = 'base64' in key.lower() and 'feature' not in key.lower()
+        image = image or (key == 'code' and isinstance(parent, dict) and str(parent.get('type')) == '300'
+                          and str((parent.get('extra') or {}).get('faceType')) == '0')
+        if image and isinstance(value, str) and (not value or '...' in value or '…' in value):
+            return '{{base64}}'
+        return value
+    return visit(deepcopy(request))
+
+
 def expand_case_drafts(protocol, drafts, reviewed=()):
     """Add coverage and mutation drafts; learn only reviewed, unchanged-contract rules."""
     result = deepcopy(drafts)
@@ -175,8 +191,32 @@ def expand_case_drafts(protocol, drafts, reviewed=()):
             continue
         if not related:
             for i, op in enumerate(feature.get('operationVariants') or [{}], 1):
-                add(feature, 'coverage', op.get('request'), f'未覆盖操作 {i}', response=op.get('expectedResponse'),
-                    requirements=['补充或核对完整请求、预期结果及操作前置条件'])
+                request = operation_request(op.get('request'))
+                if isinstance(request, dict) and isinstance(request.get('data'), list):
+                    original = request['data']
+                    request['data'] = [row for row in original if not re.search(r'\.\.\.|…', json.dumps(row))]
+                    if len(request['data']) != len(original):
+                        gaps.append({'featureId': ident, 'title': feature.get('label', ident),
+                                     'reasons': ['部分数组示例仍含省略数据；完整条目单独生成，未推测不明确的图片或特征类型']})
+                    if not request['data']:
+                        request = None
+                response = op.get('expectedResponse')
+                status = op.get('expectedStatus') or response_outcome(response, feature.get('resultCodes', []))[0]
+                # A complete published operation is evidence even when it was omitted from examples.
+                complete = (isinstance(request, dict) and isinstance(response, dict) and response.get('code') is not None
+                            and status in ('success', 'failure') and not re.search(r'\.\.\.|…', json.dumps(request)))
+                add(feature, 'normal' if complete else 'coverage', request,
+                    f'正常成功 · 操作 {i}' if complete and status == 'success' else f'操作 {i}',
+                    response={'code': response['code']} if complete else response,
+                    status=status if complete else 'unknown',
+                    requirements=[] if complete else ['请求示例仍有省略内容或缺少明确预期'])
+                if complete:
+                    candidate = result[-1]
+                    candidate['responseExample'] = deepcopy(response)
+                    for side in ('request', 'response'):
+                        if op.get(side + 'Topic'):
+                            candidate[side + 'Topic'] = op[side + 'Topic']
+                    related.append(candidate)
         is_config = bool(re.search(r'配置.*(修改|设置)|set.*config', feature.get('label', '') + ident, re.I))
         base = next((d for d in related if isinstance(d.get('request'), dict) and d.get('expectedStatus') in ('success', 'OK') and not d.get('requiresSpecification')), None)
         missing_envelope = False

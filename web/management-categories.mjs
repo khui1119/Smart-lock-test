@@ -18,6 +18,10 @@ export function caseOutcome(item) {
 }
 
 const categoryOrder = ['配置查询', '配置修改', '人员管理类接口', '凭证管理接口', '权限管理', '权限管理接口', '密钥管理接口', '识别记录', '设备升级', '远程控制'];
+const crudOrder = command => {
+  const action = /^(insert|add|create|get|query|read|modify|update|del|delete|clear)(?=[A-Z._-])/.exec(String(command))?.[1];
+  return ({insert: 0, add: 0, create: 0, get: 1, query: 1, read: 1, modify: 2, update: 2, del: 3, delete: 3, clear: 4})[action] ?? 5;
+};
 const collator = new Intl.Collator('zh-CN', { numeric: true });
 export function automationCaseOrder(cases, terminalIds = []) {
   const rank = item => terminalIds.includes(item.id) ? terminalIds.indexOf(item.id) + 1 : 0;
@@ -31,7 +35,7 @@ export function compareCases(left, right) {
   const feature = item => { const raw = item.raw || item; return raw.featureId || raw.cmd || raw.command || item.title?.split(' · ')[0] || ''; };
   const value = item => { const raw = item.raw || item; return JSON.stringify(raw.request?.data?.command ?? raw.request?.data ?? raw.data ?? '') || ''; };
   return rank(category(left)) - rank(category(right)) || collator.compare(category(left), category(right))
-    || outcome(left) - outcome(right) || collator.compare(String(feature(left)), String(feature(right)))
+    || outcome(left) - outcome(right) || crudOrder(feature(left)) - crudOrder(feature(right)) || collator.compare(String(feature(left)), String(feature(right)))
     || collator.compare(value(left), value(right)) || collator.compare(left.title || '', right.title || '')
     || collator.compare(left.id || left.caseId || '', right.id || right.caseId || '');
 }
@@ -40,7 +44,7 @@ export function caseDangerous(item, flags = {}, modelId = '', transport = '') {
   const raw = item.raw || item;
   const marked = flags[JSON.stringify([modelId || raw.modelId, transport || raw.transport, item.id || raw.caseId])];
   return typeof marked === 'boolean' ? marked : typeof raw.dangerous === 'boolean' ? raw.dangerous
-    : ['设备升级', '远程控制'].includes(caseFeatureCategory(raw)) || /清空权限|删除权限/.test(raw.title || '');
+    : /^clear[A-Z]/.test(raw.featureId || raw.cmd || '') || ['设备升级', '远程控制'].includes(caseFeatureCategory(raw)) || /清空权限|删除权限/.test(raw.title || '');
 }
 
 export function featureCategory(feature) {

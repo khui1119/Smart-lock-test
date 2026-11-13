@@ -82,6 +82,8 @@ def closure_plan(draft, document, drafts):
         query_data = query.get('request', {}).get('data')
         if not isinstance(query_data, dict) or not all(type(query_data.get(k)) is int for k in ('page', 'size')):
             continue
+        if action in ('del', 'delete') and isinstance(data, dict) and identity + 's' in data:
+            data = data[identity + 's']
         records = data if isinstance(data, list) else [data]
         ids = [row.get(identity) if isinstance(row, dict) else row for row in records]
         if action == 'clear' or not ids or len(ids) > 20 or any(not isinstance(value, str) or not value for value in ids) or len(set(ids)) != len(ids):
@@ -122,7 +124,7 @@ def verify_state(plan, request_data, before, after):
     new = {row[identity]: row for row in after}
     if plan['negative']:
         return [] if old == new else ['对象状态：异常请求执行前后不一致']
-    if plan['action'] in ('del', 'delete'):
+    if plan['action'] in ('del', 'delete', 'clear'):
         return ['对象状态：删除后仍能查询到目标对象'] if new else []
     rows = request_data if isinstance(request_data, list) else [request_data]
     return [error for row in rows for error in subset_errors(row, new.get(row[identity]), '对象')]

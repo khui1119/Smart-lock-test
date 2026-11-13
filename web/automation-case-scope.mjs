@@ -18,6 +18,6 @@ export function generatedAutomationCases(drafts, transport, modelId, catalog) {
     category: protocolCaseCategory(item, catalog) || item.category || '协议生成用例',
     cmd: item.request?.cmd || item.featureId || '流程', direction: item.direction === 'event' ? 'event' : 'command',
     allowInvalid: item.expectedStatus === 'failure' || item.generation?.kind === 'negative',
-    suites: ['protocol'], dependencies: [],
+    suites: ['protocol'], dependencies: item.crud?.dependencies || [], orderAfter: item.crud?.orderAfter || [],
   }));
 }

@@ -78,3 +78,25 @@ def test_reviewed_range_keeps_range_matching():
     fresh,_=expand_case_drafts(p,generate_case_drafts(p),[learned])
     reused=next(d for d in fresh if d['caseId']==learned['caseId'])
     assert reused['generation']['expectedCodeMatch']=='range'
+
+
+def test_complete_operation_recovers_missing_example_and_runtime_image():
+    p = source()
+    feature = p['metadata']['features'][0]
+    ident = feature['id']
+    baseline = deepcopy(p['examples'][0])
+    p['examples'] = []
+    feature['operationVariants'] = [{**baseline, 'expectedStatus': 'success',
+        'request': {'uuid': 'sample', 'serialNo': 'sample', 'data': [
+            {'keyId': '12345678901234', 'type': '300', 'extra': {'faceType': '0'}, 'code': 'abc...'},
+            {'keyId': '12345678901234', 'type': '103', 'code': '123456'}]}}]
+    result, summary = expand_case_drafts(p, [])
+    normal = next(d for d in result if d['featureId'] == ident and d['expectedStatus'] == 'success')
+    assert normal['request']['data'][0]['code'] == '{{base64}}'
+    assert normal['request']['data'][1]['code'] == '123456'
+    assert not normal.get('review') and not normal['reviewRequirements']
+    feature['operationVariants'][0]['request']['data'][0]['extra']['faceType'] = 'unknown'
+    result, summary = expand_case_drafts(p, [])
+    normal = next(d for d in result if d['featureId'] == ident and d['expectedStatus'] == 'success')
+    assert len(normal['request']['data']) == 1
+    assert any('省略' in str(gap) for gap in summary['coverageGaps'])

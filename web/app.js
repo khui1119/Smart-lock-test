@@ -509,6 +509,7 @@ async function loadCases(selectedBleModelId = state.bleConnectedDevice?.modelId 
   const checks = new Map((drafts.reviewChecks || []).map(check => [JSON.stringify([check.modelId, check.caseId]), check]));
   state.generatedAutomationDrafts = (drafts.drafts || []).map(draft => ({...draft,
     closure: checks.get(JSON.stringify([draft.modelId, draft.caseId]))?.closure,
+    crud: checks.get(JSON.stringify([draft.modelId, draft.caseId]))?.crud,
     executionReason: checks.get(JSON.stringify([draft.modelId, draft.caseId]))?.executionReason ?? '尚未取得服务端执行校验结果'}));
   state.automationProtocolCatalog = catalogDocument?.catalog;
   state.dangerousCases = drafts.dangerousCases || {};
@@ -1319,7 +1320,7 @@ function appendCaseGroups(container, cases, kind, variant) {
       const tags = [
         item.generated ? `<em class="${item.review?.status === 'confirmed' ? 'custom-tag' : 'workflow-tag'}">${item.review?.status === 'confirmed' ? '已审核' : '待审核'}</em>` : item.custom ? '<em class="custom-tag">自定义</em>' : "",
         item.caseType === "workflow" ? '<em class="workflow-tag">闭环</em>' : "",
-        item.generated && item.review?.status === 'confirmed' && item.closure?.kind === 'manual' ? '<em class="workflow-tag">需人工验证</em>' : '',
+        item.generated && item.review?.status === 'confirmed' && !item.crud && item.closure?.kind === 'manual' ? '<em class="workflow-tag">需人工验证</em>' : '',
         eligibility.status === "not-supported" ? '<em class="danger-tag">型号不支持</em>' : "",
         !eligibility.sendAllowed && (!item.generated || item.review?.status === 'confirmed') && eligibility.status !== 'not-supported' ? '<em class="danger-tag">需完善</em>' : '',
         item.dangerous ? '<em class="danger-tag">危险</em>' : "",
@@ -1599,6 +1600,7 @@ async function runSelectedCases() {
     renderSummary();
     setStatus(`执行中：0/${commandIds.length}`, "warn");
 
+    state.crudRunId = crypto.randomUUID().replaceAll('-', '');
     const caseOutcomes = new Map();
     for (const id of commandIds) {
       if (state.stopRequested) {
@@ -1714,6 +1716,7 @@ async function runSelectedCases() {
   } finally {
     await stopMqttBatchSession();
     state.currentController = null;
+    state.crudRunId = '';
     setBusy(false);
   }
 }
@@ -1798,6 +1801,7 @@ async function stopRun() {
 function buildRequest(caseId) {
   const generated = state.cases?.find(item => item.id === caseId && item.generated);
   if (generated) return { caseId, generated: true, modelId: generated.modelId,
+    ...(generated.crud && state.crudRunId ? {crudRunId: state.crudRunId} : {}),
     uuid: fields.uuid.value.trim(), broker: protocolMqttConnection(), timeout: Number(fields.timeout.value || 5),
     testImages: state.testImages, expectedCode: String(generated.expectedResponse?.code || ''), cmd: generated.cmd };
   const preset = state.protocol === 'mqtt' ? materializeImagePreset(state.presets[caseId], state.testImages) : state.presets[caseId];

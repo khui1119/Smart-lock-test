@@ -252,6 +252,8 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, prot
         visible = [review_state(draft, protocol_document, profiles) for draft in document["drafts"]
             if not is_deleted(protocol_document or {}, draft["modelId"], "case", draft["transport"], draft["caseId"])
             and not is_deleted(protocol_document or {}, draft["modelId"], "case", draft["transport"], draft.get("sourceCaseId"))]
+        from automation.imported_crud import crud_links
+        links = crud_links(protocol_document or {}, document)
         checks = []
         parsed_catalog = ProtocolCatalog.from_dict(protocol_document['catalog']) if protocol_document else None
         for draft in visible:
@@ -262,6 +264,7 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, prot
                 reason = str(exc)
             checks.append({'caseId': draft['caseId'], 'modelId': draft['modelId'], 'ready': not reason, 'reason': reason,
                            'executionReason': reason or execution_issue(draft),
+                           'crud': links.get((draft['modelId'], draft['caseId'])),
                            'closure': closure_plan(draft, protocol_document or {}, document) if draft.get('transport') == 'mqtt' else None})
         return document, {"ok": True, **document, "drafts": visible, 'reviewChecks': checks}
     if action == "simulate":

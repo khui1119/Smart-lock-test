@@ -66,3 +66,13 @@ def test_failed_dependencies_are_reported_before_device_execution():
     )
 
     assert failed == ["open"]
+
+
+def test_optional_cleanup_order_does_not_auto_select_clear():
+    cases = "[{id:'user-delete',orderAfter:['key-clear']},{id:'key-clear'}]"
+    plan = run_dependencies("dependency.resolveCaseExecutionPlan(['user-delete']," + cases + ")")
+    assert plan['ids'] == ['user-delete']
+    plan = run_dependencies("dependency.resolveCaseExecutionPlan(['user-delete','key-clear']," + cases + ")")
+    assert plan['ids'] == ['key-clear', 'user-delete']
+    failed = run_dependencies("dependency.failedCaseDependencies({orderAfter:['key-clear']}, new Map([['key-clear',false]]))")
+    assert failed == ['key-clear']

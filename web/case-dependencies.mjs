@@ -57,7 +57,7 @@ export function resolveCaseExecutionPlan(selectedIds, cases, options = {}) {
   const indegree = new Map([...included].map((caseId) => [caseId, 0]));
   const dependents = new Map([...included].map((caseId) => [caseId, []]));
   for (const caseId of included) {
-    for (const dependencyId of caseMap.get(caseId)?.dependencies || []) {
+    for (const dependencyId of new Set([...(caseMap.get(caseId)?.dependencies || []), ...(caseMap.get(caseId)?.orderAfter || [])])) {
       if (!included.has(dependencyId)) continue;
       indegree.set(caseId, indegree.get(caseId) + 1);
       dependents.get(dependencyId).push(caseId);
@@ -88,5 +88,5 @@ export function resolveCaseExecutionPlan(selectedIds, cases, options = {}) {
 }
 
 export function failedCaseDependencies(item, outcomes) {
-  return (item?.dependencies || []).filter((caseId) => outcomes.get(String(caseId)) === false);
+  return [...(item?.dependencies || []), ...(item?.orderAfter || [])].filter((caseId) => outcomes.get(String(caseId)) === false);
 }

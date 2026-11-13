@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { featureCategory, protocolCaseCategory, groupManagementRows, caseFeatureCategory, caseOutcome, compareCases, caseDangerous } from './management-categories.mjs';
+import { automationCaseOrder, featureCategory, protocolCaseCategory, groupManagementRows, caseFeatureCategory, caseOutcome, compareCases, caseDangerous } from './management-categories.mjs';
 const feature = {id:'person', categoryPath:['三、人员管理类接口', '1. 新增人员']};
 const protocol = {transport:'mqtt', adapterId:'p', version:'1', metadata:{features:[feature]}};
 const draft = {transport:'mqtt', adapterId:'p', protocolVersion:'1', featureId:'person'};
@@ -46,3 +46,6 @@ groupManagementRows(root,['配置查询','配置查询','配置查询'],'nested'
 const groups=root.children[0].children[0].children[1].children;
 assert.equal(groups.length,2);
 assert.equal(groups[0].children[0].children[0].textContent,'正常测试（2 条）');
+
+const crudCases = ['clearUser', 'delUser', 'modifyUser', 'getUser', 'insertUser'].map(featureId => ({id: featureId, featureId, category: '人员管理类接口'}));
+assert.deepEqual(automationCaseOrder(crudCases).map(row => row.id), ['insertUser', 'getUser', 'modifyUser', 'delUser', 'clearUser']);
