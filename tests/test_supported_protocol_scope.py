@@ -80,6 +80,6 @@ def test_mqtt_selector_uses_published_protocol_types_but_consistency_keeps_hardw
 def test_ble_custom_entry_and_model_scoped_resource_controls_are_available():
     app = ROOT.joinpath("web", "app.js").read_text(encoding="utf-8")
     assert 'fields.bleOpenCustomCaseDialog.classList.toggle("hidden", mqttMode)' in app
-    assert 'state.cases = [...state.bleSourceCases, ...customCases]' in app
+    assert 'state.cases = [...state.bleSourceCases, ...customCases, ...generatedAutomationCases(' in app
     assert '!type1Case || !deviceProfileManager.evaluateCase(type1Case).sendAllowed' in app
     assert '!type2Case || !deviceProfileManager.evaluateCase(type2Case).sendAllowed' in app

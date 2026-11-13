@@ -3,6 +3,7 @@ let activeCatalog = {};
 export async function refreshRecycleState() {
   const latest = await api("");
   if ((latest.revision ?? 0) >= (activeCatalog.revision ?? 0)) activeCatalog = latest;
+  return activeCatalog;
 }
 export function isCaseRecycled(modelId, transport, caseId) { return isRecycled(activeCatalog, modelId, "case", transport, caseId); }
 export function isRecycled(document, modelId, kind = "model", transport = "", itemId = "") {

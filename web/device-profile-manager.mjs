@@ -1,3 +1,4 @@
+import { caseMatchesModelProtocol } from "./automation-case-scope.mjs";
 import { groupManagementRows } from "./management-categories.mjs";
 import { catalogFetch } from "./catalog-fetch.mjs";
 import { isRecycled, recycleButton } from "./catalog-recycle.mjs";
@@ -1541,17 +1542,7 @@ export function createDeviceProfileManager({
   function evaluateCase(item) {
     const profile = currentExecutionProfile();
     const binding = currentProtocolBinding(profile);
-    if (binding || item?.needsProtocolReview) return {
-      status: "blocked", sendAllowed: false, modelId: profile?.modelId || "",
-      profileVersion: profile?.profileVersion || "", source: binding ? "protocol-binding" : "protocol-review",
-      protocolReference: binding,
-      requiredCapabilities: item?.requiredCapabilities || [], capabilityDecisions: [],
-      resultStatuses: ["blocked"], reasons: [
-        ...(item?.needsProtocolReview ? ["协议操作定义已变更，请重新审核并回查关联用例后再执行"] : []),
-        ...(binding ? ["当前型号绑定的新协议尚无适配器，未发送设备命令"] : []),
-      ],
-    };
-    return evaluateCaseCapabilities(
+    const eligibility = evaluateCaseCapabilities(
       item,
       profile ? { ...profile, effectiveCapabilities: {
         ...(profile.effectiveCapabilities || profile.capabilities || {}),
@@ -1559,6 +1550,22 @@ export function createDeviceProfileManager({
       } } : null,
       state.protocol === "ble" ? "broadcast" : "manual",
     );
+    if (!caseMatchesModelProtocol(item, profile, binding) || eligibility.status === "not-supported") {
+      return { ...eligibility, status: "not-supported", sendAllowed: false,
+        reasons: ["此测试项不属于当前型号的协议目录"] };
+    }
+    if (binding || item?.needsProtocolReview || item?.generated) return {
+      status: "blocked", sendAllowed: false, modelId: profile?.modelId || "",
+      profileVersion: profile?.profileVersion || "", source: binding ? "protocol-binding" : "protocol-review",
+      protocolReference: binding,
+      requiredCapabilities: item?.requiredCapabilities || [], capabilityDecisions: [],
+      resultStatuses: ["blocked"], reasons: [
+        ...(item?.generated ? ["协议生成用例仍为离线草稿，请在用例管理中查看或审核"] : []),
+        ...(item?.needsProtocolReview ? ["协议操作定义已变更，请重新审核并回查关联用例后再执行"] : []),
+        ...(binding ? ["当前型号绑定的新协议尚无适配器，未发送设备命令"] : []),
+      ],
+    };
+    return eligibility;
   }
 
   function requireExecutionProfile() {
@@ -1613,6 +1620,7 @@ export function createDeviceProfileManager({
     fields.bleDetectedProfile.textContent = bleProfile
       ? `${bleProfile.displayName || bleProfile.modelId}${bleProfile.profileVersion ? ` · v${bleProfile.profileVersion}` : ""}`
       : device ? "未知型号（执行已阻止）" : "未扫描";
+    fields.mqttProfile.disabled = state.running || Boolean(state.liveListenSessionId);
     fields.runSelected.disabled = state.protocol === "mqtt"
       ? state.running || !profile || Boolean(currentProtocolBinding(profile))
       : state.running || !state.bleSessionId || !profile || Boolean(currentProtocolBinding(profile));

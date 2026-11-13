@@ -1,3 +1,4 @@
+import { generatedAutomationCases } from "./automation-case-scope.mjs";
 import { recycleItem, refreshRecycleState, isCaseRecycled } from "./catalog-recycle.mjs";
 import { setUpgradeConfigReader } from "./upgrade-config-reuse.mjs";
 import { createTestImages, materializeImagePreset } from "./test-images.mjs";
@@ -316,7 +317,7 @@ function bindActions() {
   fields.selectNone.addEventListener("click", () => setCaseSelection("none"));
   fields.caseList.addEventListener("change", (event) => {
     if (event.target?.matches?.("[data-case-id]")) {
-      state.caseSelection = { mode: "custom", ids: selectedCaseIds(), protocol: state.protocol, modelId: state.bleConnectedDevice?.modelId || "" };
+      state.caseSelection = { mode: "custom", ids: selectedCaseIds(), protocol: state.protocol, modelId: deviceProfileManager.currentExecutionProfile()?.modelId || "" };
       updateBleAdvertiseUi();
     }
   });
@@ -344,10 +345,13 @@ function bindActions() {
   deviceProfileManager.bindActions();
   const refreshProtocolCases = async () => {
     if (state.running) return;
-    try { await loadCases(); renderCases(); }
+    try { if (await loadCases()) { renderCases(); updateAutomationModeUi(); deviceProfileManager.updateExecutionUi(); } }
     catch (error) { setStatus(`协议用例加载失败：${error.message}`, "bad"); }
   };
-  el("mqttDeviceProfile")?.addEventListener("change", refreshProtocolCases);
+  el("mqttDeviceProfile")?.addEventListener("change", () => {
+    state.caseSelection = { mode: "default", ids: [], protocol: state.protocol, modelId: deviceProfileManager.selectedMqttProfile()?.modelId || "" };
+    void refreshProtocolCases();
+  });
   window.addEventListener("protocol-catalog-changed", refreshProtocolCases);
   deviceProfileManager.mqttProfileField.addEventListener("change", updateMqttUpgradeUi);
   fields.mqttOpenCustomCaseDialog.addEventListener("click", () => {
@@ -490,11 +494,18 @@ async function loadCases(selectedBleModelId = state.bleConnectedDevice?.modelId 
   const protocol = state.protocol;
   const isCurrent = () => version === caseLoadVersion && protocol === state.protocol;
   const bleModelId = selectedBleModelId;
-  const [response] = await Promise.all([fetch(protocol === "ble"
+  state.cases = [];
+  state.presets = {};
+  renderCases();
+  updateAutomationModeUi();
+  const [response, catalogDocument, draftResponse] = await Promise.all([fetch(protocol === "ble"
     ? bleModelId ? `/api/ble/presets?modelId=${encodeURIComponent(bleModelId)}` : "/api/ble/presets"
-    : `/api/presets?modelId=${encodeURIComponent(deviceProfileManager.selectedMqttProfile()?.modelId || "")}`), refreshRecycleState()]);
-  const data = await response.json();
+    : `/api/presets?modelId=${encodeURIComponent(deviceProfileManager.selectedMqttProfile()?.modelId || "")}`), refreshRecycleState(), fetch("/api/generated-case-drafts")]);
+  if (response.ok === false || draftResponse.ok === false) throw new Error("型号用例目录读取失败，请重试");
+  const [data, drafts] = await Promise.all([response.json(), draftResponse.json()]);
   if (!isCurrent()) return false;
+  state.generatedAutomationDrafts = drafts.drafts || [];
+  state.automationProtocolCatalog = catalogDocument?.catalog;
   if (protocol === "mqtt") {
     state.mqttSourcePresets = data.presets || {};
     state.mqttSourceCases = data.cases || [];
@@ -519,7 +530,7 @@ function applyBleCaseCatalog() {
   const customCases = catalog.cases.map(customBleCaseMetadata);
   const customPresets = Object.fromEntries(catalog.cases.map((record) => [record.id, customBlePreset(record)]));
   state.presets = { ...state.bleSourcePresets, ...customPresets };
-  state.cases = [...state.bleSourceCases, ...customCases]
+  state.cases = [...state.bleSourceCases, ...customCases, ...generatedAutomationCases(state.generatedAutomationDrafts || [], "ble", modelId, state.automationProtocolCatalog)]
     .filter((item) => !isCaseRecycled(modelId, "ble", item.id))
     .filter((item) => !isCaseHidden(catalog.hiddenCaseIds, modelId, item.id))
     .map((item) => ({ ...item }));
@@ -683,7 +694,7 @@ function applyMqttCaseCatalog() {
   const customCases = catalog.cases.map(customMqttCaseMetadata);
   const customPresets = Object.fromEntries(catalog.cases.map((record) => [record.id, customMqttPreset(record)]));
   state.presets = { ...state.mqttSourcePresets, ...customPresets };
-  state.cases = [...state.mqttSourceCases, ...customCases]
+  state.cases = [...state.mqttSourceCases, ...customCases, ...generatedAutomationCases(state.generatedAutomationDrafts || [], "mqtt", modelId, state.automationProtocolCatalog)]
     .filter((item) => !isCaseRecycled(modelId, "mqtt", item.id))
     .filter((item) => !isCaseHidden(catalog.hiddenCaseIds, modelId, item.id))
     .map((item) => ({ ...item }));
@@ -1296,7 +1307,7 @@ function appendCaseGroups(container, cases, kind, variant) {
       row.className = `case-row ${item.dangerous ? "danger" : ""} ${eligibility.sendAllowed ? "" : "disabled"}`.trim();
       const dependencyText = dependencyLabel(item);
       const tags = [
-        item.custom ? '<em class="custom-tag">自定义</em>' : "",
+        item.generated ? '<em class="custom-tag">协议草稿</em>' : item.custom ? '<em class="custom-tag">自定义</em>' : "",
         item.caseType === "workflow" ? '<em class="workflow-tag">闭环</em>' : "",
         eligibility.status === "not-supported" ? '<em class="danger-tag">not-supported</em>' : "",
         eligibility.status === "blocked" ? '<em class="danger-tag">blocked</em>' : "",
@@ -1336,7 +1347,7 @@ function dependencyLabel(item) {
 }
 
 function setCaseSelection(mode) {
-  state.caseSelection = { mode, ids: [], protocol: state.protocol, modelId: state.bleConnectedDevice?.modelId || "" };
+  state.caseSelection = { mode, ids: [], protocol: state.protocol, modelId: deviceProfileManager.currentExecutionProfile()?.modelId || "" };
   document.querySelectorAll("[data-case-id]").forEach((checkbox) => {
     const item = state.cases.find((caseItem) => caseItem.id === checkbox.dataset.caseId);
     checkbox.checked = !checkbox.disabled && Boolean(item && caseSelectionMatches(mode, item));
@@ -1347,7 +1358,7 @@ function setCaseSelection(mode) {
 function caseSelectionMatches(mode, item) {
   const selection = state.caseSelection || { mode: "default", ids: [] };
   if (selection.protocol && selection.protocol !== state.protocol) mode = "default";
-  if (selection.modelId && state.protocol === "ble" && selection.modelId !== state.bleConnectedDevice?.modelId) {
+  if (selection.modelId && selection.modelId !== deviceProfileManager.currentExecutionProfile()?.modelId) {
     mode = "default";
   }
   if (mode === "all") return true;
@@ -1381,7 +1392,7 @@ function setCategorySelection(category, kind, checked, variant = "all") {
     }
   });
   if (kind === "case") {
-    state.caseSelection = { mode: "custom", ids: selectedCaseIds(), protocol: state.protocol, modelId: state.bleConnectedDevice?.modelId || "" };
+    state.caseSelection = { mode: "custom", ids: selectedCaseIds(), protocol: state.protocol, modelId: deviceProfileManager.currentExecutionProfile()?.modelId || "" };
   }
   updateBleAdvertiseUi();
 }

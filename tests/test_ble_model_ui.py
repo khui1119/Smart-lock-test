@@ -16,7 +16,7 @@ const state={protocol:'ble',bleDevices:[{address:'OLD',modelId:'004_FP'}],cases:
 const fields={bleDeviceSelect:{value:'OLD'},caseList:{},reportCaseList:{}};
 let commands=[],events=[],profile=null;
 const context=vm.createContext({state,fields,window:{},
-  deviceProfileManager:{setConnectedBleProfile:p=>profile=p,clearConnectedBleProfile:()=>profile=null,evaluateCase:item=>({status:item.status})},
+  deviceProfileManager:{currentExecutionProfile:()=>state.bleConnectedDevice,setConnectedBleProfile:p=>profile=p,clearConnectedBleProfile:()=>profile=null,evaluateCase:item=>({status:item.status})},
   upsertBleDevice:d=>state.bleDevices.push(d),loadCases:async()=>false,renderCases:noop,updateAutomationModeUi:noop,updateBleConnectionUi:noop,updateBleUpgradeUi:noop,
   renderCommandCaseGroups:(_,items)=>commands=items,renderCaseGroups:(_,items)=>events=items,
   updateBleAdvertiseUi:noop,isMonitorCase:item=>item.monitor,caseSupportsActiveSuite:item=>item.suite!==false,
@@ -59,7 +59,7 @@ const caseList={listeners:{},addEventListener(name,fn){this.listeners[name]=fn;}
 const fields={...buttons,caseList,bleDeviceSelect:{value:''}};
 let releaseLoad;
 const context=vm.createContext({state,fields,window:{},document:{querySelectorAll:selector=>selector==='[data-case-id]'?checkboxes:selector==='[data-case-id]:checked'?checkboxes.filter(item=>item.checked):[]},
- deviceProfileManager:{setConnectedBleProfile(){},clearConnectedBleProfile(){},evaluateCase:item=>({sendAllowed:!item.blocked,status:item.blocked?'blocked':'allowed'})},
+ deviceProfileManager:{currentExecutionProfile:()=>state.bleConnectedDevice,setConnectedBleProfile(){},clearConnectedBleProfile(){},evaluateCase:item=>({sendAllowed:!item.blocked,status:item.blocked?'blocked':'allowed'})},
  upsertBleDevice(){},updateAutomationModeUi(){},updateBleConnectionUi(){},updateBleUpgradeUi(){},updateBleAdvertiseUi(){},
  loadCases:()=>new Promise(resolve=>{releaseLoad=()=>{state.cases=[
    {id:'old-normal',category:'设备信息',defaultSelected:true},
@@ -115,7 +115,7 @@ const make=()=>({disabled:false,value:'',classList:{toggle(){}}});
 const fields={};for(const name of ['stopRun','runSelected','exportReport','clearReport','selectAll','selectNormal','selectAbnormal','selectAllSafe','selectNone','protocolSuite','mqttOpenCustomCaseDialog','bleOpenCustomCaseDialog','mqttDeleteCase','mqttDeleteCaseSelect','mqttRestoreCase','mqttRestoreCaseSelect','startLiveListen']) fields[name]=make();
 const boxes=[{dataset:{caseId:'allowed'},disabled:false,matches:()=>true},{dataset:{caseId:'blocked'},disabled:true,matches:()=>true}];
 const state={cases:[{id:'allowed'},{id:'blocked'}],running:false,liveListenSessionId:'',protocol:'ble'};
-const context=vm.createContext({state,fields,document:{querySelectorAll:()=>boxes},deviceProfileManager:{setBusy(){},evaluateCase:item=>({sendAllowed:item.id==='allowed'})},updateBleConnectionUi(){}});
+const context=vm.createContext({state,fields,document:{querySelectorAll:()=>boxes},deviceProfileManager:{currentExecutionProfile:()=>state.bleConnectedDevice,setBusy(){},evaluateCase:item=>({sendAllowed:item.id==='allowed'})},updateBleConnectionUi(){}});
 const start=source.indexOf('function setBusy('),end=source.indexOf('\nfunction ',start+1);vm.runInContext(source.slice(start,end),context);
 context.setBusy(true);context.setBusy(false);
 assert.equal(boxes[0].disabled,false);assert.equal(boxes[1].disabled,true);

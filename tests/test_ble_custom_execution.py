@@ -37,6 +37,7 @@ def test_browser_catalog_preserves_commands_in_single_and_workflow_round_trips()
     script = """
       import * as catalog from './web/ble-case-catalog.mjs';
       import * as ownership from './web/case-ownership.mjs';
+      import {generatedAutomationCases} from './web/automation-case-scope.mjs';
       import fs from 'node:fs';
       import vm from 'node:vm';
       let stored = {cases:[],hiddenCaseIds:[]};
@@ -53,7 +54,7 @@ def test_browser_catalog_preserves_commands_in_single_and_workflow_round_trips()
       const source=fs.readFileSync('web/app.js','utf8');
       const start=source.indexOf('function applyBleCaseCatalog(');
       const end=source.indexOf('\\nfunction ',start+1);
-      const context=vm.createContext({...catalog,...ownership,isCaseRecycled:()=>false,state:{bleSourceCases:[{id:'builtin.hidden'},{id:'builtin.visible'}],bleSourcePresets:{}},bleCaseManager:{setSourceCases:()=>{}}});
+      const context=vm.createContext({...catalog,...ownership,generatedAutomationCases,isCaseRecycled:()=>false,state:{bleSourceCases:[{id:'builtin.hidden'},{id:'builtin.visible'}],bleSourcePresets:{}},bleCaseManager:{setSourceCases:()=>{}}});
       vm.runInContext(source.slice(start,end)+';applyBleCaseCatalog();',context);
       console.log(JSON.stringify({stored,visible:context.state.cases.map(item=>item.id),preset:context.state.presets['custom.ble.164']}));
     """
