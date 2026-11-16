@@ -1,5 +1,6 @@
 """Exercise HTTP boundaries and the real loopback executor without device I/O."""
 import base64
+import gzip
 import concurrent.futures
 import http.client
 import http.cookiejar
@@ -60,6 +61,30 @@ def call(client, url, body=None, headers=None):
 def login(client, url, name="alice"):
     password = {"alice": "synthetic-test-password", "bob": "synthetic-other-password", "admin": "synthetic-admin-password"}[name]
     return call(client, url + "/cloud/login", {"username": name, "password": password})
+
+
+def test_catalog_compression_negotiation_and_authentication(cloud):
+    _, url = cloud
+    client = browser()
+    status, _, headers = call(client, url + "/api/device-profiles", headers={"Accept-Encoding": "gzip"})
+    assert status == 401
+    assert headers.get("Content-Encoding") is None
+    login(client, url)
+    status, plain, _ = call(client, url + "/api/device-profiles")
+    assert status == 200 and len(plain) > 1024
+    for accept in ("gzip", "br, gzip;q=0.8", "*"):
+        status, packed, headers = call(client, url + "/api/device-profiles", headers={"Accept-Encoding": accept})
+        assert status == 200
+        assert headers["Content-Encoding"] == "gzip"
+        assert headers["Vary"] == "Accept-Encoding"
+        assert headers["Cache-Control"] == "no-store"
+        assert int(headers["Content-Length"]) == len(packed)
+        assert gzip.decompress(packed) == plain
+        assert len(packed) < len(plain)
+    for accept in ("identity", "gzip;q=0, *;q=1", "gzip;q=invalid"):
+        _, body, headers = call(client, url + "/api/device-profiles", headers={"Accept-Encoding": accept})
+        assert headers.get("Content-Encoding") is None
+        assert body == plain
 
 
 def test_cloud_binding_is_stored_but_bridge_runs_remain_blocked(cloud):

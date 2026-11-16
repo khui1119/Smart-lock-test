@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import gzip
 import hashlib
 import hmac
 import json
@@ -433,7 +434,28 @@ class HubHandler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def json(self, value: dict, status: int = 200, headers: dict | None = None):
-        self.reply(json_bytes(value), status, headers=headers)
+        data = json_bytes(value)
+        headers = dict(headers or {})
+        # Compress large read-only catalogs, never login responses or device traffic.
+        if self.command == "GET" and status == 200 and urlsplit(self.path).path in {
+            "/api/device-profiles", "/api/protocol-catalog", "/api/generated-case-drafts",
+            "/api/builtin-case-overrides", "/api/presets", "/api/ble/presets",
+        }:
+            headers["Vary"] = "Accept-Encoding"
+            encodings = {}
+            for item in self.headers.get("Accept-Encoding", "").lower().split(","):
+                name, *parameters = item.strip().split(";")
+                try:
+                    quality = next((float(p.strip()[2:]) for p in parameters if p.strip().startswith("q=")), 1.0)
+                except ValueError:
+                    quality = 0.0
+                encodings[name] = quality
+            if encodings.get("gzip", encodings.get("*", 0)) > 0 and len(data) >= 1024:
+                compressed = gzip.compress(data, compresslevel=5, mtime=0)
+                if len(compressed) < len(data):
+                    data = compressed
+                    headers["Content-Encoding"] = "gzip"
+        self.reply(data, status, headers=headers)
 
     def redirect(self, location: str):
         self.reply(b"", status=302, content_type="text/plain; charset=utf-8", headers={"Location": location})

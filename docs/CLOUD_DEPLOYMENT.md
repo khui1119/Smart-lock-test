@@ -109,6 +109,26 @@ tail -n 100 data/cloud.log
 
 ## 日常更新
 
+### 清理上次带数据更新的临时解压目录
+
+更新成功并确认服务可用后，先列出 HOME 下的临时目录：
+
+```bash
+find "$HOME" -maxdepth 1 -type d -name 'DeviceTest-update-*' -print
+```
+
+将下面的目录名替换成上一步确认的完整目录名，只删除该解压目录：
+
+```bash
+rm -rI -- "$HOME/DeviceTest-update-实际日期时间"
+```
+
+不要删除 `/www/websites/DeviceTest`、`data`、`update-backups`、`import-backups`、数据库或 `master.key`。若解压时使用 `mktemp -d`，临时目录可能在 `/tmp`，需核实具体目录内容，不要批量清空 `/tmp`。
+
+### 公网目录查询慢
+
+云端大型目录响应支持 gzip；浏览器自动协商，仍保留实时权限、版本检查和 `no-store`。可在浏览器开发工具的网络面板检查 `Content-Encoding: gzip`，分别观察等待首字节和内容下载耗时。若前者短而后者长，应优先检查带宽与压缩，不能直接判定数据库慢。此优化使用普通日常更新包，无需再次导入型号数据。
+
 先上传新版 `devicetest-daily-update.zip`。服务器上执行：
 
 ```bash
