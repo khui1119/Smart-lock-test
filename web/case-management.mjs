@@ -1,5 +1,6 @@
 import { groupManagementRows, protocolCaseCategory, caseFeatureCategory, caseOutcome, compareCases, caseDangerous } from "./management-categories.mjs";
 import { catalogFetch } from "./catalog-fetch.mjs";
+import { createDangerousSaveQueue } from "./dangerous-save-queue.mjs";
 import { isCaseHidden } from "./case-ownership.mjs";
 import { isRecycled, recycleButton } from "./catalog-recycle.mjs";
 import { effectiveProtocolTypes } from "./model-protocol-domain.mjs";
@@ -22,6 +23,27 @@ let generatedDrafts = [];
 let generatedRevision = 0;
 let reviewChecks = [];
 let dangerousCases = {};
+const dangerQueue = createDangerousSaveQueue({
+  load: () => fetch('/api/generated-case-drafts').then(jsonResponse),
+  save: body => fetch('/api/generated-case-drafts/mark-dangerous', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  }).then(jsonResponse),
+  changed(flags, pending, revision) {
+    dangerousCases = flags;
+    generatedRevision = Math.max(generatedRevision, revision);
+    for (const input of document.querySelectorAll('[data-danger-key]')) {
+      const key = input.getAttribute('data-danger-key');
+      input.checked = flags[key] ?? input.getAttribute('data-danger-default') === 'true';
+      input.setAttribute('aria-busy', String(pending.has(key)));
+      input.title = pending.has(key) ? '正在保存，以最后一次选择为准' : '';
+    }
+  },
+  settled(errors) {
+    byId('caseManagementStatus').textContent = errors.length
+      ? `部分危险标记未保存，显示上次确认状态：${errors.join('；')}` : '危险标记已保存。';
+    window.dispatchEvent(new CustomEvent('generated-cases-changed'));
+  },
+});
 let batchCandidates = [];
 let selectedGeneratedDraft = null;
 const PAGE_SIZE = 20;
@@ -738,20 +760,16 @@ function render() {
     const dangerLabel = document.createElement('label'); dangerLabel.className = 'case-danger-toggle';
     const danger = document.createElement('input'); danger.type = 'checkbox';
     danger.checked = caseDangerous(item, dangerousCases, modelId, transport);
+    const dangerIdentity = { modelId, transport, caseId: item.id };
+    danger.setAttribute('data-danger-key', dangerQueue.keyOf(dangerIdentity));
+    danger.setAttribute('data-danger-default', String(caseDangerous(item, {}, modelId, transport)));
+    danger.setAttribute('aria-busy', String(dangerQueue.pending(dangerQueue.keyOf(dangerIdentity))));
     danger.disabled = !modelId || modelId === '__unassigned__';
     danger.setAttribute('aria-label', `标记为危险：${item.title}`);
-    danger.addEventListener('change', async () => {
-      const selectedModel = modelId, selectedTransport = transport, checked = danger.checked;
-      danger.disabled = true;
-      try {
-        const current = await catalogFetch('/api/generated-case-drafts').then(jsonResponse);
-        const saved = await fetch('/api/generated-case-drafts/mark-dangerous', {method:'POST', headers:{'Content-Type':'application/json'},
-          body:JSON.stringify({revision:current.revision, modelId:selectedModel, transport:selectedTransport, caseId:item.id, dangerous:checked})}).then(jsonResponse);
-        dangerousCases = saved.dangerousCases || {};
-        byId('caseManagementStatus').textContent = `${item.title}：已${checked ? '标记为危险' : '取消危险标记'}。`;
-        window.dispatchEvent(new CustomEvent('generated-cases-changed'));
-      } catch (error) { danger.checked = !checked; byId('caseManagementStatus').textContent = `保存失败：${error.message}`; }
-      finally { danger.disabled = false; }
+    danger.addEventListener('change', () => {
+      const previous = caseDangerous(item, dangerousCases, dangerIdentity.modelId, dangerIdentity.transport);
+      byId('caseManagementStatus').textContent = '正在保存危险标记，以最后一次选择为准…';
+      dangerQueue.set(dangerIdentity, danger.checked, previous);
     });
     dangerLabel.append(danger, document.createTextNode('标记为危险'));
     actions.append(dangerLabel, action);
@@ -944,7 +962,7 @@ async function load() {
     generatedDrafts = generated.drafts || [];
     generatedRevision = generated.revision;
     reviewChecks = generated.reviewChecks || [];
-    dangerousCases = generated.dangerousCases || {};
+    dangerQueue.accept(generated);
     overrides = overridePayload.drafts || [];
     const hidden = custom.catalog?.hiddenCaseIds || [];
     const builtin = (modelId === "__unassigned__" || !["mqtt", "ble"].includes(selected) ? [] : presets.cases || []).filter((item) =>
