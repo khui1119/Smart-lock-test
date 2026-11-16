@@ -250,8 +250,32 @@ def expand_case_drafts(protocol, drafts, reviewed=()):
                     if invalid:
                         original.update(requiresSpecification=True,
                             reviewRequirements=['整组示例含不可修改、未声明或待明确字段；使用逐项配置用例'])
+            network_fields = ('ip', 'mask', 'gateway', 'dns')
+            network_description = rows.get('net.dhcp', {}).get('description', '')
+            static_network = (not missing_envelope and rows.get('net.dhcp', {}).get('writable') is True
+                and re.search(r'dhcp\s*(?:为|=)\s*1[^；;]*静态', network_description, re.I)
+                and all(re.search(r'(?<![A-Za-z0-9_])' + field + r'(?![A-Za-z0-9_])', network_description) for field in network_fields)
+                and all(rows.get('net.' + field, {}).get('writable') is True
+                        and not rows['net.' + field].get('conditional')
+                        and not rows['net.' + field].get('conflict') for field in network_fields))
+            if static_network:
+                response = base.get('expectedResponse')
+                if base.get('expectedStatus') in ('success', 'OK') and isinstance(response, dict) and 'code' in response:
+                    network = {'dhcp': 1, **{field: '{{localNetwork.' + field + '}}' for field in network_fields}}
+                    candidate = add(feature, 'coverage', {**request, 'data': {'net': network}},
+                        '静态网络配置（IP、掩码、网关、DNS）', response={'code': response['code']}, status='success',
+                        path=('data', 'net'), source=rows['net.dhcp'].get('source'), fingerprint=_digest([fingerprint, network_description]))
+                    if candidate is not None:
+                        candidate['configurationTest'] = {'path': ['net'], 'values': [], 'restore': True,
+                            'reconnect': True, 'runtimeNetwork': True,
+                            'coveredFields': ['net.dhcp', *['net.' + field for field in network_fields]]}
+                        candidate['dangerous'] = True
+                else:
+                    static_network = False
             for name, row in rows.items():
                 if row.get('writable') is False:
+                    continue
+                if static_network and name in {'net.' + field for field in network_fields}:
                     continue
                 path = tuple(name.split('.'))
                 value = row.get('default', samples.get(name))

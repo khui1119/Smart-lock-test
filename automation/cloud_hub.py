@@ -794,13 +794,20 @@ class HubHandler(BaseHTTPRequestHandler):
     def cloud_mqtt_api(self, user: int, path: str, body: dict):
         """Execute MQTT on the cloud host; BLE and serial requests still use the on-demand bridge."""
         from automation import mqtt_service
+        def network_provider(host):
+            result = self.hub.dispatch(user, self.headers.get("X-Smartlock-Binding", ""),
+                                       "POST", "/api/network/static-config", {"host": host})
+            payload = result.get("body", {})
+            if result.get("status", 500) >= 400 or not payload.get("ok") or not isinstance(payload.get("network"), dict):
+                raise HubError(payload.get("error") or "本地设备桥未返回网络参数，请更新并连接设备桥；未发送修改请求")
+            return payload['network']
         try:
             if path == "/api/build":
                 from automation.protocol_catalog_service import empty_document
                 from automation.device_profiles import DeviceProfileCatalog
                 message = mqtt_service.build_published_message(body, self.hub.content.get(0, "protocol-catalog", empty_document()),
                     generated_case_document=self.hub.content.generated_case_draft_api(user, 'list', {}) if str(body.get('caseId', '')).startswith('draft.case.') else {},
-                    profile_catalog=DeviceProfileCatalog.from_document(self.hub.content.profiles(), strict=True))
+                    profile_catalog=DeviceProfileCatalog.from_document(self.hub.content.profiles(), strict=True), network_provider=network_provider)
                 return {"ok": True, "topic": message.topic, "payload": message.payload, "json": message.json()}
             if path == "/api/mqtt/session/start":
                 result = mqtt_service.start_mqtt_batch_session(body, mqtt_service.import_paho())
@@ -821,7 +828,7 @@ class HubHandler(BaseHTTPRequestHandler):
                 return (mqtt_service.run_mqtt_case_with_profile(
                             body, protocol_catalog_document=protocol_document,
                             custom_case_catalog=custom_catalog, profile_catalog=profile_catalog,
-                            generated_case_document=self.hub.content.generated_case_draft_api(user, 'list', {}) if str(body.get('caseId', '')).startswith('draft.case.') else {})
+                            generated_case_document=self.hub.content.generated_case_draft_api(user, 'list', {}) if str(body.get('caseId', '')).startswith('draft.case.') else {}, network_provider=network_provider)
                         if path == "/api/run" else mqtt_service.run_mqtt_concurrent_query(
                             body, protocol_catalog_document=protocol_document, profile_catalog=profile_catalog))
             if path == "/api/mqtt/session/stop":

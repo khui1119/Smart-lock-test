@@ -60,7 +60,7 @@ def resolve_case(request, protocol_document, drafts_document, profiles, *, event
     return deepcopy(draft)
 
 
-def prepare_case(request, protocol_document, drafts_document, profiles):
+def prepare_case(request, protocol_document, drafts_document, profiles, *, network_provider=None):
     draft = resolve_case(request, protocol_document, drafts_document, profiles)
     device_uuid = str(request.get('uuid') or '').strip()
     if not device_uuid or any(char in device_uuid for char in '/+#\x00{}'):
@@ -96,7 +96,7 @@ def prepare_case(request, protocol_document, drafts_document, profiles):
     feature = next((f for f in published.get('metadata', {}).get('features', []) if f['id'] == draft.get('featureId')), {})
     action, resource = operation(feature)
     if resource.lower() == 'config' and action in ('set', 'modify', 'update'):
-        payload = configuration_request(payload, draft, request)
+        payload = configuration_request(payload, draft, request, network_provider)
     # The caller cannot inject a request body, topic, expected result or a review record.
     payload = materialize_images(payload, request.get('testImages') or {}, draft.get('expectedStatus') == 'failure')
     def topic(value):
@@ -162,9 +162,9 @@ def judge_reply(draft, message, result):
     return compare_response(draft, payload, message.payload)
 
 
-def run_case(request, protocol_document, drafts_document, profiles, execute):
+def run_case(request, protocol_document, drafts_document, profiles, execute, *, network_provider=None):
     from automation.imported_case_closure import closure_plan, select_values, verify_state, subset_errors
-    draft, message, reply_topic = prepare_case(request, protocol_document, drafts_document, profiles)
+    draft, message, reply_topic = prepare_case(request, protocol_document, drafts_document, profiles, network_provider=network_provider)
     clean = {key: request[key] for key in ('broker', 'timeout', 'mqttSessionId', 'uuid') if key in request}
     clean['direction'] = 'command'
     plan = closure_plan(draft, protocol_document, drafts_document)
@@ -282,9 +282,23 @@ def run_case(request, protocol_document, drafts_document, profiles, execute):
         try:
             before = read_state(preparations)
             if plan['kind'] == 'config':
-                original = select_values(message.payload.get('data'), before)
+                selector = message.payload.get('data')
+                if config_test.get('runtimeNetwork') and before.get('net', {}).get('dhcp') == 2:
+                    selector = {'net': {'dhcp': 2}}
+                original = select_values(selector, before)
                 if not plan['negative'] and config_test.get('restore'):
                     restore_data = original
+                    if config_test.get('runtimeNetwork'):
+                        if original['net']['dhcp'] == 2:
+                            restore_data = {'net': {'dhcp': 2}}
+                        elif original['net']['dhcp'] != 1:
+                            raise ValueError('设备原网络模式不在已声明的 1/2 范围内，无法恢复')
+                        else:
+                            import ipaddress
+                            old = original['net']
+                            ipaddress.IPv4Interface(f"{old['ip']}/{old['mask']}")
+                            for field in ('gateway', 'dns'):
+                                ipaddress.IPv4Address(old[field])
                 values = config_test.get('values', [])
                 path = config_test.get('path', [])
                 if not plan['negative'] and len(values) >= 2 and path:
@@ -326,6 +340,7 @@ def run_case(request, protocol_document, drafts_document, profiles, execute):
                 result = execute(clean, message, reply_topic)
             except Exception as exc:
                 result = {'ok': False, 'error': '主请求传输异常：' + type(exc).__name__}
+            result.setdefault('published', {'topic': message.topic, 'payload': deepcopy(message.payload)})
         result['protocolVerdict'] = judge_reply(draft, message, result)
         verdict = result['generatedVerdict'] = deepcopy(result['protocolVerdict'])
         if verdict['passed'] and plan['kind'] == 'manual':

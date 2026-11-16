@@ -19,6 +19,29 @@ TEXT = '''# MQTT 配置项说明
 '''
 
 
+def test_static_network_groups_required_fields_only_after_names_are_explicit():
+    p = protocol()
+    table = '''# 配置项
+| 配置项 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| net.dhcp | Int | 2 | dhcp为1：静态IP，ip、gateway、mask、dns必须传入；dhcp为2：无须传入其余参数 |
+| net.ip | String | "" | IP |
+| net.mask | String | "" | 掩码 |
+| net.gateway | String | "" | 网关 |
+| net.dns | String | "" | DNS |
+'''
+    p['metadata']['mqttDetails']['configurationFields'] = configuration_fields('spec', table)
+    result, summary = expand_case_drafts(p, [{'caseId': 'base', **p['examples'][0]}])
+    static = [row for row in result if row.get('configurationTest', {}).get('runtimeNetwork')]
+    assert len(static) == 1
+    assert static[0]['request']['data']['net'] == {'dhcp': 1, 'ip': '{{localNetwork.ip}}',
+        'mask': '{{localNetwork.mask}}', 'gateway': '{{localNetwork.gateway}}', 'dns': '{{localNetwork.dns}}'}
+    assert static[0]['configurationTest']['restore'] and static[0]['dangerous']
+    p['metadata']['mqttDetails']['configurationFields'][0]['description'] = table.replace('mask', 'subnetMask')
+    result, _ = expand_case_drafts(p, [{'caseId': 'base', **p['examples'][0]}])
+    assert not any(row.get('configurationTest', {}).get('runtimeNetwork') for row in result)
+
+
 def protocol():
     p = source()
     p['metadata']['features'] = [{'id': 'setConfig', 'label': '配置修改', 'interfaceType': '指令'}]

@@ -229,6 +229,10 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/ble/build":
                 self.write_json(build_ble_message(body))
                 return
+            if self.path == "/api/network/static-config":
+                from automation.local_network import static_network_settings
+                self.write_json({"ok": True, "network": static_network_settings(str(body.get("host") or ""))})
+                return
             if self.path == "/api/ble/connect":
                 self.write_json(connect_ble_session(body))
                 return

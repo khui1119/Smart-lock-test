@@ -20,6 +20,7 @@ GET_ROUTES = frozenset({
     "/api/consistency/cases",
 })
 POST_ROUTES = frozenset({
+    "/api/network/static-config",
     "/api/build", "/api/run", "/api/listen", "/api/listen/start",
     "/api/listen/poll", "/api/listen/stop", "/api/ble/build", "/api/ble/run",
     "/api/ble/connect", "/api/ble/scan", "/api/ble/disconnect", "/api/ble/status",

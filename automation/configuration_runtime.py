@@ -28,10 +28,19 @@ def local_mqtt_endpoint(broker):
     return host, port
 
 
-def configuration_request(payload, draft, request):
+def configuration_request(payload, draft, request, network_provider=None):
     result = deepcopy(payload)
     if draft.get('expectedStatus') not in ('success', 'OK'):
         return result
+    if draft.get('configurationTest', {}).get('runtimeNetwork'):
+        from automation.local_network import static_network_settings
+        markers = {field: '{{localNetwork.' + field + '}}' for field in ('ip', 'mask', 'gateway', 'dns')}
+        net = result.get('data', {}).get('net') if isinstance(result.get('data'), dict) else None
+        if not isinstance(net, dict) or net.get('dhcp') != 1 or any(net.get(field) != marker for field, marker in markers.items()):
+            raise ValueError('动态网络用例字段已被修改，请重新生成完整静态网络用例')
+        network = (network_provider or static_network_settings)((request.get('broker') or {}).get('host', ''))
+        for field in markers:
+            net[field] = str(ipaddress.IPv4Address(network[field]))
     mqtt = result.get('data', {}).get('mqtt') if isinstance(result.get('data'), dict) else None
     if not isinstance(mqtt, dict):
         return result
