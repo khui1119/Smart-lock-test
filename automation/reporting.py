@@ -8,7 +8,7 @@ from typing import Any
 
 import ble_protocol
 import mqtt_protocol as protocol
-from automation.ble_profiles import ble_firmware_target, normalize_ble_device_id
+from automation.ble_profiles import BLE_DEVICE_PROFILES, ble_firmware_target, normalize_ble_device_id
 from automation.runtime_paths import data_path
 from automation.result_diagnostics import (
     RESULT_CATEGORIES, category_summary_text, result_category,
@@ -53,6 +53,8 @@ def _report_model_id(records: list[dict[str, Any]]) -> str:
         profile = resolution.get("profile")
         if isinstance(profile, dict) and (profile.get("modelId") or profile.get("profileId")):
             return str(profile.get("modelId") or profile.get("profileId"))
+        if resolution.get("modelId"):
+            return str(resolution["modelId"])
         if record.get("modelId"):
             return str(record["modelId"])
     return ""
@@ -69,6 +71,11 @@ def firmware_version_labels(report: dict[str, Any]) -> dict[str, str]:
     if not isinstance(records, list):
         return defaults
     model_id = _report_model_id(records)
+    if model_id and normalize_ble_device_id(model_id) not in BLE_DEVICE_PROFILES:
+        versions = report_firmware_versions(report)
+        labels = {"version": "固件版本", "subVersion1": "固件版本（subVersion1）",
+                  "subVersion2": "固件版本（subVersion2）"}
+        return {field: label for field, label in labels.items() if versions.get(field)} or {"version": "固件版本"}
     if not model_id:
         return defaults
     for field, resource_type in (
@@ -129,6 +136,10 @@ def extract_firmware_versions(records: list[dict[str, Any]]) -> dict[str, str]:
                     value = source.get(field)
                     if value is not None and str(value).strip():
                         versions[field] = str(value).strip()
+                system = data.get("sys")
+                app_version = system.get("appVersion") if isinstance(system, dict) else None
+                if isinstance(app_version, (str, int, float)) and not isinstance(app_version, bool) and str(app_version).strip():
+                    versions["version"] = str(app_version).strip()
     model_id = _report_model_id(records)
     ble_tags = {}
     for field, resource_type in (("version", 0), ("subVersion1", 2), ("subVersion2", 1)):
@@ -171,7 +182,7 @@ def report_firmware_versions(report: dict[str, Any]) -> dict[str, str]:
     if isinstance(saved, dict):
         for field in FIRMWARE_VERSION_FIELDS:
             value = saved.get(field)
-            if value is not None and str(value).strip():
+            if not versions[field] and value is not None and str(value).strip():
                 versions[field] = str(value).strip()
     return versions
 

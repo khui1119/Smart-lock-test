@@ -269,3 +269,37 @@ def test_004_fp_reports_only_show_bluetooth_firmware():
                 assert '蓝牙固件版本：fp-v1' in rendered
                 for absent in ('后锁固件版本', 'WiFi 固件版本', 'stale-rear', 'stale-wifi'):
                     assert absent not in rendered
+
+
+def test_imported_model_reports_actual_single_app_firmware(tmp_path):
+    for model in ('VF105', 'NEW_MODEL'):
+        record = get_config_record({'sys': {'appVersion': 'app-1.2.3'}})
+        record['profileEvidence'] = {'modelId': model, 'source': 'manual'}
+        result = reporting.save_report({'protocol': 'mqtt', 'records': [record]}, tmp_path / model)
+        saved = json.loads(Path(result['json']).read_text(encoding='utf-8'))
+        assert saved['firmwareVersionLabels'] == {'version': '固件版本'}
+        assert saved['firmwareVersions']['version'] == 'app-1.2.3'
+        for path in (result['markdown'], result['html']):
+            rendered = Path(path).read_text(encoding='utf-8')
+            assert '固件版本：app-1.2.3' in rendered
+            assert all(label not in rendered for label in ('前锁固件', '后锁固件', 'WiFi 固件'))
+
+
+def test_new_model_without_version_is_not_assumed_to_have_three_firmwares():
+    report = {'records': [{'modelId': 'NEW_MODEL'}]}
+    assert reporting.firmware_version_labels(report) == {'version': '固件版本'}
+    assert '固件版本：未读取' in reporting.render_markdown_report(report)
+
+
+def test_actual_version_takes_precedence_over_saved_summary():
+    record = get_config_record({'sys': {'appVersion': 'actual'}})
+    assert reporting.report_firmware_versions({'records': [record], 'firmwareVersions': {'version': 'stale'}})['version'] == 'actual'
+    record['received'][0]['payload']['code'] = '100000'
+    assert reporting.extract_firmware_versions([record])['version'] == ''
+
+
+def test_unknown_model_multiple_firmwares_are_not_named_as_lock_parts():
+    record = get_config_record({'version': 'main', 'subVersion1': 'child'})
+    record['modelId'] = 'NEW_MODEL'
+    assert reporting.firmware_version_labels({'records': [record]}) == {
+        'version': '固件版本', 'subVersion1': '固件版本（subVersion1）'}
