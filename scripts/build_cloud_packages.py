@@ -15,9 +15,8 @@ def zip_web(target: Path) -> None:
 def zip_server(target: Path) -> None:
     with ZipFile(target, "w", ZIP_DEFLATED) as z:
         z.writestr("__main__.py", "from cloud_server import main\nmain()\n")
-        for path in sorted(ROOT.rglob("*.py")):
-            if "cloud-wheels" not in path.parts and ".venv" not in path.parts:
-                z.write(path, path.relative_to(ROOT).as_posix())
+        for path in sorted([*ROOT.glob("*.py"), *(ROOT / "automation").rglob("*.py")]):
+            z.write(path, path.relative_to(ROOT).as_posix())
         for relative in ("config/default.json", "profiles/device_profiles.json"):
             z.write(ROOT / relative, relative)
 
@@ -41,5 +40,6 @@ def build() -> None:
     zip_files(out / "devicetest-device-bridge-update.zip", [bridge])
     print(out)
     for path in sorted(out.iterdir()): print(f"{path.name}: {path.stat().st_size} bytes")
+    return out
 
 if __name__ == "__main__": build()

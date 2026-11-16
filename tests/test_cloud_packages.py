@@ -41,6 +41,9 @@ def test_web_archive_contains_public_entrypoints(tmp_path, monkeypatch):
             "vendor/marked.esm.js", "vendor/purify.es.mjs",
             "vendor/marked.LICENSE.md", "vendor/dompurify.LICENSE",
         } <= set(archive.namelist())
+    with ZipFile(release / 'devicetest-server.pyz') as archive:
+        assert not any(name.startswith(('artifacts/', 'tests/', 'build/', 'dist/', '.venv/')) for name in archive.namelist())
+        assert 'automation/cloud_model_transfer.py' in archive.namelist()
 
 
 def test_zipapp_loads_bundled_defaults_and_keeps_data_outside_archive(tmp_path):

@@ -63,7 +63,7 @@ class CloudContent:
             return json.loads(self.cipher.decrypt(path.read_bytes()))
         return envelope["value"]
 
-    def put(self, owner, name, value):
+    def put(self, owner, name, value, *, commit=True):
         raw = json_bytes(value)
         # Large snapshots stay in cloud files, below MySQL 5.7's default packet limit.
         if len(raw) > 512 * 1024:
@@ -79,7 +79,8 @@ class CloudContent:
             envelope = {"value": value}
         payload = self.cipher.encrypt(json_bytes(envelope)).decode()
         self.hub.db.execute("INSERT OR REPLACE INTO cloud_documents(owner,name,payload) VALUES(?,?,?)", (owner, name, payload))
-        self.hub.db.commit()
+        if commit:
+            self.hub.db.commit()
 
     def preferences(self, owner):
         document = self.get(owner, "preferences", {})
