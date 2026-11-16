@@ -411,7 +411,8 @@ def local_api(action: str, body: dict[str, Any] | None = None, *, path: Path = C
             temporary = path.with_suffix(".tmp")
             temporary.write_text(json.dumps(updated, ensure_ascii=False, indent=2), encoding="utf-8")
             temporary.replace(path)
-        return response
+        from automation.management_queries import compact_protocol_response
+        return compact_protocol_response(response, body or {})
 
 
 def explicit_binding_for_model(model_id: str, transport: str, document: dict[str, Any] | None = None) -> dict[str, str] | None:

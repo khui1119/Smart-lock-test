@@ -246,6 +246,9 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, prot
         if stored.get("sourceCaseId"):
             require_active(protocol_document, stored["modelId"], "case", stored["transport"], stored["sourceCaseId"])
     if action == "list":
+        if 'modelId' in body:
+            document = {**document, 'drafts': [d for d in document['drafts'] if d.get('modelId') == body['modelId']
+                         and (not body.get('transport') or d['transport'] == body['transport'])]}
         from automation.linked_case_review import review_state
         from automation.imported_mqtt_execution import execution_issue
         from automation.imported_case_closure import closure_plan
@@ -419,7 +422,13 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, prot
         count = 0
     updated = normalize_document({"schemaVersion": 1, "revision": document["revision"] + 1, "drafts": drafts,
                                   'configurationSupplements': supplements, 'dangerousCases': flags})
-    return updated, {"ok": True, **updated, "generatedCount": count, **extra}
+    response = {"ok": True, **updated, "generatedCount": count, **extra}
+    if body.get('responseMode') == 'compact':
+        target = body.get('draft') or body
+        response = {"ok": True, "revision": updated['revision'], 'generatedCount': count, **extra,
+                    'dangerousCases': flags, 'drafts': [d for d in updated['drafts']
+                        if (d['modelId'], d['caseId']) == (target.get('modelId'), target.get('caseId'))]}
+    return updated, response
 
 
 def local_api(action: str, body: dict[str, Any] | None = None, *, path: Path = DRAFT_PATH,

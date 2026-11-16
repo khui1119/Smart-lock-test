@@ -61,7 +61,7 @@ globalThis.fetch = async (url, options = {}) => {
   calls.push({ url, options });
   let body = { ok: true };
   if (url === "/api/protocol-catalog/operations") body.features = [feature];
-  else if (url === "/api/generated-case-drafts") body = { ok: true, revision, drafts };
+  else if (url === "/api/management/case-state") body = { ok: true, revision, drafts };
   else if (url === "/api/generated-case-drafts/save") {
     const next = JSON.parse(options.body).draft; drafts = [...drafts.filter((item) => item.caseId !== next.caseId), next]; revision += 1; body = { ok: true, revision, drafts };
   } else if (url === "/api/generated-case-drafts/review") {
@@ -69,7 +69,7 @@ globalThis.fetch = async (url, options = {}) => {
   } else if (url === "/api/generated-case-drafts/simulate") body = { ok: true, sent: false, simulated: true, status: "passed", reason: "全部步骤符合明确预期" };
   else if (url === "/api/device-profiles") body = { ok: true, profiles: [{ modelId: "M1", lifecycleStatus: "published", protocolTypes: ["mqtt"] }] };
   else if (url === "/api/protocol-catalog") body = { ok: true, builtins: [], catalog: { drafts: [], published: [], protocolTypes: [] } };
-  else if (url === "/api/presets" || url === "/api/custom-cases/load" || url === "/api/generated-case-drafts" || url === "/api/builtin-case-overrides") body = { ok: true, cases: [], presets: {}, catalog: { cases: [] }, drafts, revision };
+  else if (url === "/api/presets" || url === "/api/custom-cases/load" || url === "/api/management/case-state" || url === "/api/builtin-case-overrides") body = { ok: true, cases: [], presets: {}, catalog: { cases: [] }, drafts, revision };
   return { ok: true, status: 200, clone() { return this; }, async json() { return body; } };
 };
 
@@ -187,7 +187,7 @@ let activeFeature = reopenedCase("first.case", { cmd: "first" });
 globalThis.fetch = async (url, options = {}) => {
   savedRequests.push({ url, options });
   if (url === "/api/protocol-catalog/operations") return { ok: true, status: 200, clone() { return this; }, async json() { return { ok: true, features: [activeFeature] }; } };
-  if (url === "/api/generated-case-drafts") return { ok: true, status: 200, clone() { return this; }, async json() { return { ok: true, revision: 1, drafts: [] }; } };
+  if (url === "/api/management/case-state") return { ok: true, status: 200, clone() { return this; }, async json() { return { ok: true, revision: 1, drafts: [] }; } };
   const draft = JSON.parse(options.body).draft;
   return { ok: true, status: 200, clone() { return this; }, async json() { return { ok: true, revision: 2, drafts: [draft] }; } };
 };
@@ -251,7 +251,7 @@ const bleDraft = { ...savedDraft, caseId: "linked.ble", transport: "ble", adapte
   protocolRevisionId: "builtin", sourceReference: "", protocolLinks: [bleStep.protocolLink], workflowSteps: [bleStep] };
 globalThis.fetch = async (url, options = {}) => {
   if (url === "/api/protocol-catalog/operations") return { ok: true, status: 200, clone() { return this; }, async json() { return { ok: true, features: [bleFeature] }; } };
-  if (url === "/api/generated-case-drafts") return { ok: true, status: 200, clone() { return this; }, async json() { return { ok: true, revision: 1, drafts: [] }; } };
+  if (url === "/api/management/case-state") return { ok: true, status: 200, clone() { return this; }, async json() { return { ok: true, revision: 1, drafts: [] }; } };
   const draft = JSON.parse(options.body).draft;
   return { ok: true, status: 200, clone() { return this; }, async json() { return { ok: true, revision: 2, drafts: [draft] }; } };
 };
@@ -288,13 +288,16 @@ let flowRevision = 0;
 const flowFetchCalls = [];
 globalThis.fetch = async (url, options = {}) => {
   flowFetchCalls.push({ url, options });
+  if(String(url).startsWith('/api/management/case?')) return {ok:true,json:async()=>({revision:flowRevision,item:{id:flowCaseId,kind:'builtin',title:'配置修改',raw:{},linkedDraft:flowSavedDrafts[0]}})};
+  if(url==='/api/management/navigation') return {ok:true,json:async()=>({profiles:[{modelId:'M1',lifecycleStatus:'published',protocolTypes:['mqtt']}],catalog:{protocolTypes:[]},builtins:[]})};
+  if(String(url).startsWith('/api/management/cases?'))return {ok:true,json:async()=>({revision:flowRevision,page:1,pages:1,total:0,items:[],reviewSummary:{}})};
   if (url === "/api/protocol-catalog/operations") return { ok: true, status: 200, clone() { return this; }, async json() { return {
     ok: true, features: [flowFeature], caseFlows: {
       [flowCaseId]: { steps: flowDescriptors, pendingFields: [] },
       "builtin.pending": { steps: [...flowDescriptors, { operationId: "missing.operation", phase: "main", label: "未匹配" }], pendingFields: ["用户意图待确认"] },
     },
   }; } };
-  if (url === "/api/generated-case-drafts") return { ok: true, status: 200, clone() { return this; }, async json() { return { ok: true, revision: flowRevision, drafts: flowSavedDrafts }; } };
+  if (url === "/api/management/case-state") return { ok: true, status: 200, clone() { return this; }, async json() { return { ok: true, revision: flowRevision, drafts: flowSavedDrafts }; } };
   if (url === "/api/generated-case-drafts/save") {
     const draft = JSON.parse(options.body).draft;
     flowSavedDrafts = [...flowSavedDrafts.filter((existing) => existing.caseId !== draft.caseId), draft];
@@ -366,7 +369,7 @@ await byId("caseManagementRefresh").fire("click");
 const listDialog = byId("builtinCaseDialog");
 const listScroll = new Element("div"); listScroll.className = "case-dialog-scroll"; listDialog.append(listScroll);
 listScroll.scrollTop = 500;
-assert.doesNotThrow(() => openEditor({ kind: "builtin", id: flowCaseId, title: "配置修改", category: "配置修改", raw: {} }));
+await assert.doesNotReject(() => openEditor({ kind: "builtin", id: flowCaseId, title: "配置修改", category: "配置修改", raw: {} }));
 const listEditor = listDialog.querySelector("[data-case-protocol-link-editor]");
 await listEditor.state.loadPromise;
 assert.equal(listDialog.open, true, "reopening the original builtin row shows its dialog");

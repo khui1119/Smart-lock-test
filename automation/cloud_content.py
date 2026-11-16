@@ -50,6 +50,25 @@ class CloudContent:
                 pass
         self.cipher = DocumentCipher(key_path.read_bytes())
 
+    def management_query(self, user, action, query):
+        from automation.management_queries import ManagementCache
+        if not hasattr(self, '_management_cache'):
+            self._management_cache = ManagementCache()
+        # AES-GCM nonce/tag change on every write, including imports and other processes.
+        stamps = self.hub.db.execute(
+            "SELECT owner,name,substr(payload,1,96) AS stamp FROM cloud_documents WHERE owner IN (0,?) "
+            "AND name IN ('profiles','protocol-catalog','generated-case-drafts','cases-mqtt','cases-ble','builtin-case-overrides') ORDER BY owner,name",
+            (user,)).fetchall()
+        version = tuple((r['owner'], r['name'], r['stamp']) for r in stamps)
+        def load():
+            result = {'profiles': self.profiles(), 'protocol-catalog': self.get(0, 'protocol-catalog'),
+                      'generated-case-drafts': self.get(user, 'generated-case-drafts'),
+                      'builtin-case-overrides': self.get(user, 'builtin-case-overrides', {})}
+            for transport in ('mqtt', 'ble'):
+                result['cases-' + transport] = self.catalog(user, transport)['catalog']
+            return result
+        return self._management_cache.query(user, version, load, action, query)
+
     def get(self, owner, name, default=None):
         row = self.hub.db.execute("SELECT payload FROM cloud_documents WHERE owner=? AND name=?", (owner, name)).fetchone()
         if not row:
@@ -156,7 +175,8 @@ class CloudContent:
                                     model_protocol_types=model_protocol_types, profiles=profiles)
         if updated["revision"] != document["revision"]:
             self.put(0, "protocol-catalog", updated)
-        return response
+        from automation.management_queries import compact_protocol_response
+        return compact_protocol_response(response, body)
 
     def generated_case_draft_api(self, user, action, body):
         from automation.generated_case_draft_service import empty_document, operate

@@ -16,7 +16,7 @@ let failReview=false;
 const context=vm.createContext({byId,JSON,Object,selectedGeneratedDraft:stored,GENERATED_DRAFT_IDENTITY:['caseId','modelId'],
   window:{dispatchEvent(){}},CustomEvent:class{constructor(type){this.type=type;}},
   load:async()=>{},jsonResponse:async response=>{if(response.error)throw new Error(response.error);return response;},
-  catalogFetch:async()=>({revision:1,drafts:[stored]}),
+  managementQuery:async()=>({revision:1,drafts:[stored]}),
   fetch:async(url,options)=>{
     calls.push(url);
     if(url.endsWith('/save')){stored=JSON.parse(options.body).draft;return {revision:2,drafts:[stored]};}

@@ -1,6 +1,6 @@
+import { managementQuery, debounceQuery } from "./management-query.mjs";
 import { caseMatchesModelProtocol } from "./automation-case-scope.mjs";
 import { groupManagementRows } from "./management-categories.mjs";
-import { catalogFetch } from "./catalog-fetch.mjs";
 import { isRecycled, recycleButton } from "./catalog-recycle.mjs";
 import { renderUpgradeConfigReuse } from "./upgrade-config-reuse.mjs";
 import {
@@ -20,7 +20,7 @@ import {
   sortPublishedProfiles,
 } from "./device-profile-domain.mjs";
 import { readMqttConnection } from "./shared-connection-parameters.mjs";
-import { modelNavigationState, isPublishedProfile, effectiveProtocolTypes, modelProtocolFeatureRows, sortModelProtocolFeatureRows, modelProtocolDraftRows } from "./model-protocol-domain.mjs";
+import { modelNavigationState, isPublishedProfile, effectiveProtocolTypes, modelProtocolDraftRows } from "./model-protocol-domain.mjs";
 import { decodeWhitelistRequest, encodeWhitelistRequest, parseWhitelistTimestamp, whitelistTimestampLabel, WHITELIST_PASSWORD_ROLES } from "./ble-whitelist-editor.mjs";
 
 const el = (id) => document.getElementById(id);
@@ -283,11 +283,11 @@ export function createDeviceProfileManager({
     el("modelProtocolEditFeatures")?.addEventListener("click", () => openManager(selectedManagementModelId));
     el("modelProtocolShared")?.addEventListener("click", () => selectManagementModel(""));
     fields.retryProtocolPlans.addEventListener("click", () => void processProtocolPlans(protocolPlanTargetId, true));
-    el("modelProtocolFeatureSearch")?.addEventListener("input", (event) => {
+    el("modelProtocolFeatureSearch")?.addEventListener("input", debounceQuery((event) => {
       protocolFeatureQuery = event.target.value.trim().toLocaleLowerCase();
       protocolFeaturePage = 1;
       renderManagementDetails();
-    });
+    }));
     el("modelProtocolFeaturePageSize")?.addEventListener("change", (event) => {
       protocolFeaturePageSize = Number(event.target.value) || 20;
       protocolFeaturePage = 1;
@@ -436,12 +436,17 @@ export function createDeviceProfileManager({
     fields.modelId.addEventListener("input", renderProtocolBindings);
   }
 
+  let featureListRequest = 0;
   async function load() {
     const requestId = ++profileLoadRequestId;
     try {
-      const response = await catalogFetch("/api/device-profiles");
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const catalog = normalizeProfileCatalog(await response.json());
+      const payload = await managementQuery(fields.dialog.open ? 'editor-context' : 'context');
+      const detailModel = editingProfileId || fields.modelId.value;
+      if (fields.dialog.open && payload.profiles.some(p => p.modelId === detailModel)) {
+        const detail = await managementQuery('profile', { modelId: detailModel });
+        payload.profiles = payload.profiles.filter(p => p.modelId !== detailModel).concat(detail.profiles);
+      }
+      const catalog = normalizeProfileCatalog(payload);
       if (requestId !== profileLoadRequestId) return;
       profiles = catalog.profiles;
       templates = catalog.templates;
@@ -626,7 +631,7 @@ export function createDeviceProfileManager({
   async function protocolCatalogMutation(action, body) {
     const response = await fetch(`/api/protocol-catalog/${action}`, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...body, revision: protocolCatalog.revision }),
+      body: JSON.stringify({ ...body, revision: protocolCatalog.revision, responseMode: 'compact' }),
     });
     const payload = await response.json();
     if (!response.ok || payload?.ok === false) throw new Error(payload?.error || `HTTP ${response.status}`);
@@ -781,7 +786,8 @@ export function createDeviceProfileManager({
     renderManagementList();
   }
 
-  function renderManagementDetails() {
+  async function renderManagementDetails() {
+    const requestId = ++featureListRequest;
     const entry = profileEditorEntries(profiles).find((item) => item.modelId === selectedManagementModelId);
     const profile = entry?.published || entry?.editable;
     const transportLabel = selectedManagementTransport === "__unassigned__" ? "待分配"
@@ -807,17 +813,24 @@ export function createDeviceProfileManager({
         (message) => { el("modelProtocolStatus").textContent = message; });
       remove.id = "modelProtocolDeleteModel"; editModel.after(remove);
     }
-    const featureRows = sortModelProtocolFeatureRows(modelProtocolFeatureRows(profile, selectedManagementTransport,
-      protocolCatalog, capabilityCatalog.capabilities || []));
-    const filtered = featureRows.filter((item) => !isRecycled(protocolCatalog, profile?.modelId, "feature", item.transport, item.id))
-      .filter((item) => `${item.label} ${item.id} ${item.source} ${item.transport} ${item.category || ""} ${(item.operationLabels || []).join(" ")}`
-      .toLocaleLowerCase().includes(protocolFeatureQuery));
+    let result = { items: [], total: 0, page: 1, pages: 1 };
+    el('modelProtocolFeatureSummary').textContent = profile && !sharedManagementMode ? '正在读取协议功能…' : '';
+    try {
+      if (profile && !sharedManagementMode) result = await managementQuery('features', {
+        modelId: profile.modelId, transport: selectedManagementTransport, page: protocolFeaturePage,
+        pageSize: protocolFeaturePageSize, q: protocolFeatureQuery,
+      });
+      if (requestId !== featureListRequest) return;
+    } catch (error) {
+      if (requestId === featureListRequest) { el('modelProtocolFeatureSummary').textContent = error.message; el('modelProtocolFeaturePagination').hidden = true; }
+      return;
+    }
+    const filtered = result.items;
     el("modelProtocolFeatureHead").hidden = filtered.length === 0;
     root.hidden = filtered.length === 0;
-    const pageCount = Math.max(1, Math.ceil(filtered.length / protocolFeaturePageSize));
-    protocolFeaturePage = Math.min(protocolFeaturePage, pageCount);
-    const start = (protocolFeaturePage - 1) * protocolFeaturePageSize;
-    for (const feature of filtered.slice(start, start + protocolFeaturePageSize)) {
+    const pageCount = result.pages;
+    protocolFeaturePage = result.page;
+    for (const feature of filtered) {
       const row = document.createElement("li");
       row.className = `management-row protocol-feature-row ${feature.kind}`;
       row.setAttribute("role", "listitem");
@@ -828,7 +841,7 @@ export function createDeviceProfileManager({
       const source = document.createElement("span"); source.textContent = feature.source;
       const featureStatus = document.createElement("span"); featureStatus.className = "management-status";
       const featureDraft = findFeatureEditDraft(profile, selectedManagementTransport, feature);
-      const isPending = featureDraft?.fields?.featureEditIds?.includes(feature.id);
+      const isPending = feature.isPending;
       const pendingDefinition = isPending ? featureDraft?.fields?.featureDefinitions?.[feature.id] : null;
       const displayedStatus = pendingDefinition?.supportStatus || feature.status;
       const statusLabel = displayedStatus === "supported" ? "支持" : displayedStatus === "unsupported" ? "不支持" : "待确认";
@@ -852,7 +865,7 @@ export function createDeviceProfileManager({
       row.append(title, source, featureStatus, actions);
       root.append(row);
     }
-    groupManagementRows(root, filtered.slice(start, start + protocolFeaturePageSize).map(item => item.category), `${selectedManagementTransport}:${profile?.modelId}`);
+    groupManagementRows(root, filtered.map(item => item.category), `${selectedManagementTransport}:${profile?.modelId}`);
     const draftRoot = el("modelProtocolDraftList");
     draftRoot.replaceChildren();
     const drafts = modelProtocolDraftRows(profile?.modelId, selectedManagementTransport, protocolCatalog.catalog?.drafts || []);
@@ -873,7 +886,7 @@ export function createDeviceProfileManager({
     }
     const summary = el("modelProtocolFeatureSummary");
     summary.textContent = filtered.length ? "" : protocolFeatureQuery ? "没有匹配的协议功能。" : profile ? "当前类型暂无可展示的协议功能。" : "暂无型号，请新增型号。";
-    const count = el("modelProtocolFeaturePageSummary"); if (count) count.textContent = `共 ${filtered.length} 条`;
+    const count = el("modelProtocolFeaturePageSummary"); if (count) count.textContent = `共 ${result.total} 条`;
     const number = el("modelProtocolFeaturePageNumber"); if (number) number.textContent = `第 ${protocolFeaturePage} / ${pageCount} 页`;
     const previous = el("modelProtocolFeaturePrevious"); if (previous) previous.disabled = protocolFeaturePage <= 1;
     const next = el("modelProtocolFeatureNext"); if (next) next.disabled = protocolFeaturePage >= pageCount;
@@ -906,9 +919,7 @@ export function createDeviceProfileManager({
   async function loadProtocolCatalog() {
     const requestId = ++protocolLoadRequestId;
     try {
-      const response = await catalogFetch("/api/protocol-catalog");
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const payload = await response.json();
+      const payload = await managementQuery(fields.dialog.open ? 'editor-context' : 'context');
       if (requestId !== protocolLoadRequestId) return;
       protocolCatalog = payload;
       protocolCatalogError = "";
@@ -1211,7 +1222,7 @@ export function createDeviceProfileManager({
     const status = el("protocolFeatureEditStatus");
     for (const id of ["protocolFeatureValidate", "protocolFeatureConfirm", "protocolFeaturePublish", "protocolFeatureRollback"]) el(id).disabled = true;
     try {
-      const response = await fetch(`/api/protocol-catalog/${action}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(featureActionBody(target)) });
+      const response = await fetch(`/api/protocol-catalog/${action}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...featureActionBody(target), responseMode: 'compact' }) });
       const payload = await response.json();
       if (!response.ok || payload?.ok === false) throw new Error(payload?.error || `HTTP ${response.status}`);
       protocolCatalog = payload; target.revision = payload.revision ?? target.revision;
@@ -1319,7 +1330,7 @@ export function createDeviceProfileManager({
       };
       const response = await fetch("/api/protocol-catalog/save-feature-draft", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ revision: target.revision, modelId: target.profile.modelId,
+        body: JSON.stringify({ responseMode: 'compact', revision: target.revision, modelId: target.profile.modelId,
           transport: feature.transport, featureId: feature.id,
           source: { kind: feature.kind, adapterId: feature.adapterId || "", version: feature.version || "legacy" },
           definition }),
@@ -1479,7 +1490,7 @@ export function createDeviceProfileManager({
         body.supportedFeatures = supportedFeatures;
       }
       const response = await fetch(`/api/protocol-catalog/${action}`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, responseMode: 'compact' }),
       });
       const payload = await response.json();
       if (!response.ok || payload?.ok === false) throw new Error(payload?.error || `HTTP ${response.status}`);
@@ -1644,7 +1655,7 @@ export function createDeviceProfileManager({
     fields.openDialog.disabled = busy;
   }
 
-  function openManager(modelId = "") {
+  async function openManager(modelId = "") {
     if (profileActionBusy || protocolPlansBusy) {
       setStatus("型号或协议计划正在保存，请稍后再打开型号管理。", "warn");
       return;
@@ -1653,6 +1664,15 @@ export function createDeviceProfileManager({
       setStatus("请先停止当前任务再管理型号", "warn");
       return;
     }
+    try {
+      const payload = await managementQuery('editor-context');
+      protocolCatalog = payload;
+      templates = normalizeProfileCatalog(payload).templates;
+      if (modelId) {
+        const detail = await managementQuery('profile', { modelId });
+        profiles = profiles.filter(p => p.modelId !== modelId).concat(detail.profiles.map(normalizeProfile));
+      }
+    } catch (error) { setStatus(`无法打开型号：${error.message}`, 'bad'); return; }
     creatingModelFlow = !modelId;
     publishedInThisFlow = false;
     protocolPlanTargetId = "";
@@ -2109,6 +2129,7 @@ export function createDeviceProfileManager({
     try {
       const draft = readDraft();
       validateDraft(draft);
+      if (creatingModelFlow && fields.reuseProtocol.checked) protocolCatalog = await managementQuery('editor-context');
       validateProtocolPlans();
       const signature = JSON.stringify({ draft, protocolPlans: protocolPlanSummary() });
       const preview = await requestApi("/api/device-profiles/preview", { draft });

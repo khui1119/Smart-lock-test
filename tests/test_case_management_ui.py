@@ -29,7 +29,7 @@ def test_case_management_tree_is_model_scoped_and_keeps_legacy_entry():
     assert '...(catalogPayload.catalog?.drafts || []).map((item) => [item.fields?.transport, item.fields?.transport])' in script
     assert '...(catalogPayload.catalog?.published || []).map((item) => [item.transport, item.metadata?.displayName])' in script
     assert 'add.disabled = !editableProtocol' in script
-    assert 'modelId === "__unassigned__" ? !item.modelId : item.modelId === modelId' in script
+    assert "managementQuery('cases', caseQuery())" in script
 
 
 def test_builtin_editor_uses_protocol_step_editor_and_keeps_review_only_overrides():
@@ -48,7 +48,7 @@ def test_builtin_editor_uses_protocol_step_editor_and_keeps_review_only_override
     assert 'addTextNode(addOperation, "summary", "添加协议操作")' in script
     assert '当前用例没有显式 protocolLink；不按名称推测协议操作。' in script
     assert '接收关联' in script
-    assert 'fetch("/api/builtin-case-overrides")' in script
+    assert "managementQuery('case', { modelId, transport, caseId: item.id, kind: item.kind })" in script
     assert 'fetch("/api/builtin-case-overrides/save"' not in script
     assert 'editor.querySelector("[data-link-save]").hidden = Boolean(editor.state.builtinCase)' in script
     assert 'await saveProtocolLinkDraft(editor)' in script
@@ -93,13 +93,15 @@ const original = {caseId:"draft-1", transport:"custom", adapterId:"demo", protoc
   review:{status:"confirmed", reviewer:"reviewer", reviewedAt:"2026-01-01T00:00:00Z"}};
 const calls=[];
 const context={console, JSON, Object, GENERATED_DRAFT_IDENTITY:["caseId","transport","adapterId","protocolVersion","protocolRevisionId","sourceReference","caseType","modelId"], fetch:async (url, options={})=>{calls.push({url,options});return {ok:true,status:200,async json(){if(url==="/api/generated-case-drafts")return {revision:7,drafts:[original]};return {ok:true,revision:8,drafts:[JSON.parse(options.body).draft]};}};}};
+context.editorRequest=0; context.generatedDrafts=[]; context.generatedRevision=0;
+context.managementQuery=async()=>({revision:7,drafts:[original],item:{kind:'generated',id:original.caseId,raw:original}});
 context.catalogFetch=context.fetch; context.document={getElementById:element}; context.window=context;
 context.CustomEvent=class {constructor(type,init){this.type=type;this.detail=init?.detail;}};
 context.selectedGeneratedDraft=null; context.transport="custom"; context.modelId="M1"; context.load=async()=>{};
 context.byId=element; context.jsonResponse=async response=>{const body=await response.json();if(!response.ok||body?.ok===false)throw Error(body?.error||`HTTP ${response.status}`);return body;};
 vm.createContext(context);
 vm.runInContext(source,context);
-context.openEditor({kind:"generated",id:original.caseId,title:original.title,raw:original});
+await context.openEditor({kind:"generated",id:original.caseId,title:original.title,raw:original});
 assert.equal(element("generatedCaseEditorDialog").open,true);
 assert.match(element("generatedCaseEditorIdentity").textContent,/CUSTOM/);
 const changed={...original,review:undefined,request:{command:"read",arg:2},expectedResponse:{ok:true,version:2}};
@@ -109,8 +111,8 @@ context.fillGeneratedSimpleFields(changed);
 const form=element("generatedCaseEditorForm"), submit=form.listeners.submit;
 assert.equal(typeof submit,"function");
 await submit({preventDefault(){}});
-assert.deepEqual(calls.map(call=>call.url),["/api/generated-case-drafts","/api/generated-case-drafts/save"]);
-const payload=JSON.parse(calls[1].options.body), saved=payload.draft;
+assert.deepEqual(calls.map(call=>call.url),["/api/generated-case-drafts/save"]);
+const payload=JSON.parse(calls[0].options.body), saved=payload.draft;
 assert.equal(payload.revision,7);
 for(const key of ["caseId","transport","adapterId","protocolVersion","protocolRevisionId","sourceReference","caseType","modelId"])
   assert.deepEqual(saved[key],original[key],`identity changed: ${key}`);
@@ -134,14 +136,14 @@ import vm from "node:vm";
 import fs from "node:fs";
 import assert from "node:assert/strict";
 const source=fs.readFileSync("web/case-management.mjs","utf8");
-let code=source.slice(source.indexOf("function render()"),source.indexOf("function manualCommand("));
+let code=source.slice(source.indexOf("function render()"),source.indexOf("function renderModelTree("));
 const start=source.indexOf('byId("caseManagementPageSize").addEventListener');
 code+=source.slice(start,source.indexOf("\n});",start)+4);
 const ids=["caseManagementPendingReasons","caseManagementPendingReasonList","caseManagementList","caseManagementSearch","caseManagementPageSummary","caseManagementPageNumber","caseManagementPrevious","caseManagementNext","caseManagementPageSize","caseManagementReviewFilter","caseManagementBatchReview","caseManagementReviewSummary"];
 const elements=new Map(ids.map(id=>[id,{value:id==="caseManagementSearch"?"item 2":"",textContent:"",disabled:false,listeners:{},replaceChildren(){this.children=[];},append(node){(this.children ||= []).push(node);},addEventListener(name,fn){this.listeners[name]=fn;}}]));
 elements.get('caseManagementReviewFilter').value='all';
 const {caseFeatureCategory,caseOutcome,compareCases,caseDangerous}=await import("./web/management-categories.mjs");
-const context={caseFeatureCategory,caseOutcome,compareCases,caseDangerous,dangerousCases:{},dangerQueue:{keyOf:()=>"test",pending:()=>false},groupManagementRows(){},protocolCaseCategory(){return "";},PAGE_SIZE:20,pageSize:20,page:3,isRecycled:()=>false,protocolCatalog:null,modelId:"",transport:"mqtt",rows:Array.from({length:30},(_,i)=>({id:String(i),title:`item ${i}`,detail:"",category:"custom",status:"draft",kind:"generated"})),byId:id=>elements.get(id),document:{createTextNode:value=>value,createElement:()=>({setAttribute(){},append(){},addEventListener(){}})}};
+const context={pagePayload:{total:11,pages:3,reviewSummary:{},pendingReasons:{}},load(){context.rows=Array.from({length:5},(_,i)=>({id:String(i),title:`item ${i}`,displayCategory:'custom',status:'draft',detail:'',raw:{}}));context.render();},caseFeatureCategory,caseOutcome,compareCases,caseDangerous,dangerousCases:{},dangerQueue:{keyOf:()=>"test",pending:()=>false},groupManagementRows(){},protocolCaseCategory(){return "";},PAGE_SIZE:20,pageSize:20,page:3,isRecycled:()=>false,protocolCatalog:null,modelId:"",transport:"mqtt",rows:Array.from({length:30},(_,i)=>({id:String(i),title:`item ${i}`,detail:"",category:"custom",status:"draft",kind:"generated"})),byId:id=>elements.get(id),document:{createTextNode:value=>value,createElement:()=>({setAttribute(){},append(){},addEventListener(){}})}};
 vm.createContext(context);vm.runInContext(code,context);
 elements.get("caseManagementPageSize").listeners.change({target:{value:"5"}});
 assert.equal(context.pageSize,5);assert.equal(context.page,1);
@@ -149,8 +151,8 @@ assert.equal(elements.get("caseManagementSearch").value,"item 2");
 assert.match(elements.get("caseManagementPageSummary").textContent,/11/);
 assert.match(elements.get("caseManagementPageNumber").textContent,/1 \/ 3/);
 assert.equal(elements.get("caseManagementList").children.length,5);
-context.rows=[{id:"read",title:"读取设备信息",detail:"getConfig",category:"配置查询",status:"已收录"},
-  {id:"write",title:"设置设备信息",detail:"setConfig",category:"配置修改",status:"已收录"}];
+context.rows=[{id:"read",title:"读取设备信息",detail:"getConfig",displayCategory:"配置查询",status:"已收录",raw:{}}];
+context.pagePayload={total:1,pages:1};
 elements.get("caseManagementSearch").value="配置查询";
 vm.runInContext("render()",context);
 assert.match(elements.get("caseManagementPageSummary").textContent,/共 1 条/);
@@ -190,7 +192,7 @@ assert.deepEqual(context.calls.map(([transport,model])=>[transport,model]),[["bl
     management = (root / "web" / "case-management.mjs").read_text(encoding="utf-8")
     styles = (root / "web" / "styles.css").read_text(encoding="utf-8")
     assert 'modelId === "__unassigned__" ? "没有待分配的旧用例或协议草稿。' in management
-    assert 'modelId === "__unassigned__" ? !item.modelId : item.modelId === modelId' in management
+    assert "return { modelId, transport, page, pageSize" in management
     assert "#caseManagementList .management-empty { display: grid; min-height: 220px; place-items: center;" in styles
 
 

@@ -1,3 +1,4 @@
+import { managementQuery, debounceQuery } from "./management-query.mjs";
 import { renderPublishedProtocol } from "./protocol-detail-view.mjs";
 import { catalogFetch } from "./catalog-fetch.mjs";
 import { renderProtocolReviewForms, describeReviewIssue, focusReviewField } from "./protocol-review-editor.mjs";
@@ -19,6 +20,8 @@ let sharedMode = false;
 let catalogRequestId = 0;
 let protocolPage = 1;
 let protocolPageSize = 20;
+let listRequestId = 0;
+let detailRequestId = 0;
 let importIntoDraftId = "";
 let onlineSession = "";
 let onlineGeneration = 0;
@@ -146,7 +149,15 @@ function renderTree() {
   return entries;
 }
 
-function showProtocolDetail(kind, item) {
+async function showProtocolDetail(kind, item) {
+  const requestId = ++detailRequestId;
+  try {
+    if (kind !== 'builtin') {
+      const payload = await managementQuery('protocol', { kind, draftId: item.draftId, adapterId: item.adapterId, transport: item.transport, version: item.version });
+      if (requestId !== detailRequestId) return;
+      item = payload.item;
+    }
+  } catch (error) { setStatus(byId('protocolCatalogMessage'), error.message, 'error'); return; }
   const title = byId("protocolDetailTitle");
   const metadata = byId("protocolDetailMetadata");
   const body = byId("protocolDetailBody");
@@ -191,7 +202,8 @@ async function loadCatalog() {
   byId("protocolCreateDraft").disabled = true;
   setStatus(byId("protocolCatalogMessage"), "正在读取协议目录…");
   try {
-    const [catalogPayload, modelPayload] = await Promise.all([request("/api/protocol-catalog"), request("/api/device-profiles")]);
+    const catalogPayload = await managementQuery('navigation');
+    const modelPayload = catalogPayload;
     if (requestId !== catalogRequestId) return;
     state.profiles = modelPayload.profiles || [];
     state.models = state.profiles.filter(isPublishedProfile);
@@ -207,21 +219,26 @@ async function loadCatalog() {
   }
 }
 
-function renderLists() {
+async function renderLists() {
+  const requestId = ++listRequestId;
   const list = byId("protocolCatalogList");
   list.replaceChildren();
   const selectedProfile = selectedModelProfile();
-  const allEntries = renderTree();
-  const query = byId("protocolCatalogSearch")?.value.trim().toLocaleLowerCase() || "";
-  const filteredEntries = allEntries.filter(({ kind, item }) => {
-    const transport = entryTransport(kind, item);
-    return (state.filterTransport === "all" || transport === state.filterTransport)
-      && (state.filterName === "all" || entryName(kind, item) === state.filterName)
-      && (!query || `${entryName(kind, item)} ${item.sourceReference || ""} ${transport}`.toLocaleLowerCase().includes(query));
-  });
-  const pageCount = Math.max(1, Math.ceil(filteredEntries.length / protocolPageSize));
-  protocolPage = Math.min(protocolPage, pageCount);
-  const entries = filteredEntries.slice((protocolPage - 1) * protocolPageSize, protocolPage * protocolPageSize);
+  renderTree();
+  const query = byId("protocolCatalogSearch")?.value.trim() || "";
+  setStatus(byId('protocolCatalogMessage'), '正在读取协议列表…');
+  let result;
+  try {
+    result = await managementQuery('protocols', { modelId: selectedModelId, shared: sharedMode,
+      transport: state.filterTransport, name: state.filterName, q: query, page: protocolPage, pageSize: protocolPageSize });
+    if (requestId !== listRequestId) return;
+  } catch (error) {
+    if (requestId === listRequestId) { list.replaceChildren(); setStatus(byId('protocolCatalogMessage'), error.message, 'error'); }
+    return;
+  }
+  const pageCount = result.pages;
+  protocolPage = result.page;
+  const entries = result.items;
   if (!entries.length) {
     const empty = document.createElement("li");
     empty.className = "management-empty";
@@ -276,7 +293,7 @@ function renderLists() {
     row.append(identity, transport, status, actions);
     list.append(row);
   }
-  byId("protocolCatalogPageSummary").textContent = `共 ${filteredEntries.length} 条`;
+  byId("protocolCatalogPageSummary").textContent = `共 ${result.total} 条`;
   byId("protocolCatalogPageNumber").textContent = `第 ${protocolPage} / ${pageCount} 页`;
   byId("protocolCatalogPrevious").disabled = protocolPage <= 1;
   byId("protocolCatalogNext").disabled = protocolPage >= pageCount;
@@ -337,7 +354,7 @@ window.addEventListener("protocol-binding-changed", () => void loadCatalog());
 
 byId("protocolTypeFilter").addEventListener("change", (event) => setProtocolFilter(event.target.value, "all"));
 byId("protocolNameFilter").addEventListener("change", (event) => setProtocolFilter(state.filterTransport, event.target.value));
-byId("protocolCatalogSearch").addEventListener("input", () => { protocolPage = 1; renderLists(); });
+byId("protocolCatalogSearch").addEventListener("input", debounceQuery(() => { protocolPage = 1; renderLists(); }));
 byId("protocolCatalogPageSize").addEventListener("change", (event) => { protocolPageSize = Number(event.target.value) || 20; protocolPage = 1; renderLists(); });
 byId("protocolCatalogPrevious").addEventListener("click", () => { protocolPage -= 1; renderLists(); });
 byId("protocolCatalogNext").addEventListener("click", () => { protocolPage += 1; renderLists(); });
@@ -553,9 +570,10 @@ async function openDraft(draftId) {
   if (state.busy) return;
   const requestId = ++catalogRequestId;
   try {
-    const payload = await request("/api/protocol-catalog");
+    const payload = await managementQuery('protocol', { kind: 'draft', draftId });
     if (requestId !== catalogRequestId) return;
-    acceptCatalog(payload);
+    state.revision = payload.revision;
+    state.catalog.drafts = state.catalog.drafts.filter(item => item.draftId !== draftId).concat(payload.item);
   } catch (error) {
     setStatus(byId("protocolCatalogMessage"), `无法读取最新草稿：${error.message}`, "error");
     return;
@@ -723,7 +741,7 @@ function showIssues(issues) {
 async function mutate(action, body) {
   state.busy = true; syncActionButtons();
   try {
-    const result = await request(`/api/protocol-catalog/${action}`, { ...body, revision: state.revision });
+    const result = await request(`/api/protocol-catalog/${action}`, { ...body, revision: state.revision, responseMode: 'compact' });
     acceptCatalog(result);
     window.dispatchEvent(new CustomEvent("protocol-catalog-changed"));
     return result;

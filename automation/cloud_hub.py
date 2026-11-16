@@ -437,10 +437,10 @@ class HubHandler(BaseHTTPRequestHandler):
         data = json_bytes(value)
         headers = dict(headers or {})
         # Compress large read-only catalogs, never login responses or device traffic.
-        if self.command == "GET" and status == 200 and urlsplit(self.path).path in {
+        if self.command == "GET" and status == 200 and (urlsplit(self.path).path.startswith('/api/management/') or urlsplit(self.path).path in {
             "/api/device-profiles", "/api/protocol-catalog", "/api/generated-case-drafts",
             "/api/builtin-case-overrides", "/api/presets", "/api/ble/presets",
-        }:
+        }):
             headers["Vary"] = "Accept-Encoding"
             encodings = {}
             for item in self.headers.get("Accept-Encoding", "").lower().split(","):
@@ -744,6 +744,9 @@ class HubHandler(BaseHTTPRequestHandler):
             content = self.hub.content
             if path == "/api/custom-cases/load" and method == "POST":
                 return content.catalog(user, body.get("protocol"))
+            if path.startswith('/api/management/') and method == 'GET':
+                query = {key: values[0] for key, values in parse_qs(urlsplit(self.path).query).items()}
+                return content.management_query(user, path.removeprefix('/api/management/'), query)
             if path == "/api/custom-cases/save" and method == "POST":
                 return content.save_catalog(user, body)
             if path == "/api/builtin-case-overrides" and method == "GET":
@@ -758,7 +761,7 @@ class HubHandler(BaseHTTPRequestHandler):
             if path == "/api/protocol-catalog" and method == "GET":
                 return content.protocol_api("list", body)
             if path == "/api/generated-case-drafts" and method == "GET":
-                return content.generated_case_draft_api(user, "list", body)
+                return content.generated_case_draft_api(user, "list", {key: values[0] for key, values in parse_qs(urlsplit(self.path).query, keep_blank_values=True).items()})
             if path.startswith("/api/generated-case-drafts/") and method == "POST":
                 try:
                     return content.generated_case_draft_api(user, path.removeprefix("/api/generated-case-drafts/"), body)

@@ -146,6 +146,14 @@ class Handler(BaseHTTPRequestHandler):
         if not Handler.authorized_executor(self):
             return
         parsed = urlparse(self.path)
+        if parsed.path.startswith('/api/management/'):
+            from automation.management_queries import local_query
+            try:
+                self.write_json(local_query(parsed.path.removeprefix('/api/management/'),
+                                            {key: values[0] for key, values in parse_qs(parsed.query).items()}))
+            except ValueError as exc:
+                self.write_json({'ok': False, 'error': str(exc)}, status=400)
+            return
         if parsed.path == "/api/config":
             self.write_json(browser_configuration(APP_CONFIGURATION))
             return
@@ -162,7 +170,7 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path == "/api/generated-case-drafts":
             from automation.generated_case_draft_service import local_api
             try:
-                self.write_json(local_api("list"))
+                self.write_json(local_api("list", {key: values[0] for key, values in parse_qs(parsed.query, keep_blank_values=True).items()}))
             except ValueError as exc:
                 self.write_json({"ok": False, "error": str(exc)}, status=400)
             return

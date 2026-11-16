@@ -15,7 +15,7 @@ const fields=new Proxy({}, {get:(o,k)=>o[k] ||= {classList:{toggle:noop}}});
 let workspaceChange;
 const window={addEventListener:(type,fn)=>{if(type==='platform-workspace-change') workspaceChange=fn;}};
 const pending=[];
-const context=vm.createContext({state,fields,window,fetch:url=>url === "/api/generated-case-drafts" ? Promise.resolve({json:async()=>({drafts:[]})}) : new Promise(resolve=>pending.push({url,resolve})),
+const context=vm.createContext({URLSearchParams,state,fields,window,fetch:url=>url.startsWith("/api/generated-case-drafts?") ? Promise.resolve({json:async()=>({drafts:[]})}) : new Promise(resolve=>pending.push({url,resolve})),
 deviceProfileManager:{selectedMqttProfile:()=>({modelId:'001'})},
 loadMqttCaseCatalog:async()=>{},loadBleCaseCatalog:async()=>{},refreshRecycleState:async()=>{},
 applyMqttCaseCatalog:()=>{state.cases=state.mqttSourceCases},applyBleCaseCatalog:()=>{state.cases=state.bleSourceCases},

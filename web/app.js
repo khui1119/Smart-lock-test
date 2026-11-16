@@ -344,8 +344,11 @@ function bindActions() {
     deviceProfileManager.updateExecutionUi();
   });
   deviceProfileManager.bindActions();
+  let protocolCasesDirty = false;
   const refreshProtocolCases = async () => {
+    if (el("protocolWorkspace").classList.contains("hidden")) { protocolCasesDirty = true; return; }
     if (state.running) return;
+    protocolCasesDirty = false;
     try { if (await loadCases()) { renderCases(); updateAutomationModeUi(); deviceProfileManager.updateExecutionUi(); } }
     catch (error) { setStatus(`协议用例加载失败：${error.message}`, "bad"); }
   };
@@ -353,6 +356,7 @@ function bindActions() {
     state.caseSelection = { mode: "default", ids: [], protocol: state.protocol, modelId: deviceProfileManager.selectedMqttProfile()?.modelId || "" };
     void refreshProtocolCases();
   });
+  window.addEventListener("platform-workspace-change", () => { if (protocolCasesDirty && !el("protocolWorkspace").classList.contains("hidden")) void refreshProtocolCases(); });
   window.addEventListener("protocol-catalog-changed", refreshProtocolCases);
   window.addEventListener("generated-cases-changed", refreshProtocolCases);
   deviceProfileManager.mqttProfileField.addEventListener("change", updateMqttUpgradeUi);
@@ -368,7 +372,7 @@ function bindActions() {
   fields.mqttCustomCaseDialog.addEventListener("click", closeCustomMqttDialogFromBackdrop);
   fields.mqttCustomCaseForm.addEventListener("submit", addCustomMqttCase);
   window.addEventListener("platform-case-management-edit", (event) => {
-    if (event.detail?.transport === "mqtt") void editCustomMqttCase(event.detail.caseId);
+    if (event.detail?.transport === "mqtt") void editCustomMqttCase(event.detail.caseId, event.detail.record);
   });
   window.addEventListener("platform-case-management-create", async (event) => {
     if (event.detail?.transport !== "mqtt") return;
@@ -502,7 +506,7 @@ async function loadCases(selectedBleModelId = state.bleConnectedDevice?.modelId 
   updateAutomationModeUi();
   const [response, catalogDocument, draftResponse] = await Promise.all([fetch(protocol === "ble"
     ? bleModelId ? `/api/ble/presets?modelId=${encodeURIComponent(bleModelId)}` : "/api/ble/presets"
-    : `/api/presets?modelId=${encodeURIComponent(deviceProfileManager.selectedMqttProfile()?.modelId || "")}`), refreshRecycleState(), fetch("/api/generated-case-drafts")]);
+    : `/api/presets?modelId=${encodeURIComponent(deviceProfileManager.selectedMqttProfile()?.modelId || "")}`), refreshRecycleState(), fetch(`/api/generated-case-drafts?${new URLSearchParams({ modelId: protocol === "ble" ? bleModelId : deviceProfileManager.selectedMqttProfile()?.modelId || "", transport: protocol })}`)]);
   if (response.ok === false || draftResponse.ok === false) throw new Error("型号用例目录读取失败，请重试");
   const [data, drafts] = await Promise.all([response.json(), draftResponse.json()]);
   if (!isCurrent()) return false;
@@ -578,10 +582,10 @@ function resetCustomMqttCaseForm() {
   updateCustomMqttCaseTypeUi();
 }
 
-async function editCustomMqttCase(caseId) {
-  try { await loadMqttCaseCatalog(); }
+async function editCustomMqttCase(caseId, providedRecord) {
+  try { if (!providedRecord) await loadMqttCaseCatalog(); }
   catch (error) { return setStatus(`MQTT 用例目录加载失败：${error.message || error}`, "bad"); }
-  const record = readMqttCaseCatalog().cases.find((item) => item.id === caseId);
+  const record = providedRecord || readMqttCaseCatalog().cases.find((item) => item.id === caseId);
   if (!record) { setStatus(`未找到 MQTT 手动用例：${caseId}`, "bad"); return; }
   resetCustomMqttCaseForm();
   fields.mqttCustomCaseForm.dataset.editingCaseId = caseId;
@@ -766,6 +770,7 @@ async function addCustomMqttCase(event) {
     const suites = ["protocol"];
     if (!suites.length) throw new Error("请至少选择一套 MQTT 自动化方案");
     const caseType = fields.mqttCustomCaseType.value === "workflow" ? "workflow" : "single";
+    await loadMqttCaseCatalog();
     const catalog = readMqttCaseCatalog();
     const editingId = fields.mqttCustomCaseForm.dataset.editingCaseId;
     const original = editingId ? catalog.cases.find((item) => item.id === editingId) : null;

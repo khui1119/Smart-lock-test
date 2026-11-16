@@ -74,10 +74,10 @@ export function createBleCaseManager({ isBusy, notify, onChanged, getModelId = (
   const steps = byId("bleWorkflowSteps");
   let sourceCases = [];
 
-  async function editCase(caseId) {
-    try { await loadBleCaseCatalog(); }
+  async function editCase(caseId, providedRecord) {
+    try { if (!providedRecord) await loadBleCaseCatalog(); }
     catch (error) { return notify(`BLE 用例目录加载失败：${error.message || error}`, "bad"); }
-    const record = readBleCaseCatalog().cases.find((item) => item.id === caseId);
+    const record = providedRecord || readBleCaseCatalog().cases.find((item) => item.id === caseId);
     if (!record) return notify(`未找到 BLE 手动用例：${caseId}`, "bad");
     reset();
     form.dataset.editingCaseId = caseId;
@@ -160,6 +160,7 @@ export function createBleCaseManager({ isBusy, notify, onChanged, getModelId = (
       if (!suites.length) throw new Error("请至少选择一套 BLE 自动化方案");
       const capabilities = byId("bleCustomCapabilities").value.split(/[,，\n]/).map((value) => value.trim()).filter(Boolean);
       const caseType = type.value === "workflow" ? "workflow" : "single";
+      await loadBleCaseCatalog();
       const catalog = readBleCaseCatalog();
       const editingId = form.dataset.editingCaseId;
       const original = editingId ? catalog.cases.find((item) => item.id === editingId) : null;
@@ -266,7 +267,7 @@ export function createBleCaseManager({ isBusy, notify, onChanged, getModelId = (
     window.dispatchEvent(new CustomEvent("platform-case-management-select-transport", { detail: { transport: "ble" } }));
   });
   window.addEventListener("platform-case-management-edit", (event) => {
-    if (event.detail?.transport === "ble") void editCase(event.detail.caseId);
+    if (event.detail?.transport === "ble") void editCase(event.detail.caseId, event.detail.record);
   });
   window.addEventListener("platform-case-management-create", async (event) => {
     if (event.detail?.transport !== "ble") return;

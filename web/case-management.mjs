@@ -1,8 +1,7 @@
-import { groupManagementRows, protocolCaseCategory, caseFeatureCategory, caseOutcome, compareCases, caseDangerous } from "./management-categories.mjs";
-import { catalogFetch } from "./catalog-fetch.mjs";
+import { managementQuery, debounceQuery } from "./management-query.mjs";
+import { groupManagementRows, caseOutcome, caseDangerous } from "./management-categories.mjs";
 import { createDangerousSaveQueue } from "./dangerous-save-queue.mjs";
-import { isCaseHidden } from "./case-ownership.mjs";
-import { isRecycled, recycleButton } from "./catalog-recycle.mjs";
+import { recycleButton } from "./catalog-recycle.mjs";
 import { effectiveProtocolTypes } from "./model-protocol-domain.mjs";
 import { createProtocolLinkStep, createProtocolLinkedDraft, operationForBuiltinCase, protocolOperations } from "./case-protocol-links.mjs";
 import { createSearchableSelect } from "./searchable-protocol-select.mjs";
@@ -18,15 +17,13 @@ const collapsedProtocolBranches = new Set();
 let previousTreeSelection = "";
 let protocolLabels = { mqtt: "MQTT", ble: "BLE" };
 let protocolCatalog = null;
-let overrides = [];
 let generatedDrafts = [];
 let generatedRevision = 0;
-let reviewChecks = [];
 let dangerousCases = {};
 const dangerQueue = createDangerousSaveQueue({
-  load: () => fetch('/api/generated-case-drafts').then(jsonResponse),
+  load: () => managementQuery('case-state'),
   save: body => fetch('/api/generated-case-drafts/mark-dangerous', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, responseMode: 'compact' }),
   }).then(jsonResponse),
   changed(flags, pending, revision) {
     dangerousCases = flags;
@@ -48,6 +45,8 @@ let batchCandidates = [];
 let selectedGeneratedDraft = null;
 const PAGE_SIZE = 20;
 let pageSize = PAGE_SIZE;
+let pagePayload = { total: 0, pages: 1, reviewSummary: {}, pendingReasons: {} };
+let editorRequest = 0;
 const GENERATED_DRAFT_IDENTITY = ["caseId", "sourceCaseId", "transport", "adapterId", "protocolVersion", "protocolRevisionId", "sourceReference", "caseType", "modelId"];
 
 function stableJson(value) {
@@ -507,11 +506,12 @@ async function saveProtocolLinkDraft(editor) {
       delete draft.reviewRequired;
       delete draft.blockedReason;
     }
-    const current = await catalogFetch("/api/generated-case-drafts").then(jsonResponse);
+    const current = await managementQuery('case-state');
     const result = await fetch("/api/generated-case-drafts/save", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ revision: current.revision, draft }) }).then(jsonResponse);
+      body: JSON.stringify({ responseMode: 'compact', revision: current.revision, draft }) }).then(jsonResponse);
     const saved = (result.drafts || []).find((item) => item.caseId === draft.caseId && item.modelId === editor.state.modelId) || draft;
     editor.state.draft = saved;
+    generatedDrafts = generatedDrafts.filter(item => item.caseId !== saved.caseId || item.modelId !== saved.modelId).concat(saved);
     editor.state.steps = jsonCopy(saved.workflowSteps || []);
     syncBuiltinSave(editor, "");
     editor.querySelector("[data-link-review]").hidden = false;
@@ -530,9 +530,9 @@ async function reviewProtocolLinkDraft(editor) {
   try {
     captureLinkStepEditors(editor);
     if (stableJson(editor.state.steps) !== stableJson(draft.workflowSteps || [])) throw new Error("参数已修改，请保存草稿后再审核");
-    const current = await catalogFetch("/api/generated-case-drafts").then(jsonResponse);
+    const current = await managementQuery('case-state');
     const result = await fetch("/api/generated-case-drafts/review", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ revision: current.revision, modelId: editor.state.modelId, caseId: draft.caseId }) }).then(jsonResponse);
+      body: JSON.stringify({ responseMode: 'compact', revision: current.revision, modelId: editor.state.modelId, caseId: draft.caseId }) }).then(jsonResponse);
     editor.state.draft = (result.drafts || []).find((item) => item.caseId === draft.caseId && item.modelId === editor.state.modelId) || { ...draft, review: { status: "confirmed" } };
     syncBuiltinSave(editor, "");
     editor.querySelector("[data-link-simulate]").hidden = false;
@@ -634,7 +634,15 @@ function openGeneratedDraftEditor(draft) {
   if (draft.protocolLink || draft.protocolLinks) mountProtocolLinkEditor(byId("generatedCaseEditorDialog"), { draft, title: draft.title || draft.caseId });
 }
 
-function openEditor(item) {
+async function openEditor(item) {
+  const request = ++editorRequest, selection = `${transport}:${modelId}`;
+  try {
+    const payload = await managementQuery('case', { modelId, transport, caseId: item.id, kind: item.kind });
+    if (request !== editorRequest || selection !== `${transport}:${modelId}`) return;
+    item = payload.item;
+    generatedDrafts = item.linkedDraft ? [item.linkedDraft] : item.kind === 'generated' ? [item.raw] : [];
+    generatedRevision = payload.revision;
+  } catch (error) { byId('caseManagementStatus').textContent = error.message; return; }
   const selectedTransport = transport;
   const selectedModel = modelId;
   if (item.kind === "builtin") {
@@ -651,7 +659,7 @@ function openEditor(item) {
       ? `协议收发已变更，需重新审核：${item.raw.blockedReason || "请关联并核对新操作"}`
       : linkedDraft?.reviewRequired ? `关联草稿需重新审核：${linkedDraft.blockedReason || "协议收发已变化"}`
       : linkedDraft ? linkedDraft.review?.status === "confirmed" ? "已有已审核关联草稿；仍只允许离线模拟。" : "已有待审核关联草稿；可继续编辑保存。"
-      : overrides.some((entry) => entry.transport === transport && entry.modelId === modelId && entry.caseId === item.id)
+      : item.hasOverride
         ? "已有待审核覆盖数据；当前仍只读取生效协议并离线保存或审核。" : "";
     byId("builtinCaseStatus").dataset.caseId = item.id;
     byId("builtinCaseStatus").dataset.modelId = modelId;
@@ -671,7 +679,7 @@ function openEditor(item) {
   }
   if (item.kind === "custom") {
     window.dispatchEvent(new CustomEvent("platform-case-management-edit", {
-      detail: { transport: selectedTransport, caseId: item.id, modelId },
+      detail: { transport: selectedTransport, caseId: item.id, modelId, record: item.raw },
     }));
     const linked = item.raw?.workflowSteps ? item.raw : null;
     mountWhenDialogOpens(byId(selectedTransport === "ble" ? "bleCustomCaseDialog" : "mqttCustomCaseDialog"), item.title, 40,
@@ -687,46 +695,19 @@ function openEditor(item) {
 
 function render() {
   const root = byId("caseManagementList");
-  const query = byId("caseManagementSearch").value.trim().toLocaleLowerCase();
-  const categoryFor = (item) => {
-    const dedicated = caseFeatureCategory(item);
-    if (dedicated) return dedicated;
-    const linkedCategory = item.kind === "generated" ? protocolCaseCategory(item.raw, protocolCatalog?.catalog) : "";
-    if (linkedCategory) return linkedCategory;
-    const category = String(item.category || "");
-    const text = `${category} ${item.title || ""} ${item.id || ""}`;
-    if (/配置设置|配置修改/.test(category)) return "配置修改";
-    if (/配置查询/.test(category)) return "配置查询";
-    if (/权限|密码|白名单|指纹|卡片|permission|credential/i.test(text)) return "权限管理";
-    if (category && !["未分类", "待分类", "自定义协议"].includes(category)) return category;
-    if (/(配置|getconfig|config)/i.test(text) && /(查询|读取|获取|回查|read|query)/i.test(text)) return "配置查询";
-    if (/(配置|setconfig|config)/i.test(text) && /(修改|设置|写入|write|set)/i.test(text)) return "配置修改";
-    if (/开锁|关锁|重启|控制|control|unlock|lock/i.test(text)) return "远程控制";
-    if (/升级|固件|firmware|upgrade/i.test(text)) return "固件升级";
-    return "其他";
-  };
-  const filtered = rows.map(row => ({ ...row, displayCategory: categoryFor(row) }))
-    .filter(row => !isRecycled(protocolCatalog, modelId, "case", transport, row.id))
-    .filter(row => !query || `${row.title} ${row.detail} ${row.id} ${row.displayCategory}`.toLocaleLowerCase().includes(query))
-    .filter(row => { const filter = byId('caseManagementReviewFilter').value; return filter === 'all' || row.reviewBucket === filter; })
-    .sort(compareCases);
-  batchCandidates = filtered.filter(row => row.reviewBucket === 'ready');
+  const counts = pagePayload.reviewSummary || {};
+  batchCandidates = Array.from({ length: counts.ready || 0 });
   byId('caseManagementBatchReview').disabled = !batchCandidates.length;
-  byId('caseManagementBatchReview').textContent = `批量审核完整用例（${batchCandidates.length}）`;
-  byId('caseManagementReviewSummary').textContent = `当前筛选：完整待审核 ${batchCandidates.length} 条 · 待补充 ${filtered.filter(row => row.reviewBucket === 'pending').length} 条 · 已审核 ${filtered.filter(row => row.reviewBucket === 'reviewed').length} 条`;
-  const pendingReasons = new Map();
-  for (const row of filtered.filter(item => item.reviewBucket === 'pending')) {
-    const reasons = row.raw?.reviewRequirements?.length ? row.raw.reviewRequirements : [row.reviewReason || '缺少完整输入或可判定的预期回复'];
-    for (const reason of new Set(reasons)) pendingReasons.set(reason, (pendingReasons.get(reason) || 0) + 1);
-  }
-  byId('caseManagementPendingReasons').hidden = !pendingReasons.size;
+  byId('caseManagementBatchReview').textContent = `批量审核完整用例（${counts.ready || 0}）`;
+  byId('caseManagementReviewSummary').textContent = `当前筛选：完整待审核 ${counts.ready || 0} 条 · 待补充 ${counts.pending || 0} 条 · 已审核 ${counts.reviewed || 0} 条`;
+  const reasons = Object.entries(pagePayload.pendingReasons || {});
+  byId('caseManagementPendingReasons').hidden = !reasons.length;
   const reasonList = byId('caseManagementPendingReasonList'); reasonList.replaceChildren();
-  for (const [reason, count] of [...pendingReasons].sort((a,b) => b[1]-a[1])) {
+  for (const [reason, count] of reasons.sort((a,b) => b[1]-a[1])) {
     const entry = document.createElement('li'); entry.textContent = `${count} 条：${reason}`; reasonList.append(entry);
   }
-  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
-  page = Math.min(page, pageCount);
-  const visible = filtered.slice((page - 1) * pageSize, page * pageSize);
+  const pageCount = pagePayload.pages || 1;
+  const visible = rows;
   root.replaceChildren();
   for (const item of visible) {
     const row = document.createElement("div");
@@ -778,7 +759,7 @@ function render() {
     row.append(info, kindCell, status, actions);
     root.append(row);
   }
-  groupManagementRows(root, visible.map(item => item.displayCategory), `${transport}:${modelId}`, visible.map(caseOutcome));
+  groupManagementRows(root, visible.map(item => item.displayCategory), `${transport}:${modelId}`, visible.map(item => item.outcome || caseOutcome(item)));
   if (!visible.length) {
     const empty = document.createElement("p");
     empty.className = "management-empty";
@@ -786,16 +767,10 @@ function render() {
       : modelId === "__unassigned__" ? "没有待分配的旧用例或协议草稿。请选择型号查看对应用例。" : "暂无用例。";
     root.append(empty);
   }
-  byId("caseManagementPageSummary").textContent = `共 ${filtered.length} 条`;
+  byId("caseManagementPageSummary").textContent = `共 ${pagePayload.total} 条`;
   byId("caseManagementPageNumber").textContent = `第 ${page} / ${pageCount} 页`;
   byId("caseManagementPrevious").disabled = page <= 1;
   byId("caseManagementNext").disabled = page >= pageCount;
-}
-
-function manualCommand(item, selected) {
-  if (item.caseType === "workflow") return "多步骤";
-  if (selected === "ble" && typeof item.command === "number") return `0x${item.command.toString(16).padStart(2, "0").toUpperCase()}`;
-  return item.cmd || item.command || "单条";
 }
 
 function renderModelTree() {
@@ -906,16 +881,19 @@ function selectModel(protocol, selectedModelId) {
   load();
 }
 
+function caseQuery() {
+  return { modelId, transport, page, pageSize, q: byId('caseManagementSearch').value.trim(), review: byId('caseManagementReviewFilter').value };
+}
+
 async function load() {
   const version = ++loadVersion;
   const selected = transport;
+  rows = []; pagePayload = { total: 0, pages: 1 }; render();
   const status = byId("caseManagementStatus");
   status.textContent = `正在加载 ${selected.toUpperCase()} 用例…`;
   try {
-    const [profilePayload, catalogPayload] = await Promise.all([
-      catalogFetch("/api/device-profiles").then(jsonResponse),
-      catalogFetch("/api/protocol-catalog").then(jsonResponse),
-    ]);
+    const profilePayload = await managementQuery('navigation');
+    const catalogPayload = profilePayload;
     if (version !== loadVersion) return;
     profiles = (profilePayload.profiles || []).filter((profile) => profile.lifecycleStatus === "published");
     for (const name of ["mqtt", "ble"]) {
@@ -945,62 +923,17 @@ async function load() {
     previousTreeSelection = treeSelection;
     updateModelTreeState();
     renderBoundProtocolOptions();
-    const [presets, custom, generated, overridePayload] = await Promise.all([
-      ["mqtt", "ble"].includes(selected)
-        ? fetch(selected === "ble" && modelId !== "__unassigned__" ? `/api/ble/presets?modelId=${encodeURIComponent(modelId)}`
-          : selected === "ble" ? "/api/ble/presets"
-            : modelId !== "__unassigned__" ? `/api/presets?modelId=${encodeURIComponent(modelId)}` : "/api/presets").then(jsonResponse)
-        : Promise.resolve({ cases: [], presets: {} }),
-      ["mqtt", "ble"].includes(selected) ? fetch("/api/custom-cases/load", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ protocol: selected }),
-      }).then(jsonResponse) : Promise.resolve({ catalog: { cases: [] } }),
-      catalogFetch("/api/generated-case-drafts").then(jsonResponse),
-      fetch("/api/builtin-case-overrides").then(jsonResponse),
-    ]);
+    const result = await managementQuery('cases', caseQuery());
     if (version !== loadVersion) return;
-    generatedDrafts = generated.drafts || [];
-    generatedRevision = generated.revision;
-    reviewChecks = generated.reviewChecks || [];
-    dangerQueue.accept(generated);
-    overrides = overridePayload.drafts || [];
-    const hidden = custom.catalog?.hiddenCaseIds || [];
-    const builtin = (modelId === "__unassigned__" || !["mqtt", "ble"].includes(selected) ? [] : presets.cases || []).filter((item) =>
-      (!Array.isArray(item.supportedModels) || !item.supportedModels.length || item.supportedModels.includes(modelId))
-      && (selected === "ble" || ["001", "002"].includes(modelId))).map((item) => ({
-      id: item.id, title: item.title || item.id, category: item.category || "未分类", detail: `${item.cmd || item.command || item.id} · 内置`,
-      kind: "builtin", preset: presets.presets?.[item.id], raw: item, status: item.needsProtocolReview
-        ? `需重新审核 · ${item.blockedReason || "协议收发变化"}`
-        : generatedDrafts.some((draft) => draft.sourceCaseId === item.id && draft.modelId === modelId
-          && String(draft.transport || "").toLowerCase() === selected)
-          ? (generatedDrafts.find((draft) => draft.sourceCaseId === item.id && draft.modelId === modelId
-            && String(draft.transport || "").toLowerCase() === selected)?.reviewRequired ? "需重新审核关联草稿"
-            : generatedDrafts.find((draft) => draft.sourceCaseId === item.id && draft.modelId === modelId
-              && String(draft.transport || "").toLowerCase() === selected)?.review?.status === "confirmed" ? "已审核 · 离线模拟" : "待审核关联草稿")
-        : overrides.some((entry) => entry.transport === selected && entry.modelId === modelId && entry.caseId === item.id)
-          ? "待审核覆盖" : isCaseHidden(hidden, modelId, item.id) ? "已隐藏" : "已收录",
-    }));
-    const manual = (custom.catalog?.cases || []).filter((item) => modelId === "__unassigned__" ? !item.modelId : item.modelId === modelId).map((item) => ({
-      id: item.id, title: item.title || item.id, category: item.category || "自定义", detail: `${manualCommand(item, selected)} · 手动`,
-      kind: "custom", raw: item, status: isCaseHidden(hidden, modelId, item.id) ? "已隐藏" : "已收录",
-    }));
-    const builtinIds = new Set(builtin.map((item) => item.id));
-    const drafts = generatedDrafts.filter((item) => !(item.sourceCaseId && builtinIds.has(item.sourceCaseId))
-      && String(item.transport || "").toLowerCase() === selected && (modelId === "__unassigned__" ? !item.modelId : item.modelId === modelId)).map((item) => ({
-      id: item.caseId, title: item.title || item.caseId, category: item.category || "待分类", detail: `${item.adapterId || "待确认协议"} · ${item.protocolVersion || "未知版本"}`,
-      kind: "generated", raw: item,
-      reviewReason: reviewChecks.find(check => check.caseId === item.caseId && check.modelId === item.modelId)?.reason || '',
-      reviewBucket: item.review?.status === 'confirmed' && !item.reviewRequired ? 'reviewed' : reviewChecks.some(check => check.caseId === item.caseId && check.modelId === item.modelId && check.ready) ? 'ready' : 'pending',
-      status: item.reviewRequired ? `需重新审核 · ${item.blockedReason || "协议收发已变更"}`
-        : item.review?.status === "confirmed" ? (reviewChecks.some(check => check.caseId === item.caseId && check.modelId === item.modelId && check.executionReason === '') ? (item.direction === 'event' ? "已审核 · 可监听" : "已审核 · 可执行") : "已审核 · 需完善执行条件")
-        : reviewChecks.some(check => check.caseId === item.caseId && check.modelId === item.modelId && check.ready) ? '完整 · 可批量审核'
-        : '待补充 · 查看原因',
-    }));
-    rows = [...drafts, ...manual, ...builtin];
+    pagePayload = result;
+    page = result.page;
+    rows = result.items;
+    generatedRevision = result.revision;
+    dangerQueue.accept(result);
     status.textContent = "";
     render();
   } catch (error) {
-    if (version === loadVersion) status.textContent = `用例目录加载失败：${error.message || error}`;
+    if (version === loadVersion) { rows = []; render(); status.textContent = `用例目录加载失败：${error.message || error}`; }
   }
 }
 
@@ -1015,7 +948,7 @@ function setTransport(value) {
 byId("caseManagementUnassigned").addEventListener("click", () => selectModel(transport, "__unassigned__"));
 byId("caseManagementAdd").addEventListener("click", () => window.dispatchEvent(new CustomEvent("platform-case-management-create", { detail: { transport, modelId: modelId === "__unassigned__" ? "" : modelId } })));
 byId("caseManagementRefresh").addEventListener("click", load);
-window.addEventListener("protocol-catalog-changed", () => void load());
+window.addEventListener("protocol-catalog-changed", () => { if (!byId("caseManagementWorkspace").classList.contains("hidden")) void load(); });
 byId("caseManagementGenerateProtocol").addEventListener("change", (event) => {
   byId("caseManagementGenerate").disabled = !event.target.value || modelId === "__unassigned__";
 });
@@ -1029,9 +962,9 @@ byId("caseManagementGenerate").addEventListener("click", async () => {
     const reference = JSON.parse(byId("caseManagementGenerateProtocol").value || "null");
     if (!reference) throw new Error("请选择此型号已绑定的协议版本");
     const [profilePayload, catalogPayload, draftsPayload] = await Promise.all([
-      catalogFetch("/api/device-profiles").then(jsonResponse),
-      catalogFetch("/api/protocol-catalog").then(jsonResponse),
-      catalogFetch("/api/generated-case-drafts").then(jsonResponse),
+      managementQuery('navigation'),
+      managementQuery('navigation'),
+      managementQuery('case-state'),
     ]);
     const profile = (profilePayload.profiles || []).find((item) => item.modelId === targetModelId && item.lifecycleStatus === "published");
     const catalog = catalogPayload.catalog || {};
@@ -1044,7 +977,7 @@ byId("caseManagementGenerate").addEventListener("click", async () => {
     status.textContent = `正在为型号 ${targetModelId} 生成离线草稿…`;
     const response = await fetch("/api/generated-case-drafts/generate", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ reference, modelId: targetModelId, revision: draftsPayload.revision }),
+      body: JSON.stringify({ responseMode: 'compact', reference, modelId: targetModelId, revision: draftsPayload.revision }),
     }).then(jsonResponse);
     const count = response.generatedCount;
     await load();
@@ -1065,17 +998,19 @@ byId("caseManagementGenerate").addEventListener("click", async () => {
     button.disabled = !byId("caseManagementGenerateProtocol").value || modelId === "__unassigned__";
   }
 });
-byId("caseManagementSearch").addEventListener("input", () => { page = 1; render(); });
-byId('caseManagementReviewFilter').addEventListener('change', () => { page = 1; render(); });
+byId("caseManagementSearch").addEventListener("input", debounceQuery(() => { page = 1; load(); }));
+byId('caseManagementReviewFilter').addEventListener('change', () => { page = 1; load(); });
 byId('caseManagementBatchReview').addEventListener('click', async () => {
-  const selected = [...batchCandidates], selectedModel = modelId, selectedTransport = transport;
-  if (!selected.length || !window.confirm(`确认审核当前筛选中的 ${selected.length} 条完整用例（含其他页）？待补充项不会审核，审核不会执行设备操作。`)) return;
+  const selectedModel = modelId, selectedTransport = transport, query = caseQuery();
   const button = byId('caseManagementBatchReview'); button.disabled = true;
   try {
+    const selection = await managementQuery('case-selection', query);
+    if (modelId !== selectedModel || transport !== selectedTransport) return;
+    if (!selection.caseIds.length || !window.confirm(`确认审核当前筛选中的 ${selection.caseIds.length} 条完整用例（含其他页）？待补充项不会审核，审核不会执行设备操作。`)) return;
     const response = await fetch('/api/generated-case-drafts/review-batch', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ revision: generatedRevision, modelId: selectedModel, transport: selectedTransport, caseIds: selected.map(row => row.id) }) }).then(jsonResponse);
+      body: JSON.stringify({ responseMode: 'compact', revision: selection.revision, modelId: selectedModel, transport: selectedTransport, caseIds: selection.caseIds }) }).then(jsonResponse);
     await load();
-    if (modelId === selectedModel && transport === selectedTransport) byId('caseManagementStatus').textContent = `已审核 ${response.batchReview.reviewed.length} 条；跳过 ${response.batchReview.skipped.length} 条。完整的单条 MQTT 请求可在协议自动化页选择执行；流程、主动上报和 BLE 仍需专用执行器。`;
+    if (modelId === selectedModel && transport === selectedTransport) byId('caseManagementStatus').textContent = `已审核 ${response.batchReview.reviewed.length} 条；跳过 ${response.batchReview.skipped.length} 条。`;
     window.dispatchEvent(new CustomEvent('generated-cases-changed'));
   } catch (error) { byId('caseManagementStatus').textContent = error.message; }
   finally { button.disabled = !batchCandidates.length; }
@@ -1084,10 +1019,10 @@ byId("caseManagementPageSize").addEventListener("change", (event) => {
   const value = Number(event.target.value);
   pageSize = [5, 10, 20, 100].includes(value) ? value : PAGE_SIZE;
   page = 1;
-  render();
+  load();
 });
-byId("caseManagementPrevious").addEventListener("click", () => { page = Math.max(1, page - 1); render(); });
-byId("caseManagementNext").addEventListener("click", () => { page += 1; render(); });
+byId("caseManagementPrevious").addEventListener("click", () => { page = Math.max(1, page - 1); load(); });
+byId("caseManagementNext").addEventListener("click", () => { page += 1; load(); });
 ["mqttCustomCaseDialog", "bleCustomCaseDialog"].forEach((id) => byId(id).addEventListener("close", () => {
   if (!byId("caseManagementWorkspace").classList.contains("hidden")) load();
 }));
@@ -1162,7 +1097,7 @@ byId("generatedCaseEditorForm").addEventListener("submit", async (event) => {
     const notes = byId('generatedCaseCompletionNotes').value.trim();
     if (notes || 'completionNotes' in draft) draft.completionNotes = notes;
     if (confirming) { validateGeneratedCompletion(draft); draft.reviewRequirements = []; draft.requiresSpecification = false; }
-    const current = await catalogFetch("/api/generated-case-drafts").then(jsonResponse);
+    const current = await managementQuery('case', { modelId: selectedGeneratedDraft.modelId, transport: selectedGeneratedDraft.transport, caseId: selectedGeneratedDraft.caseId, kind: 'generated' });
     const latest = (current.drafts || []).find((item) => item.caseId === selectedGeneratedDraft.caseId
       && item.modelId === selectedGeneratedDraft.modelId);
     if (!latest || stableJson(draftContent(latest)) !== stableJson(draftContent(selectedGeneratedDraft))) {
@@ -1170,14 +1105,14 @@ byId("generatedCaseEditorForm").addEventListener("submit", async (event) => {
     }
     const saved = await fetch("/api/generated-case-drafts/save", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ revision: current.revision, draft }),
+      body: JSON.stringify({ responseMode: 'compact', revision: current.revision, draft }),
     }).then(jsonResponse);
     savedSuccessfully = true;
     let persisted = (saved.drafts || []).find((item) => item.caseId === draft.caseId && item.modelId === draft.modelId) || { ...draft };
     selectedGeneratedDraft = persisted;
     if (confirming) {
       const reviewed = await fetch('/api/generated-case-drafts/review', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ revision: saved.revision, modelId: draft.modelId, caseId: draft.caseId }) }).then(jsonResponse);
+        body: JSON.stringify({ responseMode: 'compact', revision: saved.revision, modelId: draft.modelId, caseId: draft.caseId }) }).then(jsonResponse);
       persisted = (reviewed.drafts || []).find(item => item.caseId === draft.caseId && item.modelId === draft.modelId) || persisted;
       selectedGeneratedDraft = persisted;
     }

@@ -48,7 +48,7 @@ assert.equal(root.children.at(-1).textContent,'目录已变更');
 fail=false;
 await button.listeners.click();
 assert.equal(posts.at(-1).url,'/api/protocol-catalog/purge');
-assert.deepEqual(posts.at(-1).body,{revision:7,id:'a',confirmed:true});
+assert.deepEqual(posts.at(-1).body,{revision:7,id:'a',confirmed:true,responseMode:'compact'});
 assert.equal(root.textContent,'回收站为空');
 assert.equal(root.children[0].textContent,'已彻底删除，无法恢复。');
 rows=[{id:'b',kind:'case',modelId:'001',label:'用例',deletedAt:'2026-11-09'}];

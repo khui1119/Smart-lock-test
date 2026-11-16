@@ -1,7 +1,8 @@
+import { managementQuery } from "./management-query.mjs";
 const allowed = () => globalThis.SMARTLOCK_CLOUD?.role !== "user";
 let activeCatalog = {};
 export async function refreshRecycleState() {
-  const latest = await api("");
+  const latest = await managementQuery('recycle-state');
   if ((latest.revision ?? 0) >= (activeCatalog.revision ?? 0)) activeCatalog = latest;
   return activeCatalog;
 }
@@ -11,8 +12,9 @@ export function isRecycled(document, modelId, kind = "model", transport = "", it
     && (row.kind === "model" || row.kind === kind && row.transport === transport && row.itemId === itemId));
 }
 async function api(path, body) {
+  if (!path && !body) return managementQuery('recycle');
   const response = await fetch(`/api/protocol-catalog${path}`, body ? { method: "POST",
-    headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, responseMode: 'compact' }) } : {});
   const value = await response.json();
   if (!response.ok || value.ok === false) throw new Error(value.error || `HTTP ${response.status}`);
   return value;
