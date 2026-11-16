@@ -718,9 +718,9 @@ def publish_draft(catalog: ProtocolCatalog, draft_id: str, *, confirmation_id: s
         raise CatalogError("目标型号已绑定该协议类型的其他版本，请先显式解绑或改绑")
     item = PublishedProtocol(*identity, uuid.uuid4().hex, draft.source_reference, _json(fields), _json(draft.examples), _json(draft.evidence))
     ref = ProtocolReference(item.adapter_id, item.transport, item.version)
-    binding = ProtocolBinding(draft.target_model_id, ref, _json({}))
-    return replace(catalog, drafts=tuple(d for d in catalog.drafts if d.draft_id != draft_id),
-                   published=catalog.published + (item,), bindings=catalog.bindings + (binding,)), ref
+    released = replace(catalog, drafts=tuple(d for d in catalog.drafts if d.draft_id != draft_id),
+                       published=catalog.published + (item,))
+    return bind_version(released, draft.target_model_id, ref), ref
 
 
 def bind_version(catalog: ProtocolCatalog, model_id: str, reference: ProtocolReference,
@@ -737,6 +737,7 @@ def bind_version(catalog: ProtocolCatalog, model_id: str, reference: ProtocolRef
     if not isinstance(supported_features, dict) or any(key not in feature_ids or value not in {"supported", "unsupported", "unknown"}
                                                         for key, value in supported_features.items()):
         raise CatalogError("型号功能必须来自所选协议版本，且状态为支持、不支持或待确认")
+    supported_features = {**dict.fromkeys(sorted(feature_ids), "supported"), **supported_features}
     binding = ProtocolBinding(_id(model_id, "modelId"), reference, _json(supported_features))
     retained = tuple(item for item in catalog.bindings if (item.model_id, item.reference.transport) != (binding.model_id, reference.transport))
     return replace(catalog, bindings=retained + (binding,))

@@ -149,7 +149,7 @@ def _published_feature_definition(catalog, profile, source, feature_id):
         if variants:
             definition["operationVariants"] = variants
     definition["featureLabel"] = explicit.get("featureLabel") or feature["label"]
-    definition["supportStatus"] = binding.supported_features.get(feature_id, "unknown")
+    definition["supportStatus"] = binding.supported_features.get(feature_id, "supported")
     return definition
 
 

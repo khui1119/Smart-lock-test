@@ -61,6 +61,19 @@ def _definition(request="get"):
     }
 
 
+def test_published_binding_defaults_and_legacy_empty_difference_map():
+    document, reference = _published_catalog()
+    assert document['catalog']['bindings'][0]['supportedFeatures'] == {
+        'read': 'supported', 'write': 'supported', 'delete': 'supported'}
+    document['catalog']['bindings'][0]['supportedFeatures'] = {'write': 'unsupported', 'delete': 'unknown'}
+    for feature, status in [('read', 'supported'), ('write', 'unsupported'), ('delete', 'unknown')]:
+        _, result = operate(document, 'feature-definition', {
+            'modelId': '001', 'transport': 'mqtt', 'featureId': feature,
+            'source': {'kind': 'published', 'adapterId': reference['adapterId'], 'version': reference['version']},
+        }, model_ids={'001'}, profiles={'001': _profile()})
+        assert result['definition']['supportStatus'] == status
+
+
 def test_published_feature_drafts_accumulate_are_idempotent_and_do_not_mutate_source():
     document, reference = _published_catalog()
     original = document["catalog"]

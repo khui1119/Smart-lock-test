@@ -109,7 +109,7 @@ export function modelProtocolFeatureRows(profile, transport, payload = {}, capab
     return (protocol.metadata?.features || []).flatMap((feature) => {
       const id = typeof feature === "string" ? feature : feature?.id;
       if (typeof id !== "string" || !id.trim()) return [];
-      const status = binding.supportedFeatures?.[id] || "unknown";
+      const status = binding.supportedFeatures?.[id] || "supported";
       if (status === "unsupported") return [];
       const definition = activeDefinition(id, "published", protocol.adapterId, protocol.version);
       const operationVariants = Array.isArray(definition?.operationVariants) ? definition.operationVariants : [];

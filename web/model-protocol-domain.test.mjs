@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
-import { canCreateProtocolForProfile, effectiveProtocolTypes, modelNavigationState, modelProtocolRows, protocolTargetForProfile } from "./model-protocol-domain.mjs";
+import { canCreateProtocolForProfile, effectiveProtocolTypes, modelNavigationState, modelProtocolRows, modelProtocolFeatureRows, protocolTargetForProfile } from "./model-protocol-domain.mjs";
 
 const profiles = [
   { modelId: "A", lifecycleStatus: "published" },
@@ -37,6 +37,14 @@ assert.deepEqual(modelProtocolRows(catalog, [], null, true).map(({ kind, item })
 assert.deepEqual(modelProtocolRows(catalog, [], profiles[0]).map(({ kind, item }) => `${kind}:${item.draftId || item.adapterId}`), ["published:bound"]);
 assert.deepEqual(modelProtocolRows(catalog, [], profiles[1]).map(({ kind, item }) => item.draftId), ["B"]);
 const legacy001 = { modelId: "001", lifecycleStatus: "published", protocolTypes: ["mqtt"] };
+const featureCatalog = structuredClone(catalog);
+featureCatalog.published.find(p => p.adapterId === 'bound').metadata = { features: [
+  {id:'read',label:'读取'}, {id:'write',label:'修改'}, {id:'pending',label:'待核实'}] };
+featureCatalog.bindings[0].supportedFeatures = {write:'unsupported',pending:'unknown'};
+assert.deepEqual(modelProtocolFeatureRows(profiles[0], 'mqtt', featureCatalog).map(r=>[r.id,r.status]),
+  [['read','supported'],['pending','unknown']]);
+featureCatalog.bindings[0].supportedFeatures = {};
+assert.ok(modelProtocolFeatureRows(profiles[0], 'mqtt', featureCatalog).every(r=>r.status==='supported'));
 assert.deepEqual(modelProtocolRows(catalog, [{ protocolId: "builtin-mqtt", transport: "mqtt" }], legacy001).map(({ kind }) => kind), ["builtin"]);
 
 // Run the real shell controller against a small DOM and verify both legacy routes.
