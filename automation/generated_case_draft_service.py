@@ -262,10 +262,12 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, prot
                 _validate_review(draft, protocol_document, profiles, catalog=parsed_catalog)
             except CatalogError as exc:
                 reason = str(exc)
+            closure = closure_plan(draft, protocol_document or {}, document) if draft.get('transport') == 'mqtt' else None
+            closure_issue = '请先审核同版本的配置查询用例，才能进行配置闭环' if draft.get('configurationTest') and (closure or {}).get('kind') != 'config' else ''
             checks.append({'caseId': draft['caseId'], 'modelId': draft['modelId'], 'ready': not reason, 'reason': reason,
-                           'executionReason': reason or execution_issue(draft),
+                           'executionReason': reason or execution_issue(draft) or closure_issue,
                            'crud': links.get((draft['modelId'], draft['caseId'])),
-                           'closure': closure_plan(draft, protocol_document or {}, document) if draft.get('transport') == 'mqtt' else None})
+                           'closure': closure})
         return document, {"ok": True, **document, "drafts": visible, 'reviewChecks': checks}
     if action == "simulate":
         if protocol_document is None:

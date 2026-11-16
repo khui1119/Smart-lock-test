@@ -33,14 +33,15 @@ def test_inventory_includes_missing_sample_fields_excludes_readonly_and_keeps_un
     baseline = [{'caseId': 'base', **p['examples'][0]}]
     result, summary = expand_case_drafts(p, baseline)
     generated = {'.'.join(d['generation']['path'][1:]): d for d in result if 'generation' in d}
-    assert set(generated) == {'base.volume', 'sys.heart_time'}
+    assert set(generated) == {'base.volume', 'sys.heart_time', 'face.similarity'}
     assert generated['sys.heart_time']['request']['data'] == {'sys': {'heart_time': 30}}
     assert generated['base.volume']['expectedResponse'] == {'code': '000000'}
     assert generated['base.volume']['expectedStatus'] == 'success'
     assert not generated['base.volume']['requiresSpecification']
     assert all(not d['executable'] for d in generated.values())
     assert '型号/版本' in str(summary['coverageGaps'])
-    assert '整数' in str(summary['coverageGaps'])
+    assert generated['face.similarity']['request']['data'] == {'face': {'similarity': 0.5}}
+    assert '整组示例' in str(summary['coverageGaps'])
     assert '配套参数' in str(summary['coverageGaps'])
     assert result == expand_case_drafts(p, baseline)[0]
 
@@ -79,3 +80,33 @@ def test_inventory_still_generates_each_field_when_success_example_or_data_is_mi
         config = [d for d in result if d.get('generation', {}).get('rule', '').startswith('配置字段 ')]
         assert not config
         assert sum('配置字段' in d['title'] for d in summary['coverageGaps']) == 5
+
+
+def test_switch_and_enum_values_follow_document_not_field_names():
+    from automation.protocol_config_inventory import configuration_options
+    def options(description, default=1):
+        return configuration_options({'type': 'integer', 'default': default, 'description': description})
+    assert options('开关 1开 0关') == [0, 1]
+    assert options('是否显示 ip 1显示 0 隐藏') == [0, 1]
+    assert options('云证开关 3:云证获取 1:物理卡号') == [1, 3]
+    assert options('语音 0:"无语音", 1:"名字", 2:"问候语"') == [0, 1, 2]
+    assert options('可选 0, 1, 2') == [0, 1, 2]
+    assert options('心跳间隔，最小30s', 30) == []
+    assert options('熄屏时间，单位分钟，0从不', 0) == []
+
+
+def test_generator_includes_both_switch_states_and_restart_config():
+    p = protocol()
+    p['metadata']['mqttDetails']['configurationFields'] = [
+        {'path': 'sys.enabled', 'type': 'integer', 'default': 1, 'writable': True, 'description': '开关1开0关'},
+        {'path': 'mqtt.addr', 'type': 'string', 'default': 'sample:1883', 'writable': True},
+        {'path': 'ntp.server', 'type': 'string', 'default': 'time.example', 'writable': True, 'notes': ['修改后自动重启']},
+    ]
+    rows, _ = expand_case_drafts(p, generate_case_drafts(p))
+    toggles = [r for r in rows if r.get('configurationTest', {}).get('path') == ['sys', 'enabled']]
+    assert {r['request']['data']['sys']['enabled'] for r in toggles} == {0, 1}
+    assert all(r['configurationTest']['restore'] for r in toggles)
+    addr = next(r for r in rows if r.get('configurationTest', {}).get('path') == ['mqtt', 'addr'])
+    assert addr['request']['data']['mqtt']['addr'] == '{{mqttAddress}}'
+    ntp = next(r for r in rows if r.get('configurationTest', {}).get('path') == ['ntp', 'server'])
+    assert ntp['configurationTest']['reconnect'] and ntp['dangerous']

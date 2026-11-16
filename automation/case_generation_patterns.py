@@ -146,6 +146,7 @@ def expand_case_drafts(protocol, drafts, reviewed=()):
             candidate['responseContract'] = {'schema': example_schema(meta, candidate, 'response'),
                                              'source': 'published-parameter-definitions'}
         result.append(candidate)
+        return candidate
 
     for feature in features:
         ident = feature['id']
@@ -238,11 +239,29 @@ def expand_case_drafts(protocol, drafts, reviewed=()):
             # Keep undocumented sample fields visible as candidates, never label them supported.
             for name in samples:
                 rows.setdefault(name, {'path': name, 'writable': None})
+            if inventory:
+                for original in related:
+                    payload = original.get('request', {}).get('data')
+                    if original.get('expectedStatus') not in ('success', 'OK') or not isinstance(payload, dict):
+                        continue
+                    invalid = [name for name, sample in _leaves(payload) if not (definition := rows.get('.'.join(name)))
+                               or definition.get('writable') is not True or definition.get('conditional')
+                               or definition.get('conflict')]
+                    if invalid:
+                        original.update(requiresSpecification=True,
+                            reviewRequirements=['整组示例含不可修改、未声明或待明确字段；使用逐项配置用例'])
             for name, row in rows.items():
                 if row.get('writable') is False:
                     continue
                 path = tuple(name.split('.'))
                 value = row.get('default', samples.get(name))
+                if name in ('mqtt.addr', 'mqtt.address', 'mqtt.host', 'mqtt.ip', 'mqtt.port'):
+                    value = '{{' + {'addr': 'mqttAddress', 'address': 'mqttAddress', 'host': 'mqttHost', 'ip': 'mqttHost',
+                                    'port': 'mqttPort'}[path[-1]] + '}}'
+                from automation.protocol_config_inventory import configuration_options
+                options = configuration_options(row)
+                if value is None and options:
+                    value = options[0]
                 requirements = []
                 if missing_envelope:
                     requirements.append('缺少完整请求示例，请补充公共报文字段')
@@ -254,22 +273,35 @@ def expand_case_drafts(protocol, drafts, reviewed=()):
                     requirements.append('确认当前型号/版本适用条件：' + row.get('description', ''))
                 if row.get('conflict'):
                     requirements.append(row['conflict'])
-                requirements.extend(row.get('notes', []))
+                requirements.extend(note for note in row.get('notes', []) if '重启' not in note)
                 group_rows = [r for r in rows.values() if r['path'].split('.')[0] == path[0]]
                 dependencies = [r.get('description', '') for r in group_rows if re.search(r'必须传入|不可为空|必须同时|配合', r.get('description', ''))]
-                if dependencies:
+                if dependencies and not re.search(r'(?:为|传入|=)\s*' + re.escape(str(value)) + r'[^；;]*无[须需]传入其余参数', row.get('description', '')):
                     requirements.append('配套参数需补齐：' + '；'.join(dict.fromkeys(dependencies)))
-                nested = deepcopy(value)
-                for key in reversed(path):
-                    nested = {key: nested}
                 response = base.get('expectedResponse')
                 # Envelope IDs and returned data from the all-fields example are not field expectations.
                 expected = {'code': response['code']} if base.get('expectedStatus') in ('success', 'OK') and isinstance(response, dict) and 'code' in response else None
                 if expected is None:
                     requirements.append('补充配置修改成功的预期回复')
-                add(feature, 'coverage', {**request, 'data': nested}, '配置字段 ' + name,
-                    response=expected, status='success' if expected else 'unknown', requirements=requirements,
-                    path=('data', *path), source=row.get('source'), fingerprint=_digest([fingerprint, row]))
+                values = list(dict.fromkeys([value, *options])) if not isinstance(value, (dict, list)) else [value]
+                for selected in values:
+                    chosen = deepcopy(selected)
+                    for key in reversed(path):
+                        chosen = {key: chosen}
+                    suffix = '配置字段 ' + name + ('' if selected == value else ' · 值=' + json.dumps(selected))
+                    candidate = add(feature, 'coverage', {**request, 'data': chosen}, suffix,
+                        response=expected, status='success' if expected else 'unknown', requirements=requirements,
+                        path=('data', *path), source=row.get('source'), fingerprint=_digest([fingerprint, row]))
+                    if candidate is None:
+                        continue
+                    candidate['configurationTest'] = {'path': list(path), 'values': options,
+                        'restore': bool(options), 'reconnect': path[0] in ('mqtt', 'net') or any('重启' in note for note in row.get('notes', [])),
+                        'source': row.get('source', '')}
+                    if options:
+                        label = ('开启' if selected in (1, True) else '关闭') if set(options) == {0, 1} and re.search(r'开关|[01]\s*[开关]|是否', row.get('description', '')) else '取值'
+                        candidate['title'] = f"{feature.get('label', ident)} · {name} · {label}={json.dumps(selected)}"
+                    if path[0] == 'net' or any('重启' in note for note in row.get('notes', [])) or re.search(r'密码|火警', row.get('description', '')):
+                        candidate['dangerous'] = True
         for row in own_rows:
             name = row.get('name', '').removeprefix('data.')
             paths = list(_paths(request.get('data'), name, ('data',))) if name != 'data' else [('data',)] if 'data' in request else []
@@ -337,7 +369,7 @@ def expand_case_drafts(protocol, drafts, reviewed=()):
     for candidate in result:
         reasons = candidate.get('reviewRequirements') or []
         if candidate.get('requiresSpecification') or reasons or candidate.get('expectedStatus') in (None, 'unknown') or candidate.get('request') is None or candidate.get('expectedResponse') is None:
-            gaps.append({'featureId': candidate.get('featureId'), 'title': candidate['title'],
+            gaps.append({'featureId': candidate.get('featureId'), 'title': candidate.get('title') or candidate.get('featureId') or '协议示例',
                          'reasons': reasons or ['缺少明确的请求、预期或执行条件']})
         else:
             complete.append(candidate)

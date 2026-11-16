@@ -2,6 +2,7 @@
 from copy import deepcopy
 import re
 import base64
+import time
 
 import mqtt_protocol
 from automation.case_runtime_fields import resolve_runtime_request
@@ -89,6 +90,13 @@ def prepare_case(request, protocol_document, drafts_document, profiles):
             draft['request']['data'] = data
             draft['_crud'] = {**link, 'targets': targets}
     payload = resolve_runtime_request(draft['request'], {'uuid': device_uuid, 'serialNo': mqtt_protocol.serial_no()})
+    from automation.configuration_runtime import configuration_request
+    from automation.imported_case_closure import operation
+    published = next(p for p in protocol_document['catalog']['published'] if p['revisionId'] == draft['protocolRevisionId'])
+    feature = next((f for f in published.get('metadata', {}).get('features', []) if f['id'] == draft.get('featureId')), {})
+    action, resource = operation(feature)
+    if resource.lower() == 'config' and action in ('set', 'modify', 'update'):
+        payload = configuration_request(payload, draft, request)
     # The caller cannot inject a request body, topic, expected result or a review record.
     payload = materialize_images(payload, request.get('testImages') or {}, draft.get('expectedStatus') == 'failure')
     def topic(value):
@@ -155,12 +163,15 @@ def judge_reply(draft, message, result):
 
 
 def run_case(request, protocol_document, drafts_document, profiles, execute):
-    from automation.imported_case_closure import closure_plan, select_values, verify_state
+    from automation.imported_case_closure import closure_plan, select_values, verify_state, subset_errors
     draft, message, reply_topic = prepare_case(request, protocol_document, drafts_document, profiles)
     clean = {key: request[key] for key in ('broker', 'timeout', 'mqttSessionId', 'uuid') if key in request}
     clean['direction'] = 'command'
     plan = closure_plan(draft, protocol_document, drafts_document)
     preparations, verifications = [], []
+    config_test = draft.get('configurationTest') or {}
+    if config_test and plan['kind'] != 'config':
+        raise ValueError('配置闭环缺少同版本已审核的配置查询用例；未发送修改请求')
     linked = draft.get('_crud')
     if linked and linked['stage'] in (1, 4):
         creator = resolve_case({**request, 'caseId': linked['creator']}, protocol_document, drafts_document, profiles)
@@ -177,7 +188,7 @@ def run_case(request, protocol_document, drafts_document, profiles, execute):
     if linked and plan['kind'] != 'entity':
         raise ValueError('当前接口缺少明确的对象查询结构，不能执行联动')
 
-    def read_state(steps):
+    def read_state(steps, retry=False):
         state = {} if plan['kind'] == 'config' else []
         for case_id in plan['queries']:
             targets = plan.get('ids', [None])
@@ -195,14 +206,20 @@ def run_case(request, protocol_document, drafts_document, profiles, execute):
                 for page_index in range(20):
                     query_message.payload['data'] = deepcopy(query_data)
                     query_message.payload['serialNo'] = mqtt_protocol.serial_no()
-                    try:
-                        answer = execute(clean, query_message, query_topic)
-                    except Exception as exc:
-                        answer = {'ok': False, 'error': '回查传输异常：' + type(exc).__name__, 'received': []}
-                    steps.append({'label': ('读取原状态' if steps is preparations else '回查实际结果') + ' · ' + query['title'],
-                                  'built': {'topic': query_message.topic, 'payload': deepcopy(query_message.payload)},
-                                  'result': deepcopy(answer)})
-                    verdict = judge_reply(query, query_message, answer)
+                    for attempt in range(12 if retry else 1):
+                        query_message.payload['serialNo'] = mqtt_protocol.serial_no()
+                        try:
+                            answer = execute({**clean, 'timeout': min(float(clean.get('timeout', 5)), 5)} if retry else clean, query_message, query_topic)
+                        except Exception as exc:
+                            answer = {'ok': False, 'error': '回查传输异常：' + type(exc).__name__, 'received': []}
+                        steps.append({'label': ('读取原状态' if steps is preparations else '回查实际结果') + ' · ' + query['title'],
+                                      'built': {'topic': query_message.topic, 'payload': deepcopy(query_message.payload)},
+                                      'result': deepcopy(answer)})
+                        verdict = judge_reply(query, query_message, answer)
+                        if verdict['passed'] or verdict.get('resultCategory') != 'no-reply' or not retry:
+                            break
+                        if attempt < 11:
+                            time.sleep(1)
                     if not verdict['passed']:
                         raise ValueError('回查请求失败：' + verdict['message'])
                     data = answer['primaryReply']['payload'].get('data')
@@ -231,6 +248,23 @@ def run_case(request, protocol_document, drafts_document, profiles, execute):
             raise ValueError('对象回查包含重复 ID，不能确认结果')
         return state
 
+    def write_configuration(data, steps, label):
+        payload = deepcopy(message.payload)
+        payload.update(data=deepcopy(data), serialNo=mqtt_protocol.serial_no())
+        mutation = mqtt_protocol.MqttMessage(message.topic, payload)
+        try:
+            answer = execute(clean, mutation, reply_topic)
+        except Exception as exc:
+            answer = {'ok': False, 'error': type(exc).__name__}
+        steps.append({'label': label, 'built': {'topic': mutation.topic, 'payload': deepcopy(payload)}, 'result': deepcopy(answer)})
+        verdict = judge_reply(draft, mutation, answer)
+        actual = read_state(steps, retry=bool(config_test.get('reconnect')))
+        errors = subset_errors(data, actual)
+        ack_missing_during_reconnect = config_test.get('reconnect') and verdict.get('resultCategory') == 'no-reply'
+        if (not verdict['passed'] and not ack_missing_during_reconnect) or errors:
+            raise ValueError(label + '失败：' + ('；'.join(errors) if errors else verdict['message']))
+        return actual
+
     if linked and linked['stage'] == 4:
         seed = run_case({**request, 'caseId': linked['creator']}, protocol_document, drafts_document, profiles, execute)
         preparations.append({'label': '清空前重新新增测试对象', 'result': seed})
@@ -239,12 +273,39 @@ def run_case(request, protocol_document, drafts_document, profiles, execute):
                     'generatedVerdict': {'passed': False, 'resultCategory': 'manual-verification',
                         'resultStage': '准备', 'message': '清空前新增失败，未发送清空请求', 'code': ''}}
     before = None
+    restore_data = None
+    config_write_attempted = False
+    functional_override = None
+    communication_recovered = False
     result = {'ok': False, 'mainRequestExecuted': False}
     if plan['kind'] in ('config', 'entity'):
         try:
             before = read_state(preparations)
             if plan['kind'] == 'config':
-                select_values(message.payload.get('data'), before)
+                original = select_values(message.payload.get('data'), before)
+                if not plan['negative'] and config_test.get('restore'):
+                    restore_data = original
+                values = config_test.get('values', [])
+                path = config_test.get('path', [])
+                if not plan['negative'] and len(values) >= 2 and path:
+                    target = message.payload['data']
+                    baseline = original
+                    try:
+                        for key in path:
+                            target = target[key]
+                            baseline = baseline[key]
+                    except (KeyError, TypeError):
+                        raise ValueError('配置字段与用例联动定义不一致，请重新生成或编辑用例') from None
+                    if target not in values:
+                        raise ValueError('用例目标值不在已声明配置取值中')
+                    if config_test.get('restore') and baseline not in values:
+                        raise ValueError('设备原值不在文档声明的取值中，无法确认可恢复；请核对协议版本')
+                if not plan['negative'] and len(values) >= 2 and path and original == message.payload.get('data'):
+                    alternate = deepcopy(next(value for value in values if value != target))
+                    for key in reversed(path):
+                        alternate = {key: alternate}
+                    config_write_attempted = True
+                    write_configuration(alternate, preparations, '准备相反配置状态')
             elif not plan['negative']:
                 existing = {row[plan['identity']] for row in before}
                 if plan['action'] in ('insert', 'add', 'create') and existing:
@@ -260,7 +321,11 @@ def run_case(request, protocol_document, drafts_document, profiles, execute):
             actual = preparations[-1]['built']
             message = mqtt_protocol.MqttMessage(actual['topic'], actual['payload'])
         else:
-            result = execute(clean, message, reply_topic)
+            config_write_attempted = plan['kind'] == 'config'
+            try:
+                result = execute(clean, message, reply_topic)
+            except Exception as exc:
+                result = {'ok': False, 'error': '主请求传输异常：' + type(exc).__name__}
         result['protocolVerdict'] = judge_reply(draft, message, result)
         verdict = result['generatedVerdict'] = deepcopy(result['protocolVerdict'])
         if verdict['passed'] and plan['kind'] == 'manual':
@@ -277,14 +342,36 @@ def run_case(request, protocol_document, drafts_document, profiles, execute):
                            resultStage='查询', message='已查到本轮新增的全部对象' if passed else '未查到本轮新增的全部对象')
         elif verdict['passed'] and before is not None:
             try:
-                after = read_state(verifications)
+                after = read_state(verifications, retry=plan['kind'] == 'config' and bool(config_test.get('reconnect')))
+                communication_recovered = True
                 errors = verify_state(plan, message.payload.get('data'), before, after)
                 verdict.update(passed=not errors, resultCategory='verification-mismatch' if errors else 'passed',
                     resultStage='回查', message='；'.join(errors[:8]) if errors else '闭环通过：应答符合预期，实际状态回查一致')
             except (ValueError, OSError) as exc:
                 verdict.update(passed=False, resultCategory='verification-mismatch', resultStage='回查', message=str(exc))
+    if (plan['kind'] == 'config' and config_test.get('reconnect') and config_write_attempted
+            and result.get('protocolVerdict', {}).get('resultCategory') == 'no-reply'):
+        try:
+            actual = read_state(verifications, retry=True)
+            communication_recovered = True
+            errors = verify_state(plan, message.payload.get('data'), before, actual)
+            functional_override = {'passed': not errors, 'resultCategory': 'verification-mismatch' if errors else 'passed',
+                'resultStage': '重连回查', 'message': '；'.join(errors) if errors else '重连后配置值正确；主请求未收到应答'}
+        except ValueError as exc:
+            functional_override = {'passed': False, 'resultCategory': 'verification-mismatch', 'message': str(exc)}
+    if restore_data is not None and config_write_attempted:
+        try:
+            write_configuration(restore_data, verifications, '恢复测试前配置')
+            result['configurationRestoration'] = {'passed': True}
+        except ValueError as exc:
+            functional_override = None
+            result['configurationRestoration'] = {'passed': False, 'message': str(exc)}
+            result['generatedVerdict'].update(passed=False, resultCategory='verification-mismatch', resultStage='恢复', message=str(exc))
+            result.update(stopBatch=True, error='配置恢复未通过回查，已停止后续测试')
+    elif plan['kind'] == 'config' and config_test.get('reconnect') and config_write_attempted and not communication_recovered and not result.get('generatedVerdict', {}).get('passed'):
+        result.update(stopBatch=True, error='配置修改后通信或回查未通过，已停止后续测试')
     result.update(preparations=preparations, verifications=verifications,
-                  functionalVerification={'kind': plan['kind'], 'summary': plan['summary'], 'verdict': deepcopy(result['generatedVerdict'])})
+                  functionalVerification={'kind': plan['kind'], 'summary': plan['summary'], 'verdict': deepcopy(functional_override or result['generatedVerdict'])})
     result['elapsedMs'] = result.get('elapsedMs', 0) + sum(step['result'].get('elapsedMs', 0) for step in preparations + verifications)
     result['protocolRevision'] = {'revisionId': draft['protocolRevisionId'], 'version': draft['protocolVersion'], 'caseId': draft['caseId']}
     return result
