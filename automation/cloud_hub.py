@@ -889,6 +889,16 @@ class HubHandler(BaseHTTPRequestHandler):
         except HubError:
             raise
         except Exception as exc:
+            if isinstance(exc, OSError) and exc.errno in {101, 113, 10051, 10065}:
+                broker = body.get("broker") or {}
+                host = str(broker.get("host") or "未填写")
+                port = broker.get("port") or 1883
+                raise HubError(
+                    f"云服务器无法访问 MQTT Broker {host}:{port}（网络不可达，错误码 {exc.errno}）。"
+                    "MQTT 连接由云服务器发起，不是当前电脑或设备桥。"
+                    "若使用局域网地址，请配置服务器到该局域网的 VPN/路由，"
+                    "或改用服务器与设备均可访问的 Broker；并检查目标端口及防火墙。"
+                ) from exc
             raise HubError(str(exc) or "MQTT 云端执行失败") from exc
         raise HubError("接口不存在", 404)
 

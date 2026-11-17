@@ -27,6 +27,7 @@ import {
 } from "./domain.mjs";
 import { resultCategory, resultCategoryLabel, resultDiagnosticText, summarizeResults, verdictFields, verdictStatus, verificationLabels } from "./result-diagnostics.mjs";
 import { md5Bytes } from "./crypto.mjs";
+import { createClientId } from "./client-id.mjs";
 import {
   bleBindingStates,
   bleAppBindingState,
@@ -1605,7 +1606,7 @@ async function runSelectedCases() {
     renderSummary();
     setStatus(`执行中：0/${commandIds.length}`, "warn");
 
-    state.crudRunId = crypto.randomUUID().replaceAll('-', '');
+    state.crudRunId = createClientId().replaceAll('-', '');
     const caseOutcomes = new Map();
     for (const id of commandIds) {
       if (state.stopRequested) {

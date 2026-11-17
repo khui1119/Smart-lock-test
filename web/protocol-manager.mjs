@@ -1,4 +1,5 @@
 import { managementQuery, debounceQuery } from "./management-query.mjs";
+import { createClientId } from "./client-id.mjs";
 import { renderPublishedProtocol } from "./protocol-detail-view.mjs";
 import { catalogFetch } from "./catalog-fetch.mjs";
 import { renderProtocolReviewForms, describeReviewIssue, focusReviewField } from "./protocol-review-editor.mjs";
@@ -754,8 +755,7 @@ async function mutate(action, body) {
   }
 }
 
-const randomStableId = () => globalThis.crypto?.randomUUID?.()
-  || `manual-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+const randomStableId = createClientId;
 
 function manualJson(text, label) {
   if (!text.trim()) return null;

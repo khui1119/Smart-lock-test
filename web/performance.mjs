@@ -1,4 +1,5 @@
 import { scopedStorageKey } from "./storage-scope.mjs";
+import { createClientId } from "./client-id.mjs";
 import { wifiResultSummary } from "./performance-summary.mjs";
 import { initBleMultiDevice } from "./ble-multi-device.mjs";
 import { initWifiMultiDevice } from "./wifi-multi-device.mjs";
@@ -27,10 +28,10 @@ const bleClientId = (() => {
   try {
     const existing = sessionStorage.getItem(BLE_CLIENT_STORAGE_KEY);
     if (existing) return existing;
-    const value = `ble-client-${crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`}`;
+    const value = `ble-client-${createClientId()}`;
     sessionStorage.setItem(BLE_CLIENT_STORAGE_KEY, value);
     return value;
-  } catch (_) { return `ble-client-${Date.now()}`; }
+  } catch (_) { return `ble-client-${createClientId()}`; }
 })();
 const bleTasks = new Map();
 const PERFORMANCE_FORM_STORAGE_KEY = scopedStorageKey("mqtt-protocol-automation.performance-form.v1");
