@@ -77,13 +77,14 @@ import vm from "node:vm";
 import fs from "node:fs";
 import assert from "node:assert/strict";
 const fullSource = fs.readFileSync("web/case-management.mjs", "utf8");
+const {renderCaseExecutionPreview} = await import('./web/case-execution-preview.mjs');
 let source = fullSource.slice(fullSource.indexOf("function stableJson("), fullSource.indexOf("function render()"));
 const saveStart = fullSource.indexOf('byId("generatedCaseEditorForm").addEventListener');
 source += fullSource.slice(saveStart, fullSource.indexOf("\n});", saveStart) + 4);
 const elements = new Map();
 function element(id) {
   if (!elements.has(id)) elements.set(id, { value:"", textContent:"", dataset:{}, listeners:{}, disabled:false, parentElement:{hidden:false},
-    querySelector(){return null;}, showModal(){this.open=true;}, addEventListener(name, fn){this.listeners[name]=fn;},
+    querySelector(){return null;}, replaceChildren(){}, showModal(){this.open=true;}, addEventListener(name, fn){this.listeners[name]=fn;},
   });
   return elements.get(id);
 }
@@ -94,6 +95,7 @@ const original = {caseId:"draft-1", transport:"custom", adapterId:"demo", protoc
 const calls=[];
 const context={console, JSON, Object, GENERATED_DRAFT_IDENTITY:["caseId","transport","adapterId","protocolVersion","protocolRevisionId","sourceReference","caseType","modelId"], fetch:async (url, options={})=>{calls.push({url,options});return {ok:true,status:200,async json(){if(url==="/api/generated-case-drafts")return {revision:7,drafts:[original]};return {ok:true,revision:8,drafts:[JSON.parse(options.body).draft]};}};}};
 context.editorRequest=0; context.generatedDrafts=[]; context.generatedRevision=0;
+context.renderCaseExecutionPreview=renderCaseExecutionPreview;
 context.managementQuery=async()=>({revision:7,drafts:[original],item:{kind:'generated',id:original.caseId,raw:original}});
 context.catalogFetch=context.fetch; context.document={getElementById:element}; context.window=context;
 context.CustomEvent=class {constructor(type,init){this.type=type;this.detail=init?.detail;}};

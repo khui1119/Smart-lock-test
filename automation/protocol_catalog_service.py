@@ -388,7 +388,16 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, mode
 
 
 def local_api(action: str, body: dict[str, Any] | None = None, *, path: Path = CATALOG_PATH) -> dict[str, Any]:
-    with _LOCK:
+    from contextlib import ExitStack
+    with ExitStack() as locks:
+        if action == 'purge':
+            from automation.generated_case_draft_service import _LOCK as generated_lock
+            from automation.custom_case_catalog import _LOCK as custom_lock
+            from automation.builtin_case_overrides import _LOCK as override_lock
+            from automation.device_profile_service import _PROFILE_WRITE_LOCK
+            for lock in (generated_lock, custom_lock, override_lock, _PROFILE_WRITE_LOCK):
+                locks.enter_context(lock)
+        locks.enter_context(_LOCK)
         try:
             document = json.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
@@ -407,6 +416,11 @@ def local_api(action: str, body: dict[str, Any] | None = None, *, path: Path = C
         updated, response = operate(document, action, body or {}, model_ids=model_ids,
                                     model_protocol_types=model_protocol_types, profiles=profiles)
         if updated["revision"] != document["revision"]:
+            from automation.model_purge import purged_model, cleanup_local
+            model_id = purged_model(document, body or {}) if action == 'purge' else None
+            if model_id:
+                updated = cleanup_local(path, document, updated, model_id)
+                response.update(updated)
             path.parent.mkdir(parents=True, exist_ok=True)
             temporary = path.with_suffix(".tmp")
             temporary.write_text(json.dumps(updated, ensure_ascii=False, indent=2), encoding="utf-8")

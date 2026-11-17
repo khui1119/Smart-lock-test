@@ -79,7 +79,7 @@ export async function openRecycleBin() {
       const act = async (action) => {
         if (!allowed()) return;
         const prompt = action === "purge"
-          ? `彻底删除“${item.label}”？\n${item.kind === "model" ? "该型号及其回收站中的项目、专属协议草稿将一并彻底删除。\n" : ""}删除后无法恢复。历史报告和其他型号共用的协议保留。`
+          ? `彻底删除“${item.label}”？\n${item.kind === "model" ? "将清理型号记录、专属协议草稿、未被其他型号引用的已发布协议，以及所有账号下该型号的用例、审核记录和危险标记。\n" : ""}删除后无法恢复。历史报告和其他型号共用的协议保留。`
           : `恢复“${item.label}”及原关联？恢复后仍需满足原审核规则。`;
         if (!window.confirm(prompt)) return;
         restore.disabled = true; purge.disabled = true;

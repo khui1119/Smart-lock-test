@@ -174,7 +174,13 @@ class CloudContent:
         updated, response = operate(document, action, body, model_ids=model_ids,
                                     model_protocol_types=model_protocol_types, profiles=profiles)
         if updated["revision"] != document["revision"]:
-            self.put(0, "protocol-catalog", updated)
+            from automation.model_purge import purged_model, cleanup_cloud
+            model_id = purged_model(document, body) if action == 'purge' else None
+            if model_id:
+                updated = cleanup_cloud(self, document, updated, model_id)
+                response.update(updated)
+            else:
+                self.put(0, "protocol-catalog", updated)
         from automation.management_queries import compact_protocol_response
         return compact_protocol_response(response, body)
 

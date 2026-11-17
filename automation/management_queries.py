@@ -361,7 +361,11 @@ class ManagementIndex:
             row = next((r for r in self.case_rows(q.get('modelId', ''), q.get('transport', 'mqtt')) if r['id'] == q.get('caseId') and r['kind'] == q.get('kind', 'generated')), None)
             if row is None:
                 raise ValueError('用例已删除或不存在，请刷新列表')
-            return {'ok': True, 'revision': self.generated['revision'], 'item': row, 'drafts': [row['raw']] if row['kind'] == 'generated' else []}
+            result = {'ok': True, 'revision': self.generated['revision'], 'item': row, 'drafts': [row['raw']] if row['kind'] == 'generated' else []}
+            if row['kind'] == 'generated' and row['raw'].get('transport') == 'mqtt' and row['raw'].get('caseType') == 'single':
+                from automation.imported_case_closure import closure_preview
+                result['executionPreview'] = closure_preview(row['raw'], self.protocol, self.generated)
+            return result
         if action == 'case-state':
             return {'ok': True, 'revision': self.generated['revision'], 'dangerousCases': self.generated.get('dangerousCases', {})}
         if action == 'features':

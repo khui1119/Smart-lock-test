@@ -1,4 +1,5 @@
 import { managementQuery, debounceQuery } from "./management-query.mjs";
+import { renderCaseExecutionPreview } from './case-execution-preview.mjs';
 import { groupManagementRows, caseOutcome, caseDangerous } from "./management-categories.mjs";
 import { createDangerousSaveQueue } from "./dangerous-save-queue.mjs";
 import { recycleButton } from "./catalog-recycle.mjs";
@@ -617,7 +618,7 @@ function fillGeneratedSimpleFields(draft) {
   fillGeneratedCompletionFields(draft);
 }
 
-function openGeneratedDraftEditor(draft) {
+function openGeneratedDraftEditor(draft, executionPreview) {
   if (!draft || typeof draft !== "object") return;
   selectedGeneratedDraft = draft;
   byId("generatedCaseEditorTitle").textContent = draft.title || draft.caseId;
@@ -626,6 +627,7 @@ function openGeneratedDraftEditor(draft) {
   const { review, reviewRequired, blockedReason, ...editable } = draft;
   byId("generatedCaseEditableJson").value = JSON.stringify(editable, null, 2);
   fillGeneratedSimpleFields(editable);
+  renderCaseExecutionPreview(byId('generatedCaseExecutionPreview'), executionPreview);
   byId("generatedCaseEditorStatus").textContent = review?.status === "confirmed"
     ? "已审核；保存修改会撤销审核。完整的单条 MQTT 请求可在协议自动化页执行。" : "保存后请审核；审核不会自动执行设备操作。";
   if (draft.responseContract) byId("generatedCaseEditorStatus").textContent += " 回复按协议字段、类型及预期 Code 校验，文档示例值不固定比较；额外填写的预期字段仍按值比较。";
@@ -636,10 +638,12 @@ function openGeneratedDraftEditor(draft) {
 
 async function openEditor(item) {
   const request = ++editorRequest, selection = `${transport}:${modelId}`;
+  let executionPreview;
   try {
     const payload = await managementQuery('case', { modelId, transport, caseId: item.id, kind: item.kind });
     if (request !== editorRequest || selection !== `${transport}:${modelId}`) return;
     item = payload.item;
+    executionPreview = payload.executionPreview;
     generatedDrafts = item.linkedDraft ? [item.linkedDraft] : item.kind === 'generated' ? [item.raw] : [];
     generatedRevision = payload.revision;
   } catch (error) { byId('caseManagementStatus').textContent = error.message; return; }
@@ -674,7 +678,7 @@ async function openEditor(item) {
   }
   const dialog = byId(selectedTransport === "ble" ? "bleCustomCaseDialog" : "mqttCustomCaseDialog");
   if (item.kind === "generated") {
-    openGeneratedDraftEditor(item.raw);
+    openGeneratedDraftEditor(item.raw, executionPreview);
     return;
   }
   if (item.kind === "custom") {
@@ -1051,6 +1055,7 @@ byId("builtinCaseForm").addEventListener("submit", async (event) => {
 byId("generatedCaseEditorClose").addEventListener("click", () => byId("generatedCaseEditorDialog").close());
 for (const id of ['generatedCaseName','generatedCaseExpectedStatus','generatedCaseRequest','generatedCaseResponse','generatedCaseCompletionNotes']) {
   byId(id).addEventListener('input', () => {
+    invalidateExecutionPreview();
     try {
       const draft = JSON.parse(byId('generatedCaseEditableJson').value);
       draft.completionNotes = byId('generatedCaseCompletionNotes').value;
@@ -1066,8 +1071,13 @@ for (const id of ['generatedCaseName','generatedCaseExpectedStatus','generatedCa
   });
 }
 byId('generatedCaseEditableJson').addEventListener('input', () => {
+  invalidateExecutionPreview();
   try { const wasOpen = byId('generatedCaseAdvanced').open; fillGeneratedSimpleFields(JSON.parse(byId('generatedCaseEditableJson').value)); byId('generatedCaseAdvanced').open = wasOpen; } catch { /* Keep partial JSON while typing. */ }
 });
+function invalidateExecutionPreview() {
+  const preview = byId('generatedCaseExecutionPreview');
+  if (!preview.hidden) preview.textContent = '用例有未保存修改。保存后重新打开，可查看更新后的执行流程与逻辑闭环。';
+}
 byId("generatedCaseEditorCancel").addEventListener("click", () => byId("generatedCaseEditorDialog").close());
 byId("generatedCaseEditorForm").addEventListener("submit", async (event) => {
   event.preventDefault();

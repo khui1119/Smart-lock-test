@@ -3265,6 +3265,13 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
 .builtin-case-dialog .protocol-link-operation-chooser { display: grid; gap: 8px; padding: 10px 0; }
 .builtin-case-source { border: 1px solid var(--line); border-radius: 8px; background: #f8fafc; }
 .builtin-case-source summary { padding: 8px 12px; cursor: pointer; font-size: 13px; }
+.case-execution-preview { min-width: 0; padding: 16px; border: 1px solid var(--line); border-radius: 8px; line-height: 1.6; }
+.case-execution-preview h3 { margin: 0 0 8px; }
+.case-execution-preview p { margin: 6px 0; overflow-wrap: anywhere; }
+.case-execution-preview ol { display: grid; gap: 12px; padding-left: 24px; }
+.case-execution-preview li { min-width: 0; padding-left: 4px; }
+.case-execution-preview summary { cursor: pointer; }
+.case-execution-preview pre { max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
 .builtin-case-source pre { max-height: 220px; margin: 0; padding: 10px 12px; overflow: auto; border-top: 1px solid var(--line); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .builtin-case-dialog .mqtt-case-dialog-foot { flex: 0 0 auto; justify-content: flex-end; background: var(--panel); }
 @media (max-width: 760px) {
