@@ -95,45 +95,96 @@ def closure_plan(draft, document, drafts):
 
 
 def closure_preview(draft, document, drafts):
-    """Describe the executor's saved plan without contacting a device."""
+    """Show each send/reply exchange in the executor's saved closure plan."""
     plan = closure_plan(draft, document, drafts)
-    queries = [deepcopy(row) for case_id in plan.get('queries', [])
-               for row in drafts.get('drafts', [])
+    queries = [row for case_id in plan.get('queries', []) for row in drafts.get('drafts', [])
                if row.get('caseId') == case_id and row.get('modelId') == draft.get('modelId')]
     config = draft.get('configurationTest') or {}
     steps = []
-    def step(title, description, requests=()):
-        steps.append({'title': title, 'description': description, 'requests': [
-            {'title': row.get('title', ''), 'requestTopic': row.get('requestTopic', ''),
-             'responseTopic': row.get('responseTopic', ''), 'request': deepcopy(row.get('request')),
-             'expectedCode': (row.get('expectedResponse') or {}).get('code')}
-            for row in requests]})
-    if plan['kind'] in ('config', 'entity'):
-        step('查询原状态', '执行前重新校验查询用例，查询失败时停止，不发送主请求。', queries)
-    if plan['kind'] == 'config' and not plan['negative'] and len(config.get('values', [])) >= 2 and config.get('path'):
-        step('准备不同的配置值（按需）', '如果设备原值已等于目标值，先改为文档允许的另一个值并回查，再执行本条修改。')
-    if plan['kind'] == 'entity':
-        step('检查测试对象', f"按 {plan['identity']} 查询目标 {', '.join(plan['ids'])}，核对新增、修改或删除的前置状态。")
+    notes = ['返回内容为预期模板；标注“运行时”的值在执行时确定。',
+             '流水号、设备 UUID 和时间使用当前执行参数。']
+
+    def exchange(title, row, description='', *, data=None, expected_data=None, condition=''):
+        request = deepcopy(row.get('request'))
+        response = deepcopy(row.get('expectedResponse'))
+        if data is not None and isinstance(request, dict):
+            request['data'] = deepcopy(data)
+        if expected_data is not None and isinstance(response, dict):
+            response['data'] = deepcopy(expected_data)
+        steps.append({'title': title, 'description': description, 'condition': condition,
+                      'requestTopic': row.get('requestTopic', ''), 'responseTopic': row.get('responseTopic', ''),
+                      'request': request, 'expectedResponse': response})
+
+    def original_values(value, path='data'):
+        if isinstance(value, dict) and value:
+            return {key: original_values(child, path + '.' + key) for key, child in value.items()}
+        return f'运行时读取的原值（{path}）'
+
+    target = draft.get('request', {}).get('data')
+    original = original_values(target)
+
+    def query_exchanges(title, expected, description, condition=''):
+        for query in queries:
+            query = {**query, 'expectedResponse': {'code': query['expectedResponse']['code']}}
+            if plan['kind'] == 'config':
+                group = query.get('request', {}).get('data')
+                fields = {group: expected[group]} if isinstance(expected, dict) and group in expected else expected
+                exchange(title, query, description, expected_data=fields, condition=condition)
+            else:
+                for identity in plan['ids']:
+                    data = {key: query['request']['data'][key] for key in ('page', 'size')}
+                    data[plan['identity']] = identity
+                    records = [expected] if isinstance(expected, dict) else expected
+                    response_data = {'content': '运行时读取的目标对象列表', 'total': '运行时读取的目标对象总数'}
+                    if isinstance(records, list):
+                        content = [row for row in records if isinstance(row, dict) and row.get(plan['identity']) == identity]
+                        response_data = {'content': content, 'total': len(content)}
+                    exchange(title, query, description, data=data, expected_data=response_data, condition=condition)
+
     if draft.get('configurationTest') and plan['kind'] != 'config':
-        step('执行前校验未通过', '缺少可用的配置查询闭环，执行器会阻止发送修改请求。')
-    else:
-        step('接收设备上报' if plan['kind'] == 'event' else '执行本条请求',
-             '按当前用例的协议字段、类型和预期结果校验。', [draft])
+        notes.append('缺少可用的配置查询闭环，执行器会阻止发送修改请求。')
+        return {'kind': plan['kind'], 'summary': plan['summary'], 'steps': [], 'notes': notes}
+    if plan['kind'] in ('config', 'entity'):
+        query_exchanges('查询原状态', original, '保存实际返回的原状态；查询失败时停止。')
+    if plan['kind'] == 'config' and not plan['negative'] and len(config.get('values', [])) >= 2 and config.get('path'):
+        value = target
+        try:
+            for key in config['path']:
+                value = value[key]
+            alternatives = [item for item in config['values'] if item != value]
+            if value not in config['values'] or not alternatives:
+                raise ValueError
+            alternate = deepcopy(alternatives[0])
+            for key in reversed(config['path']):
+                alternate = {key: alternate}
+            condition = '仅当设备原值已等于本条目标值时执行'
+            exchange('准备不同的配置值', draft, data=alternate, condition=condition)
+            query_exchanges('回查准备值', alternate, '核对准备值已生效。', condition)
+        except (KeyError, TypeError, ValueError):
+            notes.append('配置字段或目标值与声明范围不一致，执行前需核对用例。')
+    exchange('接收设备上报' if plan['kind'] == 'event' else '执行本条请求', draft,
+             '按本条用例的预期结果校验回复。')
     if plan['kind'] == 'config':
-        step('回查配置', '异常用例核对目标字段与测试前一致。' if plan['negative'] else '逐字段比较回查结果与本次发送的目标值。', queries)
+        query_exchanges('回查配置', original if plan['negative'] else target,
+                        '异常请求后，目标字段应与原值一致。' if plan['negative'] else '逐字段核对配置与本次目标值一致。')
         if not plan['negative'] and config.get('restore'):
-            step('恢复原配置并回查', '使用开始时读取的原值恢复，再次查询核对。恢复失败会停止后续测试。', queries)
-        else:
-            step('测试结束', '异常用例验证原值未改变。' if plan['negative'] else '此用例未配置自动恢复，执行后保留修改值。')
+            exchange('恢复原配置', draft, '发送开始时读取的原值。', data=original)
+            query_exchanges('回查恢复结果', original, '核对原配置已恢复；失败时停止后续测试。')
+        elif not plan['negative']:
+            notes.append('此用例执行后保留修改值。')
     elif plan['kind'] == 'entity':
-        step('回查对象', '异常用例确认对象未改变。' if plan['negative'] else '核对目标对象及字段，删除用例确认目标已不存在。', queries)
-    notes = ['流水号、设备 UUID 和时间在执行时生成或读取当前连接参数。']
+        expected = target
+        if plan['negative']:
+            expected = original
+        elif plan['action'] in ('del', 'delete', 'clear'):
+            expected = []
+        query_exchanges('回查对象', expected,
+                        '按目标 ID 核对原状态未改变。' if plan['negative'] else '按目标 ID 核对对象及字段；删除后应查询不到目标。')
+        notes.append('对象查询按目标 ID 和实际总数分页，最多查询 20 页。')
     if config.get('runtimeNetwork'):
-        notes.append('静态网络参数在每次执行时从测试电脑读取。')
+        notes.append('静态网络参数每次执行时从测试电脑读取；恢复报文按原 DHCP/静态模式确定。')
     if config.get('reconnect'):
         notes.append('配置影响连接时等待通信恢复，再回查配置。')
-    if draft.get('configurationTest') and plan['kind'] != 'config':
-        notes.append('当前缺少可用的配置查询闭环，执行器会阻止发送修改请求。')
     return {'kind': plan['kind'], 'summary': plan['summary'], 'steps': steps, 'notes': notes}
 
 

@@ -25,13 +25,24 @@ def test_detail_uses_real_config_plan_and_reads_queries_only_on_open(negative):
     assert all('executionPreview' not in item for item in index.dispatch('cases', q)['items'])
     preview = index.dispatch('case', q)['executionPreview']
     assert preview['kind'] == 'config'
-    assert preview['steps'][0]['requests'][0]['request']['cmd'] == 'getConfig'
-    assert preview['steps'][0]['requests'][0]['request']['data'] == 'base'
+    assert preview['steps'][0]['request']['cmd'] == 'getConfig'
+    assert preview['steps'][0]['request']['data'] == 'base'
+    assert preview['steps'][0]['expectedResponse']['data']['base']['volume'].startswith('运行时读取的原值')
     titles = [step['title'] for step in preview['steps']]
-    assert ('恢复原配置并回查' in titles) is not negative
-    assert ('准备不同的配置值（按需）' in titles) is not negative
+    assert ('恢复原配置' in titles) is not negative
+    assert ('准备不同的配置值' in titles) is not negative
+    assert [s['request']['cmd'] for s in preview['steps']] == (
+        ['getConfig', 'setConfig', 'getConfig'] if negative else
+        ['getConfig', 'setConfig', 'getConfig', 'setConfig', 'getConfig', 'setConfig', 'getConfig'])
+    check = next(s for s in preview['steps'] if s['title'] == '回查配置')
     if negative:
-        assert '与测试前一致' in next(s['description'] for s in preview['steps'] if s['title'] == '回查配置')
+        assert check['expectedResponse']['data'] == preview['steps'][0]['expectedResponse']['data']
+    else:
+        assert preview['steps'][1]['request']['data'] == {'base': {'volume': 2}}
+        assert preview['steps'][2]['expectedResponse']['data'] == {'base': {'volume': 2}}
+        assert check['expectedResponse']['data'] == {'base': {'volume': 7}}
+        assert preview['steps'][-2]['request']['data'] == preview['steps'][-1]['expectedResponse']['data']
+        assert preview['steps'][1]['condition'] == preview['steps'][2]['condition']
     assert drafts == original
 
 
@@ -41,8 +52,8 @@ def test_missing_query_is_visible_and_does_not_claim_a_config_loop():
     drafts['drafts'][1]['review']['status'] = 'pending'
     preview = closure_preview(drafts['drafts'][0], protocol, drafts)
     assert preview['kind'] == 'manual'
-    assert preview['steps'][0]['title'] == '执行前校验未通过'
-    assert not preview['steps'][0]['requests']
+    assert preview['steps'] == []
+    assert '阻止发送修改请求' in preview['notes'][-1]
 
 
 def test_preview_dom_handles_conditional_steps_and_escaped_protocol_text():
@@ -57,13 +68,18 @@ class Element {
 globalThis.document={createElement:()=>new Element()};
 const root=new Element();
 renderCaseExecutionPreview(root,{summary:'查询原值 → 修改 → 回查',notes:['恢复失败时停止'],steps:[
-  {title:'回查配置',description:'逐字段比较',requests:[{request:{data:'<img onerror=alert(1)>'}}]},
+  {title:'回查配置',description:'逐字段比较',requestTopic:'test/query',responseTopic:'test/reply',
+   condition:'按需执行',request:{data:'<img onerror=alert(1)>'},expectedResponse:{code:'000000',data:1}},
 ]});
 assert.equal(root.hidden,false);
 assert.equal(root.children[0].textContent,'执行流程与逻辑闭环');
-const detail=root.children[2].children[0].children[2];
-assert.match(detail.children[2].textContent,/<img onerror/);
-assert.equal(detail.open,undefined);
+const step=root.children[2].children[0];
+assert.equal(step.children[0].textContent,'步骤 1 · 回查配置');
+const messages=step.children.at(-1);
+assert.equal(messages.children[0].children[0].textContent,'发送');
+assert.equal(messages.children[1].children[0].textContent,'预期返回');
+assert.match(messages.children[0].children.at(-1).textContent,/<img onerror/);
+assert.deepEqual(JSON.parse(messages.children[1].children.at(-1).textContent),{code:'000000',data:1});
 renderCaseExecutionPreview(root,undefined);
 assert.equal(root.hidden,true);
 assert.equal(root.children.length,0);

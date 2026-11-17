@@ -10,20 +10,27 @@ export function renderCaseExecutionPreview(root, preview) {
   };
   text(root, 'h3', '执行流程与逻辑闭环');
   text(root, 'p', preview.summary);
-  const list = document.createElement('ol');
-  for (const step of preview.steps) {
-    const row = document.createElement('li');
-    text(row, 'strong', step.title);
-    text(row, 'p', step.description);
-    if (step.requests?.length) {
-      const detail = document.createElement('details');
-      text(detail, 'summary', '查看此步骤的协议报文');
-      for (const request of step.requests) {
-        text(detail, 'p', request.title);
-        text(detail, 'pre', JSON.stringify(request, null, 2));
-      }
-      row.append(detail);
+  const list = document.createElement('div');
+  list.className = 'case-execution-steps';
+  for (const [index, step] of preview.steps.entries()) {
+    const row = document.createElement('section');
+    row.className = 'case-execution-step';
+    text(row, 'h4', `步骤 ${index + 1} · ${step.title}`);
+    if (step.condition) text(row, 'p', step.condition).className = 'case-execution-condition';
+    if (step.description) text(row, 'p', step.description);
+    const messages = document.createElement('div');
+    messages.className = 'case-execution-messages';
+    for (const [label, topic, payload] of [
+      [preview.kind === 'event' ? '设备上报' : '发送', step.requestTopic, step.request],
+      [preview.kind === 'event' ? '平台回复' : '预期返回', step.responseTopic, step.expectedResponse],
+    ]) {
+      const message = document.createElement('section');
+      text(message, 'h5', label);
+      if (topic) text(message, 'p', `Topic ${topic}`);
+      text(message, 'pre', payload == null ? '协议未声明报文' : JSON.stringify(payload, null, 2));
+      messages.append(message);
     }
+    row.append(messages);
     list.append(row);
   }
   root.append(list);
