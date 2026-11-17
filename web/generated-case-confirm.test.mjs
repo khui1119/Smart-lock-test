@@ -5,7 +5,7 @@ const source=fs.readFileSync('web/case-management.mjs','utf8');
 const nodes=new Map();
 const byId=id=>{
   if(!nodes.has(id)) nodes.set(id,{value:'',dataset:{},listeners:{},textContent:'',
-    addEventListener(type,fn){this.listeners[type]=fn;}});
+    querySelector(){return null;},addEventListener(type,fn){this.listeners[type]=fn;}});
   return nodes.get(id);
 };
 let stored={caseId:'one',modelId:'VF',title:'边界候选',transport:'mqtt',caseType:'single',

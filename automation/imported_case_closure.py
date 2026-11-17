@@ -104,14 +104,14 @@ def closure_preview(draft, document, drafts):
     notes = ['返回内容为预期模板；标注“运行时”的值在执行时确定。',
              '流水号、设备 UUID 和时间使用当前执行参数。']
 
-    def exchange(title, row, description='', *, data=None, expected_data=None, condition=''):
+    def exchange(title, row, description='', *, data=None, expected_data=None, condition='', main=False):
         request = deepcopy(row.get('request'))
         response = deepcopy(row.get('expectedResponse'))
         if data is not None and isinstance(request, dict):
             request['data'] = deepcopy(data)
         if expected_data is not None and isinstance(response, dict):
             response['data'] = deepcopy(expected_data)
-        steps.append({'title': title, 'description': description, 'condition': condition,
+        steps.append({'title': title, 'description': description, 'condition': condition, 'isMain': main,
                       'requestTopic': row.get('requestTopic', ''), 'responseTopic': row.get('responseTopic', ''),
                       'request': request, 'expectedResponse': response})
 
@@ -163,7 +163,7 @@ def closure_preview(draft, document, drafts):
         except (KeyError, TypeError, ValueError):
             notes.append('配置字段或目标值与声明范围不一致，执行前需核对用例。')
     exchange('接收设备上报' if plan['kind'] == 'event' else '执行本条请求', draft,
-             '按本条用例的预期结果校验回复。')
+             '按本条用例的预期结果校验回复。', main=True)
     if plan['kind'] == 'config':
         query_exchanges('回查配置', original if plan['negative'] else target,
                         '异常请求后，目标字段应与原值一致。' if plan['negative'] else '逐字段核对配置与本次目标值一致。')

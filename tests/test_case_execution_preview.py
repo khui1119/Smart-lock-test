@@ -34,6 +34,7 @@ def test_detail_uses_real_config_plan_and_reads_queries_only_on_open(negative):
     assert [s['request']['cmd'] for s in preview['steps']] == (
         ['getConfig', 'setConfig', 'getConfig'] if negative else
         ['getConfig', 'setConfig', 'getConfig', 'setConfig', 'getConfig', 'setConfig', 'getConfig'])
+    assert [s['request']['cmd'] for s in preview['steps'] if s['isMain']] == ['setConfig']
     check = next(s for s in preview['steps'] if s['title'] == '回查配置')
     if negative:
         assert check['expectedResponse']['data'] == preview['steps'][0]['expectedResponse']['data']
@@ -61,7 +62,7 @@ def test_preview_dom_handles_conditional_steps_and_escaped_protocol_text():
 import assert from 'node:assert/strict';
 import {renderCaseExecutionPreview} from './web/case-execution-preview.mjs';
 class Element {
-  children=[]; textContent='';
+  children=[]; textContent=''; dataset={};
   append(...items){this.children.push(...items);}
   replaceChildren(){this.children=[];}
 }
@@ -73,13 +74,21 @@ renderCaseExecutionPreview(root,{summary:'查询原值 → 修改 → 回查',no
 ]});
 assert.equal(root.hidden,false);
 assert.equal(root.children[0].textContent,'执行流程与逻辑闭环');
-const step=root.children[2].children[0];
+const step=root.children[3].children[0];
 assert.equal(step.children[0].textContent,'步骤 1 · 回查配置');
 const messages=step.children.at(-1);
 assert.equal(messages.children[0].children[0].textContent,'发送');
 assert.equal(messages.children[1].children[0].textContent,'预期返回');
 assert.match(messages.children[0].children.at(-1).textContent,/<img onerror/);
 assert.deepEqual(JSON.parse(messages.children[1].children.at(-1).textContent),{code:'000000',data:1});
+const requestEditor=new Element(), responseEditor=new Element();
+renderCaseExecutionPreview(root,{summary:'修改',notes:[],steps:[
+  {title:'主请求',isMain:true,request:{data:1},expectedResponse:{code:'000000'}},
+]},[requestEditor,responseEditor]);
+const main=root.children[3].children[0];
+assert.equal(main.dataset.mainStep,'');
+assert.equal(main.children.at(-1).children[0].children[0],requestEditor);
+assert.equal(main.children.at(-1).children[1].children[0],responseEditor);
 renderCaseExecutionPreview(root,undefined);
 assert.equal(root.hidden,true);
 assert.equal(root.children.length,0);

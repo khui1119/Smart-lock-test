@@ -239,3 +239,13 @@ def test_generated_case_completion_confirmation():
     result = subprocess.run(['node', 'web/generated-case-confirm.test.mjs'], cwd=ROOT,
                             capture_output=True, text=True, encoding='utf-8')
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_generated_editor_has_header_fields_first_and_one_complete_data_entry():
+    html = (ROOT / 'web/index.html').read_text(encoding='utf-8')
+    dialog = html.split('id="generatedCaseEditorDialog"', 1)[1].split('</dialog>', 1)[0]
+    assert dialog.index('id="generatedCaseName"') < dialog.index('id="generatedCaseExecutionPreview"')
+    assert dialog.index('id="generatedCaseExpectedStatus"') < dialog.index('id="generatedCaseExecutionPreview"')
+    assert 'generatedCaseRawJson' not in dialog
+    assert dialog.count('id="generatedCaseEditableJson"') == 1
+    assert dialog.count('完整用例数据与生成依据') == 1

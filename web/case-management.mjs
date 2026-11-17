@@ -609,6 +609,7 @@ function fillGeneratedSimpleFields(draft) {
   byId('generatedCaseResponseLabel').textContent = draft.direction === 'event' ? (draft.eventContract?.ackRequired === false ? '协议无需平台回复' : '平台回复（启用按协议回复时使用）') : '预期回复';
   byId('generatedCaseResponse').readOnly = draft.direction === 'event' && draft.eventContract?.ackRequired === false;
   byId('generatedCaseSimpleFields').hidden = !simple;
+  byId('generatedCaseMessageFields').hidden = !simple || Boolean(byId('generatedCaseExecutionPreview').querySelector('#generatedCaseRequest'));
   byId('generatedCaseAdvanced').open = !simple;
   byId('generatedCaseName').required = simple;
   byId('generatedCaseName').value = draft.title || '';
@@ -623,11 +624,18 @@ function openGeneratedDraftEditor(draft, executionPreview) {
   selectedGeneratedDraft = draft;
   byId("generatedCaseEditorTitle").textContent = draft.title || draft.caseId;
   byId("generatedCaseEditorIdentity").textContent = `${draft.transport.toUpperCase()} · 型号 ${draft.modelId || "待分配"} · ${draft.adapterId} v${draft.protocolVersion}`;
-  byId("generatedCaseRawJson").textContent = JSON.stringify(draft, null, 2);
   const { review, reviewRequired, blockedReason, ...editable } = draft;
   byId("generatedCaseEditableJson").value = JSON.stringify(editable, null, 2);
   fillGeneratedSimpleFields(editable);
-  renderCaseExecutionPreview(byId('generatedCaseExecutionPreview'), executionPreview);
+  const previewRoot = byId('generatedCaseExecutionPreview');
+  const fallback = byId('generatedCaseMessageFields');
+  if (previewRoot.querySelector('#generatedCaseRequest')) {
+    fallback.append(byId('generatedCaseRequest').closest('label'), byId('generatedCaseResponse').closest('label'));
+  }
+  const hasMainStep = executionPreview?.steps?.some(step => step.isMain);
+  const editors = hasMainStep ? [byId('generatedCaseRequest').closest('label'), byId('generatedCaseResponse').closest('label')] : [];
+  renderCaseExecutionPreview(previewRoot, executionPreview, editors);
+  fallback.hidden = draft.caseType !== 'single' || Boolean(hasMainStep);
   byId("generatedCaseEditorStatus").textContent = review?.status === "confirmed"
     ? "已审核；保存修改会撤销审核。完整的单条 MQTT 请求可在协议自动化页执行。" : "保存后请审核；审核不会自动执行设备操作。";
   if (draft.responseContract) byId("generatedCaseEditorStatus").textContent += " 回复按协议字段、类型及预期 Code 校验，文档示例值不固定比较；额外填写的预期字段仍按值比较。";
@@ -1076,7 +1084,8 @@ byId('generatedCaseEditableJson').addEventListener('input', () => {
 });
 function invalidateExecutionPreview() {
   const preview = byId('generatedCaseExecutionPreview');
-  if (!preview.hidden) preview.textContent = '用例有未保存修改。保存后重新打开，可查看更新后的执行流程与逻辑闭环。';
+  const status = preview.querySelector('[data-execution-preview-status]');
+  if (status) status.textContent = '用例内容已修改，其余步骤按打开时的数据展示。保存并重新打开可更新闭环。';
 }
 byId("generatedCaseEditorCancel").addEventListener("click", () => byId("generatedCaseEditorDialog").close());
 byId("generatedCaseEditorForm").addEventListener("submit", async (event) => {
@@ -1126,7 +1135,6 @@ byId("generatedCaseEditorForm").addEventListener("submit", async (event) => {
       persisted = (reviewed.drafts || []).find(item => item.caseId === draft.caseId && item.modelId === draft.modelId) || persisted;
       selectedGeneratedDraft = persisted;
     }
-    byId("generatedCaseRawJson").textContent = JSON.stringify(persisted, null, 2);
     const { review, ...editable } = persisted;
     byId("generatedCaseEditableJson").value = JSON.stringify(editable, null, 2);
     fillGeneratedSimpleFields(persisted);
@@ -1140,7 +1148,6 @@ byId("generatedCaseEditorForm").addEventListener("submit", async (event) => {
     if (savedSuccessfully) {
       const { review, ...editable } = selectedGeneratedDraft;
       byId('generatedCaseEditableJson').value = JSON.stringify(editable, null, 2);
-      byId('generatedCaseRawJson').textContent = JSON.stringify(selectedGeneratedDraft, null, 2);
       fillGeneratedSimpleFields(selectedGeneratedDraft); await load();
     }
   } finally { button.disabled = false; confirmButton.disabled = false; }
