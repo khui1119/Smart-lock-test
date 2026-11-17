@@ -1,4 +1,4 @@
-> 当前云端存储：`cloud_settings.py` 读取 TOML，`cloud_database.py` 提供 MySQL 5.7 兼容适配与离线 SQLite 后端，`cloud_content.py` 管理加密配置、公共/个人用例、公共型号、资源和结果。`start_server.sh` 直接启动 Python 服务。MQTT 在云服务器执行；Windows 设备桥只承接 BLE、串口和其他本机硬件请求。详见 `docs/CLOUD_DEPLOYMENT.md`。
+> 当前云端存储：`cloud_settings.py` 读取 TOML，`cloud_database.py` 提供 MySQL 5.7 兼容适配与离线 SQLite 后端，`cloud_content.py` 管理加密配置、公共/个人用例、公共型号、资源和结果。`start_server.sh` 启动服务。MQTT 自动化在云端校验和编排，可选择绑定电脑或云服务器连接 Broker。详见 `docs/CLOUD_DEPLOYMENT.md`。
 
 # 项目结构
 
@@ -9,6 +9,7 @@
 
 - `cloud_server.py` / `automation/cloud_hub.py`：云端登录、配对、请求分发、状态和报告存储；MySQL 使用 PyMySQL，加密使用 PyCryptodome，不启动设备运行模块。
 - `windows_executor.py` / `automation/cloud_protocol.py`：单文件 Windows 设备桥，通过 `devicetest://` 接收网页的一次性授权并主动轮询云端；启动独立回环服务执行 BLE、串口等本机硬件 API。
+- `automation/cloud_mqtt_bridge.py` / `automation/mqtt_bridge_transport.py`：桥接 MQTT 批次与监听会话。云端复用审核、组帧、闭环和应答判定，设备桥复用原生 MQTT 连接与订阅实现；传输请求通过账号/电脑绑定和回环令牌校验。内部传输使用临时队列，避免将报文轮询写入目录数据库。浏览器无法直接调用内部传输接口。
 - 请求队列暂存内存且只领取一次；MySQL 保存账号、绑定、最近请求元数据与加密业务文档，SQLite 仅供显式离线模式与旧库迁移。已领取请求断线后状态未知，不自动重发。协议批次仍由网页编排，需要保持页面运行。
 
 - `mqtt_visual_runner.py`：HTTP 路由、MQTT 执行和 MQTT 监听会话，只负责服务入口与模块组装。

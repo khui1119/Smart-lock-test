@@ -7,7 +7,8 @@ import re
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
 
-VERSION = 4
+VERSION = 5
+BRIDGE_MQTT_PATH = '/api/mqtt/bridge-transport'
 MAX_BODY = 150 * 1024 * 1024
 MAX_REPORT_BYTES = 100 * 1024 * 1024
 REPORT_ROUTES = frozenset({
@@ -20,6 +21,7 @@ GET_ROUTES = frozenset({
     "/api/consistency/cases",
 })
 POST_ROUTES = frozenset({
+    BRIDGE_MQTT_PATH,
     "/api/network/static-config",
     "/api/build", "/api/run", "/api/listen", "/api/listen/start",
     "/api/listen/poll", "/api/listen/stop", "/api/ble/build", "/api/ble/run",

@@ -10,6 +10,39 @@ def run_node(script):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def test_mqtt_location_defaults_to_local_bridge_and_is_account_scoped():
+    run_node(r'''
+import vm from 'node:vm';
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+const source=fs.readFileSync('web/cloud-session.js','utf8');
+function create(scope, preferences={}) {
+  const events={},sent=[];
+  const nodes={mqttExecutionLocationField:{hidden:true},mqttExecutionLocation:{listeners:{},
+    addEventListener(n,fn){this.listeners[n]=fn;}},mqttExecutionLocationHint:{},cloudSaveStatus:{style:{}}};
+  const context={URL,Request,Headers,Map,location:{href:'http://localhost/platform',origin:'http://localhost'},
+    setTimeout(){return 1;},clearTimeout(){},addEventListener(){},
+    document:{addEventListener(n,fn){events[n]=fn;},getElementById:id=>nodes[id]},
+    SMARTLOCK_CLOUD:{userId:1,scope,preferences,preferenceVersions:{}},
+    fetch:async(url,options)=>{sent.push(options);return {ok:true,json:async()=>({})};}};
+  context.window=context;vm.createContext(context);vm.runInContext(source,context);
+  events.DOMContentLoaded();return {context,nodes,sent};
+}
+const first=create('cloud-1');
+assert.equal(first.nodes.mqttExecutionLocationField.hidden,false);
+assert.equal(first.nodes.mqttExecutionLocation.value,'bridge');
+await first.context.fetch('/api/mqtt/session/start',{method:'POST'});
+assert.equal(first.sent.at(-1).headers.get('X-Smartlock-Mqtt-Location'),'bridge');
+first.nodes.mqttExecutionLocation.value='cloud';first.nodes.mqttExecutionLocation.listeners.change();
+await first.context.fetch('/api/run',{method:'POST'});
+assert.equal(first.sent.at(-1).headers.get('X-Smartlock-Mqtt-Location'),'cloud');
+assert.equal(first.context.SMARTLOCK_STORAGE.getItem('cloud-1:mqtt-execution-location.v1'),'cloud');
+const second=create('cloud-2',{'cloud-1:mqtt-execution-location.v1':'cloud'});
+assert.equal(second.nodes.mqttExecutionLocation.value,'bridge');
+assert.equal(create('cloud-1',{'cloud-1:mqtt-execution-location.v1':'cloud'}).nodes.mqttExecutionLocation.value,'cloud');
+''')
+
+
 def test_cloud_preference_save_serializes_and_preserves_failed_edits():
     run_node(r'''
 import vm from "node:vm";

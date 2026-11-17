@@ -338,6 +338,10 @@
               <p>用户名和密码按 Broker 实际认证配置填写。</p>
             </div>
           </div>
+          <div id="mqttExecutionLocationField" class="mqtt-execution-row" hidden>
+            <label>MQTT 执行位置<select id="mqttExecutionLocation"><option value="bridge">本机设备桥</option><option value="cloud">云服务器</option></select></label>
+            <p id="mqttExecutionLocationHint">使用当前已连接的本机设备桥访问 Broker。</p>
+          </div>
           <div class="mqtt-connection-fields">
             <label>MQTT 地址<input id="host" value="127.0.0.1" autocomplete="off" /></label>
             <label>MQTT 端口<input id="port" type="number" value="1883" /></label>

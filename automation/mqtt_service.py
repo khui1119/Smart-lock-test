@@ -17,12 +17,13 @@ LISTEN_SESSIONS_LOCK = threading.Lock()
 def run_mqtt_case_with_profile(request: dict[str, Any], *, protocol_catalog_document: dict[str, Any] | None = None,
                                custom_case_catalog: dict[str, Any] | None = None,
                                profile_catalog: DeviceProfileCatalog | None = None,
-                               generated_case_document=None, legacy_executor=None, network_provider=None) -> dict[str, Any]:
+                               generated_case_document=None, legacy_executor=None, network_provider=None, mqtt_addresses_provider=None) -> dict[str, Any]:
     if str(request.get('caseId', '')).startswith('draft.case.'):
         from automation.imported_mqtt_execution import run_case
         documents = _generated_context(protocol_catalog_document, generated_case_document, profile_catalog)
         return run_case(request, *documents, execute=lambda body, message, topic:
-                        execute_mqtt_case(body, message, import_paho(), reply_topic=topic), network_provider=network_provider)
+                        execute_mqtt_case(body, message, import_paho(), reply_topic=topic),
+                        network_provider=network_provider, mqtt_addresses_provider=mqtt_addresses_provider)
     return execute_mqtt_case_with_profile(request, legacy_executor or run_mqtt_case,
                                           protocol_catalog_document=protocol_catalog_document,
                                           custom_case_catalog=custom_case_catalog, profile_catalog=profile_catalog)
@@ -65,13 +66,15 @@ def _generated_context(document=None, drafts=None, profiles=None):
     return document, drafts, profiles
 
 
-def build_published_message(request: dict[str, Any], document=None, *, generated_case_document=None, profile_catalog=None, network_provider=None) -> protocol.MqttMessage:
+def build_published_message(request: dict[str, Any], document=None, *, generated_case_document=None, profile_catalog=None,
+                            network_provider=None, mqtt_addresses_provider=None) -> protocol.MqttMessage:
     """Offline preview of the same published operation; this does not authorize sending."""
     from automation.feature_execution import operation_for_case, materialize
     from automation.protocol_catalog_service import local_api
     if str(request.get('caseId', '')).startswith('draft.case.'):
         from automation.imported_mqtt_execution import prepare_case
-        return prepare_case(request, *_generated_context(document, generated_case_document, profile_catalog), network_provider=network_provider)[1]
+        return prepare_case(request, *_generated_context(document, generated_case_document, profile_catalog),
+                            network_provider=network_provider, mqtt_addresses_provider=mqtt_addresses_provider)[1]
     clean = {key: value for key, value in request.items() if key not in {"_publishedRequestTopic", "_publishedResponseTopic"}}
     if document is None:
         document = local_api("list")
@@ -185,7 +188,7 @@ def run_mqtt_listen(request: dict[str, Any]) -> dict[str, Any]:
 
 
 class ListenSession:
-    def __init__(self, request: dict[str, Any], *, event_drafts=None, authorize_reply=None) -> None:
+    def __init__(self, request: dict[str, Any], *, event_drafts=None, authorize_reply=None, topics=None) -> None:
         broker = request.get("broker") or {}
         host = broker.get("host")
         if not host:
@@ -197,7 +200,7 @@ class ListenSession:
         self.reply_enabled = request.get('replyToEvents') is True
         self.authorize_reply = authorize_reply
         self.seen_events = set()
-        self.topics = list(dict.fromkeys(d['listenTopic'] for d in self.event_drafts)) or [self.topic]
+        self.topics = topics or list(dict.fromkeys(d['listenTopic'] for d in self.event_drafts)) or [self.topic]
         self.topic = '、'.join(self.topics)
         self.events: list[dict[str, Any]] = []
         self.messages: queue.Queue[dict[str, Any]] = queue.Queue()
@@ -253,7 +256,8 @@ class ListenSession:
         self.client.disconnect()
 
 
-def start_listen_session(request: dict[str, Any], *, context_provider=None) -> dict[str, Any]:
+def start_listen_session(request: dict[str, Any], *, context_provider=None, session_factory=None) -> dict[str, Any]:
+    factory = session_factory or ListenSession
     if request.get('eventCaseIds') is not None:
         from automation.imported_mqtt_events import prepare_events
         provider = context_provider or _generated_context
@@ -264,9 +268,9 @@ def start_listen_session(request: dict[str, Any], *, context_provider=None) -> d
             if current[0].get('revision') != context[0].get('revision') or current[1].get('revision') != context[1].get('revision'):
                 raise ValueError('协议或用例已修改，请重新开始监听')
             prepare_events(request, *current)
-        session = ListenSession(request, event_drafts=drafts, authorize_reply=authorize_reply)
+        session = factory(request, event_drafts=drafts, authorize_reply=authorize_reply)
     else:
-        session = ListenSession(request)
+        session = factory(request)
     with LISTEN_SESSIONS_LOCK:
         LISTEN_SESSIONS[session.session_id] = session
     time.sleep(0.35)

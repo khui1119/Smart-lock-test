@@ -60,7 +60,7 @@ def resolve_case(request, protocol_document, drafts_document, profiles, *, event
     return deepcopy(draft)
 
 
-def prepare_case(request, protocol_document, drafts_document, profiles, *, network_provider=None):
+def prepare_case(request, protocol_document, drafts_document, profiles, *, network_provider=None, mqtt_addresses_provider=None):
     draft = resolve_case(request, protocol_document, drafts_document, profiles)
     device_uuid = str(request.get('uuid') or '').strip()
     if not device_uuid or any(char in device_uuid for char in '/+#\x00{}'):
@@ -96,7 +96,7 @@ def prepare_case(request, protocol_document, drafts_document, profiles, *, netwo
     feature = next((f for f in published.get('metadata', {}).get('features', []) if f['id'] == draft.get('featureId')), {})
     action, resource = operation(feature)
     if resource.lower() == 'config' and action in ('set', 'modify', 'update'):
-        payload = configuration_request(payload, draft, request, network_provider)
+        payload = configuration_request(payload, draft, request, network_provider, mqtt_addresses_provider)
     # The caller cannot inject a request body, topic, expected result or a review record.
     payload = materialize_images(payload, request.get('testImages') or {}, draft.get('expectedStatus') == 'failure')
     def topic(value):
@@ -162,9 +162,10 @@ def judge_reply(draft, message, result):
     return compare_response(draft, payload, message.payload)
 
 
-def run_case(request, protocol_document, drafts_document, profiles, execute, *, network_provider=None):
+def run_case(request, protocol_document, drafts_document, profiles, execute, *, network_provider=None, mqtt_addresses_provider=None):
     from automation.imported_case_closure import closure_plan, select_values, verify_state, subset_errors
-    draft, message, reply_topic = prepare_case(request, protocol_document, drafts_document, profiles, network_provider=network_provider)
+    draft, message, reply_topic = prepare_case(request, protocol_document, drafts_document, profiles,
+        network_provider=network_provider, mqtt_addresses_provider=mqtt_addresses_provider)
     clean = {key: request[key] for key in ('broker', 'timeout', 'mqttSessionId', 'uuid') if key in request}
     clean['direction'] = 'command'
     plan = closure_plan(draft, protocol_document, drafts_document)

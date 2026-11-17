@@ -5,6 +5,8 @@
   const preferences = new Map(Object.entries(state.preferences || {}));
   const versions = new Map(Object.entries(state.preferenceVersions || {}));
   const pending = new Map();
+  const mqttLocationKey = `${state.scope}:mqtt-execution-location.v1`;
+  const mqttLocation = () => preferences.get(mqttLocationKey) === 'cloud' ? 'cloud' : 'bridge';
   let saveLabel;
   function queue(key, value) {
     const entry = pending.get(key) || { generation: 0, busy: false };
@@ -71,6 +73,7 @@
       headers.set("X-Smartlock-Binding", state.binding);
       headers.set("X-Smartlock-Request", "1");
       headers.set("X-Smartlock-Account", String(state.userId));
+      headers.set('X-Smartlock-Mqtt-Location', mqttLocation());
       init = { ...init, headers };
     }
     return originalFetch(input, init);
@@ -78,6 +81,23 @@
   document.addEventListener("DOMContentLoaded", () => {
     saveLabel = document.getElementById("cloudSaveStatus");
     updatePendingBanner();
+    const field = document.getElementById('mqttExecutionLocationField');
+    const select = document.getElementById('mqttExecutionLocation');
+    const hint = document.getElementById('mqttExecutionLocationHint');
+    if (field && select) {
+      field.hidden = false;
+      select.value = mqttLocation();
+      const updateHint = () => {
+        if (hint) hint.textContent = select.value === 'bridge'
+          ? '使用右上角已连接的本机设备桥访问 Broker。'
+          : '使用云服务器所在网络访问 Broker。';
+      };
+      select.addEventListener('change', () => {
+        storage.setItem(mqttLocationKey, select.value);
+        updateHint();
+      });
+      updateHint();
+    }
   });
   window.addEventListener("beforeunload", (event) => {
     if (pending.size) { event.preventDefault(); event.returnValue = "云端配置仍在保存"; }

@@ -1464,15 +1464,26 @@ async function startLiveListen() {
   renderDetail(null);
   setStatus("正在启动上报监听...", "warn");
 
-  const response = await postJson("/api/listen/start", buildListenRequest(items));
+  state.mqttListenStarting = true;
+  fields.startLiveListen.disabled = true;
+  updateMqttExecutionSelection();
+  let response;
+  try {
+    response = await postJson("/api/listen/start", buildListenRequest(items));
+  } finally {
+    state.mqttListenStarting = false;
+    fields.startLiveListen.disabled = state.running || Boolean(state.liveListenSessionId);
+    updateMqttExecutionSelection();
+  }
   if (!response.ok) {
     setStatus(response.error || "监听启动失败", "bad");
     return;
   }
   state.liveListenSessionId = response.sessionId;
+  updateMqttExecutionSelection();
   fields.startLiveListen.disabled = true;
   fields.stopLiveListen.disabled = false;
-  setStatus(`监听中：${response.listenTopic}，请触发设备`, "ok");
+  setStatus(`${response.executionLocation === 'bridge' ? '本机设备桥' : globalThis.SMARTLOCK_CLOUD ? '云服务器' : '本机服务'}监听中：${response.listenTopic}，请触发设备`, "ok");
   state.liveListenTimer = window.setInterval(pollLiveListen, 700);
   await pollLiveListen();
 }
@@ -1537,6 +1548,7 @@ async function stopLiveListen(options = {}) {
     }
   }
   state.liveListenSessionId = "";
+  updateMqttExecutionSelection();
   fields.startLiveListen.disabled = false;
   fields.stopLiveListen.disabled = true;
   if (!options.silent) {
@@ -1742,7 +1754,7 @@ async function startMqttBatchSession() {
   }
   state.mqttSessionId = result.sessionId;
   appendExecutionLog(
-    `批次级 MQTT 命令会话已就绪：持续订阅 ${result.subscriptions?.join("、") || "命令回复和设备事件"}`,
+    `${result.executionLocation === 'bridge' ? '本机设备桥' : globalThis.SMARTLOCK_CLOUD ? '云服务器' : '本机服务'} MQTT 会话已就绪：持续订阅 ${result.subscriptions?.join("、") || "命令回复和设备事件"}`,
     "ok",
   );
 }
@@ -4365,6 +4377,7 @@ async function postJsonWithRetry(url, body, options = {}) {
 
 function setBusy(busy) {
   state.running = busy;
+  updateMqttExecutionSelection();
   deviceProfileManager.setBusy(busy);
   fields.stopRun.disabled = !busy;
   [fields.runSelected, fields.exportReport, fields.clearReport, fields.selectAll, fields.selectNormal, fields.selectAbnormal, fields.selectAllSafe, fields.selectNone].forEach((button) => {
@@ -4385,6 +4398,11 @@ function setBusy(busy) {
       element.disabled = busy;
     }
   });
+}
+
+function updateMqttExecutionSelection() {
+  const select = document.getElementById('mqttExecutionLocation');
+  if (select) select.disabled = state.running || Boolean(state.liveListenSessionId) || Boolean(state.mqttListenStarting);
 }
 
 function setStatus(text, kind, options = {}) {

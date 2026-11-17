@@ -13,6 +13,11 @@
   --shadow: 0 8px 24px rgba(25, 42, 70, 0.06);
   --control-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='m2 2 4 4 4-4' fill='none' stroke='%23647286' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
+#mqttExecutionLocationField[hidden] { display: none; }
+.mqtt-execution-row { display: grid; grid-template-columns: minmax(180px, 240px) minmax(0, 1fr); gap: 12px; align-items: end; margin-bottom: 12px; }
+.mqtt-execution-row label { display: grid; gap: 6px; }
+.mqtt-execution-row p { margin: 0 0 8px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+@media (max-width: 760px) { .mqtt-execution-row { grid-template-columns: minmax(0, 1fr); gap: 6px; } }
 
 * {
   box-sizing: border-box;

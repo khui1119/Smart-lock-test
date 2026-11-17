@@ -1,5 +1,3 @@
-from types import SimpleNamespace
-
 import pytest
 
 from automation import mqtt_service
@@ -19,7 +17,7 @@ def test_cloud_network_error_explains_execution_host(monkeypatch, code, path, me
     monkeypatch.setattr(mqtt_service, "import_paho", lambda: None)
     monkeypatch.setattr(mqtt_service, method, fail)
     with pytest.raises(HubError) as error:
-        HubHandler.cloud_mqtt_api(SimpleNamespace(), 1, path, {
+        object.__new__(HubHandler).cloud_mqtt_api(1, path, {
             "broker": {"host": "192.168.10.137", "port": 1883, "password": "secret-password"},
         })
     message = str(error.value)
@@ -36,4 +34,4 @@ def test_other_cloud_errors_keep_original_meaning(monkeypatch):
 
     monkeypatch.setattr(mqtt_service, "run_mqtt_listen", fail)
     with pytest.raises(HubError, match="^参数无效$"):
-        HubHandler.cloud_mqtt_api(SimpleNamespace(), 1, "/api/listen", {})
+        object.__new__(HubHandler).cloud_mqtt_api(1, "/api/listen", {})

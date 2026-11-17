@@ -115,10 +115,14 @@ const make=()=>({disabled:false,value:'',classList:{toggle(){}}});
 const fields={};for(const name of ['stopRun','runSelected','exportReport','clearReport','selectAll','selectNormal','selectAbnormal','selectAllSafe','selectNone','protocolSuite','mqttOpenCustomCaseDialog','bleOpenCustomCaseDialog','mqttDeleteCase','mqttDeleteCaseSelect','mqttRestoreCase','mqttRestoreCaseSelect','startLiveListen']) fields[name]=make();
 const boxes=[{dataset:{caseId:'allowed'},disabled:false,matches:()=>true},{dataset:{caseId:'blocked'},disabled:true,matches:()=>true}];
 const state={cases:[{id:'allowed'},{id:'blocked'}],running:false,liveListenSessionId:'',protocol:'ble'};
-const context=vm.createContext({state,fields,document:{querySelectorAll:()=>boxes},deviceProfileManager:{currentExecutionProfile:()=>state.bleConnectedDevice,setBusy(){},evaluateCase:item=>({sendAllowed:item.id==='allowed'})},updateBleConnectionUi(){}});
-const start=source.indexOf('function setBusy('),end=source.indexOf('\nfunction ',start+1);vm.runInContext(source.slice(start,end),context);
-context.setBusy(true);context.setBusy(false);
+const selector=make();
+const context=vm.createContext({state,fields,document:{querySelectorAll:()=>boxes,getElementById:()=>selector},deviceProfileManager:{currentExecutionProfile:()=>state.bleConnectedDevice,setBusy(){},evaluateCase:item=>({sendAllowed:item.id==='allowed'})},updateBleConnectionUi(){}});
+const start=source.indexOf('function setBusy('),end=source.indexOf('\nfunction setStatus',start+1);vm.runInContext(source.slice(start,end),context);
+context.setBusy(true);assert.equal(selector.disabled,true);context.setBusy(false);
 assert.equal(boxes[0].disabled,false);assert.equal(boxes[1].disabled,true);
+assert.equal(selector.disabled,false);
+state.liveListenSessionId='synthetic';context.updateMqttExecutionSelection();assert.equal(selector.disabled,true);
+state.liveListenSessionId='';state.mqttListenStarting=true;context.updateMqttExecutionSelection();assert.equal(selector.disabled,true);
 """;
     result = subprocess.run(['node', '--input-type=module', '--eval', script], cwd=ROOT, capture_output=True, text=True, encoding='utf-8')
     assert result.returncode == 0, result.stderr

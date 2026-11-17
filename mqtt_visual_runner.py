@@ -100,6 +100,7 @@ from automation.service_logging import (
     configure_service_logging,
 )
 from automation.runtime_paths import is_frozen, resource_path
+from automation.cloud_protocol import BRIDGE_MQTT_PATH
 from automation.embedded_mqtt_broker import (
     EMBEDDED_BROKER,
     clear_embedded_broker_trace,
@@ -216,6 +217,13 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             body = self.read_json()
+            if self.path == BRIDGE_MQTT_PATH:
+                if not getattr(self.server, 'executor_token', None):
+                    self.write_json({'ok': False, 'error': 'MQTT 传输仅供已授权设备桥使用'}, status=403)
+                    return
+                from automation.mqtt_bridge_transport import bridge_transport
+                self.write_json(bridge_transport(body))
+                return
             if self.path.startswith("/api/online-protocol/"):
                 from automation.online_protocol_document import online_api
                 # Only the local platform page may open a native login window.

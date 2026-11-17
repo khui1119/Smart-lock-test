@@ -24,7 +24,7 @@ from automation.cloud_database import connect_database
 from automation.cloud_content import CloudContent
 from automation.runtime_paths import read_resource_bytes
 
-from automation.cloud_protocol import MAX_BODY, MAX_REPORT_BYTES, VERSION, allowed_request, json_bytes, safe_report_path
+from automation.cloud_protocol import MAX_BODY, MAX_REPORT_BYTES, VERSION, BRIDGE_MQTT_PATH, allowed_request, json_bytes, safe_report_path
 
 
 class HubError(Exception):
@@ -256,6 +256,8 @@ class Hub:
             return {"ok": True, "token": token, "agentId": agent, "version": VERSION}
 
     def _history(self, job: Job) -> None:
+        if job.path == BRIDGE_MQTT_PATH:
+            return
         self.db.record_history(job)
 
     def account(self, user: int):
@@ -283,13 +285,14 @@ class Hub:
                 raise HubError("等待中的请求过多，请稍后再试", 429)
             _, agent, boot = binding.split(":")
             job = Job(user, agent, boot, method, path, body)
-            request_context = {"profiles": self.content.profiles()}
-            if path == "/api/ble/run":
-                request_context["bleCases"] = self.content.catalog(user, "ble")["catalog"]
-                from automation.protocol_catalog_service import empty_document
-                request_context["protocolCatalog"] = self.content.get(0, "protocol-catalog", empty_document())
-            self.content.put(user, "request-" + job.id, {"id": job.id, "path": path, "created": job.created,
-                                                          "request": body, **request_context})
+            if path != BRIDGE_MQTT_PATH:
+                request_context = {"profiles": self.content.profiles()}
+                if path == "/api/ble/run":
+                    request_context["bleCases"] = self.content.catalog(user, "ble")["catalog"]
+                    from automation.protocol_catalog_service import empty_document
+                    request_context["protocolCatalog"] = self.content.get(0, "protocol-catalog", empty_document())
+                self.content.put(user, "request-" + job.id, {"id": job.id, "path": path, "created": job.created,
+                                                              "request": body, **request_context})
             self._history(job)
             self.jobs[job.id] = job
             self.cv.notify_all()
@@ -325,10 +328,12 @@ class Hub:
                     if capacity and job.agent == agent["id"] and job.boot == boot and job.state == "queued":
                         job.state = "delivered"
                         self._history(job)
-                        stored_request = self.content.get(job.user, "request-" + job.id, {})
-                        cloud_context = {"profiles": stored_request.get("profiles", self.content.profiles())}
-                        if "bleCases" in stored_request:
-                            cloud_context["bleCases"] = stored_request["bleCases"]
+                        cloud_context = None
+                        if job.path != BRIDGE_MQTT_PATH:
+                            stored_request = self.content.get(job.user, "request-" + job.id, {})
+                            cloud_context = {"profiles": stored_request.get("profiles", self.content.profiles())}
+                            if "bleCases" in stored_request:
+                                cloud_context["bleCases"] = stored_request["bleCases"]
                         result = {"id": job.id, "method": job.method, "path": job.path, "body": job.body,
                                   "cloudContext": cloud_context}
                         job.body = {}
@@ -731,6 +736,8 @@ class HubHandler(BaseHTTPRequestHandler):
 
     def managed_api(self, user, path, method, body):
         """Cloud-owned data never falls back to the connected computer's files."""
+        if path == BRIDGE_MQTT_PATH:
+            raise HubError('MQTT 传输接口仅供服务端内部调用', 403)
         mqtt_paths = {
             "/api/build", "/api/run", "/api/mqtt/concurrent-query", "/api/mqtt/session/start",
             "/api/mqtt/session/stop", "/api/listen", "/api/listen/start", "/api/listen/poll",
@@ -817,6 +824,69 @@ class HubHandler(BaseHTTPRequestHandler):
         return None
 
     def cloud_mqtt_api(self, user: int, path: str, body: dict):
+        from automation import mqtt_runtime, mqtt_service
+        from automation.cloud_mqtt_bridge import start_bridge_batch, BridgeListenSession
+        headers = getattr(self, 'headers', {})
+        # Legacy API clients without the selector keep their existing cloud execution path.
+        location = headers.get('X-Smartlock-Mqtt-Location', 'cloud')
+        if location not in ('bridge', 'cloud'):
+            raise HubError('请选择本机设备桥或云服务器')
+        binding = headers.get('X-Smartlock-Binding', '')
+        def rpc(request):
+            try:
+                result = self.hub.dispatch(user, binding, 'POST', BRIDGE_MQTT_PATH, request)
+            except HubError as exc:
+                if exc.status == 503:
+                    raise HubError('本机设备桥未连接，请在右上角连接本机设备后重试', 503) from exc
+                raise
+            if result.get('status', 500) >= 400:
+                raise HubError('本机 MQTT 执行失败：' + str(result.get('body', {}).get('error') or '设备桥未返回结果'), result['status'])
+            return result['body']
+        def addresses_provider():
+            addresses = rpc({'action': 'mqtt/addresses'}).get('addresses')
+            if not isinstance(addresses, list) or any(not isinstance(value, str) for value in addresses):
+                raise HubError('设备桥未返回有效的本机 MQTT 地址')
+            return addresses
+        if path in ('/api/run', '/api/mqtt/concurrent-query', '/api/listen/poll'):
+            listener = path == '/api/listen/poll'
+            session_id = str(body.get('sessionId' if listener else 'mqttSessionId') or '')
+            if session_id:
+                with self.hub.cv:
+                    owners = self.hub.listen_sessions if listener else self.hub.mqtt_sessions
+                    if owners.get(session_id) != user:
+                        raise HubError('MQTT 会话不存在或不属于当前账号', 404)
+                lock = mqtt_service.LISTEN_SESSIONS_LOCK if listener else mqtt_runtime.MQTT_BATCH_SESSIONS_LOCK
+                with lock:
+                    sessions = mqtt_service.LISTEN_SESSIONS if listener else mqtt_runtime.MQTT_BATCH_SESSIONS
+                    session = sessions.get(session_id)
+                if session is None or getattr(session, 'execution_location', 'cloud') != location:
+                    raise HubError('MQTT 执行位置已变化，请停止当前会话并重新开始', 409)
+        if location == 'bridge' and path == '/api/mqtt/session/start':
+            result = start_bridge_batch(body, rpc)
+            with self.hub.cv:
+                self.hub.mqtt_sessions[result['sessionId']] = user
+            return result
+        if location == 'bridge' and path == '/api/listen':
+            return {**rpc({'action': 'listen/once', 'request': body}), 'executionLocation': location}
+        temporary_session = ''
+        try:
+            if location == 'bridge' and path in ('/api/run', '/api/mqtt/concurrent-query') and not body.get('mqttSessionId'):
+                result = start_bridge_batch(body, rpc)
+                temporary_session = result['sessionId']
+                with self.hub.cv:
+                    self.hub.mqtt_sessions[temporary_session] = user
+                body = {**body, 'mqttSessionId': temporary_session}
+            factory = (lambda request, **kwargs: BridgeListenSession(request, rpc, **kwargs)) if location == 'bridge' else None
+            result = self._cloud_mqtt_api(user, path, body, listen_session_factory=factory,
+                mqtt_addresses_provider=addresses_provider if location == 'bridge' else None)
+            return {**result, 'executionLocation': location}
+        finally:
+            if temporary_session:
+                with self.hub.cv:
+                    self.hub.mqtt_sessions.pop(temporary_session, None)
+                mqtt_runtime.stop_mqtt_batch_session({'sessionId': temporary_session})
+
+    def _cloud_mqtt_api(self, user: int, path: str, body: dict, *, listen_session_factory=None, mqtt_addresses_provider=None):
         """Execute MQTT on the cloud host; BLE and serial requests still use the on-demand bridge."""
         from automation import mqtt_service
         def network_provider(host):
@@ -832,7 +902,8 @@ class HubHandler(BaseHTTPRequestHandler):
                 from automation.device_profiles import DeviceProfileCatalog
                 message = mqtt_service.build_published_message(body, self.hub.content.get(0, "protocol-catalog", empty_document()),
                     generated_case_document=self.hub.content.generated_case_draft_api(user, 'list', {}) if str(body.get('caseId', '')).startswith('draft.case.') else {},
-                    profile_catalog=DeviceProfileCatalog.from_document(self.hub.content.profiles(), strict=True), network_provider=network_provider)
+                    profile_catalog=DeviceProfileCatalog.from_document(self.hub.content.profiles(), strict=True), network_provider=network_provider,
+                    **({'mqtt_addresses_provider': mqtt_addresses_provider} if mqtt_addresses_provider else {}))
                 return {"ok": True, "topic": message.topic, "payload": message.payload, "json": message.json()}
             if path == "/api/mqtt/session/start":
                 result = mqtt_service.start_mqtt_batch_session(body, mqtt_service.import_paho())
@@ -853,7 +924,8 @@ class HubHandler(BaseHTTPRequestHandler):
                 return (mqtt_service.run_mqtt_case_with_profile(
                             body, protocol_catalog_document=protocol_document,
                             custom_case_catalog=custom_catalog, profile_catalog=profile_catalog,
-                            generated_case_document=self.hub.content.generated_case_draft_api(user, 'list', {}) if str(body.get('caseId', '')).startswith('draft.case.') else {}, network_provider=network_provider)
+                            generated_case_document=self.hub.content.generated_case_draft_api(user, 'list', {}) if str(body.get('caseId', '')).startswith('draft.case.') else {}, network_provider=network_provider,
+                            **({'mqtt_addresses_provider': mqtt_addresses_provider} if mqtt_addresses_provider else {}))
                         if path == "/api/run" else mqtt_service.run_mqtt_concurrent_query(
                             body, protocol_catalog_document=protocol_document, profile_catalog=profile_catalog))
             if path == "/api/mqtt/session/stop":
@@ -871,7 +943,8 @@ class HubHandler(BaseHTTPRequestHandler):
                 result = mqtt_service.start_listen_session(body, context_provider=lambda: (
                     self.hub.content.get(0, 'protocol-catalog', empty_document()),
                     self.hub.content.generated_case_draft_api(user, 'list', {}),
-                    DeviceProfileCatalog.from_document(self.hub.content.profiles(), strict=True)))
+                    DeviceProfileCatalog.from_document(self.hub.content.profiles(), strict=True)),
+                    **({'session_factory': listen_session_factory} if listen_session_factory else {}))
                 with self.hub.cv:
                     self.hub.listen_sessions[result["sessionId"]] = user
                 return result

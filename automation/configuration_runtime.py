@@ -3,9 +3,9 @@ from copy import deepcopy
 import ipaddress
 
 
-def local_mqtt_endpoint(broker):
+def local_mqtt_endpoint(broker, *, addresses=None):
     from automation.embedded_mqtt_broker import EmbeddedBrokerManager
-    addresses = EmbeddedBrokerManager.lan_addresses()
+    addresses = EmbeddedBrokerManager.lan_addresses() if addresses is None else addresses
     host = str(broker.get('host') or '').strip()
     if host in ('localhost', '127.0.0.1', '::1'):
         if len(addresses) != 1:
@@ -28,7 +28,7 @@ def local_mqtt_endpoint(broker):
     return host, port
 
 
-def configuration_request(payload, draft, request, network_provider=None):
+def configuration_request(payload, draft, request, network_provider=None, mqtt_addresses_provider=None):
     result = deepcopy(payload)
     if draft.get('expectedStatus') not in ('success', 'OK'):
         return result
@@ -46,7 +46,8 @@ def configuration_request(payload, draft, request, network_provider=None):
         return result
     broker = request.get('broker') or {}
     if set(mqtt) & {'addr', 'address', 'host', 'ip', 'port'}:
-        host, port = local_mqtt_endpoint(broker)
+        addresses = mqtt_addresses_provider() if mqtt_addresses_provider else None
+        host, port = local_mqtt_endpoint(broker, addresses=addresses)
         for field in set(mqtt) & {'addr', 'address', 'host', 'ip', 'port'}:
             mqtt[field] = port if field == 'port' else host if field in ('host', 'ip') else f'mqtt://{host}:{port}'
     for field in ('username', 'password'):

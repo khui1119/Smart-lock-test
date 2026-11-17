@@ -193,10 +193,13 @@ def run_executor(cloud: str, token: str, data_dir: Path):
         print("正在停止执行端。", flush=True)
     finally:
         stop.set()
+        from automation.mqtt_bridge_transport import stop_bridge_transports
+        stop_bridge_transports()
         runner.EMBEDDED_BROKER.stop()
         local_server.shutdown()
         local_server.server_close()
         pool.shutdown(wait=True, cancel_futures=True)
+        stop_bridge_transports()
 
 
 def main():
