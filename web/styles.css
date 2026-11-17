@@ -3275,10 +3275,16 @@ html.cloud-mode[data-cloud-role="admin"] #userManagementTab.hidden { display: bl
 .case-execution-messages { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
 .case-execution-messages section { min-width: 0; }
 .case-execution-messages label { display: grid; gap: 6px; min-width: 0; }
-.case-execution-messages textarea { width: 100%; min-width: 0; box-sizing: border-box; }
+.case-execution-messages :is(pre, textarea) {
+  width: 100%; min-width: 0; height: 208px; min-height: 208px; max-height: none;
+  margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--panel); color: var(--text); box-sizing: border-box;
+  font: 12px/1.6 Consolas, "Courier New", monospace;
+  overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.case-execution-messages textarea:focus { border-color: var(--accent); }
 [data-execution-preview-status]:empty { display: none; }
 .case-execution-messages p { font-size: 12px; }
-.case-execution-preview pre { max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
 @media (max-width: 760px) { .case-execution-messages { grid-template-columns: minmax(0, 1fr); } }
 .builtin-case-source pre { max-height: 220px; margin: 0; padding: 10px 12px; overflow: auto; border-top: 1px solid var(--line); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .builtin-case-dialog .mqtt-case-dialog-foot { flex: 0 0 auto; justify-content: flex-end; background: var(--panel); }
