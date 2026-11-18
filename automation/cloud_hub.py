@@ -22,6 +22,8 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from automation.cloud_database import connect_database
 from automation.cloud_content import CloudContent
+from automation.device_profiles import ProfileError
+from automation.protocol_catalog import CatalogError
 from automation.runtime_paths import read_resource_bytes
 
 from automation.cloud_protocol import MAX_BODY, MAX_REPORT_BYTES, VERSION, BRIDGE_MQTT_PATH, allowed_request, json_bytes, safe_report_path
@@ -498,6 +500,8 @@ class HubHandler(BaseHTTPRequestHandler):
             self.route(method)
         except HubError as exc:
             self.json({"ok": False, "error": str(exc)}, exc.status)
+        except (ProfileError, CatalogError) as exc:
+            self.json({"ok": False, "error": str(exc)}, 400)
         except (ValueError, TypeError, KeyError):
             self.json({"ok": False, "error": "请求格式无效"}, 400)
         except (BrokenPipeError, ConnectionResetError, TimeoutError):

@@ -226,3 +226,35 @@ def test_recycle_purge_is_admin_only_and_persisted(content_cloud):
     body['revision'] = purged['revision']
     assert call(clients['admin'], endpoint+'/restore', body)[0] != 200
     assert json.loads(call(clients['admin'], endpoint)[1])['catalog']['recycleBin'][0]['permanent']
+
+
+@pytest.mark.parametrize('action', ['preview', 'drafts', '001/publish'])
+@pytest.mark.parametrize('permanent', [False, True])
+def test_profile_recycle_error_is_actionable_and_does_not_write(content_cloud, action, permanent):
+    hub, url, clients = content_cloud
+    document = hub.content.protocol_api('recycle', {'revision': 0, 'confirmed': True,
+        'kind': 'model', 'modelId': '001', 'label': '001'})
+    if permanent:
+        document = hub.content.protocol_api('purge', {'revision': document['revision'], 'confirmed': True,
+            'id': document['catalog']['recycleBin'][0]['id']})
+    before = hub.content.profiles()
+    code, raw, _ = call(clients['admin'], url + '/api/device-profiles/' + action, {'draft': {
+        'modelId': '001', 'templateId': 'BLANK_PROFILE', 'templateVersion': '1', 'protocolTypes': ['mqtt']}})
+    assert code == 400
+    error = json.loads(raw)['error']
+    assert ('彻底删除' if permanent else '回收站，请先恢复') in error
+    assert error != '请求格式无效'
+    assert hub.content.profiles() == before
+
+
+def test_profile_validation_errors_keep_the_reason_but_unknown_errors_stay_redacted(content_cloud, monkeypatch):
+    hub, url, clients = content_cloud
+    endpoint = url + '/api/device-profiles/preview'
+    code, raw, _ = call(clients['admin'], endpoint, {'draft': {'modelId': 'NEW',
+        'templateId': 'BLANK_PROFILE', 'templateVersion': '1', 'protocolTypes': []}})
+    assert code == 400 and json.loads(raw)['error'] == '至少选择一个协议类型'
+    def invalid(*args):
+        raise ValueError('synthetic-private-internal-detail')
+    monkeypatch.setattr(hub.content, 'profile_api', invalid)
+    code, raw, _ = call(clients['admin'], endpoint, {})
+    assert code == 400 and json.loads(raw)['error'] == '请求格式无效'
