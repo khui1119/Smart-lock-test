@@ -128,6 +128,8 @@ class ManagementIndex:
             item['templateSnapshot'] = pick(profile.get('templateSnapshot', {}), 'templateId templateVersion')
             profiles.append(item)
         catalog = {key: self.catalog.get(key, []) for key in ('protocolTypes', 'bindings')}
+        catalog['recycleBin'] = [pick(row, 'modelId kind transport permanent')
+                                 for row in self.catalog.get('recycleBin', []) if row['kind'] == 'protocol']
         catalog['published'] = [self.protocol_summary('published', item, editor) for item in self.catalog.get('published', [])]
         catalog['drafts'] = [self.protocol_summary('draft', item) for item in self.catalog.get('drafts', [])]
         from automation.builtin_protocol_reuse import builtin_choices
@@ -158,6 +160,7 @@ class ManagementIndex:
             bound_types = {ref['transport'] for ref in refs}
             entries.extend({'kind': 'builtin', 'item': item} for item in _BUILTIN_PROTOCOLS
                            if model in _BUILTIN_MODELS[item['transport']] and item['transport'] not in bound_types
+                           and not is_deleted(self.protocol, model, 'feature', item['transport'])
                            and item['transport'] in effective_profile_protocol_types(profile, self.protocol))
         for item in self.catalog.get('drafts', []):
             if item.get('fields', {}).get('featureEditBase') or item.get('sourceReference', '').startswith('feature-edit:'):

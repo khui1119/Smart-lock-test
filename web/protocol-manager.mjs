@@ -1,4 +1,5 @@
 import { managementQuery, debounceQuery } from "./management-query.mjs";
+import { removeModelProtocol } from './protocol-removal.mjs';
 import { createClientId } from "./client-id.mjs";
 import { renderPublishedProtocol } from "./protocol-detail-view.mjs";
 import { catalogFetch } from "./catalog-fetch.mjs";
@@ -56,6 +57,7 @@ function acceptCatalog(payload) {
     drafts: payload.drafts ?? payload.catalog?.drafts ?? [],
     published: payload.published ?? payload.catalog?.published ?? [],
     bindings: payload.bindings ?? payload.catalog?.bindings ?? [],
+    recycleBin: payload.catalog?.recycleBin ?? [],
     protocolTypes: payload.protocolTypes ?? payload.catalog?.protocolTypes ?? [],
     modelIds: state.profiles.map((item) => item.modelId),
   };
@@ -291,6 +293,12 @@ async function renderLists() {
     if (kind === "draft") actions.append(recycleButton({ kind: "draft", itemId: item.draftId,
       label: item.fields?.displayName || "未命名协议草稿" },
       message => setStatus(byId("protocolCatalogMessage"), message, "error")));
+    if (kind !== 'draft' && !readOnly) {
+      const remove = document.createElement('button');
+      remove.type = 'button'; remove.className = 'danger'; remove.textContent = '删除协议';
+      remove.addEventListener('click', () => deleteProtocol(remove, item, kind));
+      actions.append(remove);
+    }
     row.append(identity, transport, status, actions);
     list.append(row);
   }
@@ -305,6 +313,8 @@ async function renderLists() {
       ? `当前型号 ${selectedProfile.modelId} 尚未发布；请先发布型号，再创建或导入协议。`
     : "";
   const canCreate = Boolean(selectedProfile && isPublishedProfile(selectedProfile));
+  byId('protocolClearModel').disabled = readOnly || !canCreate || !selectedTransport;
+  byId('protocolDeleteCurrent').disabled = readOnly || !canCreate || !currentProtocol();
   for (const id of ["protocolImportButton", "protocolCreateDraft", "protocolSourceFile"]) byId(id).disabled = readOnly || !state.loaded || !canCreate;
   const createReason = !selectedProfile ? "请先选择已发布型号。" : !isPublishedProfile(selectedProfile) ? "当前型号尚未发布，请先发布型号后再创建或导入协议。" : "";
   for (const id of ["protocolImportButton", "protocolCreateDraft"]) byId(id).title = createReason;
@@ -313,6 +323,37 @@ async function renderLists() {
     byId("protocolSourceFile").disabled = true;
   }
 }
+
+function currentProtocol() {
+  const binding = state.catalog.bindings.find(row => row.modelId === selectedModelId && row.reference.transport === selectedTransport);
+  if (binding) return { kind: 'published', item: binding.reference };
+  return modelProtocolRows(state.catalog, state.builtins, selectedModelProfile(), sharedMode)
+    .find(row => row.kind === 'builtin' && row.item.transport === selectedTransport);
+}
+
+async function deleteProtocol(button, item, kind, clear = false) {
+  if (readOnly || button.disabled) return;
+  button.disabled = true;
+  try {
+    const done = await removeModelProtocol({ modelId: sharedMode ? '' : selectedModelId,
+      transport: item.transport || selectedTransport, clear,
+      reference: clear ? undefined : { adapterId: item.adapterId || item.protocolId,
+        transport: item.transport, version: item.version || 'legacy', kind } });
+    if (done) setStatus(byId('modelProtocolFeatureSummary'), '协议已删除，型号保留，可重新导入协议。', 'ok');
+  } catch (error) {
+    setStatus(byId(sharedMode ? 'protocolCatalogMessage' : 'modelProtocolFeatureSummary'), error.message, 'error');
+  } finally {
+    button.disabled = readOnly;
+  }
+}
+
+byId('protocolDeleteCurrent').addEventListener('click', () => {
+  const current = currentProtocol();
+  if (current) void deleteProtocol(byId('protocolDeleteCurrent'), current.item, current.kind);
+});
+byId('protocolClearModel').addEventListener('click', () => {
+  void deleteProtocol(byId('protocolClearModel'), { transport: selectedTransport }, '', true);
+});
 
 function setProtocolFilter(transport, name) {
   state.filterTransport = transport;

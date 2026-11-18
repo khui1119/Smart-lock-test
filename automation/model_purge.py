@@ -99,17 +99,18 @@ def cleanup_documents(documents, model_id):
     return {key: document for key, document in result.items() if document != documents[key]}
 
 
-def cleanup_cloud(content, original, updated, model_id):
+def cleanup_cloud(content, original, updated, model_id, *, transform=None, reuse=False):
     documents = {(0, 'protocol-catalog'): original}
     for row in content.hub.db.execute('SELECT owner,name FROM cloud_documents').fetchall():
         if row['name'] in DOCUMENT_NAMES and row['name'] != 'protocol-catalog':
             documents[(row['owner'], row['name'])] = content.get(row['owner'], row['name'])
-    changes = cleanup_documents(documents, model_id)
+    changes = transform(documents) if transform else cleanup_documents(documents, model_id)
     # Keep the validated purge's permanent model tombstone and its revision.
     catalog = changes.get((0, 'protocol-catalog'), deepcopy(original))
     catalog['revision'] = updated['revision']
-    catalog['catalog']['recycleBin'] = [row for row in updated['catalog'].get('recycleBin', [])
-                                      if row.get('modelId') != model_id or row.get('kind') == 'model']
+    if not transform:
+        catalog['catalog']['recycleBin'] = [row for row in updated['catalog'].get('recycleBin', [])
+                                          if row.get('modelId') != model_id or not reuse and row.get('kind') == 'model']
     changes[(0, 'protocol-catalog')] = catalog
     db = content.hub.db
     db.begin()
@@ -123,7 +124,7 @@ def cleanup_cloud(content, original, updated, model_id):
     return catalog
 
 
-def cleanup_local(path, original, updated, model_id):
+def cleanup_local(path, original, updated, model_id, *, transform=None, reuse=False):
     """Write each private file atomically; keep the recycled model until all writes succeed.
 
     If a write fails, the original recycle entry remains available for an idempotent retry.
@@ -141,11 +142,12 @@ def cleanup_local(path, original, updated, model_id):
     for transport in ('mqtt', 'ble'):
         if transport in custom:
             documents[(0, 'cases-' + transport)] = custom[transport]
-    changes = cleanup_documents(documents, model_id)
+    changes = transform(documents) if transform else cleanup_documents(documents, model_id)
     catalog = changes.pop((0, 'protocol-catalog'), deepcopy(original))
     catalog['revision'] = updated['revision']
-    catalog['catalog']['recycleBin'] = [row for row in updated['catalog'].get('recycleBin', [])
-                                      if row.get('modelId') != model_id or row.get('kind') == 'model']
+    if not transform:
+        catalog['catalog']['recycleBin'] = [row for row in updated['catalog'].get('recycleBin', [])
+                                          if row.get('modelId') != model_id or not reuse and row.get('kind') == 'model']
     def write(target, document):
         temporary = target.with_suffix('.tmp')
         temporary.write_text(json.dumps(document, ensure_ascii=False, indent=2), encoding='utf-8')

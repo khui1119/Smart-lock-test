@@ -10,7 +10,8 @@ export async function refreshRecycleState() {
 export function isCaseRecycled(modelId, transport, caseId) { return isRecycled(activeCatalog, modelId, "case", transport, caseId); }
 export function isRecycled(document, modelId, kind = "model", transport = "", itemId = "") {
   return (document?.catalog?.recycleBin || document?.recycleBin || []).some((row) => row.modelId === modelId
-    && (row.kind === "model" || row.kind === kind && row.transport === transport && row.itemId === itemId));
+    && (row.kind === "model" || row.kind === "protocol" && kind !== "model" && row.transport === transport
+      || row.kind === kind && row.transport === transport && row.itemId === itemId));
 }
 async function api(path, body) {
   if (!path && !body) return managementQuery('recycle');

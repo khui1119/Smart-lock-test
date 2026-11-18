@@ -145,6 +145,7 @@ globalThis.fetch = async (url, options = {}) => {
     if (['context','navigation','editor-context'].includes(action)) { counts.profiles++; counts.protocols++;
       return response({...profilePayload,revision:catalogPayload.revision,catalog:catalogPayload,builtins:catalogPayload.builtins,builtinChoices:catalogPayload.builtinChoices}); }
     if (action === 'profile') return response({profiles:profilePayload.profiles.filter(p=>p.modelId===q.modelId)});
+    if (['recycle','recycle-state'].includes(action)) return response({revision:catalogPayload.revision,catalog:catalogPayload});
     if (action === 'features') {
       const profile=profilePayload.profiles.find(p=>p.modelId===q.modelId);
       let items=sortModelProtocolFeatureRows(modelProtocolFeatureRows(profile,q.transport,{catalog:catalogPayload,builtins:catalogPayload.builtins,capabilityCatalog:profilePayload.capabilityCatalog},profilePayload.capabilityCatalog.capabilities));
@@ -702,6 +703,7 @@ reuse(true);
 const profileWrites = [], protocolWrites = [];
 let failBleBinding = false;
 globalThis.fetch = async (url, options = {}) => {
+  if (String(url) === '/api/management/recycle') return {ok:true,json:async()=>({revision:catalogPayload.revision,catalog:catalogPayload})};
   if (String(url).startsWith('/api/management/')) {
     const u = new URL(url, 'http://localhost'), q = Object.fromEntries(u.searchParams), action = u.pathname.split('/').at(-1);
     const response = value => ({ok:true, status:200, json:async()=>structuredClone(value)});

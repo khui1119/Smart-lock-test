@@ -171,7 +171,8 @@ export function modelProtocolRows(catalog = {}, builtins = [], profile = null, s
   const modelId = profile?.modelId;
   const boundTransports = new Set(bindings.filter((item) => item.modelId === modelId).map((item) => item.reference?.transport));
   const profileBuiltins = isPublishedProfile(profile)
-    ? builtins.filter((item) => builtinCompatibility(profile, item.transport) && !boundTransports.has(item.transport))
+    ? builtins.filter((item) => builtinCompatibility(profile, item.transport) && !boundTransports.has(item.transport)
+      && !(catalog.recycleBin || []).some(row => row.kind === 'protocol' && row.modelId === modelId && row.transport === item.transport))
     : [];
   const references = bindings.filter((item) => item.modelId === modelId).map((item) => item.reference);
   return [

@@ -1,4 +1,5 @@
 import { managementQuery, debounceQuery } from "./management-query.mjs";
+import { prepareModelCreation } from "./protocol-removal.mjs";
 import { caseMatchesModelProtocol } from "./automation-case-scope.mjs";
 import { groupManagementRows } from "./management-categories.mjs";
 import { isRecycled, recycleButton } from "./catalog-recycle.mjs";
@@ -2095,11 +2096,17 @@ export function createDeviceProfileManager({
   async function saveDraft() {
     if (editorReadOnly || globalThis.SMARTLOCK_CLOUD?.role === "user" || profileActionBusy || publishedInThisFlow) return;
     profileActionBusy = true;
+    let modelResetSucceeded = false;
     fields.saveDraft.disabled = fields.publish.disabled = true;
     setPlanInputsDisabled(true);
     try {
       const draft = readDraft();
       validateDraft(draft);
+      if (creatingModelFlow) {
+        const preparation = await prepareModelCreation(draft.modelId);
+        if (!preparation.allowed) return;
+        modelResetSucceeded = preparation.reset;
+      }
       await requestApi("/api/device-profiles/drafts", { draft });
       await load();
       selectManagementModel(draft.modelId);
@@ -2111,7 +2118,7 @@ export function createDeviceProfileManager({
         : "草稿已保存，尚未用于自动化执行";
       window.dispatchEvent(new CustomEvent("profile-catalog-changed"));
     } catch (error) {
-      fields.editorStatus.textContent = `保存失败：${error.message || error}`;
+      fields.editorStatus.textContent = `${modelResetSucceeded ? '旧型号已清理，新草稿尚未保存' : '保存失败'}：${error.message || error}`;
     } finally {
       profileActionBusy = false;
       fields.saveDraft.disabled = editorReadOnly || publishedInThisFlow;
@@ -2124,11 +2131,17 @@ export function createDeviceProfileManager({
     if (editorReadOnly || globalThis.SMARTLOCK_CLOUD?.role === "user" || profileActionBusy || publishedInThisFlow) return;
     profileActionBusy = true;
     let modelPublishSucceeded = false;
+    let modelResetSucceeded = false;
     fields.saveDraft.disabled = fields.publish.disabled = true;
     setPlanInputsDisabled(true);
     try {
       const draft = readDraft();
       validateDraft(draft);
+      if (creatingModelFlow) {
+        const preparation = await prepareModelCreation(draft.modelId);
+        if (!preparation.allowed) return;
+        modelResetSucceeded = preparation.reset;
+      }
       if (creatingModelFlow && fields.reuseProtocol.checked) protocolCatalog = await managementQuery('editor-context');
       validateProtocolPlans();
       const signature = JSON.stringify({ draft, protocolPlans: protocolPlanSummary() });
@@ -2173,7 +2186,7 @@ export function createDeviceProfileManager({
     } catch (error) {
       fields.editorStatus.textContent = modelPublishSucceeded || publishedInThisFlow
         ? `型号已发布；后续刷新或协议操作失败：${error.message || error}`
-        : `发布失败：${error.message || error}`;
+        : `${modelResetSucceeded ? '旧型号已清理，新型号尚未创建' : '发布失败'}：${error.message || error}`;
     } finally {
       profileActionBusy = false;
       fields.saveDraft.disabled = editorReadOnly || publishedInThisFlow;

@@ -10,7 +10,7 @@ def normalize_entries(entries):
         raise CatalogError("回收站必须是数组")
     result = []
     for row in entries:
-        if (not isinstance(row, dict) or row.get("kind") not in {"model", "feature", "case", "draft"}
+        if (not isinstance(row, dict) or row.get("kind") not in {"model", "feature", "case", "draft", "protocol"}
                 or any(not isinstance(row.get(key), str) or not row[key].strip()
                        for key in ("id", "label", "deletedAt"))
                 or not isinstance(row.get("modelId"), str)
@@ -38,12 +38,16 @@ def entries(document):
 
 def is_deleted(document, model_id, kind="model", transport="", item_id=""):
     return any(row["modelId"] == model_id and (row["kind"] == "model" or
+               row["kind"] == "protocol" and kind != "model" and row.get("transport") == transport or
                row["kind"] == kind and row.get("transport") == transport and row.get("itemId") == item_id)
                for row in entries(document))
 
 
 def require_active(document, model_id, kind="model", transport="", item_id=""):
     if is_deleted(document, model_id, kind, transport, item_id):
+        if kind != 'model' and any(row['kind'] == 'protocol' and row['modelId'] == model_id
+                                  and row.get('transport') == transport for row in entries(document)):
+            raise CatalogError('该型号的协议已删除，请重新导入并发布；未执行')
         if any(row.get("permanent") and row["modelId"] == model_id and (row["kind"] == "model" or
                row["kind"] == kind and row.get("transport") == transport and row.get("itemId") == item_id)
                for row in entries(document)):
@@ -55,6 +59,11 @@ def mutate(catalog, action, body, profiles):
     from dataclasses import replace
     if body.get("confirmed") is not True:
         raise CatalogError("请明确确认回收站操作")
+    if action == 'reset-model':
+        model_id = str(body.get('modelId') or '')
+        if not model_id or not any(row['modelId'] == model_id and row['kind'] == 'model' for row in catalog.recycle_bin):
+            raise CatalogError('只能重新创建已删除的型号，请刷新型号列表')
+        return replace(catalog, recycle_bin=tuple(row for row in catalog.recycle_bin if row['modelId'] != model_id))
     if action == "purge":
         selected = next((row for row in catalog.recycle_bin if row["id"] == body.get("id")), None)
         if selected is None or selected.get("permanent"):

@@ -36,7 +36,7 @@ def effective_profile(document, profile, transport):
     from automation.device_profiles import CapabilityStatus
     overrides = published_capabilities(document, profile.model_id, transport)
     from automation.catalog_recycle import entries, is_deleted
-    if is_deleted(document, profile.model_id):
+    if is_deleted(document, profile.model_id) or is_deleted(document, profile.model_id, 'case', transport):
         overrides.update({key: "unsupported" for key in profile.capabilities})
     overrides.update({row["itemId"]: "unsupported" for row in entries(document)
                       if row["kind"] == "feature" and row["modelId"] == profile.model_id and row["transport"] == transport})

@@ -23,7 +23,7 @@ def builtin_choices(document, profiles, builtins):
                     or any(row["modelId"] == model_id and row["reference"]["transport"] == transport for row in bindings)):
                 continue
             try:
-                require_active(document, model_id)
+                require_active(document, model_id, 'feature', transport)
             except CatalogError:
                 continue
             features = []

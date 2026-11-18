@@ -165,7 +165,7 @@ class CloudContent:
         model_ids = None
         model_protocol_types = None
         profiles = None
-        if action in {"list", "bind", "unbind", "import", "edit", "publish", "save-feature-draft", "feature-definition", "operations", "validate-feature", "confirm-feature", "publish-feature", "rollback-feature", "recycle", "restore", "purge"}:
+        if action in {"list", "bind", "unbind", "import", "edit", "publish", "save-feature-draft", "feature-definition", "operations", "validate-feature", "confirm-feature", "publish-feature", "rollback-feature", "recycle", "restore", "purge", "reset-model", "delete-protocol", "clear-protocols"}:
             from automation.device_profiles import DeviceProfileCatalog
             profile_list = DeviceProfileCatalog.from_document(self.profiles(), strict=True).list_published()
             profiles = {profile.model_id: profile for profile in profile_list}
@@ -176,8 +176,15 @@ class CloudContent:
         if updated["revision"] != document["revision"]:
             from automation.model_purge import purged_model, cleanup_cloud
             model_id = purged_model(document, body) if action == 'purge' else None
-            if model_id:
-                updated = cleanup_cloud(self, document, updated, model_id)
+            if action in {'reset-model', 'delete-protocol', 'clear-protocols'}:
+                model_id = body.get('modelId', '')
+            if model_id is not None and (model_id or action == 'delete-protocol'):
+                transform = None
+                if action in {'delete-protocol', 'clear-protocols'}:
+                    from automation.protocol_removal import cleanup_protocol_documents
+                    transform = lambda documents: cleanup_protocol_documents(documents, model_id, body,
+                        clear=action == 'clear-protocols')
+                updated = cleanup_cloud(self, document, updated, model_id, transform=transform, reuse=action == 'reset-model')
                 response.update(updated)
             else:
                 self.put(0, "protocol-catalog", updated)

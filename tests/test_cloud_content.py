@@ -258,3 +258,14 @@ def test_profile_validation_errors_keep_the_reason_but_unknown_errors_stay_redac
     monkeypatch.setattr(hub.content, 'profile_api', invalid)
     code, raw, _ = call(clients['admin'], endpoint, {})
     assert code == 400 and json.loads(raw)['error'] == '请求格式无效'
+
+
+@pytest.mark.parametrize('action', ['reset-model', 'delete-protocol', 'clear-protocols'])
+def test_protocol_destructive_actions_require_admin_confirmation_and_current_revision(content_cloud, action):
+    hub, url, clients = content_cloud
+    endpoint = url + '/api/protocol-catalog/' + action
+    body = {'revision': 0, 'modelId': '001', 'transport': 'mqtt'}
+    assert call(clients['alice'], endpoint, body)[0] == 403
+    assert call(clients['admin'], endpoint, body)[0] == 400
+    assert call(clients['admin'], endpoint, {**body, 'revision': -1, 'confirmed': True})[0] == 409
+    assert hub.content.protocol_api('list', {})['revision'] == 0

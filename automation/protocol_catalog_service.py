@@ -160,7 +160,7 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, mode
     document = normalize_document(document)
     catalog = ProtocolCatalog.from_dict(document["catalog"])
     from automation.catalog_recycle import require_active
-    if action not in {"list", "recycle", "restore", "purge"}:
+    if action not in {"list", "recycle", "restore", "purge", "reset-model"}:
         target = body.get("modelId") or body.get("targetModelId")
         if target:
             require_active(document, target)
@@ -277,12 +277,22 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, mode
         elif not isinstance(content, str) or len(content.encode("utf-8")) > 2 * 1024 * 1024:
             raise CatalogError("协议文档必须是 2 MiB 以内的 UTF-8 文本")
         return document, {"ok": True, "extraction": extract_protocol_document(source, content)}
-    if action not in {"import", "edit", "confirm", "publish", "bind", "unbind", "add-type", "save-feature-draft", "confirm-feature", "publish-feature", "rollback-feature", "recycle", "restore", "purge"}:
+    if action not in {"import", "edit", "confirm", "publish", "bind", "unbind", "add-type", "save-feature-draft", "confirm-feature", "publish-feature", "rollback-feature", "recycle", "restore", "purge", "reset-model", "delete-protocol", "clear-protocols"}:
         raise CatalogError("协议目录操作无效")
     if type(body.get("revision")) is not int or body["revision"] != document["revision"]:
         raise CatalogError("协议目录已被其他页面修改，请重新加载")
     result: dict[str, Any] = {}
-    if action in {"recycle", "restore", "purge"}:
+    if action in {'delete-protocol', 'clear-protocols'}:
+        from automation.protocol_removal import cleanup_protocol_documents
+        model_id = str(body.get('modelId') or '')
+        if model_id and (model_ids is None or model_id not in model_ids):
+            raise CatalogError('请选择已发布型号')
+        changes = cleanup_protocol_documents({(0, 'protocol-catalog'): document}, model_id, body,
+                                             clear=action == 'clear-protocols')
+        updated = changes.get((0, 'protocol-catalog'), document)
+        ProtocolCatalog.from_dict(updated['catalog'])
+        return updated, {'ok': True, **updated}
+    if action in {"recycle", "restore", "purge", "reset-model"}:
         from automation.catalog_recycle import mutate
         operation_ids = []
         if action == "recycle" and body.get("kind") == "feature":
@@ -381,6 +391,11 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, mode
         if declared is not None and any(binding.reference.transport not in declared
                                         for binding in catalog.bindings if binding.model_id == target):
             raise CatalogError("协议类型未关联当前型号；请先编辑型号的协议类型")
+    if action in {'bind', 'publish'}:
+        from dataclasses import replace
+        target = draft.target_model_id if action == 'publish' else model_id
+        catalog = replace(catalog, recycle_bin=tuple(row for row in catalog.recycle_bin if not (
+            row['kind'] == 'protocol' and row['modelId'] == target and row['transport'] == reference.transport)))
     updated = {"schemaVersion": 1, "revision": document["revision"] + 1, "catalog": catalog.to_dict()}
     if len(json.dumps(updated, ensure_ascii=False, allow_nan=False).encode("utf-8")) > _MAX_CATALOG_BYTES:
         raise CatalogError("协议目录超过 2 MiB 上限")
@@ -390,7 +405,7 @@ def operate(document: dict[str, Any], action: str, body: dict[str, Any], *, mode
 def local_api(action: str, body: dict[str, Any] | None = None, *, path: Path = CATALOG_PATH) -> dict[str, Any]:
     from contextlib import ExitStack
     with ExitStack() as locks:
-        if action == 'purge':
+        if action in {'purge', 'reset-model', 'delete-protocol', 'clear-protocols'}:
             from automation.generated_case_draft_service import _LOCK as generated_lock
             from automation.custom_case_catalog import _LOCK as custom_lock
             from automation.builtin_case_overrides import _LOCK as override_lock
@@ -407,7 +422,7 @@ def local_api(action: str, body: dict[str, Any] | None = None, *, path: Path = C
         model_ids = None
         model_protocol_types = None
         profiles = None
-        if action in {"list", "bind", "unbind", "import", "publish", "edit", "save-feature-draft", "feature-definition", "operations", "validate-feature", "confirm-feature", "publish-feature", "rollback-feature", "recycle", "restore", "purge"}:
+        if action in {"list", "bind", "unbind", "import", "publish", "edit", "save-feature-draft", "feature-definition", "operations", "validate-feature", "confirm-feature", "publish-feature", "rollback-feature", "recycle", "restore", "purge", "reset-model", "delete-protocol", "clear-protocols"}:
             from automation.device_profiles import load_device_profile_catalog
             profile_list = load_device_profile_catalog(strict=True).list_published()
             profiles = {profile.model_id: profile for profile in profile_list}
@@ -418,8 +433,15 @@ def local_api(action: str, body: dict[str, Any] | None = None, *, path: Path = C
         if updated["revision"] != document["revision"]:
             from automation.model_purge import purged_model, cleanup_local
             model_id = purged_model(document, body or {}) if action == 'purge' else None
-            if model_id:
-                updated = cleanup_local(path, document, updated, model_id)
+            if action in {'reset-model', 'delete-protocol', 'clear-protocols'}:
+                model_id = (body or {}).get('modelId', '')
+            if model_id is not None and (model_id or action == 'delete-protocol'):
+                transform = None
+                if action in {'delete-protocol', 'clear-protocols'}:
+                    from automation.protocol_removal import cleanup_protocol_documents
+                    transform = lambda documents: cleanup_protocol_documents(documents, model_id, body,
+                        clear=action == 'clear-protocols')
+                updated = cleanup_local(path, document, updated, model_id, transform=transform, reuse=action == 'reset-model')
                 response.update(updated)
             path.parent.mkdir(parents=True, exist_ok=True)
             temporary = path.with_suffix(".tmp")
